@@ -1,20 +1,51 @@
 import type { Metadata } from 'next';
+import { Geist, Geist_Mono } from 'next/font/google';
 import './globals.css';
+import { AuthProvider } from '@/context/AuthContext';
+import StudioNav from '@/components/StudioNav';
+import { Toaster } from 'sonner';
+
+const geistSans = Geist({
+  variable: '--font-geist-sans',
+  subsets: ['latin'],
+});
+
+const geistMono = Geist_Mono({
+  variable: '--font-geist-mono',
+  subsets: ['latin'],
+});
 
 export const metadata: Metadata = {
-  title: 'Archemist Ops',
-  description: 'Turnkey Field Engine',
+  title: 'Archemist Studio OS',
+  description: 'Internal Management System for Architecture, Site, Procurement & HR',
 };
 
 export default function RootLayout({
   children,
-}: {
+}: Readonly<{
   children: React.ReactNode;
-}) {
+}>) {
   return (
     <html lang="en">
-      <body className="bg-slate-950 text-slate-100 antialiased">
-        {children}
+      <body className={`${geistSans.variable} ${geistMono.variable} antialiased min-h-screen bg-[#E1D4C2] text-[#053229]`}>
+        <AuthProvider>
+          <StudioNav />
+          {children}
+          <Toaster
+            position="bottom-right"
+            toastOptions={{
+              style: {
+                background: '#053229',
+                color: '#E1D4C2',
+                border: '1px solid rgba(167, 141, 120, 0.35)',
+                borderRadius: '1rem',
+                fontFamily: 'inherit',
+                boxShadow: '0 8px 30px rgba(5, 50, 41, 0.25)',
+              },
+              descriptionClassName: 'text-[#BCDDDC] text-[11px] mt-0.5',
+            }}
+          />
+        </AuthProvider>
       </body>
     </html>
   );
