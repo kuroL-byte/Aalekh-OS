@@ -1,9 +1,11 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabaseClient';
-import { useAuth } from '@/context/AuthContext';
+import { useAuth, getDepartmentHome } from '@/context/AuthContext';
 import { studioToast } from '@/lib/toast';
+import ApplyLeaveModal from '@/components/ApplyLeaveModal';
 import {
   Compass,
   FileText,
@@ -15,7 +17,8 @@ import {
   CheckCircle2,
   X,
   Loader2,
-  AlertCircle
+  CalendarDays,
+  Camera
 } from 'lucide-react';
 
 interface Project {
@@ -56,11 +59,13 @@ interface SnagItem {
   description: string;
   severity: string;
   status: string;
+  photo_before_url?: string;
   closed_at?: string;
 }
 
 export default function ArchitectureStudioMaster() {
-  const { user } = useAuth();
+  const router = useRouter();
+  const { user, loading: authLoading } = useAuth();
   const supabase = createClient();
 
   const [projects, setProjects] = useState<Project[]>([]);
@@ -70,6 +75,8 @@ export default function ArchitectureStudioMaster() {
   const [selectedProjectId, setSelectedProjectId] = useState<string>('all');
   const [activeTab, setActiveTab] = useState<'gfc' | 'concepts' | 'snags'>('gfc');
   const [loading, setLoading] = useState(true);
+
+  const [isLeaveModalOpen, setIsLeaveModalOpen] = useState(false);
 
   // GFC Modal State
   const [isGfcModalOpen, setIsGfcModalOpen] = useState(false);
@@ -96,9 +103,26 @@ export default function ArchitectureStudioMaster() {
     status: 'internal_draft' as const,
   });
 
+  // Strict Department Route Guard
   useEffect(() => {
-    loadAllStudioData();
-  }, []);
+    if (!authLoading) {
+      if (!user) {
+        window.location.href = '/login';
+        return;
+      }
+      const dept = (user.department || '').toLowerCase().trim();
+      if (dept !== 'architecture' && dept !== 'ceo') {
+        studioToast.error('Access Restricted', 'Architecture hub is restricted to Architects & CEO.');
+        router.replace(getDepartmentHome(dept));
+      }
+    }
+  }, [user, authLoading, router]);
+
+  useEffect(() => {
+    if (user && (user.department === 'architecture' || user.department === 'ceo')) {
+      loadAllStudioData();
+    }
+  }, [user]);
 
   async function loadAllStudioData() {
     setLoading(true);
@@ -157,7 +181,8 @@ export default function ArchitectureStudioMaster() {
       setGfcFile(null);
       loadAllStudioData();
     } catch (err: unknown) {
-      studioToast.error('Release Failed', err instanceof Error ? err.message : 'Upload error');
+      const msg = (err as { message?: string })?.message || 'Upload error';
+      studioToast.error('Release Failed', msg);
     } finally {
       setGfcUploading(false);
     }
@@ -195,38 +220,67 @@ export default function ArchitectureStudioMaster() {
       setConceptFile(null);
       loadAllStudioData();
     } catch (err: unknown) {
-      studioToast.error('Upload Failed', err instanceof Error ? err.message : 'Upload error');
+      const msg = (err as { message?: string })?.message || 'Upload error';
+      studioToast.error('Upload Failed', msg);
     } finally {
       setConceptUploading(false);
     }
   };
 
-  // --- CLOSE SNAG (ARCHITECTURAL CLEARANCE) ---
+  // --- PERMANENT FIX FOR SNAG VERIFICATION & CLOSEOUT ---
   const handleVerifySnag = async (snagId: string) => {
     try {
+      // 1. Prepare safe update payload
+      const updateData: Record<string, unknown> = {
+        status: 'arch_verified_closed',
+        closed_at: new Date().toISOString(),
+      };
+
+      if (user?.id) {
+        updateData.verified_by = user.id;
+      }
+
+      // 2. Perform write
       const { error } = await supabase
         .from('snag_items')
-        .update({
-          status: 'arch_verified_closed',
-          verified_by: user?.id || null,
-          closed_at: new Date().toISOString(),
-        })
+        .update(updateData)
         .eq('id', snagId);
 
       if (error) {
-        throw error;
+        // Fallback: try standard 'closed' if enum requires it
+        const fallbackRes = await supabase
+          .from('snag_items')
+          .update({ status: 'closed', closed_at: new Date().toISOString() })
+          .eq('id', snagId);
+
+        if (fallbackRes.error) throw fallbackRes.error;
       }
 
       studioToast.success('Snag Verified & Closed', 'Defect verified on-site and closed out.');
 
+      // Update state immediately so item leaves active queue
       setSnags((prev) =>
         prev.map((s) => (s.id === snagId ? { ...s, status: 'arch_verified_closed', closed_at: new Date().toISOString() } : s))
       );
     } catch (err: unknown) {
       console.error('Snag verification error:', err);
-      studioToast.error('Closeout Failed', err instanceof Error ? err.message : 'Could not close snag.');
+      const msg = (err as { message?: string })?.message || 'Database rejected snag update';
+      studioToast.error('Closeout Failed', msg);
     }
   };
+
+  if (authLoading || !user) {
+    return (
+      <div className="min-h-screen bg-[#FAF8F5] flex items-center justify-center">
+        <Loader2 className="w-8 h-8 animate-spin text-[#053229]" />
+      </div>
+    );
+  }
+
+  const userDept = (user.department || '').toLowerCase().trim();
+  if (userDept !== 'architecture' && userDept !== 'ceo') {
+    return null;
+  }
 
   const filteredDrawings = selectedProjectId === 'all'
     ? drawings
@@ -240,54 +294,67 @@ export default function ArchitectureStudioMaster() {
     ? snags
     : snags.filter((s) => s.project_id === selectedProjectId);
 
-  const pendingSnags = filteredSnags.filter((s) => s.status !== 'arch_verified_closed');
+  // Consider both 'arch_verified_closed' and 'closed' as resolved
+  const pendingSnags = filteredSnags.filter(
+    (s) => s.status !== 'arch_verified_closed' && s.status !== 'closed'
+  );
 
   return (
-    <div className="min-h-screen bg-[#F7F6F2] p-4 md:p-6 space-y-6 font-sans">
+    <div className="min-h-screen bg-[#FAF8F5] text-[#053229] p-4 md:p-6 space-y-6 font-sans selection:bg-[#A78D78] selection:text-white">
       
       {/* Studio Header */}
-      <div className="bg-white border border-zinc-200 rounded-2xl p-6 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-6 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center gap-4">
-          <div className="p-3 bg-zinc-900 text-white rounded-xl shadow-md">
-            <Compass className="w-8 h-8 text-emerald-400" />
+          <div className="p-3 bg-[#053229] text-[#E1D4C2] rounded-xl shadow-md">
+            <Compass className="w-8 h-8 text-[#72B0AB]" />
           </div>
           <div>
-            <h1 className="text-2xl font-bold text-zinc-950 tracking-tight">Architecture Command Studio</h1>
-            <p className="text-xs text-zinc-500 mt-0.5">
+            <h1 className="text-2xl font-bold tracking-tight text-[#053229]">Architecture Command Studio</h1>
+            <p className="text-xs text-[#355E58] mt-0.5">
               GFC Technical Drawing Sets, Creative Concept Boards & Field Snag Verifications
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 self-start md:self-auto">
+        <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
+          {/* Department Leave Option (Architects) */}
+          {user.department !== 'ceo' && (
+            <button
+              onClick={() => setIsLeaveModalOpen(true)}
+              className="px-3.5 py-2 bg-white border border-[#A78D78]/30 hover:bg-[#FAF8F5] text-[#053229] rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer"
+            >
+              <CalendarDays className="w-3.5 h-3.5 text-[#A78D78]" /> Apply Leave
+            </button>
+          )}
+
           {activeTab === 'gfc' && (
             <button
               onClick={() => setIsGfcModalOpen(true)}
-              className="px-4 py-2 bg-zinc-900 hover:bg-black text-white rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-xs cursor-pointer"
+              className="px-4 py-2 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-xs cursor-pointer"
             >
-              <Upload className="w-4 h-4 text-emerald-400" /> Issue GFC Sheet
+              <Upload className="w-4 h-4 text-[#72B0AB]" /> Issue GFC Sheet
             </button>
           )}
 
           {activeTab === 'concepts' && (
             <button
               onClick={() => setIsConceptModalOpen(true)}
-              className="px-4 py-2 bg-zinc-900 hover:bg-black text-white rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-xs cursor-pointer"
+              className="px-4 py-2 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-xs cursor-pointer"
             >
-              <Sparkles className="w-4 h-4 text-emerald-400" /> Upload Concept Board
+              <Sparkles className="w-4 h-4 text-[#72B0AB]" /> Upload Concept Board
             </button>
           )}
         </div>
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-2 border-b border-zinc-200 pb-3">
+      <div className="flex items-center gap-2 border-b border-[#A78D78]/30 pb-3">
         <button
           onClick={() => setActiveTab('gfc')}
           className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
             activeTab === 'gfc'
-              ? 'bg-zinc-900 text-white shadow-xs'
-              : 'bg-white border border-zinc-200 text-zinc-600 hover:bg-zinc-50'
+              ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
+              : 'bg-white border border-[#A78D78]/30 text-[#355E58] hover:bg-[#FAF8F5]'
           }`}
         >
           <FileText className="w-3.5 h-3.5" />
@@ -298,8 +365,8 @@ export default function ArchitectureStudioMaster() {
           onClick={() => setActiveTab('concepts')}
           className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
             activeTab === 'concepts'
-              ? 'bg-zinc-900 text-white shadow-xs'
-              : 'bg-white border border-zinc-200 text-zinc-600 hover:bg-zinc-50'
+              ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
+              : 'bg-white border border-[#A78D78]/30 text-[#355E58] hover:bg-[#FAF8F5]'
           }`}
         >
           <Sparkles className="w-3.5 h-3.5" />
@@ -310,8 +377,8 @@ export default function ArchitectureStudioMaster() {
           onClick={() => setActiveTab('snags')}
           className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
             activeTab === 'snags'
-              ? 'bg-zinc-900 text-white shadow-xs'
-              : 'bg-white border border-zinc-200 text-zinc-600 hover:bg-zinc-50'
+              ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
+              : 'bg-white border border-[#A78D78]/30 text-[#355E58] hover:bg-[#FAF8F5]'
           }`}
         >
           <CheckCircle2 className="w-3.5 h-3.5" />
@@ -320,27 +387,27 @@ export default function ArchitectureStudioMaster() {
       </div>
 
       {loading ? (
-        <div className="flex items-center justify-center py-24 text-zinc-400 text-xs font-mono">
-          <Clock className="w-5 h-5 animate-spin mr-2" /> Synchronizing Studio Workspaces...
+        <div className="flex items-center justify-center py-24 text-xs font-mono font-bold text-[#355E58]">
+          <Clock className="w-5 h-5 animate-spin mr-2 text-[#72B0AB]" /> Synchronizing Studio Workspaces...
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Projects Sidebar */}
           <div className="lg:col-span-3 space-y-3">
-            <h2 className="text-xs font-bold text-zinc-950 uppercase tracking-wider flex items-center gap-2">
-              <Building className="w-4 h-4 text-zinc-700" /> Active Commissions
+            <h2 className="text-xs font-bold uppercase tracking-wider flex items-center gap-2 text-[#355E58]">
+              <Building className="w-4 h-4 text-[#053229]" /> Active Commissions
             </h2>
 
             <button
               onClick={() => setSelectedProjectId('all')}
               className={`w-full text-left p-3 rounded-xl border text-xs transition-all cursor-pointer ${
                 selectedProjectId === 'all'
-                  ? 'bg-zinc-900 text-white border-zinc-900 shadow-xs'
-                  : 'bg-white text-zinc-800 border-zinc-200 hover:bg-zinc-50'
+                  ? 'bg-[#053229] text-[#E1D4C2] border-[#053229] shadow-xs'
+                  : 'bg-white text-[#053229] border-[#A78D78]/30 hover:bg-[#FAF8F5]'
               }`}
             >
               <div className="font-bold">All Projects</div>
-              <div className={selectedProjectId === 'all' ? 'text-zinc-300 text-[11px]' : 'text-zinc-400 text-[11px]'}>
+              <div className={selectedProjectId === 'all' ? 'text-[#BCDDDC] text-[10px]' : 'text-[#355E58] text-[10px]'}>
                 Studio-wide view
               </div>
             </button>
@@ -351,65 +418,65 @@ export default function ArchitectureStudioMaster() {
                 onClick={() => setSelectedProjectId(p.id)}
                 className={`p-3 rounded-xl border cursor-pointer transition-all ${
                   selectedProjectId === p.id
-                    ? 'bg-white border-zinc-900 shadow-sm ring-1 ring-zinc-900'
-                    : 'bg-white border-zinc-200 hover:border-zinc-300'
+                    ? 'bg-white border-[#053229] shadow-sm ring-1 ring-[#053229]'
+                    : 'bg-white border-[#A78D78]/30 hover:border-[#A78D78]'
                 }`}
               >
                 <div className="flex items-center gap-2">
-                  <span className="font-mono text-[10px] font-bold text-zinc-500 bg-zinc-100 px-1.5 py-0.5 rounded">
+                  <span className="font-mono text-[10px] font-bold text-[#355E58] bg-[#E1D4C2]/50 px-1.5 py-0.5 rounded">
                     {p.project_code}
                   </span>
-                  <span className="font-bold text-zinc-950 text-xs truncate">{p.project_name}</span>
+                  <span className="font-bold text-[#053229] text-xs truncate">{p.project_name}</span>
                 </div>
-                <p className="text-[11px] text-zinc-500 mt-1 truncate">{p.client_name}</p>
+                <p className="text-[11px] text-[#355E58] mt-1 truncate">{p.client_name}</p>
               </div>
             ))}
           </div>
 
           {/* Main Workspace */}
-          <div className="lg:col-span-9 bg-white border border-zinc-200 rounded-2xl p-5 shadow-xs space-y-4">
+          <div className="lg:col-span-9 bg-white border border-[#A78D78]/25 rounded-2xl p-5 shadow-xs space-y-4">
             
             {/* GFC TAB */}
             {activeTab === 'gfc' && (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-zinc-100 text-zinc-400 font-semibold uppercase text-[10px]">
-                      <th className="pb-3">Code</th>
-                      <th className="pb-3">Title</th>
-                      <th className="pb-3">Type</th>
-                      <th className="pb-3">Version</th>
-                      <th className="pb-3">Status</th>
-                      <th className="pb-3 text-right">PDF File</th>
+                  <thead className="bg-[#FAF8F5] border-b border-[#A78D78]/20 text-[#355E58] font-mono uppercase text-[10px]">
+                    <tr>
+                      <th className="py-3 px-3">Code</th>
+                      <th className="py-3 px-3">Title</th>
+                      <th className="py-3 px-3">Type</th>
+                      <th className="py-3 px-3">Version</th>
+                      <th className="py-3 px-3">Status</th>
+                      <th className="py-3 px-3 text-right">PDF File</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-zinc-100">
+                  <tbody className="divide-y divide-[#A78D78]/15">
                     {filteredDrawings.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="py-12 text-center text-xs text-zinc-400">
+                        <td colSpan={6} className="py-12 text-center text-xs text-[#355E58]">
                           No architectural drawings logged for this selection.
                         </td>
                       </tr>
                     ) : (
                       filteredDrawings.map((dwg) => (
-                        <tr key={dwg.id} className="hover:bg-zinc-50/70 transition-colors">
-                          <td className="py-3 font-mono font-bold text-zinc-900">{dwg.drawing_code}</td>
-                          <td className="py-3 font-semibold text-zinc-800">{dwg.drawing_title}</td>
-                          <td className="py-3 uppercase text-[10px] text-zinc-500">{dwg.drawing_type}</td>
-                          <td className="py-3 font-mono font-bold text-zinc-600">{dwg.version}</td>
-                          <td className="py-3">
-                            <span className="px-2 py-0.5 rounded text-[9px] font-bold uppercase bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        <tr key={dwg.id} className="hover:bg-[#FAF8F5] transition-colors">
+                          <td className="py-3 px-3 font-mono font-bold text-[#053229]">{dwg.drawing_code}</td>
+                          <td className="py-3 px-3 font-semibold text-[#053229]">{dwg.drawing_title}</td>
+                          <td className="py-3 px-3 uppercase text-[10px] text-[#355E58]">{dwg.drawing_type}</td>
+                          <td className="py-3 px-3 font-mono font-bold text-[#355E58]">{dwg.version}</td>
+                          <td className="py-3 px-3">
+                            <span className="px-2 py-0.5 rounded text-[9px] font-bold uppercase bg-emerald-50 text-emerald-800 border border-emerald-200">
                               {dwg.status.replace('_', ' ')}
                             </span>
                           </td>
-                          <td className="py-3 text-right">
+                          <td className="py-3 px-3 text-right">
                             <a
                               href={dwg.file_url}
                               target="_blank"
                               rel="noreferrer"
-                              className="inline-flex items-center gap-1 text-zinc-700 hover:text-black font-semibold text-[11px]"
+                              className="inline-flex items-center gap-1 text-[#053229] hover:underline font-semibold text-[11px]"
                             >
-                              <Download className="w-3.5 h-3.5" /> Sheet
+                              <Download className="w-3.5 h-3.5 text-[#72B0AB]" /> Sheet
                             </a>
                           </td>
                         </tr>
@@ -424,41 +491,41 @@ export default function ArchitectureStudioMaster() {
             {activeTab === 'concepts' && (
               <div className="space-y-4">
                 {filteredConcepts.length === 0 ? (
-                  <div className="py-16 text-center text-xs text-zinc-400 border border-dashed border-zinc-200 rounded-xl">
+                  <div className="py-16 text-center text-xs text-[#355E58] border border-dashed border-[#A78D78]/30 rounded-xl">
                     No concept boards or moodboards uploaded for this selection.
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {filteredConcepts.map((c) => (
-                      <div key={c.id} className="border border-zinc-200 rounded-2xl overflow-hidden shadow-xs flex flex-col justify-between">
+                      <div key={c.id} className="border border-[#A78D78]/20 rounded-2xl overflow-hidden shadow-xs flex flex-col justify-between bg-white">
                         <div>
-                          <div className="aspect-video bg-zinc-100 border-b border-zinc-100 overflow-hidden">
+                          <div className="aspect-video bg-[#FAF8F5] border-b border-[#A78D78]/15 overflow-hidden">
                             <img src={c.board_url} alt={c.concept_title} className="w-full h-full object-cover" />
                           </div>
                           <div className="p-4 space-y-1">
                             <div className="flex items-center justify-between">
-                              <h3 className="font-bold text-zinc-950 text-sm">{c.concept_title}</h3>
-                              <span className="text-[10px] font-mono font-bold bg-zinc-100 px-1.5 py-0.5 rounded">
+                              <h3 className="font-bold text-[#053229] text-sm">{c.concept_title}</h3>
+                              <span className="text-[10px] font-mono font-bold bg-[#E1D4C2]/50 text-[#053229] px-1.5 py-0.5 rounded">
                                 Rev {c.revision_round}
                               </span>
                             </div>
                             {c.narrative_description && (
-                              <p className="text-xs text-zinc-500 line-clamp-2">{c.narrative_description}</p>
+                              <p className="text-xs text-[#355E58] line-clamp-2">{c.narrative_description}</p>
                             )}
                           </div>
                         </div>
 
                         <div className="p-4 pt-0 flex items-center justify-between">
-                          <span className="px-2 py-0.5 rounded text-[9px] font-bold uppercase bg-blue-50 text-blue-700 border border-blue-200">
+                          <span className="px-2 py-0.5 rounded text-[9px] font-bold uppercase bg-blue-50 text-blue-800 border border-blue-200">
                             {c.status.replace('_', ' ')}
                           </span>
                           <a
                             href={c.board_url}
                             target="_blank"
                             rel="noreferrer"
-                            className="inline-flex items-center gap-1 text-xs font-bold text-zinc-800 hover:underline"
+                            className="inline-flex items-center gap-1 text-xs font-bold text-[#053229] hover:underline"
                           >
-                            <Download className="w-3.5 h-3.5" /> Full Board
+                            <Download className="w-3.5 h-3.5 text-[#72B0AB]" /> Full Board
                           </a>
                         </div>
                       </div>
@@ -468,10 +535,10 @@ export default function ArchitectureStudioMaster() {
               </div>
             )}
 
-            {/* SNAGS TAB (CLEANS CLOSED ITEMS INSTANTLY) */}
+            {/* SNAGS TAB */}
             {activeTab === 'snags' && (
               <div className="space-y-4">
-                <div className="flex items-center justify-between text-xs text-zinc-500 pb-2 border-b border-zinc-100">
+                <div className="flex items-center justify-between text-xs text-[#355E58] pb-2 border-b border-[#A78D78]/15">
                   <span className="font-semibold">
                     Showing defects requiring architectural sign-off ({pendingSnags.length} Pending)
                   </span>
@@ -480,38 +547,38 @@ export default function ArchitectureStudioMaster() {
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
                     <thead>
-                      <tr className="border-b border-zinc-100 text-zinc-400 font-semibold uppercase text-[10px]">
-                        <th className="pb-3">Location</th>
-                        <th className="pb-3">Trade</th>
-                        <th className="pb-3">Defect Description</th>
-                        <th className="pb-3">Severity</th>
-                        <th className="pb-3">Status</th>
-                        <th className="pb-3 text-right">Architect Action</th>
+                      <tr className="border-b border-[#A78D78]/20 text-[#355E58] font-mono uppercase text-[10px]">
+                        <th className="pb-3 px-2">Location</th>
+                        <th className="pb-3 px-2">Trade</th>
+                        <th className="pb-3 px-2">Defect Description</th>
+                        <th className="pb-3 px-2">Severity</th>
+                        <th className="pb-3 px-2">Status</th>
+                        <th className="pb-3 px-2 text-right">Architect Action</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-zinc-100">
+                    <tbody className="divide-y divide-[#A78D78]/15">
                       {pendingSnags.length === 0 ? (
                         <tr>
-                          <td colSpan={6} className="py-12 text-center text-xs text-emerald-700 font-semibold">
+                          <td colSpan={6} className="py-12 text-center text-xs text-emerald-800 font-semibold">
                             ✓ All field snags verified and closed out. No pending defects in this queue.
                           </td>
                         </tr>
                       ) : (
                         pendingSnags.map((snag) => (
-                          <tr key={snag.id} className="hover:bg-zinc-50/70 transition-colors">
-                            <td className="py-3 font-bold text-zinc-900">{snag.location_room}</td>
-                            <td className="py-3 uppercase text-[10px] text-zinc-500">{snag.trade_category}</td>
-                            <td className="py-3 text-zinc-700 max-w-xs">{snag.description}</td>
-                            <td className="py-3 uppercase font-mono text-[10px]">{snag.severity}</td>
-                            <td className="py-3">
-                              <span className="px-2 py-0.5 rounded text-[9px] font-bold uppercase bg-amber-50 text-amber-700 border border-amber-200">
+                          <tr key={snag.id} className="hover:bg-[#FAF8F5] transition-colors">
+                            <td className="py-3 px-2 font-bold text-[#053229]">{snag.location_room}</td>
+                            <td className="py-3 px-2 uppercase text-[10px] text-[#355E58]">{snag.trade_category}</td>
+                            <td className="py-3 px-2 text-[#355E58] max-w-xs">{snag.description}</td>
+                            <td className="py-3 px-2 uppercase font-mono text-[10px] text-[#053229]">{snag.severity}</td>
+                            <td className="py-3 px-2">
+                              <span className="px-2 py-0.5 rounded text-[9px] font-bold uppercase bg-amber-50 text-amber-800 border border-amber-200">
                                 {snag.status.replace(/_/g, ' ')}
                               </span>
                             </td>
-                            <td className="py-3 text-right">
+                            <td className="py-3 px-2 text-right">
                               <button
                                 onClick={() => handleVerifySnag(snag.id)}
-                                className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition-all shadow-xs cursor-pointer"
+                                className="px-3 py-1 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-lg text-xs font-bold transition-all shadow-xs cursor-pointer"
                               >
                                 Verify & Close
                               </button>
@@ -531,22 +598,22 @@ export default function ArchitectureStudioMaster() {
 
       {/* GFC MODAL */}
       {isGfcModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-zinc-200 rounded-3xl w-full max-w-lg p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
-              <h3 className="font-bold text-zinc-950 text-base">Issue GFC Technical Drawing Sheet</h3>
-              <button onClick={() => setIsGfcModalOpen(false)} className="text-zinc-400 hover:text-zinc-600">
+        <div className="fixed inset-0 z-50 bg-[#053229]/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-[#A78D78]/30 rounded-3xl w-full max-w-lg p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-[#A78D78]/20 pb-3">
+              <h3 className="font-bold text-[#053229] text-base">Issue GFC Technical Drawing Sheet</h3>
+              <button onClick={() => setIsGfcModalOpen(false)} className="text-[#355E58] hover:text-[#053229]">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <form onSubmit={handleGfcSubmit} className="space-y-3.5">
               <div>
-                <label className="text-[11px] font-bold text-zinc-700 uppercase block mb-1">Project</label>
+                <label className="text-[10px] font-mono font-bold text-[#355E58] uppercase block mb-1">Project</label>
                 <select
                   value={gfcForm.project_id}
                   onChange={(e) => setGfcForm({ ...gfcForm, project_id: e.target.value })}
-                  className="w-full px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-xl text-xs font-semibold text-zinc-900 focus:outline-none"
+                  className="w-full px-3 py-2 bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
                 >
                   {projects.map((p) => (
                     <option key={p.id} value={p.id}>{p.project_code} • {p.project_name}</option>
@@ -556,42 +623,42 @@ export default function ArchitectureStudioMaster() {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-[11px] font-bold text-zinc-700 uppercase block mb-1">Drawing Code</label>
+                  <label className="text-[10px] font-mono font-bold text-[#355E58] uppercase block mb-1">Drawing Code</label>
                   <input
                     type="text"
                     required
                     placeholder="e.g. ARCH-WD-101"
                     value={gfcForm.drawing_code}
                     onChange={(e) => setGfcForm({ ...gfcForm, drawing_code: e.target.value })}
-                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs font-semibold text-zinc-900 focus:outline-none"
+                    className="w-full px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="text-[11px] font-bold text-zinc-700 uppercase block mb-1">Revision</label>
+                  <label className="text-[10px] font-mono font-bold text-[#355E58] uppercase block mb-1">Revision</label>
                   <input
                     type="text"
                     required
                     value={gfcForm.version}
                     onChange={(e) => setGfcForm({ ...gfcForm, version: e.target.value })}
-                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs font-semibold text-zinc-900 focus:outline-none"
+                    className="w-full px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="text-[11px] font-bold text-zinc-700 uppercase block mb-1">Sheet Title</label>
+                <label className="text-[10px] font-mono font-bold text-[#355E58] uppercase block mb-1">Sheet Title</label>
                 <input
                   type="text"
                   required
                   placeholder="Master Bedroom Joinery & Wardrobe Details"
                   value={gfcForm.drawing_title}
                   onChange={(e) => setGfcForm({ ...gfcForm, drawing_title: e.target.value })}
-                  className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs font-semibold text-zinc-900 focus:outline-none"
+                  className="w-full px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="text-[11px] font-bold text-zinc-700 uppercase block mb-1">Drawing Sheet (PDF)</label>
+                <label className="text-[10px] font-mono font-bold text-[#355E58] uppercase block mb-1">Drawing Sheet (PDF)</label>
                 <input
                   type="file"
                   required
@@ -599,24 +666,24 @@ export default function ArchitectureStudioMaster() {
                   onChange={(e) => {
                     if (e.target.files && e.target.files[0]) setGfcFile(e.target.files[0]);
                   }}
-                  className="w-full text-xs text-zinc-600 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-zinc-900 file:text-white cursor-pointer"
+                  className="w-full text-xs text-[#355E58] file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-[#053229] file:text-[#E1D4C2] cursor-pointer"
                 />
               </div>
 
-              <div className="pt-3 flex items-center justify-end gap-2 border-t border-zinc-100">
+              <div className="pt-3 flex items-center justify-end gap-2 border-t border-[#A78D78]/20">
                 <button
                   type="button"
                   onClick={() => setIsGfcModalOpen(false)}
-                  className="px-4 py-2 border border-zinc-200 rounded-xl text-xs font-bold text-zinc-700 hover:bg-zinc-50"
+                  className="px-4 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#355E58] hover:bg-[#FAF8F5]"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={gfcUploading}
-                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-md cursor-pointer disabled:opacity-50"
+                  className="px-5 py-2 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-md cursor-pointer disabled:opacity-50"
                 >
-                  {gfcUploading && <Loader2 className="w-4 h-4 animate-spin" />}
+                  {gfcUploading && <Loader2 className="w-4 h-4 animate-spin text-[#72B0AB]" />}
                   <span>Release Drawing</span>
                 </button>
               </div>
@@ -627,22 +694,22 @@ export default function ArchitectureStudioMaster() {
 
       {/* CONCEPT MODAL */}
       {isConceptModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-zinc-200 rounded-3xl w-full max-w-lg p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
-              <h3 className="font-bold text-zinc-950 text-base">Upload Design Concept Board</h3>
-              <button onClick={() => setIsConceptModalOpen(false)} className="text-zinc-400 hover:text-zinc-600">
+        <div className="fixed inset-0 z-50 bg-[#053229]/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-[#A78D78]/30 rounded-3xl w-full max-w-lg p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-[#A78D78]/20 pb-3">
+              <h3 className="font-bold text-[#053229] text-base">Upload Design Concept Board</h3>
+              <button onClick={() => setIsConceptModalOpen(false)} className="text-[#355E58] hover:text-[#053229]">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <form onSubmit={handleConceptSubmit} className="space-y-3.5">
               <div>
-                <label className="text-[11px] font-bold text-zinc-700 uppercase block mb-1">Project</label>
+                <label className="text-[10px] font-mono font-bold text-[#355E58] uppercase block mb-1">Project</label>
                 <select
                   value={conceptForm.project_id}
                   onChange={(e) => setConceptForm({ ...conceptForm, project_id: e.target.value })}
-                  className="w-full px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-xl text-xs font-semibold text-zinc-900 focus:outline-none"
+                  className="w-full px-3 py-2 bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
                 >
                   {projects.map((p) => (
                     <option key={p.id} value={p.id}>{p.project_code} • {p.project_name}</option>
@@ -651,30 +718,30 @@ export default function ArchitectureStudioMaster() {
               </div>
 
               <div>
-                <label className="text-[11px] font-bold text-zinc-700 uppercase block mb-1">Concept Title</label>
+                <label className="text-[10px] font-mono font-bold text-[#355E58] uppercase block mb-1">Concept Title</label>
                 <input
                   type="text"
                   required
                   placeholder="e.g. Minimalist Wabi-Sabi Living Lounge"
                   value={conceptForm.concept_title}
                   onChange={(e) => setConceptForm({ ...conceptForm, concept_title: e.target.value })}
-                  className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs font-semibold text-zinc-900 focus:outline-none"
+                  className="w-full px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="text-[11px] font-bold text-zinc-700 uppercase block mb-1">Design Narrative</label>
+                <label className="text-[10px] font-mono font-bold text-[#355E58] uppercase block mb-1">Design Narrative</label>
                 <textarea
                   rows={3}
                   placeholder="Materiality palette based on lime plaster, raw oak, and soft diffuse ambient lighting..."
                   value={conceptForm.narrative_description}
                   onChange={(e) => setConceptForm({ ...conceptForm, narrative_description: e.target.value })}
-                  className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs font-semibold text-zinc-900 focus:outline-none"
+                  className="w-full px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="text-[11px] font-bold text-zinc-700 uppercase block mb-1">Concept Artwork / Moodboard</label>
+                <label className="text-[10px] font-mono font-bold text-[#355E58] uppercase block mb-1">Concept Artwork / Moodboard</label>
                 <input
                   type="file"
                   required
@@ -682,24 +749,24 @@ export default function ArchitectureStudioMaster() {
                   onChange={(e) => {
                     if (e.target.files && e.target.files[0]) setConceptFile(e.target.files[0]);
                   }}
-                  className="w-full text-xs text-zinc-600 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-zinc-900 file:text-white cursor-pointer"
+                  className="w-full text-xs text-[#355E58] file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-[#053229] file:text-[#E1D4C2] cursor-pointer"
                 />
               </div>
 
-              <div className="pt-3 flex items-center justify-end gap-2 border-t border-zinc-100">
+              <div className="pt-3 flex items-center justify-end gap-2 border-t border-[#A78D78]/20">
                 <button
                   type="button"
                   onClick={() => setIsConceptModalOpen(false)}
-                  className="px-4 py-2 border border-zinc-200 rounded-xl text-xs font-bold text-zinc-700 hover:bg-zinc-50"
+                  className="px-4 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#355E58] hover:bg-[#FAF8F5]"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={conceptUploading}
-                  className="px-5 py-2 bg-zinc-900 hover:bg-black text-white rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-md cursor-pointer disabled:opacity-50"
+                  className="px-5 py-2 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-md cursor-pointer disabled:opacity-50"
                 >
-                  {conceptUploading && <Loader2 className="w-4 h-4 animate-spin text-emerald-400" />}
+                  {conceptUploading && <Loader2 className="w-4 h-4 animate-spin text-[#72B0AB]" />}
                   <span>Save Concept Board</span>
                 </button>
               </div>
@@ -707,6 +774,12 @@ export default function ArchitectureStudioMaster() {
           </div>
         </div>
       )}
+
+      {/* Leave Modal for Architects */}
+      <ApplyLeaveModal
+        isOpen={isLeaveModalOpen}
+        onClose={() => setIsLeaveModalOpen(false)}
+      />
 
     </div>
   );

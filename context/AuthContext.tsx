@@ -1,92 +1,170 @@
 'use client';
 
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { useRouter, usePathname } from 'next/navigation';
 import { createClient } from '@/lib/supabaseClient';
 
 export interface UserProfile {
   id: string;
-  full_name: string;
   email: string;
-  department: 'ceo' | 'architecture' | 'design' | 'site_engineering' | 'procurement' | 'hr';
-  designation: string;
-  role_title: string;
-  can_approve_budget: boolean;
-  can_advance_stage: boolean;
-  can_release_gfc: boolean;
-  can_log_blocker: boolean;
-  is_active: boolean;
+  full_name: string;
+  department: 'ceo' | 'hr' | 'architecture' | 'site_engineering' | 'procurement' | string;
+  designation?: string;
+  role_title?: string;
 }
 
 interface AuthContextType {
   user: UserProfile | null;
   loading: boolean;
-  logout: () => Promise<void>;
+  signOut: () => Promise<void>;
+  refreshUser: () => Promise<void>;
+  getDepartmentHome: (dept?: string) => string;
+}
+
+// Maps department strings to their dedicated landing pages
+export function getDepartmentHome(dept?: string): string {
+  const d = (dept || '').toLowerCase().trim();
+  switch (d) {
+    case 'ceo':
+      return '/dashboard';
+    case 'hr':
+      return '/hr';
+    case 'architecture':
+    case 'arch':
+    case 'design':
+      return '/architecture';
+    case 'site_engineering':
+    case 'civil':
+    case 'site':
+      return '/site';
+    case 'procurement':
+    case 'procure':
+      return '/procurement';
+    default:
+      return '/login';
+  }
 }
 
 const AuthContext = createContext<AuthContextType>({
   user: null,
   loading: true,
-  logout: async () => {},
+  signOut: async () => {},
+  refreshUser: async () => {},
+  getDepartmentHome: () => '/login',
 });
 
-export function AuthProvider({ children }: { children: React.ReactNode }) {
+export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
-  const router = useRouter();
-  const pathname = usePathname();
   const supabase = createClient();
 
-  useEffect(() => {
-    async function loadUser() {
-      const { data: { session } } = await supabase.auth.getSession();
+  const normalizeDept = (dept?: string): string => {
+    const raw = (dept || '').toLowerCase().trim();
+    if (['civil', 'site'].includes(raw)) return 'site_engineering';
+    if (['arch', 'design'].includes(raw)) return 'architecture';
+    if (['procure'].includes(raw)) return 'procurement';
+    return raw || 'architecture';
+  };
 
-      if (!session) {
-        setUser(null);
-        setLoading(false);
-        if (pathname !== '/login') {
-          router.push('/login');
-        }
-        return;
-      }
-
-      const { data: profile } = await supabase
+  const fetchProfile = async (userId: string, userEmail: string, metaDept?: string) => {
+    try {
+      const { data, error } = await supabase
         .from('user_profiles')
         .select('*')
-        .eq('id', session.user.id)
-        .single();
+        .eq('id', userId)
+        .maybeSingle();
 
-      if (profile) {
-        setUser(profile);
+      const resolvedDept = normalizeDept(data?.department || metaDept);
+
+      if (data && !error) {
+        setUser({
+          id: data.id,
+          email: data.email || userEmail,
+          full_name: data.full_name || userEmail.split('@')[0],
+          department: resolvedDept,
+          designation: data.designation,
+          role_title: data.role_title,
+        });
+      } else {
+        setUser({
+          id: userId,
+          email: userEmail,
+          full_name: userEmail.split('@')[0],
+          department: resolvedDept,
+        });
       }
+    } catch (e) {
+      console.error('Profile fetch failed:', e);
+      setUser(null);
+    } finally {
       setLoading(false);
     }
+  };
 
-    loadUser();
-
-    const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (!session && pathname !== '/login') {
+  useEffect(() => {
+    const initAuth = async () => {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (session?.user) {
+        await fetchProfile(
+          session.user.id,
+          session.user.email || '',
+          session.user.user_metadata?.department
+        );
+      } else {
         setUser(null);
-        router.push('/login');
+        setLoading(false);
+      }
+    };
+
+    initAuth();
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (_event, session) => {
+      if (session?.user) {
+        await fetchProfile(
+          session.user.id,
+          session.user.email || '',
+          session.user.user_metadata?.department
+        );
+      } else {
+        setUser(null);
+        setLoading(false);
       }
     });
 
     return () => {
-      authListener.subscription.unsubscribe();
+      subscription.unsubscribe();
     };
-  }, [pathname, router, supabase]);
+  }, []);
 
-  const logout = async () => {
-    await supabase.auth.signOut();
-    setUser(null);
-    router.push('/login');
+  const signOut = async () => {
+    try {
+      await supabase.auth.signOut({ scope: 'local' });
+    } catch (err) {
+      console.error('Sign-out error:', err);
+    } finally {
+      if (typeof window !== 'undefined') {
+        localStorage.clear();
+        sessionStorage.clear();
+        window.location.href = '/login';
+      }
+    }
+  };
+
+  const refreshUser = async () => {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (session?.user) {
+      await fetchProfile(
+        session.user.id,
+        session.user.email || '',
+        session.user.user_metadata?.department
+      );
+    }
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, logout }}>
+    <AuthContext.Provider value={{ user, loading, signOut, refreshUser, getDepartmentHome }}>
       {children}
     </AuthContext.Provider>
   );
-}
+};
 
 export const useAuth = () => useContext(AuthContext);

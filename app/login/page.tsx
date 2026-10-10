@@ -3,7 +3,9 @@
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabaseClient';
-import { Shield, Lock, Mail, ArrowRight, AlertCircle, Loader2 } from 'lucide-react';
+import { studioToast } from '@/lib/toast';
+import { getDepartmentHome } from '@/context/AuthContext';
+import { Loader2, Eye, EyeOff } from 'lucide-react';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -11,166 +13,130 @@ export default function LoginPage() {
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorMsg(null);
     setLoading(true);
-    setErrorMessage(null);
 
     try {
-      // 1. Authenticate with Supabase Auth
-      const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
-        email,
-        password,
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password: password.trim(),
       });
 
-      if (authError || !authData.user) {
-        throw new Error(authError?.message || 'Invalid email or password credentials.');
-      }
+      if (error) throw error;
 
-     // 2. Fetch User Profile by Auth ID OR Email fallback
-      let { data: profile, error: profileError } = await supabase
-        .from('user_profiles')
-        .select('*')
-        .or(`id.eq.${authData.user.id},email.eq.${authData.user.email}`)
-        .maybeSingle();
-
-      // If profile was pre-created by HR, link it to the actual Auth UUID
-      if (profile && profile.id !== authData.user.id) {
-        await supabase
+      if (data?.user) {
+        // Fetch role from user_profiles table
+        const { data: profile } = await supabase
           .from('user_profiles')
-          .update({ id: authData.user.id })
-          .eq('email', authData.user.email);
-        profile.id = authData.user.id;
-      }
+          .select('department, full_name')
+          .eq('id', data.user.id)
+          .maybeSingle();
 
-      if (!profile) {
-        await supabase.auth.signOut();
-        throw new Error('Account authenticated, but no active employee profile was found. Please contact HR.');
-      }
+        const resolvedDept = (profile?.department || data.user.user_metadata?.department || '').toLowerCase().trim();
+        const targetRoute = getDepartmentHome(resolvedDept);
 
-      if (!profile.is_active) {
-        await supabase.auth.signOut();
-        throw new Error('This account has been deactivated. Please contact HR.');
-      }
+        studioToast.success('Welcome back', profile?.full_name || 'Signed in successfully');
 
-      // 3. Dynamic Department Routing Matrix
-      switch (profile.department) {
-        case 'ceo':
-          router.push('/');
-          break;
-        case 'hr':
-          router.push('/hr');
-          break;
-        case 'architecture':
-          router.push('/architecture');
-          break;
-        case 'design':
-          router.push('/design');
-          break;
-        case 'site_engineering':
-          router.push('/site');
-          break;
-        case 'procurement':
-          router.push('/pipeline');
-          break;
-        default:
-          router.push('/pipeline');
-          break;
+        // Full page redirect flushes cached layout state and initializes route guards fresh
+        window.location.href = targetRoute;
       }
     } catch (err: unknown) {
-      if (err instanceof Error) {
-        setErrorMessage(err.message);
-      } else {
-        setErrorMessage('An unexpected authentication error occurred.');
-      }
-    } finally {
+      const msg = err instanceof Error ? err.message : 'Invalid login credentials.';
+      setErrorMsg(msg);
+      studioToast.error('Login Failed', msg);
       setLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-[#121214] text-gray-100 flex flex-col justify-center items-center p-4">
-      <div className="w-full max-w-md bg-[#1B1B1E] border border-gray-800 rounded-2xl p-8 shadow-2xl space-y-6">
+    <div className="min-h-screen bg-[#FAF8F5] text-[#053229] flex flex-col justify-center items-center p-4 font-sans selection:bg-[#A78D78] selection:text-white">
+      <div className="w-full max-w-sm space-y-6">
         
-        {/* Brand / Logo */}
-        <div className="flex flex-col items-center text-center space-y-2">
-          <div className="p-3 bg-emerald-500/10 border border-emerald-500/20 rounded-2xl text-emerald-400">
-            <Shield className="w-8 h-8" />
+        {/* Studio Brand Header */}
+        <div className="text-center space-y-2">
+          <div className="w-12 h-12 rounded-2xl bg-[#053229] text-[#72B0AB] font-black text-xl flex items-center justify-center mx-auto shadow-md">
+            A
           </div>
-          <h1 className="text-xl font-bold tracking-tight text-white uppercase">Archemist Ops OS</h1>
-          <p className="text-xs text-gray-400">Sign in to your designated departmental workspace</p>
-        </div>
-
-        {/* Error Alert */}
-        {errorMessage && (
-          <div className="p-3 bg-red-900/30 border border-red-700/50 rounded-xl text-red-300 text-xs flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0 text-red-400" />
-            <span>{errorMessage}</span>
-          </div>
-        )}
-
-        {/* Login Form */}
-        <form onSubmit={handleLogin} className="space-y-4">
-          <div className="space-y-1">
-            <label className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider">
-              Company Email
-            </label>
-            <div className="relative">
-              <Mail className="w-4 h-4 text-gray-500 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="name@archemist.com"
-                className="w-full pl-9 pr-4 py-2.5 bg-gray-900 border border-gray-800 rounded-xl text-xs text-white placeholder-gray-600 focus:outline-none focus:border-emerald-500 transition-colors"
-              />
-            </div>
-          </div>
-
-          <div className="space-y-1">
-            <label className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider">
-              Password
-            </label>
-            <div className="relative">
-              <Lock className="w-4 h-4 text-gray-500 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                className="w-full pl-9 pr-4 py-2.5 bg-gray-900 border border-gray-800 rounded-xl text-xs text-white placeholder-gray-600 focus:outline-none focus:border-emerald-500 transition-colors"
-              />
-            </div>
-          </div>
-
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full mt-2 py-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all shadow-lg disabled:opacity-50"
-          >
-            {loading ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" /> Verifying Credentials...
-              </>
-            ) : (
-              <>
-                Sign In to Workspace <ArrowRight className="w-4 h-4" />
-              </>
-            )}
-          </button>
-        </form>
-
-        <div className="text-center pt-2 border-t border-gray-800">
-          <p className="text-[11px] text-gray-500">
-            Access credentials managed by Human Resources & IT Administration.
+          <h1 className="text-2xl font-bold tracking-tight text-[#053229]">
+            Archemist Studio OS
+          </h1>
+          <p className="text-xs text-[#355E58]">
+            Sign in to access your workspace
           </p>
         </div>
 
+        {/* Clean Login Card */}
+        <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-6 md:p-7 shadow-xs space-y-5">
+          {errorMsg && (
+            <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-xl text-xs font-medium">
+              {errorMsg}
+            </div>
+          )}
+
+          <form onSubmit={handleLogin} className="space-y-4">
+            <div>
+              <label className="text-xs font-semibold text-[#053229] block mb-1.5">
+                Email
+              </label>
+              <input
+                type="email"
+                required
+                autoComplete="email"
+                placeholder="name@archemist.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="w-full px-3.5 py-2.5 bg-white border border-[#A78D78]/30 rounded-xl text-xs font-medium text-[#053229] placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-[#053229] focus:border-[#053229] transition-all"
+              />
+            </div>
+
+            <div>
+              <label className="text-xs font-semibold text-[#053229] block mb-1.5">
+                Password
+              </label>
+              <div className="relative">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  autoComplete="current-password"
+                  placeholder="••••••••"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="w-full pl-3.5 pr-10 py-2.5 bg-white border border-[#A78D78]/30 rounded-xl text-xs font-medium text-[#053229] placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-[#053229] focus:border-[#053229] transition-all"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(!showPassword)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-[#053229] cursor-pointer"
+                  tabIndex={-1}
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-2.5 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all shadow-xs cursor-pointer disabled:opacity-50 mt-2"
+            >
+              {loading ? (
+                <Loader2 className="w-4 h-4 animate-spin text-[#72B0AB]" />
+              ) : (
+                <span>Sign In</span>
+              )}
+            </button>
+          </form>
+        </div>
+
+        <p className="text-center text-[11px] text-[#A78D78] font-mono">
+          Archemist Studio OS • Role-Secured Access
+        </p>
       </div>
     </div>
   );

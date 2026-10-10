@@ -1,353 +1,286 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabaseClient';
-import { useAuth } from '@/context/AuthContext';
+import { useAuth, getDepartmentHome } from '@/context/AuthContext';
+import { studioToast } from '@/lib/toast';
 import {
   Truck,
-  Users,
-  PackageCheck,
-  Plus,
-  Search,
-  Edit2,
-  Star,
-  CheckCircle2,
-  XCircle,
-  FileText,
+  Building2,
+  FileCheck2,
   Clock,
+  Plus,
   X,
+  Loader2,
   Phone,
   Mail,
-  Loader2,
-  AlertTriangle
+  Receipt,
+  Layers,
+  CheckCircle2,
+  AlertCircle
 } from 'lucide-react';
 
-interface Contractor {
-  id: string;
-  contractor_name: string;
-  trade_type: string;
-  contact_person: string;
-  phone: string;
-  email: string;
-  gstin: string;
-  rating: number;
-  is_active: boolean;
-  created_at: string;
-}
-
-interface Delivery {
-  id: string;
-  project_id: string;
-  material_spec_id?: string;
-  contractor_id?: string;
-  challan_number: string;
-  supplier_name?: string;
-  vendor_name?: string;
-  material_name?: string;
-  material_description?: string;
-  quantity_received: number;
-  unit: string;
-  delivery_date: string;
-  challan_photo_url?: string;
-  is_qc_passed: boolean;
-  project?: { project_code: string; project_name: string };
-  contractor?: { contractor_name: string };
-}
-
-interface ProjectOption {
+interface Project {
   id: string;
   project_code: string;
   project_name: string;
 }
 
-export default function ProcurementHub() {
-  const { user } = useAuth();
+interface Contractor {
+  id: string;
+  company_name: string;
+  contact_person: string;
+  phone: string;
+  email: string;
+  trade_specialization: string;
+  pan_or_gstin?: string;
+  rating: number;
+}
+
+interface Delivery {
+  id: string;
+  project_id: string;
+  challan_number: string;
+  supplier_name: string;
+  material_description: string;
+  quantity_received: number;
+  unit: string;
+  received_at: string;
+  vehicle_number?: string;
+  received_by?: string;
+  project?: { project_code: string; project_name: string };
+}
+
+interface MaterialSpec {
+  id: string;
+  project_id: string;
+  trade_category: string;
+  material_name: string;
+  brand_approved: string;
+  finish_specification: string;
+  status: string;
+  project?: { project_code: string; project_name: string };
+}
+
+export default function ProcurementMaster() {
+  const router = useRouter();
+  const { user, loading: authLoading } = useAuth();
   const supabase = createClient();
 
+  const [activeTab, setActiveTab] = useState<'deliveries' | 'vendors' | 'specs'>('deliveries');
+  const [projects, setProjects] = useState<Project[]>([]);
   const [contractors, setContractors] = useState<Contractor[]>([]);
   const [deliveries, setDeliveries] = useState<Delivery[]>([]);
-  const [projects, setProjects] = useState<ProjectOption[]>([]);
+  const [specs, setSpecs] = useState<MaterialSpec[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const [activeTab, setActiveTab] = useState<'vendors' | 'deliveries'>('vendors');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedTrade, setSelectedTrade] = useState('all');
+  // Delivery Modal
+  const [isDeliveryModalOpen, setIsDeliveryModalOpen] = useState(false);
+  const [deliverySaving, setDeliverySaving] = useState(false);
+  const [deliveryForm, setDeliveryForm] = useState({
+    project_id: '',
+    challan_number: '',
+    supplier_name: '',
+    material_description: '',
+    quantity_received: 10,
+    unit: 'bags',
+    vehicle_number: '',
+  });
 
-  // Vendor Modal State
-  const [isVendorModalOpen, setIsVendorModalOpen] = useState(false);
-  const [editingVendor, setEditingVendor] = useState<Contractor | null>(null);
-  const [vendorModalError, setVendorModalError] = useState<string | null>(null);
-  const [vendorSaving, setVendorSaving] = useState(false);
-  const [vendorForm, setVendorForm] = useState({
-    contractor_name: '',
-    trade_type: 'Civil & RCC',
+  // Contractor Modal
+  const [isContractorModalOpen, setIsContractorModalOpen] = useState(false);
+  const [contractorSaving, setContractorSaving] = useState(false);
+  const [contractorForm, setContractorForm] = useState({
+    company_name: '',
     contact_person: '',
     phone: '',
     email: '',
-    gstin: '',
-    rating: 5.0,
+    trade_specialization: 'Civil & RCC',
+    pan_or_gstin: '',
   });
 
-  // Delivery Modal State
-  const [isDeliveryModalOpen, setIsDeliveryModalOpen] = useState(false);
-  const [deliveryFile, setDeliveryFile] = useState<File | null>(null);
-  const [deliveryUploading, setDeliveryUploading] = useState(false);
-  const [deliveryModalError, setDeliveryModalError] = useState<string | null>(null);
-  const [deliveryForm, setDeliveryForm] = useState({
-    project_id: '',
-    contractor_id: '',
-    challan_number: '',
-    supplier_name: '',
-    material_name: '',
-    quantity_received: 1,
-    unit: 'bags',
-    delivery_date: new Date().toISOString().split('T')[0],
-    is_qc_passed: true,
-  });
+  // Strict Department Route Guard: Only CEO and Procurement are permitted
+  useEffect(() => {
+    if (!authLoading) {
+      if (!user) {
+        window.location.href = '/login';
+        return;
+      }
+      const dept = (user.department || '').toLowerCase().trim();
+      if (dept !== 'procurement' && dept !== 'ceo') {
+        studioToast.error('Access Restricted', 'Procurement hub is restricted to Procurement & CEO.');
+        router.replace(getDepartmentHome(dept));
+      }
+    }
+  }, [user, authLoading, router]);
 
   useEffect(() => {
-    fetchProcurementData();
-  }, []);
+    if (user && (user.department === 'procurement' || user.department === 'ceo')) {
+      loadProcurementData();
+    }
+  }, [user]);
 
-  async function fetchProcurementData() {
+  async function loadProcurementData() {
     setLoading(true);
 
-    const [contractorsRes, deliveriesRes, projectsRes] = await Promise.all([
-      supabase.from('contractors').select('*').order('contractor_name', { ascending: true }),
+    const [projectsRes, contractorsRes, deliveriesRes, specsRes] = await Promise.all([
+      supabase.from('projects').select('id, project_code, project_name').order('created_at', { ascending: false }),
+      supabase.from('contractors').select('*').order('company_name', { ascending: true }),
       supabase
         .from('site_deliveries')
         .select(`
-          id, project_id, material_spec_id, contractor_id, challan_number, supplier_name,
-          vendor_name, material_name, material_description, quantity_received, unit,
-          delivery_date, challan_photo_url, is_qc_passed,
-          project:projects(project_code, project_name),
-          contractor:contractors(contractor_name)
+          id, project_id, challan_number, supplier_name, material_description,
+          quantity_received, unit, received_at, vehicle_number,
+          project:projects(project_code, project_name)
         `)
-        .order('delivery_date', { ascending: false }),
-      supabase.from('projects').select('id, project_code, project_name').order('created_at', { ascending: false }),
+        .order('received_at', { ascending: false }),
+      supabase
+        .from('material_specifications')
+        .select(`
+          id, project_id, trade_category, material_name, brand_approved,
+          finish_specification, status,
+          project:projects(project_code, project_name)
+        `)
+        .order('material_name', { ascending: true }),
     ]);
 
-    if (contractorsRes.data) setContractors(contractorsRes.data as Contractor[]);
-    if (deliveriesRes.data) setDeliveries(deliveriesRes.data as unknown as Delivery[]);
     if (projectsRes.data) {
-      const projData = projectsRes.data as ProjectOption[];
-      setProjects(projData);
-      if (projData.length > 0) {
-        setDeliveryForm((prev) => ({
-          ...prev,
-          project_id: prev.project_id || projData[0].id,
-        }));
+      const pData = projectsRes.data as Project[];
+      setProjects(pData);
+      if (pData.length > 0 && !deliveryForm.project_id) {
+        setDeliveryForm((prev) => ({ ...prev, project_id: pData[0].id }));
       }
     }
+    if (contractorsRes.data) setContractors(contractorsRes.data as Contractor[]);
+    if (deliveriesRes.data) setDeliveries(deliveriesRes.data as unknown as Delivery[]);
+    if (specsRes.data) setSpecs(specsRes.data as unknown as MaterialSpec[]);
 
     setLoading(false);
   }
 
-  // Vendor CRUD Handlers
-  const handleOpenCreateVendor = () => {
-    setEditingVendor(null);
-    setVendorModalError(null);
-    setVendorForm({
-      contractor_name: '',
-      trade_type: 'Civil & RCC',
-      contact_person: '',
-      phone: '',
-      email: '',
-      gstin: '',
-      rating: 5.0,
-    });
-    setIsVendorModalOpen(true);
-  };
-
-  const handleOpenEditVendor = (vendor: Contractor) => {
-    setEditingVendor(vendor);
-    setVendorModalError(null);
-    setVendorForm({
-      contractor_name: vendor.contractor_name,
-      trade_type: vendor.trade_type,
-      contact_person: vendor.contact_person || '',
-      phone: vendor.phone,
-      email: vendor.email || '',
-      gstin: vendor.gstin || '',
-      rating: vendor.rating || 5.0,
-    });
-    setIsVendorModalOpen(true);
-  };
-
-  const handleSaveVendor = async (e: React.FormEvent) => {
+  // --- SUBMIT DELIVERY ---
+  const handleDeliverySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setVendorModalError(null);
-    setVendorSaving(true);
+    const targetProjId = deliveryForm.project_id || projects[0]?.id;
+    if (!targetProjId) return;
 
+    setDeliverySaving(true);
     try {
-      if (editingVendor) {
-        const { error } = await supabase
-          .from('contractors')
-          .update({
-            contractor_name: vendorForm.contractor_name.trim(),
-            trade_type: vendorForm.trade_type,
-            contact_person: vendorForm.contact_person.trim() || null,
-            phone: vendorForm.phone.trim(),
-            email: vendorForm.email.trim() || null,
-            gstin: vendorForm.gstin.trim() || null,
-            rating: Number(vendorForm.rating),
-          })
-          .eq('id', editingVendor.id);
-
-        if (error) throw error;
-      } else {
-        const { error } = await supabase.from('contractors').insert({
-          contractor_name: vendorForm.contractor_name.trim(),
-          trade_type: vendorForm.trade_type,
-          contact_person: vendorForm.contact_person.trim() || null,
-          phone: vendorForm.phone.trim(),
-          email: vendorForm.email.trim() || null,
-          gstin: vendorForm.gstin.trim() || null,
-          rating: Number(vendorForm.rating),
-          is_active: true,
-        });
-
-        if (error) throw error;
-      }
-
-      setIsVendorModalOpen(false);
-      fetchProcurementData();
-    } catch (err: unknown) {
-      setVendorModalError(err instanceof Error ? err.message : 'Failed to save vendor record.');
-    } finally {
-      setVendorSaving(false);
-    }
-  };
-
-  const handleToggleVendorStatus = async (vendor: Contractor) => {
-    const updatedStatus = !vendor.is_active;
-    setContractors((prev) =>
-      prev.map((c) => (c.id === vendor.id ? { ...c, is_active: updatedStatus } : c))
-    );
-    await supabase.from('contractors').update({ is_active: updatedStatus }).eq('id', vendor.id);
-  };
-
-  // Delivery Submission Handler
-  const handleSaveDelivery = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setDeliveryModalError(null);
-    setDeliveryUploading(true);
-
-    try {
-      const targetProjectId = deliveryForm.project_id || projects[0]?.id;
-      if (!targetProjectId) {
-        throw new Error('Please select an active project.');
-      }
-
-      let challanUrl = '';
-
-      if (deliveryFile) {
-        const sanitized = deliveryFile.name.replace(/[^a-zA-Z0-9.-]/g, '_');
-        const filePath = `challans/${Date.now()}_${sanitized}`;
-
-        const { error: uploadErr } = await supabase.storage
-          .from('site-logs')
-          .upload(filePath, deliveryFile, {
-            cacheControl: '3600',
-            upsert: true,
-          });
-
-        if (uploadErr) {
-          throw new Error(`File upload rejected: ${uploadErr.message}`);
-        }
-
-        const { data: pubData } = supabase.storage.from('site-logs').getPublicUrl(filePath);
-        challanUrl = pubData.publicUrl;
-      }
-
-      const supplierValue = deliveryForm.supplier_name.trim();
-      const materialValue = deliveryForm.material_name.trim();
-
-      const { error: insertErr } = await supabase.from('site_deliveries').insert({
-        project_id: targetProjectId,
-        contractor_id: deliveryForm.contractor_id || null,
+      const { error } = await supabase.from('site_deliveries').insert({
+        project_id: targetProjId,
         challan_number: deliveryForm.challan_number.trim(),
-        supplier_name: supplierValue,
-        vendor_name: supplierValue,
-        material_name: materialValue,
-        material_description: materialValue,
+        supplier_name: deliveryForm.supplier_name.trim(),
+        material_description: deliveryForm.material_description.trim(),
         quantity_received: Number(deliveryForm.quantity_received),
         unit: deliveryForm.unit,
-        delivery_date: deliveryForm.delivery_date,
-        challan_photo_url: challanUrl || null,
-        is_qc_passed: deliveryForm.is_qc_passed,
+        vehicle_number: deliveryForm.vehicle_number.trim() || null,
         received_by: user?.id || null,
       });
 
-      if (insertErr) {
-        throw new Error(`Database error: ${insertErr.message}`);
-      }
+      if (error) throw error;
 
+      studioToast.success('Challan Recorded', `Logged delivery ${deliveryForm.challan_number}`);
       setIsDeliveryModalOpen(false);
-      setDeliveryFile(null);
       setDeliveryForm({
         project_id: projects[0]?.id || '',
-        contractor_id: '',
         challan_number: '',
         supplier_name: '',
-        material_name: '',
-        quantity_received: 1,
+        material_description: '',
+        quantity_received: 10,
         unit: 'bags',
-        delivery_date: new Date().toISOString().split('T')[0],
-        is_qc_passed: true,
+        vehicle_number: '',
       });
-      fetchProcurementData();
+      loadProcurementData();
     } catch (err: unknown) {
-      setDeliveryModalError(err instanceof Error ? err.message : 'Failed to record inward delivery.');
+      studioToast.error('Delivery Logging Failed', err instanceof Error ? err.message : 'Database error');
     } finally {
-      setDeliveryUploading(false);
+      setDeliverySaving(false);
     }
   };
 
-  const filteredContractors = contractors.filter((c) => {
-    const matchesSearch =
-      c.contractor_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      c.contact_person?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      c.phone.includes(searchQuery);
-    const matchesTrade = selectedTrade === 'all' || c.trade_type === selectedTrade;
-    return matchesSearch && matchesTrade;
-  });
+  // --- SUBMIT CONTRACTOR ---
+  const handleContractorSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setContractorSaving(true);
+
+    try {
+      const { error } = await supabase.from('contractors').insert({
+        company_name: contractorForm.company_name.trim(),
+        contact_person: contractorForm.contact_person.trim(),
+        phone: contractorForm.phone.trim(),
+        email: contractorForm.email.trim(),
+        trade_specialization: contractorForm.trade_specialization,
+        pan_or_gstin: contractorForm.pan_or_gstin.trim() || null,
+        rating: 5,
+      });
+
+      if (error) throw error;
+
+      studioToast.success('Contractor Onboarded', `Added ${contractorForm.company_name} to trade directory`);
+      setIsContractorModalOpen(false);
+      setContractorForm({
+        company_name: '',
+        contact_person: '',
+        phone: '',
+        email: '',
+        trade_specialization: 'Civil & RCC',
+        pan_or_gstin: '',
+      });
+      loadProcurementData();
+    } catch (err: unknown) {
+      studioToast.error('Onboarding Failed', err instanceof Error ? err.message : 'Database error');
+    } finally {
+      setContractorSaving(false);
+    }
+  };
+
+  if (authLoading || !user) {
+    return (
+      <div className="min-h-screen bg-[#FAF8F5] flex items-center justify-center">
+        <Loader2 className="w-8 h-8 animate-spin text-[#053229]" />
+      </div>
+    );
+  }
+
+  const userDept = (user.department || '').toLowerCase().trim();
+  if (userDept !== 'procurement' && userDept !== 'ceo') {
+    return null;
+  }
 
   return (
-    <div className="min-h-screen bg-[#E1D4C2] text-[#053229] p-4 md:p-6 space-y-6 font-sans selection:bg-[#A78D78] selection:text-white">
+    <div className="min-h-screen bg-[#FAF8F5] text-[#053229] p-4 md:p-6 space-y-6 font-sans selection:bg-[#A78D78] selection:text-white">
       
-      {/* Header */}
-      <div className="bg-white border border-[#A78D78]/30 rounded-2xl p-6 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+      {/* Header Banner */}
+      <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-6 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center gap-4">
           <div className="p-3 bg-[#053229] text-[#E1D4C2] rounded-xl shadow-md">
             <Truck className="w-8 h-8 text-[#72B0AB]" />
           </div>
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">Procurement & Trade Operations</h1>
+            <h1 className="text-2xl font-bold tracking-tight text-[#053229]">Procurement & Trade Operations</h1>
             <p className="text-xs text-[#355E58] mt-0.5">
-              Contractor Database, Material Deliveries, Quality Checks & Site Challans
+              Material Inward Challans, Approved Trade Vendors & Architecture Brand Specifications
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-2 self-start md:self-auto">
-          {activeTab === 'vendors' ? (
+          {activeTab === 'deliveries' && (
             <button
-              onClick={handleOpenCreateVendor}
+              onClick={() => setIsDeliveryModalOpen(true)}
+              className="px-4 py-2 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] border border-[#A78D78]/30 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-xs cursor-pointer"
+            >
+              <Plus className="w-4 h-4 text-[#72B0AB]" /> Log Inward Delivery
+            </button>
+          )}
+
+          {activeTab === 'vendors' && (
+            <button
+              onClick={() => setIsContractorModalOpen(true)}
               className="px-4 py-2 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] border border-[#A78D78]/30 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-xs cursor-pointer"
             >
               <Plus className="w-4 h-4 text-[#72B0AB]" /> Onboard Vendor
-            </button>
-          ) : (
-            <button
-              onClick={() => {
-                setDeliveryModalError(null);
-                setDeliveryFile(null);
-                setIsDeliveryModalOpen(true);
-              }}
-              className="px-4 py-2 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] border border-[#A78D78]/30 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-xs cursor-pointer"
-            >
-              <Plus className="w-4 h-4 text-[#72B0AB]" /> Record Delivery Challan
             </button>
           )}
         </div>
@@ -356,399 +289,200 @@ export default function ProcurementHub() {
       {/* Tabs */}
       <div className="flex items-center gap-2 border-b border-[#A78D78]/30 pb-3">
         <button
-          onClick={() => setActiveTab('vendors')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
-            activeTab === 'vendors'
-              ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
-              : 'bg-white border border-[#A78D78]/30 text-[#355E58] hover:bg-[#E1D4C2]/30'
-          }`}
-        >
-          <Users className="w-3.5 h-3.5" />
-          <span>Vendor Directory ({contractors.length})</span>
-        </button>
-
-        <button
           onClick={() => setActiveTab('deliveries')}
           className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
             activeTab === 'deliveries'
               ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
-              : 'bg-white border border-[#A78D78]/30 text-[#355E58] hover:bg-[#E1D4C2]/30'
+              : 'bg-white border border-[#A78D78]/30 text-[#355E58] hover:bg-[#FAF8F5]'
           }`}
         >
-          <PackageCheck className="w-3.5 h-3.5" />
-          <span>Material Delivery Logs ({deliveries.length})</span>
+          <Receipt className="w-3.5 h-3.5" />
+          <span>Inward Material Deliveries ({deliveries.length})</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('vendors')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
+            activeTab === 'vendors'
+              ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
+              : 'bg-white border border-[#A78D78]/30 text-[#355E58] hover:bg-[#FAF8F5]'
+          }`}
+        >
+          <Building2 className="w-3.5 h-3.5" />
+          <span>Trade Contractors & Vendors ({contractors.length})</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('specs')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
+            activeTab === 'specs'
+              ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
+              : 'bg-white border border-[#A78D78]/30 text-[#355E58] hover:bg-[#FAF8F5]'
+          }`}
+        >
+          <Layers className="w-3.5 h-3.5" />
+          <span>Approved Material Specs ({specs.length})</span>
         </button>
       </div>
 
       {loading ? (
         <div className="flex items-center justify-center py-24 text-xs font-mono font-bold text-[#355E58]">
-          <Clock className="w-5 h-5 animate-spin mr-2 text-[#72B0AB]" /> Synchronizing Procurement Engine...
-        </div>
-      ) : activeTab === 'vendors' ? (
-        /* Vendors Directory */
-        <div className="bg-white border border-[#A78D78]/30 rounded-2xl shadow-xs overflow-hidden space-y-4 p-4">
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
-            <div className="relative w-full sm:w-80">
-              <Search className="w-3.5 h-3.5 text-[#355E58] absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                placeholder="Search vendor name, contact person, or phone..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-3 py-1.5 bg-[#E1D4C2]/20 border border-[#A78D78]/30 rounded-xl text-xs text-[#053229] focus:outline-none focus:ring-1 focus:ring-[#72B0AB]"
-              />
-            </div>
-
-            <select
-              value={selectedTrade}
-              onChange={(e) => setSelectedTrade(e.target.value)}
-              className="w-full sm:w-auto px-3 py-1.5 bg-[#E1D4C2]/20 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
-            >
-              <option value="all">All Trade Disciplines</option>
-              <option value="Civil & RCC">Civil & RCC</option>
-              <option value="Carpentry & Millwork">Carpentry & Millwork</option>
-              <option value="Electrical & Automation">Electrical & Automation</option>
-              <option value="Plumbing & Sanitation">Plumbing & Sanitation</option>
-              <option value="HVAC">HVAC</option>
-              <option value="Stone & Marble">Stone & Marble</option>
-              <option value="Finishing & Paint">Finishing & Paint</option>
-            </select>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-[#E1D4C2]/40 border-b border-[#A78D78]/30 text-[#355E58] font-mono uppercase text-[10px] tracking-wider">
-                <tr>
-                  <th className="py-3 px-4">Contractor / Firm</th>
-                  <th className="py-3 px-4">Trade Category</th>
-                  <th className="py-3 px-4">Contact Info</th>
-                  <th className="py-3 px-4">GSTIN</th>
-                  <th className="py-3 px-4">Performance Rating</th>
-                  <th className="py-3 px-4 text-center">Status</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#A78D78]/15">
-                {filteredContractors.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="py-12 text-center text-xs text-[#355E58]">
-                      No contractors or vendors found matching your filter.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredContractors.map((c) => (
-                    <tr key={c.id} className="hover:bg-[#E1D4C2]/15 transition-colors">
-                      <td className="py-3 px-4">
-                        <div className="font-bold text-[#053229] text-sm">{c.contractor_name}</div>
-                        <div className="text-[11px] text-[#355E58]">{c.contact_person || 'No representative named'}</div>
-                      </td>
-
-                      <td className="py-3 px-4">
-                        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#053229] text-[#E1D4C2]">
-                          {c.trade_type}
-                        </span>
-                      </td>
-
-                      <td className="py-3 px-4 space-y-0.5 font-mono text-[11px] text-[#355E58]">
-                        <div className="flex items-center gap-1">
-                          <Phone className="w-3 h-3 text-[#A78D78]" /> {c.phone}
-                        </div>
-                        {c.email && (
-                          <div className="flex items-center gap-1">
-                            <Mail className="w-3 h-3 text-[#A78D78]" /> {c.email}
-                          </div>
-                        )}
-                      </td>
-
-                      <td className="py-3 px-4 font-mono text-[11px] text-[#355E58]">
-                        {c.gstin || <span className="text-[#A78D78]/50">Unregistered</span>}
-                      </td>
-
-                      <td className="py-3 px-4">
-                        <div className="flex items-center gap-1 font-bold text-[#053229]">
-                          <Star className="w-3.5 h-3.5 fill-[#B89D47] text-[#B89D47]" />
-                          <span>{Number(c.rating).toFixed(1)}</span>
-                        </div>
-                      </td>
-
-                      <td className="py-3 px-4 text-center">
-                        <button
-                          onClick={() => handleToggleVendorStatus(c)}
-                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase transition-all cursor-pointer ${
-                            c.is_active
-                              ? 'bg-[#BCDDDC]/50 text-[#053229] border border-[#72B0AB]'
-                              : 'bg-[#FDC1B4] text-[#FE9179] border border-[#FE9179]'
-                          }`}
-                        >
-                          {c.is_active ? 'Active' : 'Suspended'}
-                        </button>
-                      </td>
-
-                      <td className="py-3 px-4 text-right">
-                        <button
-                          onClick={() => handleOpenEditVendor(c)}
-                          className="p-1.5 rounded-lg hover:bg-[#E1D4C2]/50 text-[#355E58] hover:text-[#053229] transition-colors cursor-pointer"
-                          title="Edit Contractor"
-                        >
-                          <Edit2 className="w-3.5 h-3.5" />
-                        </button>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+          <Clock className="w-5 h-5 animate-spin mr-2 text-[#72B0AB]" /> Synchronizing Procurement Registers...
         </div>
       ) : (
-        /* Material Deliveries */
-        <div className="bg-white border border-[#A78D78]/30 rounded-2xl shadow-xs overflow-hidden p-4 space-y-4">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-[#E1D4C2]/40 border-b border-[#A78D78]/30 text-[#355E58] font-mono uppercase text-[10px] tracking-wider">
-                <tr>
-                  <th className="py-3 px-4">Challan Ref</th>
-                  <th className="py-3 px-4">Project</th>
-                  <th className="py-3 px-4">Supplier / Vendor</th>
-                  <th className="py-3 px-4">Material & Qty</th>
-                  <th className="py-3 px-4">Delivery Date</th>
-                  <th className="py-3 px-4">QC Clearance</th>
-                  <th className="py-3 px-4 text-right">Receipt Sheet</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#A78D78]/15">
-                {deliveries.length === 0 ? (
+        <>
+          {/* TAB 1: DELIVERIES */}
+          {activeTab === 'deliveries' && (
+            <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-5 shadow-xs overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#FAF8F5] border-b border-[#A78D78]/20 text-[#355E58] font-mono uppercase text-[10px]">
                   <tr>
-                    <td colSpan={7} className="py-12 text-center text-xs text-[#355E58]">
-                      No site deliveries logged yet. Click &quot;Record Delivery Challan&quot; to register material arrival.
-                    </td>
+                    <th className="py-3 px-3">Challan No.</th>
+                    <th className="py-3 px-3">Commission</th>
+                    <th className="py-3 px-3">Supplier Name</th>
+                    <th className="py-3 px-3">Material Inward</th>
+                    <th className="py-3 px-3">Quantity</th>
+                    <th className="py-3 px-3">Vehicle No.</th>
+                    <th className="py-3 px-3 text-right">Inward Date</th>
                   </tr>
-                ) : (
-                  deliveries.map((del) => (
-                    <tr key={del.id} className="hover:bg-[#E1D4C2]/15 transition-colors">
-                      <td className="py-3 px-4 font-mono font-bold text-[#053229]">{del.challan_number}</td>
-
-                      <td className="py-3 px-4">
-                        <span className="font-mono text-[10px] font-bold text-[#355E58] bg-[#E1D4C2]/50 px-1.5 py-0.5 rounded">
-                          {del.project?.project_code || 'PRJ'}
-                        </span>
-                        <div className="font-semibold text-zinc-900 mt-0.5">{del.project?.project_name || 'Commission'}</div>
-                      </td>
-
-                      <td className="py-3 px-4">
-                        <div className="font-bold text-[#053229]">{del.supplier_name || del.vendor_name}</div>
-                        {del.contractor?.contractor_name && (
-                          <div className="text-[10px] text-[#355E58]">Via: {del.contractor.contractor_name}</div>
-                        )}
-                      </td>
-
-                      <td className="py-3 px-4">
-                        <div className="font-semibold text-[#053229]">{del.material_name || del.material_description}</div>
-                        <div className="font-mono text-[11px] text-[#A78D78]">
-                          {del.quantity_received} {del.unit}
-                        </div>
-                      </td>
-
-                      <td className="py-3 px-4 font-mono text-[11px] text-[#355E58]">{del.delivery_date}</td>
-
-                      <td className="py-3 px-4">
-                        {del.is_qc_passed ? (
-                          <span className="inline-flex items-center gap-1 text-emerald-700 font-bold text-[10px] bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
-                            <CheckCircle2 className="w-3 h-3" /> QC Approved
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 text-red-700 font-bold text-[10px] bg-red-50 border border-red-200 px-2 py-0.5 rounded-full">
-                            <XCircle className="w-3 h-3" /> QC Rejected
-                          </span>
-                        )}
-                      </td>
-
-                      <td className="py-3 px-4 text-right">
-                        {del.challan_photo_url ? (
-                          <a
-                            href={del.challan_photo_url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 text-xs font-bold text-[#053229] hover:underline"
-                          >
-                            <FileText className="w-3.5 h-3.5 text-[#72B0AB]" /> View
-                          </a>
-                        ) : (
-                          <span className="text-[#355E58]/40">—</span>
-                        )}
+                </thead>
+                <tbody className="divide-y divide-[#A78D78]/15">
+                  {deliveries.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-12 text-center text-xs text-[#355E58]">
+                        No material deliveries recorded yet. Click &quot;Log Inward Delivery&quot; to add delivery receipts.
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* Vendor Create/Edit Modal */}
-      {isVendorModalOpen && (
-        <div className="fixed inset-0 z-50 bg-[#053229]/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-[#A78D78]/30 rounded-3xl w-full max-w-lg p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-[#A78D78]/20 pb-3">
-              <h3 className="font-bold text-[#053229] text-base">
-                {editingVendor ? 'Edit Vendor / Contractor Record' : 'Onboard New Vendor / Contractor'}
-              </h3>
-              <button onClick={() => setIsVendorModalOpen(false)} className="text-[#355E58] hover:text-[#053229]">
-                <X className="w-5 h-5" />
-              </button>
+                  ) : (
+                    deliveries.map((del) => (
+                      <tr key={del.id} className="hover:bg-[#FAF8F5] transition-colors">
+                        <td className="py-3 px-3 font-mono font-bold text-[#053229]">{del.challan_number}</td>
+                        <td className="py-3 px-3">
+                          <span className="font-mono text-[10px] font-bold text-[#355E58] bg-[#E1D4C2]/50 px-1.5 py-0.5 rounded">
+                            {del.project?.project_code}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 font-bold text-[#053229]">{del.supplier_name}</td>
+                        <td className="py-3 px-3 text-[#355E58] max-w-xs">{del.material_description}</td>
+                        <td className="py-3 px-3 font-mono font-black text-[#053229]">
+                          {del.quantity_received} {del.unit}
+                        </td>
+                        <td className="py-3 px-3 font-mono text-[11px] text-[#355E58]">{del.vehicle_number || '—'}</td>
+                        <td className="py-3 px-3 text-right font-mono text-[11px] text-[#355E58]">
+                          {new Date(del.received_at).toLocaleDateString()}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
             </div>
+          )}
 
-            {vendorModalError && (
-              <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-xl text-xs font-semibold flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 shrink-0" />
-                <span>{vendorModalError}</span>
-              </div>
-            )}
+          {/* TAB 2: VENDORS */}
+          {activeTab === 'vendors' && (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {contractors.length === 0 ? (
+                <div className="col-span-3 py-16 text-center text-xs text-[#355E58] border border-dashed border-[#A78D78]/30 rounded-xl">
+                  No contractors in the directory. Click &quot;Onboard Vendor&quot; to add trades.
+                </div>
+              ) : (
+                contractors.map((c) => (
+                  <div key={c.id} className="bg-white border border-[#A78D78]/25 rounded-2xl p-4 shadow-xs space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-[#053229] text-[#E1D4C2]">
+                        {c.trade_specialization}
+                      </span>
+                      <span className="text-[10px] font-mono text-[#B89D47] font-bold">★ {c.rating}.0 / 5.0</span>
+                    </div>
 
-            <form onSubmit={handleSaveVendor} className="space-y-3.5">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Firm / Trade Name</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. Paramount Millworks"
-                    value={vendorForm.contractor_name}
-                    onChange={(e) => setVendorForm({ ...vendorForm, contractor_name: e.target.value })}
-                    className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none focus:ring-1 focus:ring-[#72B0AB]"
-                  />
-                </div>
-                <div>
-                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Trade Discipline</label>
-                  <select
-                    value={vendorForm.trade_type}
-                    onChange={(e) => setVendorForm({ ...vendorForm, trade_type: e.target.value })}
-                    className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none"
-                  >
-                    <option value="Civil & RCC">Civil & RCC</option>
-                    <option value="Carpentry & Millwork">Carpentry & Millwork</option>
-                    <option value="Electrical & Automation">Electrical & Automation</option>
-                    <option value="Plumbing & Sanitation">Plumbing & Sanitation</option>
-                    <option value="HVAC">HVAC</option>
-                    <option value="Stone & Marble">Stone & Marble</option>
-                    <option value="Finishing & Paint">Finishing & Paint</option>
-                  </select>
-                </div>
-              </div>
+                    <div>
+                      <h3 className="font-bold text-sm text-[#053229]">{c.company_name}</h3>
+                      <p className="text-xs text-[#355E58] mt-0.5">Contact: {c.contact_person}</p>
+                    </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Contact Person</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Suresh Sharma"
-                    value={vendorForm.contact_person}
-                    onChange={(e) => setVendorForm({ ...vendorForm, contact_person: e.target.value })}
-                    className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Direct Phone</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="+91 98765 43210"
-                    value={vendorForm.phone}
-                    onChange={(e) => setVendorForm({ ...vendorForm, phone: e.target.value })}
-                    className="w-full mt-1 px-3 py-2 font-mono border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
-                  />
-                </div>
-              </div>
+                    <div className="space-y-1 text-xs text-[#355E58] border-t border-[#A78D78]/15 pt-2">
+                      <div className="flex items-center gap-1.5 font-mono text-[11px]">
+                        <Phone className="w-3.5 h-3.5 text-[#A78D78]" /> {c.phone}
+                      </div>
+                      <div className="flex items-center gap-1.5 font-mono text-[11px]">
+                        <Mail className="w-3.5 h-3.5 text-[#A78D78]" /> {c.email}
+                      </div>
+                      {c.pan_or_gstin && (
+                        <div className="text-[10px] font-mono text-[#A78D78] mt-1">
+                          GSTIN: {c.pan_or_gstin}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Email</label>
-                  <input
-                    type="email"
-                    placeholder="vendor@firm.com"
-                    value={vendorForm.email}
-                    onChange={(e) => setVendorForm({ ...vendorForm, email: e.target.value })}
-                    className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">GSTIN (Optional)</label>
-                  <input
-                    type="text"
-                    placeholder="27AAAAA0000A1Z5"
-                    value={vendorForm.gstin}
-                    onChange={(e) => setVendorForm({ ...vendorForm, gstin: e.target.value })}
-                    className="w-full mt-1 px-3 py-2 font-mono border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Internal Rating (1.0 to 5.0)</label>
-                <input
-                  type="number"
-                  step="0.1"
-                  min="1"
-                  max="5"
-                  value={vendorForm.rating}
-                  onChange={(e) => setVendorForm({ ...vendorForm, rating: Number(e.target.value) })}
-                  className="w-full mt-1 px-3 py-2 font-mono border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none"
-                />
-              </div>
-
-              <div className="pt-3 flex items-center justify-end gap-2 border-t border-[#A78D78]/20">
-                <button
-                  type="button"
-                  onClick={() => setIsVendorModalOpen(false)}
-                  className="px-4 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#355E58] hover:bg-[#E1D4C2]/30 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={vendorSaving}
-                  className="px-5 py-2 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-md cursor-pointer disabled:opacity-50"
-                >
-                  {vendorSaving && <Loader2 className="w-4 h-4 animate-spin text-[#72B0AB]" />}
-                  <span>{editingVendor ? 'Save Changes' : 'Confirm Registration'}</span>
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+          {/* TAB 3: MATERIAL SPECS */}
+          {activeTab === 'specs' && (
+            <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-5 shadow-xs overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#FAF8F5] border-b border-[#A78D78]/20 text-[#355E58] font-mono uppercase text-[10px]">
+                  <tr>
+                    <th className="py-3 px-3">Material Name</th>
+                    <th className="py-3 px-3">Trade Category</th>
+                    <th className="py-3 px-3">Approved Brand / Code</th>
+                    <th className="py-3 px-3">Finish & Architectural Specification</th>
+                    <th className="py-3 px-3 text-right">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#A78D78]/15">
+                  {specs.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-12 text-center text-xs text-[#355E58]">
+                        No material specifications pulled from Architecture yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    specs.map((s) => (
+                      <tr key={s.id} className="hover:bg-[#FAF8F5] transition-colors">
+                        <td className="py-3 px-3 font-bold text-[#053229]">{s.material_name}</td>
+                        <td className="py-3 px-3 uppercase text-[10px] font-mono text-[#355E58]">{s.trade_category}</td>
+                        <td className="py-3 px-3 font-bold text-[#053229]">{s.brand_approved}</td>
+                        <td className="py-3 px-3 text-[#355E58] max-w-sm">{s.finish_specification}</td>
+                        <td className="py-3 px-3 text-right">
+                          <span className="px-2 py-0.5 rounded text-[9px] font-bold uppercase bg-emerald-50 text-emerald-800 border border-emerald-200">
+                            {s.status}
+                          </span>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
       )}
 
-      {/* Delivery Modal */}
+      {/* LOG INWARD DELIVERY MODAL */}
       {isDeliveryModalOpen && (
         <div className="fixed inset-0 z-50 bg-[#053229]/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white border border-[#A78D78]/30 rounded-3xl w-full max-w-lg p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between border-b border-[#A78D78]/20 pb-3">
-              <h3 className="font-bold text-[#053229] text-base">Record Inward Delivery Challan</h3>
+              <h3 className="font-bold text-[#053229] text-base">Record Inward Material Delivery</h3>
               <button onClick={() => setIsDeliveryModalOpen(false)} className="text-[#355E58] hover:text-[#053229]">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            {deliveryModalError && (
-              <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-xl text-xs font-semibold flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 shrink-0" />
-                <span>{deliveryModalError}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleSaveDelivery} className="space-y-3.5">
+            <form onSubmit={handleDeliverySubmit} className="space-y-3.5">
               <div>
-                <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Assign Project</label>
+                <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Commission</label>
                 <select
                   value={deliveryForm.project_id || projects[0]?.id || ''}
                   onChange={(e) => setDeliveryForm({ ...deliveryForm, project_id: e.target.value })}
                   className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] bg-white focus:outline-none"
                 >
                   {projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.project_code} • {p.project_name}
-                    </option>
+                    <option key={p.id} value={p.id}>{p.project_code} • {p.project_name}</option>
                   ))}
                 </select>
               </div>
@@ -759,18 +493,18 @@ export default function ProcurementHub() {
                   <input
                     type="text"
                     required
-                    placeholder="CH-1221222"
+                    placeholder="CH-2026-881"
                     value={deliveryForm.challan_number}
                     onChange={(e) => setDeliveryForm({ ...deliveryForm, challan_number: e.target.value })}
                     className="w-full mt-1 px-3 py-2 font-mono border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Supplier / Vendor Name</label>
+                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Supplier / Vendor</label>
                   <input
                     type="text"
                     required
-                    placeholder="croda chemicals 2"
+                    placeholder="UltraTech RMC / Tata Steel"
                     value={deliveryForm.supplier_name}
                     onChange={(e) => setDeliveryForm({ ...deliveryForm, supplier_name: e.target.value })}
                     className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
@@ -778,40 +512,25 @@ export default function ProcurementHub() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
-                <div className="col-span-2">
-                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Material Name</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="opc 43"
-                    value={deliveryForm.material_name}
-                    onChange={(e) => setDeliveryForm({ ...deliveryForm, material_name: e.target.value })}
-                    className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Unit</label>
-                  <select
-                    value={deliveryForm.unit}
-                    onChange={(e) => setDeliveryForm({ ...deliveryForm, unit: e.target.value })}
-                    className="w-full mt-1 px-2.5 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none"
-                  >
-                    <option value="bags">Bags</option>
-                    <option value="sqft">Sq. Ft.</option>
-                    <option value="rft">R. Ft.</option>
-                    <option value="ton">Ton</option>
-                    <option value="nos">Nos</option>
-                  </select>
-                </div>
+              <div>
+                <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Material Description</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="53 Grade OPC Cement Bags / Fe550D TMT Rebars 12mm"
+                  value={deliveryForm.material_description}
+                  onChange={(e) => setDeliveryForm({ ...deliveryForm, material_description: e.target.value })}
+                  className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
+                />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Quantity Received</label>
+                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Quantity Inward</label>
                   <input
                     type="number"
-                    min="1"
+                    min={0.1}
+                    step="0.01"
                     required
                     value={deliveryForm.quantity_received}
                     onChange={(e) => setDeliveryForm({ ...deliveryForm, quantity_received: Number(e.target.value) })}
@@ -819,28 +538,29 @@ export default function ProcurementHub() {
                   />
                 </div>
                 <div>
-                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Delivery Date</label>
-                  <input
-                    type="date"
-                    required
-                    value={deliveryForm.delivery_date}
-                    onChange={(e) => setDeliveryForm({ ...deliveryForm, delivery_date: e.target.value })}
-                    className="w-full mt-1 px-3 py-2 font-mono border border-[#A78D78]/30 rounded-xl text-xs text-[#053229] focus:outline-none"
-                  />
+                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Unit</label>
+                  <select
+                    value={deliveryForm.unit}
+                    onChange={(e) => setDeliveryForm({ ...deliveryForm, unit: e.target.value })}
+                    className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none"
+                  >
+                    <option value="bags">bags</option>
+                    <option value="MT">MT (Tons)</option>
+                    <option value="cum">cum</option>
+                    <option value="sqft">sqft</option>
+                    <option value="nos">nos</option>
+                  </select>
                 </div>
               </div>
 
               <div>
-                <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
-                  Attach Challan Copy / Photo (Uses site-logs storage)
-                </label>
+                <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Vehicle Number (Optional)</label>
                 <input
-                  type="file"
-                  accept="image/*,.pdf"
-                  onChange={(e) => {
-                    if (e.target.files && e.target.files[0]) setDeliveryFile(e.target.files[0]);
-                  }}
-                  className="w-full mt-1 text-xs text-[#355E58] file:mr-3 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-[#053229] file:text-[#E1D4C2] cursor-pointer"
+                  type="text"
+                  placeholder="MH-46-CL-8910"
+                  value={deliveryForm.vehicle_number}
+                  onChange={(e) => setDeliveryForm({ ...deliveryForm, vehicle_number: e.target.value })}
+                  className="w-full mt-1 px-3 py-2 font-mono border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
                 />
               </div>
 
@@ -848,17 +568,128 @@ export default function ProcurementHub() {
                 <button
                   type="button"
                   onClick={() => setIsDeliveryModalOpen(false)}
-                  className="px-4 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#355E58] hover:bg-[#E1D4C2]/30 cursor-pointer"
+                  className="px-4 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#355E58] hover:bg-[#FAF8F5] cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  disabled={deliveryUploading}
+                  disabled={deliverySaving}
                   className="px-5 py-2 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-md cursor-pointer disabled:opacity-50"
                 >
-                  {deliveryUploading && <Loader2 className="w-4 h-4 animate-spin text-[#72B0AB]" />}
-                  <span>Save Delivery</span>
+                  {deliverySaving && <Loader2 className="w-4 h-4 animate-spin text-[#72B0AB]" />}
+                  <span>Commit Challan</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ONBOARD VENDOR MODAL */}
+      {isContractorModalOpen && (
+        <div className="fixed inset-0 z-50 bg-[#053229]/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-[#A78D78]/30 rounded-3xl w-full max-w-lg p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-[#A78D78]/20 pb-3">
+              <h3 className="font-bold text-[#053229] text-base">Onboard Vendor / Trade Contractor</h3>
+              <button onClick={() => setIsContractorModalOpen(false)} className="text-[#355E58] hover:text-[#053229]">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleContractorSubmit} className="space-y-3.5">
+              <div>
+                <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Company / Entity Name</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Apex Infra Concrete Solutions LLP"
+                  value={contractorForm.company_name}
+                  onChange={(e) => setContractorForm({ ...contractorForm, company_name: e.target.value })}
+                  className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Contact Person</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Rajesh Verma"
+                    value={contractorForm.contact_person}
+                    onChange={(e) => setContractorForm({ ...contractorForm, contact_person: e.target.value })}
+                    className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Phone Number</label>
+                  <input
+                    type="tel"
+                    required
+                    placeholder="+91 98200 12345"
+                    value={contractorForm.phone}
+                    onChange={(e) => setContractorForm({ ...contractorForm, phone: e.target.value })}
+                    className="w-full mt-1 px-3 py-2 font-mono border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Email Address</label>
+                  <input
+                    type="email"
+                    required
+                    placeholder="sales@apexinfra.com"
+                    value={contractorForm.email}
+                    onChange={(e) => setContractorForm({ ...contractorForm, email: e.target.value })}
+                    className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Trade Category</label>
+                  <select
+                    value={contractorForm.trade_specialization}
+                    onChange={(e) => setContractorForm({ ...contractorForm, trade_specialization: e.target.value })}
+                    className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none"
+                  >
+                    <option value="Civil & RCC">Civil & RCC</option>
+                    <option value="Carpentry & Millwork">Carpentry & Millwork</option>
+                    <option value="Plumbing & Sanitary">Plumbing & Sanitary</option>
+                    <option value="Electrical & Automation">Electrical & Automation</option>
+                    <option value="Façade & Glazing">Façade & Glazing</option>
+                    <option value="HVAC & Fire Safety">HVAC & Fire Safety</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">GSTIN / PAN</label>
+                <input
+                  type="text"
+                  placeholder="27AAACA1234A1Z5"
+                  value={contractorForm.pan_or_gstin}
+                  onChange={(e) => setContractorForm({ ...contractorForm, pan_or_gstin: e.target.value })}
+                  className="w-full mt-1 px-3 py-2 font-mono border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
+                />
+              </div>
+
+              <div className="pt-3 flex items-center justify-end gap-2 border-t border-[#A78D78]/20">
+                <button
+                  type="button"
+                  onClick={() => setIsContractorModalOpen(false)}
+                  className="px-4 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#355E58] hover:bg-[#FAF8F5] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={contractorSaving}
+                  className="px-5 py-2 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-md cursor-pointer disabled:opacity-50"
+                >
+                  {contractorSaving && <Loader2 className="w-4 h-4 animate-spin text-[#72B0AB]" />}
+                  <span>Onboard Contractor</span>
                 </button>
               </div>
             </form>

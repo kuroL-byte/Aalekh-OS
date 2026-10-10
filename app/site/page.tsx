@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabaseClient';
-import { useAuth } from '@/context/AuthContext';
+import { useAuth, getDepartmentHome } from '@/context/AuthContext';
 import { studioToast } from '@/lib/toast';
 import {
   HardHat,
@@ -18,10 +19,6 @@ import {
   FileSpreadsheet,
   MapPin,
   FileText,
-  TrendingUp,
-  Percent,
-  CheckCircle2,
-  ExternalLink,
   ShieldAlert
 } from 'lucide-react';
 
@@ -86,7 +83,8 @@ interface SiteSurvey {
 }
 
 export default function CivilSiteMaster() {
-  const { user } = useAuth();
+  const router = useRouter();
+  const { user, loading: authLoading } = useAuth();
   const supabase = createClient();
 
   const [projects, setProjects] = useState<Project[]>([]);
@@ -160,9 +158,26 @@ export default function CivilSiteMaster() {
     notes: '',
   });
 
+  // Strict Department Route Guard: Only CEO and Civil / Site Engineering are permitted
   useEffect(() => {
-    loadSiteData();
-  }, []);
+    if (!authLoading) {
+      if (!user) {
+        window.location.href = '/login';
+        return;
+      }
+      const dept = (user.department || '').toLowerCase().trim();
+      if (dept !== 'site_engineering' && dept !== 'ceo') {
+        studioToast.error('Access Restricted', 'Civil & Site Operations is restricted to Site Engineers & CEO.');
+        router.replace(getDepartmentHome(dept));
+      }
+    }
+  }, [user, authLoading, router]);
+
+  useEffect(() => {
+    if (user && (user.department === 'site_engineering' || user.department === 'ceo')) {
+      loadSiteData();
+    }
+  }, [user]);
 
   async function loadSiteData() {
     setLoading(true);
@@ -441,6 +456,19 @@ export default function CivilSiteMaster() {
     }
   };
 
+  if (authLoading || !user) {
+    return (
+      <div className="min-h-screen bg-[#FAF8F5] flex items-center justify-center">
+        <Loader2 className="w-8 h-8 animate-spin text-[#053229]" />
+      </div>
+    );
+  }
+
+  const userDept = (user.department || '').toLowerCase().trim();
+  if (userDept !== 'site_engineering' && userDept !== 'ceo') {
+    return null;
+  }
+
   const filteredReports = selectedProjectId === 'all'
     ? reports
     : reports.filter((r) => r.project_id === selectedProjectId);
@@ -457,22 +485,21 @@ export default function CivilSiteMaster() {
     ? surveys
     : surveys.filter((s) => s.project_id === selectedProjectId);
 
-  // Financial aggregates for BOQ
   const totalEstimatedCost = filteredBoq.reduce((acc, curr) => acc + (curr.estimated_qty * curr.rate), 0);
   const totalExecutedCost = filteredBoq.reduce((acc, curr) => acc + (curr.executed_qty * curr.rate), 0);
   const overallBoqPercent = totalEstimatedCost > 0 ? Math.min(100, Math.round((totalExecutedCost / totalEstimatedCost) * 100)) : 0;
 
   return (
-    <div className="min-h-screen bg-[#E1D4C2] text-[#053229] p-4 md:p-6 space-y-6 font-sans selection:bg-[#A78D78] selection:text-white">
+    <div className="min-h-screen bg-[#FAF8F5] text-[#053229] p-4 md:p-6 space-y-6 font-sans selection:bg-[#A78D78] selection:text-white">
       
       {/* Top Banner */}
-      <div className="bg-white border border-[#A78D78]/30 rounded-2xl p-6 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-6 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center gap-4">
           <div className="p-3 bg-[#053229] text-[#E1D4C2] rounded-xl shadow-md">
             <HardHat className="w-8 h-8 text-[#72B0AB]" />
           </div>
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">Civil Engineering & Site Operations</h1>
+            <h1 className="text-2xl font-bold tracking-tight text-[#053229]">Civil Engineering & Site Operations</h1>
             <p className="text-xs text-[#355E58] mt-0.5">
               Daily Progress Logs (DSR), Defect Snags, BOQ Quantities & Geotechnical Strata Vault
             </p>
@@ -522,7 +549,7 @@ export default function CivilSiteMaster() {
           className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
             activeTab === 'dsr'
               ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
-              : 'bg-white border border-[#A78D78]/30 text-[#355E58] hover:bg-[#E1D4C2]/30'
+              : 'bg-white border border-[#A78D78]/30 text-[#355E58] hover:bg-[#FAF8F5]'
           }`}
         >
           <CalendarDays className="w-3.5 h-3.5" />
@@ -534,7 +561,7 @@ export default function CivilSiteMaster() {
           className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
             activeTab === 'snags'
               ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
-              : 'bg-white border border-[#A78D78]/30 text-[#355E58] hover:bg-[#E1D4C2]/30'
+              : 'bg-white border border-[#A78D78]/30 text-[#355E58] hover:bg-[#FAF8F5]'
           }`}
         >
           <AlertTriangle className="w-3.5 h-3.5" />
@@ -546,7 +573,7 @@ export default function CivilSiteMaster() {
           className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
             activeTab === 'boq'
               ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
-              : 'bg-white border border-[#A78D78]/30 text-[#355E58] hover:bg-[#E1D4C2]/30'
+              : 'bg-white border border-[#A78D78]/30 text-[#355E58] hover:bg-[#FAF8F5]'
           }`}
         >
           <FileSpreadsheet className="w-3.5 h-3.5" />
@@ -558,7 +585,7 @@ export default function CivilSiteMaster() {
           className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
             activeTab === 'surveys'
               ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
-              : 'bg-white border border-[#A78D78]/30 text-[#355E58] hover:bg-[#E1D4C2]/30'
+              : 'bg-white border border-[#A78D78]/30 text-[#355E58] hover:bg-[#FAF8F5]'
           }`}
         >
           <MapPin className="w-3.5 h-3.5" />
@@ -572,7 +599,6 @@ export default function CivilSiteMaster() {
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          
           {/* Projects Selector Sidebar */}
           <div className="lg:col-span-3 space-y-3">
             <h2 className="text-xs font-bold uppercase tracking-wider flex items-center gap-2 text-[#355E58]">
@@ -584,7 +610,7 @@ export default function CivilSiteMaster() {
               className={`w-full text-left p-3 rounded-xl border text-xs transition-all cursor-pointer ${
                 selectedProjectId === 'all'
                   ? 'bg-[#053229] text-[#E1D4C2] border-[#053229] shadow-xs'
-                  : 'bg-white text-[#053229] border-[#A78D78]/30 hover:bg-[#E1D4C2]/30'
+                  : 'bg-white text-[#053229] border-[#A78D78]/30 hover:bg-[#FAF8F5]'
               }`}
             >
               <div className="font-bold">All Projects</div>
@@ -616,7 +642,7 @@ export default function CivilSiteMaster() {
 
             {/* TAB 1: DSR */}
             {activeTab === 'dsr' && (
-              <div className="bg-white border border-[#A78D78]/30 rounded-2xl p-5 shadow-xs space-y-4">
+              <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-5 shadow-xs space-y-4">
                 {filteredReports.length === 0 ? (
                   <div className="py-16 text-center text-xs text-[#355E58] border border-dashed border-[#A78D78]/30 rounded-xl">
                     No Daily Site Reports logged for this selection.
@@ -625,9 +651,9 @@ export default function CivilSiteMaster() {
                   filteredReports.map((report) => (
                     <div
                       key={report.id}
-                      className="p-5 rounded-xl border border-[#A78D78]/25 bg-[#E1D4C2]/10 space-y-3"
+                      className="p-5 rounded-xl border border-[#A78D78]/20 bg-[#FAF8F5] space-y-3"
                     >
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#A78D78]/20 pb-3">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#A78D78]/15 pb-3">
                         <div className="flex items-center gap-2">
                           <span className="font-mono text-xs font-bold bg-[#053229] text-[#E1D4C2] px-2.5 py-1 rounded-lg">
                             {report.report_date}
@@ -698,9 +724,9 @@ export default function CivilSiteMaster() {
 
             {/* TAB 2: SNAGS */}
             {activeTab === 'snags' && (
-              <div className="bg-white border border-[#A78D78]/30 rounded-2xl p-5 shadow-xs overflow-x-auto">
+              <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-5 shadow-xs overflow-x-auto">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-[#E1D4C2]/40 border-b border-[#A78D78]/30 text-[#355E58] font-mono uppercase text-[10px] tracking-wider">
+                  <thead className="bg-[#FAF8F5] border-b border-[#A78D78]/20 text-[#355E58] font-mono uppercase text-[10px]">
                     <tr>
                       <th className="py-3 px-4">Location</th>
                       <th className="py-3 px-4">Trade</th>
@@ -719,7 +745,7 @@ export default function CivilSiteMaster() {
                       </tr>
                     ) : (
                       filteredSnags.map((snag) => (
-                        <tr key={snag.id} className="hover:bg-[#E1D4C2]/15 transition-colors">
+                        <tr key={snag.id} className="hover:bg-[#FAF8F5] transition-colors">
                           <td className="py-3 px-4">
                             <div className="font-bold text-[#053229]">{snag.location_room}</div>
                             <div className="text-[10px] font-mono text-[#355E58]">{snag.project?.project_code}</div>
@@ -771,21 +797,20 @@ export default function CivilSiteMaster() {
             {/* TAB 3: BOQ PROGRESS TRACKER */}
             {activeTab === 'boq' && (
               <div className="space-y-4">
-                {/* Financial Summary Ribbon */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div className="bg-white border border-[#A78D78]/30 rounded-2xl p-4 shadow-xs">
+                  <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-4 shadow-xs">
                     <span className="text-[10px] font-mono uppercase font-bold text-[#355E58] block">Estimated BOQ Budget</span>
                     <div className="text-xl font-black text-[#053229] mt-0.5">
                       ₹{totalEstimatedCost.toLocaleString('en-IN')}
                     </div>
                   </div>
-                  <div className="bg-white border border-[#A78D78]/30 rounded-2xl p-4 shadow-xs">
+                  <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-4 shadow-xs">
                     <span className="text-[10px] font-mono uppercase font-bold text-[#355E58] block">Executed Physical Value</span>
                     <div className="text-xl font-black text-[#053229] mt-0.5">
                       ₹{totalExecutedCost.toLocaleString('en-IN')}
                     </div>
                   </div>
-                  <div className="bg-white border border-[#A78D78]/30 rounded-2xl p-4 shadow-xs">
+                  <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-4 shadow-xs">
                     <span className="text-[10px] font-mono uppercase font-bold text-[#355E58] block">Physical Completion</span>
                     <div className="text-xl font-black text-[#053229] mt-0.5 flex items-center gap-2">
                       <span>{overallBoqPercent}%</span>
@@ -796,10 +821,9 @@ export default function CivilSiteMaster() {
                   </div>
                 </div>
 
-                {/* BOQ Items Table */}
-                <div className="bg-white border border-[#A78D78]/30 rounded-2xl shadow-xs overflow-x-auto p-4">
+                <div className="bg-white border border-[#A78D78]/25 rounded-2xl shadow-xs overflow-x-auto p-4">
                   <table className="w-full text-left text-xs">
-                    <thead className="bg-[#E1D4C2]/40 border-b border-[#A78D78]/30 text-[#355E58] font-mono uppercase text-[10px] tracking-wider">
+                    <thead className="bg-[#FAF8F5] border-b border-[#A78D78]/20 text-[#355E58] font-mono uppercase text-[10px]">
                       <tr>
                         <th className="py-3 px-3">Item Code</th>
                         <th className="py-3 px-3">Category</th>
@@ -824,7 +848,7 @@ export default function CivilSiteMaster() {
                           const isOverrun = item.executed_qty > item.estimated_qty;
 
                           return (
-                            <tr key={item.id} className="hover:bg-[#E1D4C2]/15 transition-colors">
+                            <tr key={item.id} className="hover:bg-[#FAF8F5] transition-colors">
                               <td className="py-3 px-3 font-mono font-bold text-[#053229]">{item.item_code}</td>
                               <td className="py-3 px-3">
                                 <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#E1D4C2]/60 text-[#053229]">
@@ -883,7 +907,7 @@ export default function CivilSiteMaster() {
 
             {/* TAB 4: SITE SURVEYS & GEOTECH VAULT */}
             {activeTab === 'surveys' && (
-              <div className="bg-white border border-[#A78D78]/30 rounded-2xl p-5 shadow-xs space-y-4">
+              <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-5 shadow-xs space-y-4">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {filteredSurveys.length === 0 ? (
                     <div className="col-span-2 py-16 text-center text-xs text-[#355E58] border border-dashed border-[#A78D78]/30 rounded-xl">
@@ -893,7 +917,7 @@ export default function CivilSiteMaster() {
                     filteredSurveys.map((survey) => (
                       <div
                         key={survey.id}
-                        className="p-4 rounded-xl border border-[#A78D78]/25 bg-[#E1D4C2]/15 space-y-3 flex flex-col justify-between"
+                        className="p-4 rounded-xl border border-[#A78D78]/20 bg-[#FAF8F5] space-y-3 flex flex-col justify-between"
                       >
                         <div className="space-y-2">
                           <div className="flex items-center justify-between">
@@ -981,7 +1005,7 @@ export default function CivilSiteMaster() {
                 </div>
               </div>
 
-              <div className="p-3 bg-[#E1D4C2]/30 border border-[#A78D78]/25 rounded-2xl space-y-2">
+              <div className="p-3 bg-[#FAF8F5] border border-[#A78D78]/20 rounded-2xl space-y-2">
                 <span className="text-[10px] font-mono font-bold uppercase text-[#053229] block">
                   Active On-Site Manpower
                 </span>
@@ -1079,7 +1103,7 @@ export default function CivilSiteMaster() {
                 <button
                   type="button"
                   onClick={() => setIsDsrModalOpen(false)}
-                  className="px-4 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#355E58] hover:bg-[#E1D4C2]/30 cursor-pointer"
+                  className="px-4 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#355E58] hover:bg-[#FAF8F5] cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -1170,7 +1194,7 @@ export default function CivilSiteMaster() {
                           ? sev === 'critical'
                             ? 'bg-[#FE9179] text-white shadow-xs'
                             : 'bg-[#053229] text-[#E1D4C2] shadow-xs'
-                          : 'bg-[#E1D4C2]/30 border border-[#A78D78]/30 text-[#355E58]'
+                          : 'bg-[#FAF8F5] border border-[#A78D78]/30 text-[#355E58]'
                       }`}
                     >
                       {sev}
@@ -1207,7 +1231,7 @@ export default function CivilSiteMaster() {
                 <button
                   type="button"
                   onClick={() => setIsSnagModalOpen(false)}
-                  className="px-4 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#355E58] hover:bg-[#E1D4C2]/30 cursor-pointer"
+                  className="px-4 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#355E58] hover:bg-[#FAF8F5] cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -1333,7 +1357,7 @@ export default function CivilSiteMaster() {
                 <button
                   type="button"
                   onClick={() => setIsBoqModalOpen(false)}
-                  className="px-4 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#355E58] hover:bg-[#E1D4C2]/30 cursor-pointer"
+                  className="px-4 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#355E58] hover:bg-[#FAF8F5] cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -1366,7 +1390,7 @@ export default function CivilSiteMaster() {
             </div>
 
             <form onSubmit={handleUpdateExecutedQty} className="space-y-4">
-              <div className="bg-[#E1D4C2]/30 p-3 rounded-xl border border-[#A78D78]/20 text-xs space-y-1">
+              <div className="bg-[#FAF8F5] p-3 rounded-xl border border-[#A78D78]/20 text-xs space-y-1">
                 <div className="text-[#355E58]">{selectedBoqItem.description}</div>
                 <div className="font-mono text-[#053229] font-bold">
                   Estimated: {selectedBoqItem.estimated_qty} {selectedBoqItem.unit}
@@ -1392,7 +1416,7 @@ export default function CivilSiteMaster() {
                 <button
                   type="button"
                   onClick={() => setIsUpdateQtyOpen(false)}
-                  className="px-4 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#355E58] hover:bg-[#E1D4C2]/30 cursor-pointer"
+                  className="px-4 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#355E58] hover:bg-[#FAF8F5] cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -1502,7 +1526,7 @@ export default function CivilSiteMaster() {
                 <button
                   type="button"
                   onClick={() => setIsSurveyModalOpen(false)}
-                  className="px-4 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#355E58] hover:bg-[#E1D4C2]/30 cursor-pointer"
+                  className="px-4 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#355E58] hover:bg-[#FAF8F5] cursor-pointer"
                 >
                   Cancel
                 </button>
