@@ -1,9 +1,9 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabaseClient';
 import { useAuth } from '@/context/AuthContext';
+import { studioToast } from '@/lib/toast';
 import {
   Compass,
   FileText,
@@ -11,13 +11,11 @@ import {
   Clock,
   Download,
   Building,
-  Layers,
   Sparkles,
   CheckCircle2,
   X,
-  FileUp,
-  AlertCircle,
-  Loader2
+  Loader2,
+  AlertCircle
 } from 'lucide-react';
 
 interface Project {
@@ -58,10 +56,10 @@ interface SnagItem {
   description: string;
   severity: string;
   status: string;
+  closed_at?: string;
 }
 
 export default function ArchitectureStudioMaster() {
-  const router = useRouter();
   const { user } = useAuth();
   const supabase = createClient();
 
@@ -113,10 +111,11 @@ export default function ArchitectureStudioMaster() {
     ]);
 
     if (projectsRes.data) {
-      setProjects(projectsRes.data as Project[]);
-      if (projectsRes.data.length > 0 && !gfcForm.project_id) {
-        setGfcForm((prev) => ({ ...prev, project_id: projectsRes.data[0].id }));
-        setConceptForm((prev) => ({ ...prev, project_id: projectsRes.data[0].id }));
+      const projData = projectsRes.data as Project[];
+      setProjects(projData);
+      if (projData.length > 0 && !gfcForm.project_id) {
+        setGfcForm((prev) => ({ ...prev, project_id: projData[0].id }));
+        setConceptForm((prev) => ({ ...prev, project_id: projData[0].id }));
       }
     }
     if (drawingsRes.data) setDrawings(drawingsRes.data as Drawing[]);
@@ -141,7 +140,7 @@ export default function ArchitectureStudioMaster() {
 
       const { data: pubData } = supabase.storage.from('gfc-drawings').getPublicUrl(filePath);
 
-      await supabase.from('architectural_drawings').insert({
+      const { error: insertErr } = await supabase.from('architectural_drawings').insert({
         project_id: gfcForm.project_id,
         drawing_code: gfcForm.drawing_code.trim(),
         drawing_title: gfcForm.drawing_title.trim(),
@@ -151,9 +150,14 @@ export default function ArchitectureStudioMaster() {
         file_url: pubData.publicUrl,
       });
 
+      if (insertErr) throw insertErr;
+
+      studioToast.success('Sheet Released', `Issued ${gfcForm.drawing_code} to site register.`);
       setIsGfcModalOpen(false);
       setGfcFile(null);
       loadAllStudioData();
+    } catch (err: unknown) {
+      studioToast.error('Release Failed', err instanceof Error ? err.message : 'Upload error');
     } finally {
       setGfcUploading(false);
     }
@@ -169,13 +173,12 @@ export default function ArchitectureStudioMaster() {
       const sanitized = conceptFile.name.replace(/[^a-zA-Z0-9.-]/g, '_');
       const filePath = `concepts/${conceptForm.project_id}/${Date.now()}_${sanitized}`;
 
-      // Uploads to design-renders bucket
       const { error: storageErr } = await supabase.storage.from('design-renders').upload(filePath, conceptFile);
       if (storageErr) throw storageErr;
 
       const { data: pubData } = supabase.storage.from('design-renders').getPublicUrl(filePath);
 
-      await supabase.from('design_concepts').insert({
+      const { error: insertErr } = await supabase.from('design_concepts').insert({
         project_id: conceptForm.project_id,
         concept_title: conceptForm.concept_title.trim(),
         narrative_description: conceptForm.narrative_description.trim() || null,
@@ -185,9 +188,14 @@ export default function ArchitectureStudioMaster() {
         uploaded_by: user?.id,
       });
 
+      if (insertErr) throw insertErr;
+
+      studioToast.success('Concept Saved', `Moodboard added for client review.`);
       setIsConceptModalOpen(false);
       setConceptFile(null);
       loadAllStudioData();
+    } catch (err: unknown) {
+      studioToast.error('Upload Failed', err instanceof Error ? err.message : 'Upload error');
     } finally {
       setConceptUploading(false);
     }
@@ -195,15 +203,29 @@ export default function ArchitectureStudioMaster() {
 
   // --- CLOSE SNAG (ARCHITECTURAL CLEARANCE) ---
   const handleVerifySnag = async (snagId: string) => {
-    await supabase.from('snag_items').update({
-      status: 'arch_verified_closed',
-      verified_by: user?.id,
-      closed_at: new Date().toISOString(),
-    }).eq('id', snagId);
+    try {
+      const { error } = await supabase
+        .from('snag_items')
+        .update({
+          status: 'arch_verified_closed',
+          verified_by: user?.id || null,
+          closed_at: new Date().toISOString(),
+        })
+        .eq('id', snagId);
 
-    setSnags((prev) =>
-      prev.map((s) => (s.id === snagId ? { ...s, status: 'arch_verified_closed' } : s))
-    );
+      if (error) {
+        throw error;
+      }
+
+      studioToast.success('Snag Verified & Closed', 'Defect verified on-site and closed out.');
+
+      setSnags((prev) =>
+        prev.map((s) => (s.id === snagId ? { ...s, status: 'arch_verified_closed', closed_at: new Date().toISOString() } : s))
+      );
+    } catch (err: unknown) {
+      console.error('Snag verification error:', err);
+      studioToast.error('Closeout Failed', err instanceof Error ? err.message : 'Could not close snag.');
+    }
   };
 
   const filteredDrawings = selectedProjectId === 'all'
@@ -217,6 +239,8 @@ export default function ArchitectureStudioMaster() {
   const filteredSnags = selectedProjectId === 'all'
     ? snags
     : snags.filter((s) => s.project_id === selectedProjectId);
+
+  const pendingSnags = filteredSnags.filter((s) => s.status !== 'arch_verified_closed');
 
   return (
     <div className="min-h-screen bg-[#F7F6F2] p-4 md:p-6 space-y-6 font-sans">
@@ -291,12 +315,12 @@ export default function ArchitectureStudioMaster() {
           }`}
         >
           <CheckCircle2 className="w-3.5 h-3.5" />
-          <span>Snag Verification Queue ({snags.filter(s => s.status !== 'arch_verified_closed').length})</span>
+          <span>Snag Verification Queue ({pendingSnags.length})</span>
         </button>
       </div>
 
       {loading ? (
-        <div className="flex items-center justify-center py-24 text-zinc-400 text-xs">
+        <div className="flex items-center justify-center py-24 text-zinc-400 text-xs font-mono">
           <Clock className="w-5 h-5 animate-spin mr-2" /> Synchronizing Studio Workspaces...
         </div>
       ) : (
@@ -309,7 +333,7 @@ export default function ArchitectureStudioMaster() {
 
             <button
               onClick={() => setSelectedProjectId('all')}
-              className={`w-full text-left p-3 rounded-xl border text-xs transition-all ${
+              className={`w-full text-left p-3 rounded-xl border text-xs transition-all cursor-pointer ${
                 selectedProjectId === 'all'
                   ? 'bg-zinc-900 text-white border-zinc-900 shadow-xs'
                   : 'bg-white text-zinc-800 border-zinc-200 hover:bg-zinc-50'
@@ -327,7 +351,7 @@ export default function ArchitectureStudioMaster() {
                 onClick={() => setSelectedProjectId(p.id)}
                 className={`p-3 rounded-xl border cursor-pointer transition-all ${
                   selectedProjectId === p.id
-                    ? 'bg-white border-zinc-900 shadow-sm'
+                    ? 'bg-white border-zinc-900 shadow-sm ring-1 ring-zinc-900'
                     : 'bg-white border-zinc-200 hover:border-zinc-300'
                 }`}
               >
@@ -342,10 +366,10 @@ export default function ArchitectureStudioMaster() {
             ))}
           </div>
 
-          {/* Main Content Area */}
+          {/* Main Workspace */}
           <div className="lg:col-span-9 bg-white border border-zinc-200 rounded-2xl p-5 shadow-xs space-y-4">
             
-            {/* GFC TECHNICAL REGISTER */}
+            {/* GFC TAB */}
             {activeTab === 'gfc' && (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
@@ -396,7 +420,7 @@ export default function ArchitectureStudioMaster() {
               </div>
             )}
 
-            {/* DESIGN CONCEPTS */}
+            {/* CONCEPTS TAB */}
             {activeTab === 'concepts' && (
               <div className="space-y-4">
                 {filteredConcepts.length === 0 ? (
@@ -444,58 +468,60 @@ export default function ArchitectureStudioMaster() {
               </div>
             )}
 
-            {/* SNAGS VERIFICATION */}
+            {/* SNAGS TAB (CLEANS CLOSED ITEMS INSTANTLY) */}
             {activeTab === 'snags' && (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-zinc-100 text-zinc-400 font-semibold uppercase text-[10px]">
-                      <th className="pb-3">Location</th>
-                      <th className="pb-3">Trade</th>
-                      <th className="pb-3">Defect Description</th>
-                      <th className="pb-3">Severity</th>
-                      <th className="pb-3">Status</th>
-                      <th className="pb-3 text-right">Architect Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-zinc-100">
-                    {filteredSnags.length === 0 ? (
-                      <tr>
-                        <td colSpan={6} className="py-12 text-center text-xs text-zinc-400">
-                          No open field snags recorded.
-                        </td>
+              <div className="space-y-4">
+                <div className="flex items-center justify-between text-xs text-zinc-500 pb-2 border-b border-zinc-100">
+                  <span className="font-semibold">
+                    Showing defects requiring architectural sign-off ({pendingSnags.length} Pending)
+                  </span>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-zinc-100 text-zinc-400 font-semibold uppercase text-[10px]">
+                        <th className="pb-3">Location</th>
+                        <th className="pb-3">Trade</th>
+                        <th className="pb-3">Defect Description</th>
+                        <th className="pb-3">Severity</th>
+                        <th className="pb-3">Status</th>
+                        <th className="pb-3 text-right">Architect Action</th>
                       </tr>
-                    ) : (
-                      filteredSnags.map((snag) => (
-                        <tr key={snag.id} className="hover:bg-zinc-50/70 transition-colors">
-                          <td className="py-3 font-bold text-zinc-900">{snag.location_room}</td>
-                          <td className="py-3 uppercase text-[10px] text-zinc-500">{snag.trade_category}</td>
-                          <td className="py-3 text-zinc-700 max-w-xs">{snag.description}</td>
-                          <td className="py-3 uppercase font-mono text-[10px]">{snag.severity}</td>
-                          <td className="py-3">
-                            <span className="px-2 py-0.5 rounded text-[9px] font-bold uppercase bg-zinc-100 text-zinc-700 border border-zinc-200">
-                              {snag.status.replace(/_/g, ' ')}
-                            </span>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-100">
+                      {pendingSnags.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="py-12 text-center text-xs text-emerald-700 font-semibold">
+                            ✓ All field snags verified and closed out. No pending defects in this queue.
                           </td>
-                          <td className="py-3 text-right">
-                            {snag.status !== 'arch_verified_closed' ? (
+                        </tr>
+                      ) : (
+                        pendingSnags.map((snag) => (
+                          <tr key={snag.id} className="hover:bg-zinc-50/70 transition-colors">
+                            <td className="py-3 font-bold text-zinc-900">{snag.location_room}</td>
+                            <td className="py-3 uppercase text-[10px] text-zinc-500">{snag.trade_category}</td>
+                            <td className="py-3 text-zinc-700 max-w-xs">{snag.description}</td>
+                            <td className="py-3 uppercase font-mono text-[10px]">{snag.severity}</td>
+                            <td className="py-3">
+                              <span className="px-2 py-0.5 rounded text-[9px] font-bold uppercase bg-amber-50 text-amber-700 border border-amber-200">
+                                {snag.status.replace(/_/g, ' ')}
+                              </span>
+                            </td>
+                            <td className="py-3 text-right">
                               <button
                                 onClick={() => handleVerifySnag(snag.id)}
                                 className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition-all shadow-xs cursor-pointer"
                               >
                                 Verify & Close
                               </button>
-                            ) : (
-                              <span className="text-emerald-600 font-bold text-xs inline-flex items-center gap-1">
-                                <CheckCircle2 className="w-3.5 h-3.5" /> Verified
-                              </span>
-                            )}
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )}
 
@@ -648,7 +674,7 @@ export default function ArchitectureStudioMaster() {
               </div>
 
               <div>
-                <label className="text-[11px] font-bold text-zinc-700 uppercase block mb-1">Concept Artwork / Moodboard (Uses design-renders storage)</label>
+                <label className="text-[11px] font-bold text-zinc-700 uppercase block mb-1">Concept Artwork / Moodboard</label>
                 <input
                   type="file"
                   required
