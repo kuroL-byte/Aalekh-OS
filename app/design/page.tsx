@@ -16,7 +16,8 @@ import {
   HardHat,
   GitPullRequest,
   Building,
-  CheckCircle2
+  CheckCircle2,
+  LayoutDashboard
 } from 'lucide-react';
 
 interface Project {
@@ -220,12 +221,12 @@ export default function ArchitectureDashboard() {
                             <button
                               onClick={() => {
                                 setActiveMenuId(null);
-                                router.push(`/pipeline?projectId=${project.id}`);
+                                router.push(`/dashboard`);
                               }}
                               className="w-full px-3 py-2 text-left hover:bg-zinc-50 flex items-center gap-2 text-zinc-700 hover:text-zinc-950"
                             >
-                              <GitPullRequest className="w-3.5 h-3.5 text-zinc-500" />
-                              <span>View in Pipeline</span>
+                              <LayoutDashboard className="w-3.5 h-3.5 text-zinc-500" />
+                              <span>View in Cockpit</span>
                             </button>
                           </div>
                         )}

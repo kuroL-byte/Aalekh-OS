@@ -122,7 +122,7 @@ export default function CivilSiteMaster() {
     project_id: '',
     location_room: '',
     trade_category: 'civil',
-    severity: 'moderate' as const,
+    severity: 'moderate' as 'cosmetic' | 'moderate' | 'critical',
     description: '',
   });
 

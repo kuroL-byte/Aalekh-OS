@@ -18,14 +18,12 @@ import {
 
 export default function NavigationHeader() {
   const pathname = usePathname();
-  const { user, logout } = useAuth();
+  const { user, signOut } = useAuth();
 
   if (pathname === '/login' || !user) return null;
 
   const allNavLinks = [
-    { label: 'Executive Home', href: '/', icon: Home, roles: ['ceo'] },
     { label: 'CEO Cockpit', href: '/dashboard', icon: LayoutDashboard, roles: ['ceo'] },
-    { label: '16-Stage Pipeline', href: '/pipeline', icon: GitPullRequest, roles: ['ceo', 'architecture', 'design', 'site_engineering', 'procurement'] },
     { label: 'Architecture', href: '/architecture', icon: Compass, roles: ['ceo', 'architecture'] },
     { label: 'Design Studio', href: '/design', icon: Palette, roles: ['ceo', 'design', 'architecture'] },
     { label: 'Site Operations', href: '/site', icon: HardHat, roles: ['ceo', 'site_engineering'] },
@@ -84,8 +82,8 @@ export default function NavigationHeader() {
 
           
           <button
-            onClick={logout}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-red-400 hover:text-red-300 hover:bg-red-950/40 border border-red-900/40 transition-all shrink-0 ml-1"
+            onClick={signOut}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-red-400 hover:text-red-300 hover:bg-red-950/40 border border-red-900/40 transition-all shrink-0 ml-1 cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5" />
             <span>Sign Out</span>

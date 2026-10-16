@@ -2,8 +2,9 @@
 
 import React, { useEffect } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import { useAuth } from '@/context/AuthContext';
-import { isRouteAllowed, DEPARTMENT_HOME_ROUTES } from '@/lib/rolePermissions';
+import { useAuth, getDepartmentHome } from '@/context/AuthContext';
+import { isRouteAllowed } from '@/lib/rolePermissions';
+import { studioToast } from '@/lib/toast';
 
 export default function RouteGuard({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
@@ -18,31 +19,34 @@ export default function RouteGuard({ children }: { children: React.ReactNode }) 
       return;
     }
 
+    const targetHome = getDepartmentHome(user?.department) || '/dashboard';
+
     if (user && pathname === '/login') {
-      const targetHome = DEPARTMENT_HOME_ROUTES[user.department] || '/pipeline';
       router.replace(targetHome);
       return;
     }
 
     if (user) {
-      if (pathname === '/' && user.department !== 'ceo') {
-        const targetHome = DEPARTMENT_HOME_ROUTES[user.department];
+      if (pathname === '/' || pathname === '/pipeline') {
         router.replace(targetHome);
         return;
       }
 
-      const allowed = isRouteAllowed(pathname, user.department);
+      const allowed = isRouteAllowed(pathname, user.department as any);
       if (!allowed) {
-        const fallbackRoute = DEPARTMENT_HOME_ROUTES[user.department] || '/pipeline';
-        router.replace(fallbackRoute);
+        studioToast.error('Access Restricted', 'CEO Master Dashboard is restricted exclusively to Executive Leadership.');
+        router.replace(targetHome);
       }
     }
   }, [user, loading, pathname, router]);
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#F7F6F2] flex items-center justify-center">
-        <div className="w-6 h-6 border-2 border-zinc-900 border-t-transparent rounded-full animate-spin" />
+      <div className="min-h-screen bg-[#FAF8F5] flex flex-col items-center justify-center gap-3">
+        <div className="w-10 h-10 rounded-2xl bg-[#053229] flex items-center justify-center text-[#72B0AB] font-bold text-lg shadow-sm">
+          A
+        </div>
+        <div className="w-5 h-5 border-2 border-[#053229] border-t-transparent rounded-full animate-spin" />
       </div>
     );
   }
@@ -51,13 +55,12 @@ export default function RouteGuard({ children }: { children: React.ReactNode }) 
     return null;
   }
 
-  if (user && pathname !== '/login') {
-    if (pathname === '/' && user.department !== 'ceo') {
-      return null;
-    }
-    if (!isRouteAllowed(pathname, user.department)) {
-      return null;
-    }
+  if (user && (pathname === '/login' || pathname === '/' || pathname === '/pipeline')) {
+    return null;
+  }
+
+  if (user && !isRouteAllowed(pathname, user.department as any)) {
+    return null;
   }
 
   return <>{children}</>;

@@ -4,18 +4,59 @@ import React, { useState, useEffect } from 'react';
 import { createClient } from '@/lib/supabaseClient';
 import { useAuth } from '@/context/AuthContext';
 import { studioToast } from '@/lib/toast';
-import { CalendarDays, X, Loader2, Clock, CheckCircle2 } from 'lucide-react';
+import {
+  CalendarDays,
+  X,
+  Loader2,
+  Clock,
+  History,
+  CheckCircle2,
+  XCircle,
+  FileText,
+  Send,
+  ShieldCheck,
+  ExternalLink,
+  Info
+} from 'lucide-react';
+import LeaveDetailsModal, { LeaveRequestRecord } from './LeaveDetailsModal';
 
 interface ApplyLeaveModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSubmitted?: () => void;
+  initialTab?: 'apply' | 'history';
 }
 
-export default function ApplyLeaveModal({ isOpen, onClose, onSubmitted }: ApplyLeaveModalProps) {
+interface UserLeaveRecord {
+  id: string;
+  leave_type: string;
+  start_date: string;
+  end_date: string;
+  days_count: number;
+  reason: string;
+  status: 'pending' | 'approved' | 'rejected' | string;
+  created_at: string;
+  reviewed_by?: string | null;
+}
+
+const calculateDays = (startStr: string, endStr: string) => {
+  const start = new Date(startStr);
+  const end = new Date(endStr);
+  const diffTime = end.getTime() - start.getTime();
+  const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24)) + 1;
+  return diffDays > 0 ? diffDays : 1;
+};
+
+export default function ApplyLeaveModal({
+  isOpen,
+  onClose,
+  onSubmitted,
+  initialTab = 'history',
+}: ApplyLeaveModalProps) {
   const { user } = useAuth();
   const supabase = createClient();
 
+  const [activeTab, setActiveTab] = useState<'apply' | 'history'>(initialTab);
   const [leaveType, setLeaveType] = useState('Casual Leave');
   const [startDate, setStartDate] = useState(new Date().toISOString().split('T')[0]);
   const [endDate, setEndDate] = useState(new Date().toISOString().split('T')[0]);
@@ -27,35 +68,94 @@ export default function ApplyLeaveModal({ isOpen, onClose, onSubmitted }: ApplyL
   const [allocatedLeaves, setAllocatedLeaves] = useState(18);
   const [leavesTaken, setLeavesTaken] = useState(0);
 
-  useEffect(() => {
-    if (user?.id) {
-      loadUserLeaveBalance();
-    }
-  }, [user?.id]);
+  // User's previous leave history
+  const [userHistory, setUserHistory] = useState<UserLeaveRecord[]>([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
 
-  // Auto-calculate days when dates change
-  useEffect(() => {
-    if (startDate && endDate) {
-      const start = new Date(startDate);
-      const end = new Date(endDate);
-      const diffTime = end.getTime() - start.getTime();
-      const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24)) + 1;
-      setDaysCount(diffDays > 0 ? diffDays : 1);
-    }
-  }, [startDate, endDate]);
+  // Leave Details Modal state
+  const [selectedLeaveForDetails, setSelectedLeaveForDetails] = useState<LeaveRequestRecord | null>(null);
+  const [isDetailsModalOpen, setIsDetailsModalOpen] = useState(false);
 
-  const loadUserLeaveBalance = async () => {
+  useEffect(() => {
+    if (isOpen && initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [isOpen, initialTab]);
+
+  useEffect(() => {
+    let ignore = false;
+    if (user?.id && isOpen) {
+      supabase
+        .from('user_profiles')
+        .select('allocated_leaves_per_year, leaves_taken')
+        .eq('id', user.id)
+        .maybeSingle()
+        .then(({ data }) => {
+          if (!ignore && data) {
+            setAllocatedLeaves(data.allocated_leaves_per_year ?? 18);
+            setLeavesTaken(data.leaves_taken ?? 0);
+          }
+        });
+
+      supabase
+        .from('leave_requests')
+        .select('id, leave_type, start_date, end_date, days_count, reason, status, created_at, reviewed_by')
+        .eq('user_id', user.id)
+        .order('created_at', { ascending: false })
+        .then(({ data }) => {
+          if (!ignore && data) {
+            setUserHistory(data as UserLeaveRecord[]);
+          }
+        });
+    }
+
+    return () => {
+      ignore = true;
+    };
+  }, [user?.id, isOpen, supabase]);
+
+  const refreshUserData = async () => {
     if (!user?.id) return;
-    const { data } = await supabase
-      .from('user_profiles')
-      .select('allocated_leaves_per_year, leaves_taken')
-      .eq('id', user.id)
-      .maybeSingle();
+    setLoadingHistory(true);
+    try {
+      const [balRes, histRes] = await Promise.all([
+        supabase
+          .from('user_profiles')
+          .select('allocated_leaves_per_year, leaves_taken')
+          .eq('id', user.id)
+          .maybeSingle(),
+        supabase
+          .from('leave_requests')
+          .select('id, leave_type, start_date, end_date, days_count, reason, status, created_at, reviewed_by')
+          .eq('user_id', user.id)
+          .order('created_at', { ascending: false }),
+      ]);
 
-    if (data) {
-      setAllocatedLeaves(data.allocated_leaves_per_year ?? 18);
-      setLeavesTaken(data.leaves_taken ?? 0);
+      if (balRes.data) {
+        setAllocatedLeaves(balRes.data.allocated_leaves_per_year ?? 18);
+        setLeavesTaken(balRes.data.leaves_taken ?? 0);
+      }
+      if (histRes.data) {
+        setUserHistory(histRes.data as UserLeaveRecord[]);
+      }
+    } finally {
+      setLoadingHistory(false);
     }
+  };
+
+  const handleStartDateChange = (val: string) => {
+    setStartDate(val);
+    if (new Date(endDate) < new Date(val)) {
+      setEndDate(val);
+      setDaysCount(1);
+    } else {
+      setDaysCount(calculateDays(val, endDate));
+    }
+  };
+
+  const handleEndDateChange = (val: string) => {
+    setEndDate(val);
+    setDaysCount(calculateDays(startDate, val));
   };
 
   const remainingBalance = allocatedLeaves - leavesTaken;
@@ -63,6 +163,11 @@ export default function ApplyLeaveModal({ isOpen, onClose, onSubmitted }: ApplyL
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user?.id) return;
+
+    if (new Date(endDate) < new Date(startDate)) {
+      studioToast.error('Invalid Dates', 'End date cannot be prior to start date.');
+      return;
+    }
 
     if (daysCount > remainingBalance) {
       studioToast.error('Quota Exceeded', `You have ${remainingBalance} days remaining in your annual quota.`);
@@ -85,11 +190,12 @@ export default function ApplyLeaveModal({ isOpen, onClose, onSubmitted }: ApplyL
 
       studioToast.success(
         'Leave Application Submitted',
-        `Request for ${daysCount} ${daysCount === 1 ? 'day' : 'days'} sent to HR for governance sign-off.`
+        `Request for ${daysCount} ${daysCount === 1 ? 'day' : 'days'} sent to CEO for executive approval.`
       );
 
       setReason('');
-      onClose();
+      await refreshUserData();
+      setActiveTab('history');
       if (onSubmitted) onSubmitted();
     } catch (err: unknown) {
       const msg = (err as { message?: string })?.message || 'Could not submit leave application';
@@ -102,133 +208,360 @@ export default function ApplyLeaveModal({ isOpen, onClose, onSubmitted }: ApplyL
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#053229]/60 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white border border-[#A78D78]/30 rounded-3xl w-full max-w-md p-6 shadow-2xl space-y-4">
-        
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-[#A78D78]/20 pb-3">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 bg-[#053229] text-[#E1D4C2] rounded-xl shadow-xs">
-              <CalendarDays className="w-5 h-5 text-[#72B0AB]" />
+    <>
+      <div className="fixed inset-0 z-50 bg-[#053229]/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+        <div className="bg-white border border-[#A78D78]/30 rounded-3xl w-full max-w-2xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+          
+          {/* Header */}
+          <div className="px-6 py-4 bg-gradient-to-r from-[#053229] to-[#074337] text-[#E1D4C2] flex items-center justify-between shrink-0 border-b border-[#A78D78]/20">
+            <div className="flex items-center gap-3">
+              <div className="p-2 bg-[#72B0AB]/20 border border-[#72B0AB]/40 text-[#72B0AB] rounded-xl shadow-xs">
+                <CalendarDays className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h3 className="font-bold text-base text-[#E1D4C2]">
+                    My Leave Portal & Record Ledger
+                  </h3>
+                  <span className="px-2 py-0.2 rounded-full text-[9px] font-mono font-bold bg-[#72B0AB]/20 text-[#BCDDDC] border border-[#72B0AB]/30 uppercase">
+                    Personal Record
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#A78D78]">
+                  Personal leave history, live annual balance & executive CEO sign-off ledger
+                </p>
+              </div>
             </div>
-            <div>
-              <h3 className="font-bold text-[#053229] text-base">Apply for Studio Leave</h3>
-              <p className="text-[11px] text-[#355E58]">Submitted to People & Culture (HR)</p>
-            </div>
-          </div>
-          <button onClick={onClose} className="text-[#355E58] hover:text-[#053229] cursor-pointer">
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        {/* Live Leave Balance Card */}
-        <div className="bg-[#FAF8F5] border border-[#A78D78]/25 rounded-2xl p-3.5 flex items-center justify-between">
-          <div>
-            <span className="text-[10px] font-mono uppercase font-bold text-[#355E58] block">
-              Available Leave Quota
-            </span>
-            <div className="text-xl font-black text-[#053229]">
-              {remainingBalance} <span className="text-xs font-semibold text-[#355E58]">Days Remaining</span>
-            </div>
-          </div>
-          <div className="text-right text-[11px] font-mono text-[#A78D78]">
-            <div>Allocated: {allocatedLeaves}</div>
-            <div>Utilized: {leavesTaken}</div>
-          </div>
-        </div>
-
-        <form onSubmit={handleSubmit} className="space-y-3.5">
-          <div>
-            <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
-              Leave Category
-            </label>
-            <select
-              value={leaveType}
-              onChange={(e) => setLeaveType(e.target.value)}
-              className="w-full px-3 py-2 bg-white border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
-            >
-              <option value="Casual Leave">Casual Leave</option>
-              <option value="Sick Leave">Sick Leave</option>
-              <option value="Compensatory Off">Compensatory Off</option>
-              <option value="Bereavement Leave">Bereavement Leave</option>
-            </select>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
-                Start Date
-              </label>
-              <input
-                type="date"
-                required
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                className="w-full px-3 py-2 font-mono border border-[#A78D78]/30 rounded-xl text-xs text-[#053229] focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
-                End Date
-              </label>
-              <input
-                type="date"
-                required
-                value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
-                className="w-full px-3 py-2 font-mono border border-[#A78D78]/30 rounded-xl text-xs text-[#053229] focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
-              Requested Duration (Days)
-            </label>
-            <input
-              type="number"
-              min={1}
-              required
-              value={daysCount}
-              onChange={(e) => setDaysCount(Number(e.target.value))}
-              className="w-full px-3 py-2 font-mono border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none"
-            />
-          </div>
-
-          <div>
-            <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
-              Reason & Project Handover Plan
-            </label>
-            <textarea
-              rows={2}
-              required
-              placeholder="e.g. Medical appointment; drawing revisions handed over to Ar. Priya..."
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              className="w-full px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
-            />
-          </div>
-
-          <div className="pt-3 flex items-center justify-end gap-2 border-t border-[#A78D78]/20">
             <button
-              type="button"
               onClick={onClose}
-              className="px-4 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#355E58] hover:bg-[#FAF8F5] cursor-pointer"
+              className="p-1.5 rounded-xl hover:bg-[#355E58]/50 text-[#E1D4C2] transition-colors cursor-pointer"
             >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="px-5 py-2 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-md cursor-pointer disabled:opacity-50"
-            >
-              {submitting && <Loader2 className="w-4 h-4 animate-spin text-[#72B0AB]" />}
-              <span>Send Request to HR</span>
+              <X className="w-5 h-5" />
             </button>
           </div>
-        </form>
 
+          <div className="p-6 space-y-4 overflow-y-auto flex-1">
+            {/* Live Leave Balance Metric Card */}
+            <div className="bg-[#FAF8F5] border border-[#A78D78]/25 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+              <div>
+                <span className="text-[10px] font-mono uppercase font-bold text-[#355E58] block">
+                  Available Annual Leave Quota
+                </span>
+                <div className="text-2xl font-black text-[#053229] mt-0.5">
+                  {remainingBalance}{' '}
+                  <span className="text-xs font-semibold text-[#355E58]">Days Remaining</span>
+                </div>
+              </div>
+              <div className="flex items-center gap-4 text-xs font-mono text-[#355E58]">
+                <div className="bg-white px-3 py-1.5 rounded-xl border border-[#A78D78]/20">
+                  <span className="text-[#A78D78] block text-[9px] uppercase font-bold">Allocated</span>
+                  <span className="font-bold text-[#053229]">{allocatedLeaves} days</span>
+                </div>
+                <div className="bg-white px-3 py-1.5 rounded-xl border border-[#A78D78]/20">
+                  <span className="text-[#A78D78] block text-[9px] uppercase font-bold">Utilized</span>
+                  <span className="font-bold text-emerald-800">{leavesTaken} days</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Tab Toggle: My Leave Records Ledger vs Apply for Leave */}
+            <div className="flex items-center gap-2 border-b border-[#A78D78]/20 pb-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('history');
+                  refreshUserData();
+                }}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                  activeTab === 'history'
+                    ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
+                    : 'text-[#355E58] hover:bg-[#FAF8F5]'
+                }`}
+              >
+                <History className="w-3.5 h-3.5" />
+                <span>My Leave Ledger ({userHistory.length})</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('apply')}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                  activeTab === 'apply'
+                    ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
+                    : 'text-[#355E58] hover:bg-[#FAF8F5]'
+                }`}
+              >
+                <CalendarDays className="w-3.5 h-3.5" />
+                <span>Apply for Leave</span>
+              </button>
+            </div>
+
+            {activeTab === 'apply' ? (
+              <form onSubmit={handleSubmit} className="space-y-4">
+                <div className="p-3 bg-amber-50/70 rounded-xl border border-amber-200/60 text-xs text-amber-900 flex items-start gap-2">
+                  <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <span>
+                    Your leave application will be routed directly to the Chief Executive Officer for executive approval. HR maintains your quota records and attendance ledger.
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
+                      Leave Category
+                    </label>
+                    <select
+                      value={leaveType}
+                      onChange={(e) => setLeaveType(e.target.value)}
+                      className="w-full px-3 py-2 bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none focus:ring-1 focus:ring-[#72B0AB]"
+                    >
+                      <option value="Casual Leave">Casual Leave</option>
+                      <option value="Sick Leave">Sick Leave</option>
+                      <option value="Privilege Leave">Privilege Leave</option>
+                      <option value="Bereavement Leave">Bereavement Leave</option>
+                      <option value="Compensatory Off">Compensatory Off</option>
+                      <option value="Unpaid Leave">Unpaid Leave</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
+                      Duration (Days)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      required
+                      value={daysCount}
+                      onChange={(e) => setDaysCount(Number(e.target.value))}
+                      className="w-full px-3 py-2 font-mono bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
+                      Start Date
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={startDate}
+                      onChange={(e) => handleStartDateChange(e.target.value)}
+                      className="w-full px-3 py-2 font-mono bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
+                      End Date
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={endDate}
+                      onChange={(e) => handleEndDateChange(e.target.value)}
+                      className="w-full px-3 py-2 font-mono bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
+                    Reason & Project Handover Plan
+                  </label>
+                  <textarea
+                    rows={3}
+                    required
+                    placeholder="e.g. Travel for family commitment; drawing revisions and site sync handed over to Aman Jain..."
+                    value={reason}
+                    onChange={(e) => setReason(e.target.value)}
+                    className="w-full px-3 py-2 bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
+                  />
+                </div>
+
+                <div className="pt-3 flex items-center justify-end gap-2 border-t border-[#A78D78]/20">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="px-4 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#355E58] hover:bg-[#FAF8F5] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="px-5 py-2 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-md cursor-pointer disabled:opacity-50"
+                  >
+                    {submitting ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin text-[#72B0AB]" />
+                        <span>Sending Request...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Send className="w-4 h-4 text-[#72B0AB]" />
+                        <span>Submit Request to CEO</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              /* MY LEAVE RECORDS LEDGER TAB */
+              <div className="space-y-3">
+                <div className="flex items-center justify-between text-xs text-[#355E58]">
+                  <span>
+                    Official Record &bull; Double-click any record to view detailed dossier
+                  </span>
+                  <span className="font-mono text-[10px] text-[#A78D78]">
+                    {userHistory.length} Total Applications
+                  </span>
+                </div>
+
+                <div className="space-y-2.5 max-h-96 overflow-y-auto pr-1">
+                  {loadingHistory ? (
+                    <div className="py-12 flex items-center justify-center text-xs text-[#355E58]">
+                      <Clock className="w-4 h-4 animate-spin mr-2 text-[#72B0AB]" /> Synchronizing personal records...
+                    </div>
+                  ) : userHistory.length === 0 ? (
+                    <div className="py-12 text-center text-xs text-[#355E58] border border-dashed border-[#A78D78]/30 rounded-2xl p-6">
+                      <FileText className="w-7 h-7 mx-auto mb-2 text-[#A78D78]/50" />
+                      <p className="font-bold text-[#053229]">No leave records found</p>
+                      <p className="text-[11px] text-[#355E58] mt-1">
+                        Switch to &quot;Apply for Leave&quot; above to log your first application.
+                      </p>
+                    </div>
+                  ) : (
+                    userHistory.map((item) => {
+                      const isApproved = item.status === 'approved';
+                      const isRejected = item.status === 'rejected';
+
+                      return (
+                        <div
+                          key={item.id}
+                          onDoubleClick={() => {
+                            setSelectedLeaveForDetails({
+                              ...item,
+                              user_id: user?.id || '',
+                              user: {
+                                full_name: user?.full_name,
+                                email: user?.email,
+                                department: user?.department,
+                                designation: user?.designation,
+                                allocated_leaves_per_year: allocatedLeaves,
+                                leaves_taken: leavesTaken,
+                              },
+                            });
+                            setIsDetailsModalOpen(true);
+                          }}
+                          className="p-3.5 rounded-2xl border border-[#A78D78]/25 bg-[#FAF8F5] hover:bg-white hover:border-[#72B0AB]/50 transition-all shadow-2xs flex flex-col gap-2 cursor-pointer group"
+                          title="Double-click to view complete dossier"
+                        >
+                          <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-2">
+                              <span className="font-bold text-xs text-[#053229] group-hover:text-[#355E58]">
+                                {item.leave_type}
+                              </span>
+                              <span className="font-mono text-[11px] text-[#355E58] font-bold">
+                                {item.days_count} {item.days_count === 1 ? 'day' : 'days'}
+                              </span>
+                            </div>
+
+                            {/* Status Badges */}
+                            {isApproved ? (
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
+                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                                Approved by CEO
+                              </span>
+                            ) : isRejected ? (
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-800 border border-red-300">
+                                <XCircle className="w-3.5 h-3.5 text-red-600" />
+                                Denied by CEO
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
+                                <Clock className="w-3.5 h-3.5 text-amber-600 animate-pulse" />
+                                Awaiting CEO Decision
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="text-[11px] font-mono text-[#355E58] flex items-center justify-between">
+                            <div>
+                              <strong>Schedule:</strong> {item.start_date} &rarr; {item.end_date}
+                            </div>
+                            <div className="text-[#A78D78] text-[10px]">
+                              Applied {new Date(item.created_at).toLocaleDateString([], { dateStyle: 'medium' })}
+                            </div>
+                          </div>
+
+                          <div className="text-xs text-[#355E58] bg-white p-2.5 rounded-xl border border-[#A78D78]/20 leading-relaxed">
+                            <p className="line-clamp-2">{item.reason}</p>
+                          </div>
+
+                          <div className="flex items-center justify-between pt-1 border-t border-[#A78D78]/15 text-[10px]">
+                            <span className="text-[#A78D78] font-mono">
+                              Audit Record ID: {item.id.slice(0, 8)}...
+                            </span>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedLeaveForDetails({
+                                  ...item,
+                                  user_id: user?.id || '',
+                                  user: {
+                                    full_name: user?.full_name,
+                                    email: user?.email,
+                                    department: user?.department,
+                                    designation: user?.designation,
+                                    allocated_leaves_per_year: allocatedLeaves,
+                                    leaves_taken: leavesTaken,
+                                  },
+                                });
+                                setIsDetailsModalOpen(true);
+                              }}
+                              className="text-[#053229] font-bold hover:underline flex items-center gap-1 cursor-pointer"
+                            >
+                              <span>View Dossier</span>
+                              <ExternalLink className="w-3 h-3 text-[#72B0AB]" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                <div className="pt-3 border-t border-[#A78D78]/20 flex items-center justify-between">
+                  <div className="text-[11px] text-[#355E58] flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>Synchronized with central HR compliance records</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="px-4 py-2 bg-[#053229] text-[#E1D4C2] rounded-xl text-xs font-bold hover:bg-[#355E58] transition-colors cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+        </div>
       </div>
-    </div>
+
+      {/* Nested Full Details Modal */}
+      <LeaveDetailsModal
+        isOpen={isDetailsModalOpen}
+        leave={selectedLeaveForDetails}
+        onClose={() => {
+          setIsDetailsModalOpen(false);
+          setSelectedLeaveForDetails(null);
+        }}
+      />
+    </>
   );
 }

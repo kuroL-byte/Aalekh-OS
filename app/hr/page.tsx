@@ -13,29 +13,94 @@ import {
   XCircle,
   Search,
   Edit2,
-  ShieldAlert,
   Plus,
   X,
   Loader2,
   Mail,
   MapPin,
-  CalendarDays
+  CalendarDays,
+  AlertTriangle,
+  Check,
+  UserPlus,
+  Trash2,
+  FileText,
+  CreditCard,
+  Building,
+  Briefcase,
+  Heart,
+  Filter,
+  Sparkles,
+  UserX,
+  HardHat,
+  Laptop,
+  Phone,
+  Info
 } from 'lucide-react';
+import LeaveDetailsModal, { LeaveRequestRecord } from '@/components/LeaveDetailsModal';
+import AddEmployeeModal from '@/components/AddEmployeeModal';
+import EmployeeDossierModal from '@/components/EmployeeDossierModal';
+import RemoveEmployeeModal from '@/components/RemoveEmployeeModal';
+import { EmployeeExtendedRecord } from '@/app/api/hr/employees/route';
 
-interface StaffProfile {
+export interface StaffProfile extends EmployeeExtendedRecord {
   id: string;
   email: string;
   full_name: string;
   department: string;
-  designation?: string;
-  role_title?: string;
-  employment_type?: string;
-  work_location?: string;
-  coa_registration_number?: string;
-  is_active: boolean;
   allocated_leaves_per_year: number;
   leaves_taken: number;
+  is_active: boolean;
 }
+
+const formatDeptName = (dept: string) => {
+  switch (dept) {
+    case 'architecture': return 'Architecture';
+    case 'site_engineering': return 'Civil & Site';
+    case 'procurement': return 'Procurement';
+    case 'hr': return 'People & HR';
+    case 'design': return 'Interior Design';
+    case 'ceo': return 'Executive CEO';
+    default: return dept ? dept.replace('_', ' ').toUpperCase() : 'General';
+  }
+};
+
+const getDeptBadgeStyle = (dept: string) => {
+  switch (dept) {
+    case 'architecture':
+      return 'bg-[#053229]/10 text-[#053229] border-[#053229]/25';
+    case 'site_engineering':
+      return 'bg-[#355E58]/15 text-[#2C4E49] border-[#355E58]/30';
+    case 'procurement':
+      return 'bg-emerald-50 text-emerald-800 border-emerald-200';
+    case 'hr':
+      return 'bg-purple-50 text-purple-800 border-purple-200';
+    case 'design':
+      return 'bg-[#A78D78]/15 text-[#6D5340] border-[#A78D78]/30';
+    case 'ceo':
+      return 'bg-[#053229] text-[#E1D4C2] border-[#72B0AB]/40 shadow-2xs';
+    default:
+      return 'bg-zinc-100 text-zinc-700 border-zinc-200';
+  }
+};
+
+const getAvatarStyles = (dept: string) => {
+  switch (dept) {
+    case 'architecture':
+      return 'bg-[#053229] text-[#E1D4C2] border-[#72B0AB]/30';
+    case 'site_engineering':
+      return 'bg-[#355E58] text-[#E1D4C2] border-[#A78D78]/30';
+    case 'procurement':
+      return 'bg-teal-800 text-teal-100 border-teal-600/30';
+    case 'hr':
+      return 'bg-purple-800 text-purple-100 border-purple-600/30';
+    case 'design':
+      return 'bg-[#6D5340] text-[#E1D4C2] border-[#A78D78]/30';
+    case 'ceo':
+      return 'bg-[#053229] text-[#E1D4C2] border-[#E1D4C2]/40 ring-1 ring-[#A78D78]/50';
+    default:
+      return 'bg-zinc-800 text-zinc-100 border-zinc-600';
+  }
+};
 
 interface ExecutiveMeeting {
   id: string;
@@ -59,11 +124,15 @@ interface LeaveRequest {
   reason: string;
   status: 'pending' | 'approved' | 'rejected';
   created_at: string;
+  reviewed_by?: string | null;
   staff?: {
     full_name: string;
     department: string;
-    designation: string;
-  };
+    designation?: string;
+  } | null;
+  reviewer?: {
+    full_name: string;
+  } | null;
 }
 
 export default function PeopleAndHRHub() {
@@ -80,6 +149,32 @@ export default function PeopleAndHRHub() {
   // Filters
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedDept, setSelectedDept] = useState('all');
+  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [locationFilter, setLocationFilter] = useState<string>('all');
+
+  // Employee Dossier Modal (Double-Click Trigger)
+  const [selectedStaffForDossier, setSelectedStaffForDossier] = useState<StaffProfile | null>(null);
+  const [isDossierModalOpen, setIsDossierModalOpen] = useState(false);
+
+  // Remove Employee Modal
+  const [selectedStaffForRemoval, setSelectedStaffForRemoval] = useState<StaffProfile | null>(null);
+  const [isRemoveModalOpen, setIsRemoveModalOpen] = useState(false);
+
+  // Leave Tab Filters
+  const [leaveStatusFilter, setLeaveStatusFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('pending');
+  const [leaveSearchQuery, setLeaveSearchQuery] = useState('');
+  const [leaveDeptFilter, setLeaveDeptFilter] = useState('all');
+  // Leave Details Modal (Double-Click Trigger)
+  const [selectedLeaveForModal, setSelectedLeaveForModal] = useState<LeaveRequestRecord | null>(null);
+  const [isLeaveDetailsModalOpen, setIsLeaveDetailsModalOpen] = useState(false);
+
+  // Reject Leave Modal State
+  const [rejectingRequest, setRejectingRequest] = useState<LeaveRequest | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [rejectSaving, setRejectSaving] = useState(false);
+
+  // Add New Staff Modal
+  const [isAddStaffModalOpen, setIsAddStaffModalOpen] = useState(false);
 
   // Staff Edit Modal
   const [isEditStaffModalOpen, setIsEditStaffModalOpen] = useState(false);
@@ -119,6 +214,8 @@ export default function PeopleAndHRHub() {
     reason: '',
   });
 
+
+
   // Strict Department Route Guard: Only CEO and HR are permitted
   useEffect(() => {
     if (!authLoading) {
@@ -137,35 +234,112 @@ export default function PeopleAndHRHub() {
   useEffect(() => {
     if (user && (user.department === 'hr' || user.department === 'ceo')) {
       loadHRData();
+
+      // Realtime subscription for instant leave request synchronization
+      const channel = supabase
+        .channel('hr-leave-realtime-channel')
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'leave_requests' },
+          (payload) => {
+            console.log('Realtime leave_requests change:', payload);
+            loadHRData();
+          }
+        )
+        .subscribe();
+
+      return () => {
+        supabase.removeChannel(channel);
+      };
     }
   }, [user]);
 
   async function loadHRData() {
     setLoading(true);
 
-    const [staffRes, meetingsRes, leavesRes] = await Promise.all([
-      supabase.from('user_profiles').select('*').order('full_name', { ascending: true }),
-      supabase.from('executive_meetings').select('*').order('scheduled_at', { ascending: false }),
-      supabase
-        .from('leave_requests')
-        .select(`
-          id, user_id, leave_type, start_date, end_date, days_count, reason, status, created_at,
-          staff:user_profiles(full_name, department, designation)
-        `)
-        .order('created_at', { ascending: false }),
-    ]);
+    try {
+      const [empRes, meetingsRes, leavesRes] = await Promise.all([
+        fetch('/api/hr/employees').then((r) => r.json()).catch(() => null),
+        supabase.from('executive_meetings').select('*').order('scheduled_at', { ascending: false }),
+        supabase
+          .from('leave_requests')
+          .select(`
+            id, user_id, leave_type, start_date, end_date, days_count, reason, status, created_at, reviewed_by,
+            staff:user_profiles!leave_requests_user_id_fkey(full_name, department, designation),
+            reviewer:user_profiles!leave_requests_reviewed_by_fkey(full_name)
+          `)
+          .order('created_at', { ascending: false }),
+      ]);
 
-    if (staffRes.data) {
-      setStaffList(staffRes.data as StaffProfile[]);
-      if (staffRes.data.length > 0 && !leaveForm.user_id) {
-        setLeaveForm((prev) => ({ ...prev, user_id: staffRes.data[0].id }));
+      if (empRes?.success && empRes.employees) {
+        setStaffList(empRes.employees as StaffProfile[]);
+        if (empRes.employees.length > 0 && !leaveForm.user_id) {
+          setLeaveForm((prev) => ({ ...prev, user_id: empRes.employees[0].id }));
+        }
+      } else {
+        const staffRes = await supabase.from('user_profiles').select('*').order('full_name', { ascending: true });
+        if (staffRes.data) {
+          setStaffList(staffRes.data as StaffProfile[]);
+          if (staffRes.data.length > 0 && !leaveForm.user_id) {
+            setLeaveForm((prev) => ({ ...prev, user_id: staffRes.data[0].id }));
+          }
+        }
       }
-    }
-    if (meetingsRes.data) setMeetings(meetingsRes.data as ExecutiveMeeting[]);
-    if (leavesRes.data) setLeaveRequests(leavesRes.data as unknown as LeaveRequest[]);
 
-    setLoading(false);
+      if (meetingsRes.error) {
+        console.error('Failed to load meetings:', meetingsRes.error);
+      } else if (meetingsRes.data) {
+        setMeetings(meetingsRes.data as ExecutiveMeeting[]);
+      }
+
+      if (leavesRes.error) {
+        console.error('Failed to load leave requests:', leavesRes.error);
+        studioToast.error('Leave Ledger Error', leavesRes.error.message);
+      } else if (leavesRes.data) {
+        setLeaveRequests(leavesRes.data as unknown as LeaveRequest[]);
+      }
+    } catch (err: unknown) {
+      console.error('loadHRData unexpected error:', err);
+    } finally {
+      setLoading(false);
+    }
   }
+
+  // Fallback staff details resolver
+  const getStaffForLeave = (req: LeaveRequest) => {
+    if (req.staff?.full_name) {
+      return {
+        full_name: req.staff.full_name,
+        department: req.staff.department || 'architecture',
+        designation: req.staff.designation || 'Staff Associate',
+      };
+    }
+    const matched = staffList.find((s) => s.id === req.user_id);
+    if (matched) {
+      return {
+        full_name: matched.full_name,
+        department: matched.department || 'architecture',
+        designation: matched.designation || 'Staff Associate',
+      };
+    }
+    return {
+      full_name: 'Studio Staff',
+      department: 'architecture',
+      designation: 'Associate',
+    };
+  };
+
+  // Staff remaining quota resolver
+  const getStaffBalance = (userId: string) => {
+    const staff = staffList.find((s) => s.id === userId);
+    const allocated = staff?.allocated_leaves_per_year ?? 18;
+    const taken = staff?.leaves_taken ?? 0;
+    return {
+      allocated,
+      taken,
+      remaining: allocated - taken,
+    };
+  };
 
   // --- STAFF EDIT HANDLERS ---
   const handleOpenEditStaff = (staff: StaffProfile) => {
@@ -254,21 +428,35 @@ export default function PeopleAndHRHub() {
   };
 
   // --- LEAVE ACTIONS ---
- // Inside app/hr/page.tsx, replace handleLeaveDecision:
-  const handleLeaveDecision = async (leaveId: string, userId: string, daysCount: number, decision: 'approved' | 'rejected') => {
+  const handleLeaveDecision = async (
+    leaveId: string,
+    userId: string,
+    daysCount: number,
+    decision: 'approved' | 'rejected',
+    note?: string
+  ) => {
     try {
       // 1. Update the leave request record
+      const updateData: { status: 'approved' | 'rejected'; reviewed_by: string | null; reason?: string } = {
+        status: decision,
+        reviewed_by: user?.id || null,
+      };
+
+      if (decision === 'rejected' && note?.trim()) {
+        const existing = leaveRequests.find((r) => r.id === leaveId);
+        updateData.reason = existing
+          ? `${existing.reason} (HR Rejection Note: ${note.trim()})`
+          : `HR Rejection Note: ${note.trim()}`;
+      }
+
       const { error: leaveErr } = await supabase
         .from('leave_requests')
-        .update({ 
-          status: decision, 
-          reviewed_by: user?.id || null 
-        })
+        .update(updateData)
         .eq('id', leaveId);
 
       if (leaveErr) throw leaveErr;
 
-      // 2. If approved, immediately deduct leave days from the employee's balance in user_profiles
+      // 2. If approved, immediately deduct leave days from employee's balance in user_profiles
       if (decision === 'approved') {
         const staff = staffList.find((s) => s.id === userId);
         const currentTaken = staff?.leaves_taken || 0;
@@ -294,7 +482,8 @@ export default function PeopleAndHRHub() {
         studioToast.info('Leave Application Rejected', 'No days deducted from employee balance.');
       }
 
-      // Refresh leave requests list
+      setRejectingRequest(null);
+      setRejectReason('');
       loadHRData();
     } catch (err: unknown) {
       const msg = (err as { message?: string })?.message || 'Database error processing leave';
@@ -304,7 +493,16 @@ export default function PeopleAndHRHub() {
 
   const handleLogLeave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!leaveForm.user_id) return;
+    if (!leaveForm.user_id) {
+      studioToast.error('Staff Required', 'Please select a staff member.');
+      return;
+    }
+
+    if (new Date(leaveForm.end_date) < new Date(leaveForm.start_date)) {
+      studioToast.error('Invalid Date Range', 'End date cannot be earlier than start date.');
+      return;
+    }
+
     setLeaveSaving(true);
 
     try {
@@ -351,46 +549,113 @@ export default function PeopleAndHRHub() {
     return null;
   }
 
+  // Computed Counts (All dynamic and updated when staff added/removed)
+  const totalStaffCount = staffList.length;
+  const activePersonnelCount = staffList.filter(
+    (s) => s.is_active && s.employment_status !== 'resigned' && s.employment_status !== 'terminated'
+  ).length;
+  const probationCount = staffList.filter(
+    (s) => s.employment_status === 'probation' || s.employment_type === 'probation'
+  ).length;
+  const confirmedCount = staffList.filter(
+    (s) => s.employment_status === 'confirmed' || (s.is_active && (!s.employment_status || s.employment_status === 'active'))
+  ).length;
+  const noticeCount = staffList.filter((s) => s.employment_status === 'notice_period').length;
+  const offboardedCount = staffList.filter(
+    (s) => !s.is_active || s.employment_status === 'resigned' || s.employment_status === 'terminated'
+  ).length;
+
+  // Work Location Counts
+  const studioCount = staffList.filter((s) => (s.work_location || 'studio') === 'studio').length;
+  const siteLocCount = staffList.filter((s) => s.work_location === 'site').length;
+  const hybridLocCount = staffList.filter((s) => s.work_location === 'hybrid' || s.work_location === 'remote').length;
+
+  // Department Breakdown Counts
+  const archCount = staffList.filter((s) => s.department === 'architecture').length;
+  const siteDeptCount = staffList.filter((s) => s.department === 'site_engineering').length;
+  const procureDeptCount = staffList.filter((s) => s.department === 'procurement').length;
+  const hrDeptCount = staffList.filter((s) => s.department === 'hr').length;
+  const designDeptCount = staffList.filter((s) => s.department === 'design').length;
+  const ceoDeptCount = staffList.filter((s) => s.department === 'ceo').length;
+
   const filteredStaff = staffList.filter((s) => {
     const matchesSearch =
       s.full_name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
       s.email?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (s.employee_id && s.employee_id.toLowerCase().includes(searchQuery.toLowerCase())) ||
+      (s.phone && s.phone.toLowerCase().includes(searchQuery.toLowerCase())) ||
       s.designation?.toLowerCase().includes(searchQuery.toLowerCase());
+
     const matchesDept = selectedDept === 'all' || s.department === selectedDept;
-    return matchesSearch && matchesDept;
+
+    let matchesStatus = true;
+    if (statusFilter === 'active') {
+      matchesStatus = s.is_active && s.employment_status !== 'resigned' && s.employment_status !== 'terminated';
+    } else if (statusFilter === 'probation') {
+      matchesStatus = s.employment_status === 'probation' || s.employment_type === 'probation';
+    } else if (statusFilter === 'confirmed') {
+      matchesStatus = s.employment_status === 'confirmed' || (s.is_active && (!s.employment_status || s.employment_status === 'active'));
+    } else if (statusFilter === 'notice_period') {
+      matchesStatus = s.employment_status === 'notice_period';
+    } else if (statusFilter === 'resigned') {
+      matchesStatus = !s.is_active || s.employment_status === 'resigned' || s.employment_status === 'terminated';
+    }
+
+    let matchesLocation = true;
+    if (locationFilter === 'studio') {
+      matchesLocation = (s.work_location || 'studio') === 'studio';
+    } else if (locationFilter === 'site') {
+      matchesLocation = s.work_location === 'site';
+    } else if (locationFilter === 'hybrid') {
+      matchesLocation = s.work_location === 'hybrid' || s.work_location === 'remote';
+    }
+
+    return matchesSearch && matchesDept && matchesStatus && matchesLocation;
   });
 
   const pendingLeaves = leaveRequests.filter((l) => l.status === 'pending');
 
   return (
-    <div className="min-h-screen bg-[#FAF8F5] text-[#053229] p-4 md:p-6 space-y-6 font-sans selection:bg-[#A78D78] selection:text-white">
+    <div className="max-w-[1580px] mx-auto p-4 md:p-6 lg:p-8 space-y-6 font-sans selection:bg-[#A78D78] selection:text-white">
       
       {/* Header Banner */}
-      <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-center gap-3.5">
-          <div className="p-3 bg-[#053229] text-[#E1D4C2] rounded-xl shadow-md">
+      <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-5 md:p-6 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex items-center gap-4">
+          <div className="p-3.5 bg-[#053229] text-[#E1D4C2] rounded-2xl shadow-sm border border-[#72B0AB]/20">
             <Users2 className="w-7 h-7 text-[#72B0AB]" />
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <span className="text-[10px] font-mono font-bold uppercase tracking-wider bg-[#053229] text-[#E1D4C2] px-2 py-0.5 rounded">
-                People & Culture
+              <span className="text-[10px] font-mono font-bold uppercase tracking-wider bg-[#053229] text-[#E1D4C2] px-2.5 py-0.5 rounded-full">
+                People &amp; Culture Hub
               </span>
               <span className="text-xs text-[#355E58] font-mono">
-                {user.department === 'ceo' ? 'Executive Director View' : 'HR Governance'}
+                {user.department === 'ceo' ? 'Executive Leadership View' : 'Studio HR Governance'}
               </span>
             </div>
-            <h1 className="text-xl md:text-2xl font-black tracking-tight text-[#053229] mt-0.5">
-              Staff Governance, Attendance & Appraisals
+            <h1 className="text-xl md:text-2xl font-black tracking-tight text-[#053229] mt-1">
+              Staff Directory &amp; Workforce Governance
             </h1>
+            <p className="text-xs text-[#A78D78] mt-0.5">
+              Master employee records, statutory KYC compliance, leave management &amp; studio roles
+            </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 self-start md:self-auto">
+        <div className="flex items-center gap-2.5 self-start md:self-auto">
+          {activeTab === 'directory' && (
+            <button
+              onClick={() => setIsAddStaffModalOpen(true)}
+              className="px-4 py-2.5 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] border border-[#72B0AB]/30 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-sm hover:shadow cursor-pointer"
+            >
+              <UserPlus className="w-4 h-4 text-[#72B0AB]" /> Onboard New Employee
+            </button>
+          )}
+
           {activeTab === 'meetings' && (
             <button
               onClick={() => setIsMeetingModalOpen(true)}
-              className="px-4 py-2 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] border border-[#A78D78]/30 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-xs cursor-pointer"
+              className="px-4 py-2.5 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] border border-[#72B0AB]/30 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-sm hover:shadow cursor-pointer"
             >
               <Plus className="w-4 h-4 text-[#72B0AB]" /> Schedule Review / Sync
             </button>
@@ -399,7 +664,7 @@ export default function PeopleAndHRHub() {
           {activeTab === 'leaves' && (
             <button
               onClick={() => setIsLeaveModalOpen(true)}
-              className="px-4 py-2 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] border border-[#A78D78]/30 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-xs cursor-pointer"
+              className="px-4 py-2.5 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] border border-[#72B0AB]/30 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-sm hover:shadow cursor-pointer"
             >
               <Plus className="w-4 h-4 text-[#72B0AB]" /> Apply Leave for Staff
             </button>
@@ -407,36 +672,228 @@ export default function PeopleAndHRHub() {
         </div>
       </div>
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-4 shadow-xs">
-          <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#355E58]">Total Studio Staff</span>
-          <div className="text-2xl font-black text-[#053229] mt-1">{staffList.length} Members</div>
-          <p className="text-[11px] text-[#A78D78] mt-0.5 font-mono">Across 5 departments</p>
-        </div>
-
-        <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-4 shadow-xs">
-          <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#355E58]">Active Personnel</span>
-          <div className="text-2xl font-black text-emerald-800 mt-1">
-            {staffList.filter((s) => s.is_active).length} Active
+      {/* KPI & Summary Workforce Metric Cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        {/* Total Studio Staff */}
+        <div
+          onClick={() => {
+            setSelectedDept('all');
+            setStatusFilter('all');
+            setLocationFilter('all');
+          }}
+          className="bg-white border border-[#A78D78]/25 rounded-2xl p-4 shadow-xs hover:border-[#72B0AB]/50 transition-all cursor-pointer group"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#355E58]">
+              Total Studio Staff
+            </span>
+            <Users2 className="w-4 h-4 text-[#72B0AB] group-hover:scale-110 transition-transform" />
           </div>
-          <p className="text-[11px] text-[#A78D78] mt-0.5 font-mono">Studio, site & hybrid</p>
+          <div className="text-2xl font-black text-[#053229] mt-1">{totalStaffCount} Personnel</div>
+          <p className="text-[11px] text-[#A78D78] mt-0.5 font-mono">
+            {activePersonnelCount} active &bull; {offboardedCount} offboarded
+          </p>
         </div>
 
-        <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-4 shadow-xs">
-          <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#FE9179]">Pending Leave Requests</span>
+        {/* Active Personnel */}
+        <div
+          onClick={() => setStatusFilter(statusFilter === 'active' ? 'all' : 'active')}
+          className={`border rounded-2xl p-4 shadow-xs transition-all cursor-pointer group ${
+            statusFilter === 'active'
+              ? 'bg-emerald-50 border-emerald-400 ring-2 ring-emerald-200'
+              : 'bg-white border-[#A78D78]/25 hover:border-emerald-300'
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#355E58]">
+              Active Personnel
+            </span>
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 group-hover:scale-110 transition-transform" />
+          </div>
+          <div className="text-2xl font-black text-emerald-800 mt-1">{activePersonnelCount} Active</div>
+          <p className="text-[11px] text-[#355E58] mt-0.5 font-mono">
+            {confirmedCount} confirmed &bull; {probationCount} probation
+          </p>
+        </div>
+
+        {/* Probation & Notice */}
+        <div
+          onClick={() => setStatusFilter(statusFilter === 'probation' ? 'all' : 'probation')}
+          className={`border rounded-2xl p-4 shadow-xs transition-all cursor-pointer group ${
+            statusFilter === 'probation'
+              ? 'bg-amber-50 border-amber-400 ring-2 ring-amber-200'
+              : 'bg-white border-[#A78D78]/25 hover:border-amber-300'
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#355E58]">
+              Probation &amp; Notice
+            </span>
+            <Clock className="w-4 h-4 text-amber-600 group-hover:scale-110 transition-transform" />
+          </div>
+          <div className="text-2xl font-black text-[#053229] mt-1">
+            {probationCount} <span className="text-xs font-bold text-amber-700">Probation</span>
+          </div>
+          <p className="text-[11px] text-[#A78D78] mt-0.5 font-mono">
+            {noticeCount} notice period &bull; {offboardedCount} resigned
+          </p>
+        </div>
+
+        {/* Leaves & Scheduled Syncs */}
+        <div
+          onClick={() => setActiveTab('leaves')}
+          className="bg-white border border-[#A78D78]/25 rounded-2xl p-4 shadow-xs hover:border-[#FE9179]/50 transition-all cursor-pointer group"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#FE9179]">
+              Leaves &amp; Governance
+            </span>
+            <CalendarDays className="w-4 h-4 text-[#FE9179] group-hover:scale-110 transition-transform" />
+          </div>
           <div className="text-2xl font-black text-[#053229] mt-1">
             {pendingLeaves.length} <span className="text-xs font-bold text-[#FE9179]">Awaiting Signoff</span>
           </div>
-          <p className="text-[11px] text-[#355E58] mt-0.5">Leave governance ledger</p>
+          <p className="text-[11px] text-[#355E58] mt-0.5 font-mono">
+            {meetings.filter((m) => m.status === 'scheduled').length} syncs scheduled
+          </p>
+        </div>
+      </div>
+
+      {/* Workforce Summary Distribution Bar (Matching Image 1) */}
+      <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-3.5 shadow-2xs space-y-2.5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+          <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#355E58] flex items-center gap-1.5">
+            <Filter className="w-3.5 h-3.5 text-[#72B0AB]" />
+            <span>Interactive Workforce Filter &amp; Distribution Strip</span>
+          </span>
+          <span className="text-[10px] text-[#A78D78] font-mono">
+            Showing {filteredStaff.length} of {totalStaffCount} records
+          </span>
         </div>
 
-        <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-4 shadow-xs">
-          <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#355E58]">Scheduled Syncs</span>
-          <div className="text-2xl font-black text-[#053229] mt-1">
-            {meetings.filter((m) => m.status === 'scheduled').length} Upcoming
+        {/* Filter Pills: Status & Location & Department */}
+        <div className="flex items-center gap-2 flex-wrap text-xs">
+          {/* Status Filters */}
+          <div className="flex items-center gap-1 bg-[#FAF8F5] p-1 rounded-xl border border-[#A78D78]/20">
+            <button
+              type="button"
+              onClick={() => setStatusFilter('all')}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                statusFilter === 'all'
+                  ? 'bg-[#053229] text-[#E1D4C2]'
+                  : 'text-[#355E58] hover:bg-white'
+              }`}
+            >
+              All ({totalStaffCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setStatusFilter('active')}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                statusFilter === 'active'
+                  ? 'bg-emerald-700 text-white'
+                  : 'text-emerald-800 hover:bg-white'
+              }`}
+            >
+              Active ({activePersonnelCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setStatusFilter('probation')}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                statusFilter === 'probation'
+                  ? 'bg-amber-600 text-white'
+                  : 'text-amber-800 hover:bg-white'
+              }`}
+            >
+              Probation ({probationCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setStatusFilter('confirmed')}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                statusFilter === 'confirmed'
+                  ? 'bg-[#355E58] text-[#E1D4C2]'
+                  : 'text-[#355E58] hover:bg-white'
+              }`}
+            >
+              Confirmed ({confirmedCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setStatusFilter('resigned')}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                statusFilter === 'resigned'
+                  ? 'bg-zinc-700 text-white'
+                  : 'text-zinc-600 hover:bg-white'
+              }`}
+            >
+              Offboarded ({offboardedCount})
+            </button>
           </div>
-          <p className="text-[11px] text-[#A78D78] mt-0.5 font-mono">Appraisals & interviews</p>
+
+          {/* Location Filters */}
+          <div className="flex items-center gap-1 bg-[#FAF8F5] p-1 rounded-xl border border-[#A78D78]/20">
+            <button
+              type="button"
+              onClick={() => setLocationFilter('all')}
+              className={`px-2 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                locationFilter === 'all'
+                  ? 'bg-[#053229] text-[#E1D4C2]'
+                  : 'text-[#355E58] hover:bg-white'
+              }`}
+            >
+              All Loc ({totalStaffCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setLocationFilter('studio')}
+              className={`px-2 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                locationFilter === 'studio'
+                  ? 'bg-[#053229] text-[#E1D4C2]'
+                  : 'text-[#355E58] hover:bg-white'
+              }`}
+            >
+              Studio ({studioCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setLocationFilter('site')}
+              className={`px-2 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                locationFilter === 'site'
+                  ? 'bg-[#B89D47] text-white'
+                  : 'text-[#8a7229] hover:bg-white'
+              }`}
+            >
+              Site ({siteLocCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setLocationFilter('hybrid')}
+              className={`px-2 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                locationFilter === 'hybrid'
+                  ? 'bg-[#72B0AB] text-[#053229]'
+                  : 'text-[#355E58] hover:bg-white'
+              }`}
+            >
+              Hybrid ({hybridLocCount})
+            </button>
+          </div>
+
+          {(statusFilter !== 'all' || locationFilter !== 'all' || selectedDept !== 'all') && (
+            <button
+              type="button"
+              onClick={() => {
+                setStatusFilter('all');
+                setLocationFilter('all');
+                setSelectedDept('all');
+                setSearchQuery('');
+              }}
+              className="text-[11px] text-red-600 font-bold hover:underline cursor-pointer ml-auto"
+            >
+              Reset Filters
+            </button>
+          )}
         </div>
       </div>
 
@@ -451,7 +908,7 @@ export default function PeopleAndHRHub() {
           }`}
         >
           <Users2 className="w-3.5 h-3.5" />
-          <span>Staff Directory ({staffList.length})</span>
+          <span>Staff Master Directory ({staffList.length})</span>
         </button>
 
         <button
@@ -475,7 +932,7 @@ export default function PeopleAndHRHub() {
           }`}
         >
           <Calendar className="w-3.5 h-3.5" />
-          <span>Appraisals & Reviews ({meetings.length})</span>
+          <span>Appraisals &amp; Reviews ({meetings.length})</span>
         </button>
       </div>
 
@@ -487,206 +944,605 @@ export default function PeopleAndHRHub() {
         <>
           {/* TAB 1: STAFF DIRECTORY */}
           {activeTab === 'directory' && (
-            <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-5 shadow-xs space-y-4">
-              <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
-                <div className="relative w-full sm:w-80">
-                  <Search className="w-3.5 h-3.5 text-[#355E58] absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    placeholder="Search name, designation, or email..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    className="w-full pl-9 pr-3 py-1.5 bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs text-[#053229] focus:outline-none focus:ring-1 focus:ring-[#72B0AB]"
-                  />
+            <div className="bg-white border border-[#A78D78]/25 rounded-2xl shadow-xs overflow-hidden">
+              
+              {/* Directory Filter & Search Header */}
+              <div className="p-4 md:p-5 border-b border-[#A78D78]/20 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 bg-[#FAF8F5]/50">
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 flex-1">
+                  <div className="relative flex-1 sm:max-w-md">
+                    <Search className="w-4 h-4 text-[#355E58] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      placeholder="Search by name, employee code, email, designation..."
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      className="w-full pl-10 pr-9 py-2 bg-white border border-[#A78D78]/30 rounded-xl text-xs text-[#053229] placeholder:text-[#A78D78] focus:outline-none focus:ring-1.5 focus:ring-[#72B0AB] transition-all shadow-2xs"
+                    />
+                    {searchQuery && (
+                      <button
+                        onClick={() => setSearchQuery('')}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-[#A78D78] hover:text-[#053229] text-xs font-bold"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  <select
+                    value={selectedDept}
+                    onChange={(e) => setSelectedDept(e.target.value)}
+                    className="px-3.5 py-2 bg-white border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none focus:ring-1.5 focus:ring-[#72B0AB] shadow-2xs"
+                  >
+                    <option value="all">All Departments ({totalStaffCount})</option>
+                    <option value="architecture">Architecture ({archCount})</option>
+                    <option value="site_engineering">Civil &amp; Site ({siteDeptCount})</option>
+                    <option value="procurement">Procurement ({procureDeptCount})</option>
+                    <option value="hr">People &amp; HR ({hrDeptCount})</option>
+                    <option value="design">Interior Design ({designDeptCount})</option>
+                    <option value="ceo">Executive CEO ({ceoDeptCount})</option>
+                  </select>
+
+                  <select
+                    value={locationFilter}
+                    onChange={(e) => setLocationFilter(e.target.value)}
+                    className="px-3.5 py-2 bg-white border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none focus:ring-1.5 focus:ring-[#72B0AB] shadow-2xs"
+                  >
+                    <option value="all">All Locations ({totalStaffCount})</option>
+                    <option value="studio">Studio ({studioCount})</option>
+                    <option value="site">On Site ({siteLocCount})</option>
+                    <option value="hybrid">Hybrid / Remote ({hybridLocCount})</option>
+                  </select>
                 </div>
 
-                <select
-                  value={selectedDept}
-                  onChange={(e) => setSelectedDept(e.target.value)}
-                  className="w-full sm:w-auto px-3 py-1.5 bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none"
-                >
-                  <option value="all">All Departments</option>
-                  <option value="architecture">Architecture</option>
-                  <option value="site_engineering">Civil & Site</option>
-                  <option value="procurement">Procurement</option>
-                  <option value="hr">People & HR</option>
-                  <option value="ceo">Executive CEO</option>
-                </select>
+                <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                  <div className="hidden xl:flex items-center gap-1.5 text-[11px] text-[#A78D78] font-mono bg-white px-3 py-1.5 rounded-xl border border-[#A78D78]/25 shadow-2xs">
+                    <Info className="w-3.5 h-3.5 text-[#72B0AB]" />
+                    <span>Double-click row to open full KYC &amp; Banking dossier</span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setIsAddStaffModalOpen(true)}
+                    className="px-3.5 py-2 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all shadow-2xs cursor-pointer whitespace-nowrap"
+                  >
+                    <UserPlus className="w-3.5 h-3.5 text-[#72B0AB]" />
+                    <span>Add Employee</span>
+                  </button>
+                </div>
               </div>
 
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs border-collapse">
-                  <thead className="bg-[#FAF8F5] border-b border-[#A78D78]/20 text-[#355E58] font-mono uppercase text-[10px] tracking-wider">
-                    <tr>
-                      <th className="py-3 px-4">Staff Member</th>
-                      <th className="py-3 px-4">Department</th>
-                      <th className="py-3 px-4">Designation & Role</th>
-                      <th className="py-3 px-4">Work Location</th>
-                      <th className="py-3 px-4">COA Reg. No</th>
-                      <th className="py-3 px-4 text-center">Leave Balance</th>
-                      <th className="py-3 px-4 text-center">Status</th>
-                      <th className="py-3 px-4 text-right">Edit</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#A78D78]/15">
-                    {filteredStaff.map((staff) => {
-                      const balance = (staff.allocated_leaves_per_year || 18) - (staff.leaves_taken || 0);
-
-                      return (
-                        <tr key={staff.id} className="hover:bg-[#FAF8F5] transition-colors">
-                          <td className="py-3 px-4">
-                            <div className="font-bold text-[#053229] text-sm">{staff.full_name}</div>
-                            <div className="text-[11px] font-mono text-[#355E58] flex items-center gap-1">
-                              <Mail className="w-3 h-3 text-[#A78D78]" /> {staff.email}
-                            </div>
-                          </td>
-
-                          <td className="py-3 px-4">
-                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-[#053229] text-[#E1D4C2]">
-                              {staff.department.replace('_', ' ')}
-                            </span>
-                          </td>
-
-                          <td className="py-3 px-4">
-                            <div className="font-semibold text-[#053229]">{staff.designation || 'Staff Associate'}</div>
-                            <div className="text-[10px] text-[#A78D78] line-clamp-1">{staff.role_title}</div>
-                          </td>
-
-                          <td className="py-3 px-4 capitalize font-semibold text-[#355E58]">
-                            <span className="inline-flex items-center gap-1">
-                              <MapPin className="w-3 h-3 text-[#A78D78]" /> {staff.work_location || 'Studio'}
-                            </span>
-                          </td>
-
-                          <td className="py-3 px-4 font-mono text-[11px] text-[#355E58]">
-                            {staff.coa_registration_number || <span className="text-[#A78D78]/50">—</span>}
-                          </td>
-
-                          <td className="py-3 px-4 text-center font-mono text-[11px]">
-                            <span className="font-bold text-[#053229]">{balance}</span>
-                            <span className="text-[#A78D78]"> / {staff.allocated_leaves_per_year || 18}</span>
-                          </td>
-
-                          <td className="py-3 px-4 text-center">
-                            <span
-                              className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                                staff.is_active
-                                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                                  : 'bg-zinc-100 text-zinc-500'
-                              }`}
-                            >
-                              {staff.is_active ? 'Active' : 'Inactive'}
-                            </span>
-                          </td>
-
-                          <td className="py-3 px-4 text-right">
-                            <button
-                              onClick={() => handleOpenEditStaff(staff)}
-                              className="p-1.5 rounded-lg hover:bg-zinc-100 text-[#355E58] hover:text-[#053229] transition-colors cursor-pointer"
-                              title="Edit Profile"
-                            >
-                              <Edit2 className="w-3.5 h-3.5" />
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-
-          {/* TAB 2: LEAVE GOVERNANCE */}
-          {activeTab === 'leaves' && (
-            <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-5 shadow-xs space-y-4">
-              <div className="flex items-center justify-between border-b border-[#A78D78]/20 pb-3">
-                <h3 className="font-bold text-sm text-[#053229]">Staff Leave Applications Ledger</h3>
-                <span className="text-xs font-mono font-bold text-[#FE9179]">
-                  {pendingLeaves.length} Pending Approval
-                </span>
-              </div>
-
-              {leaveRequests.length === 0 ? (
-                <div className="py-16 text-center text-xs text-[#355E58] border border-dashed border-[#A78D78]/30 rounded-xl">
-                  No leave requests recorded yet. Click &quot;Apply Leave for Staff&quot; to log entries.
+              {filteredStaff.length === 0 ? (
+                <div className="py-20 text-center text-xs text-[#355E58] p-6">
+                  <div className="w-12 h-12 mx-auto mb-3 rounded-2xl bg-[#053229]/5 border border-[#A78D78]/25 flex items-center justify-center text-[#A78D78]">
+                    <Users2 className="w-6 h-6" />
+                  </div>
+                  <p className="font-bold text-sm text-[#053229]">No matching employee records</p>
+                  <p className="text-xs text-[#A78D78] mt-1 max-w-sm mx-auto">
+                    Try adjusting the search query, clearing filters, or onboard a new employee to get started.
+                  </p>
+                  <button
+                    onClick={() => {
+                      setSearchQuery('');
+                      setSelectedDept('all');
+                      setStatusFilter('all');
+                      setLocationFilter('all');
+                    }}
+                    className="mt-4 px-3.5 py-1.5 bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] hover:bg-white cursor-pointer"
+                  >
+                    Clear All Filters
+                  </button>
                 </div>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs border-collapse">
-                    <thead className="bg-[#FAF8F5] border-b border-[#A78D78]/20 text-[#355E58] font-mono uppercase text-[10px] tracking-wider">
+                  <table className="w-full text-left text-xs border-collapse min-w-[1180px]">
+                    <thead className="bg-[#FAF8F5] border-b border-[#A78D78]/20 text-[#355E58] font-mono uppercase text-[10px] tracking-wider select-none">
                       <tr>
-                        <th className="py-3 px-4">Staff Member</th>
-                        <th className="py-3 px-4">Leave Type</th>
-                        <th className="py-3 px-4">Date Range</th>
-                        <th className="py-3 px-4">Days</th>
-                        <th className="py-3 px-4">Reason / Notes</th>
-                        <th className="py-3 px-4">Status</th>
-                        <th className="py-3 px-4 text-right">Decision</th>
+                        <th className="py-3 px-3.5 text-center w-12">#</th>
+                        <th className="py-3 px-4">Staff Member &amp; ID</th>
+                        <th className="py-3 px-4">Department</th>
+                        <th className="py-3 px-4">Designation &amp; Specialty</th>
+                        <th className="py-3 px-4">Work Location</th>
+                        <th className="py-3 px-4">Blood &amp; Demographics</th>
+                        <th className="py-3 px-4">Annual Leave Balance</th>
+                        <th className="py-3 px-4 text-center">Employment Status</th>
+                        <th className="py-3 px-4 text-right">Actions</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#A78D78]/15">
-                      {leaveRequests.map((req) => (
-                        <tr key={req.id} className="hover:bg-[#FAF8F5] transition-colors">
-                          <td className="py-3 px-4">
-                            <div className="font-bold text-[#053229]">{req.staff?.full_name || 'Staff Member'}</div>
-                            <div className="text-[10px] font-mono text-[#355E58]">{req.staff?.department}</div>
-                          </td>
+                    <tbody className="divide-y divide-[#A78D78]/15 bg-white">
+                      {filteredStaff.map((staff, idx) => {
+                        const quota = staff.allocated_leaves_per_year || 18;
+                        const balance = quota - (staff.leaves_taken || 0);
+                        const leavePercent = Math.min(100, Math.max(0, (balance / quota) * 100));
 
-                          <td className="py-3 px-4 font-semibold text-[#053229]">{req.leave_type}</td>
+                        return (
+                          <tr
+                            key={staff.id}
+                            onDoubleClick={() => {
+                              setSelectedStaffForDossier(staff);
+                              setIsDossierModalOpen(true);
+                            }}
+                            className="hover:bg-[#FAF8F5]/90 transition-colors cursor-pointer group"
+                            title="Double-click to view complete dossier (Aadhar, PAN, Bank, Addresses)"
+                          >
+                            {/* # Index */}
+                            <td className="py-3.5 px-3.5 text-center font-mono text-[11px] text-[#A78D78] align-middle font-medium">
+                              {idx + 1}
+                            </td>
 
-                          <td className="py-3 px-4 font-mono text-[11px] text-[#355E58]">
-                            {req.start_date} &rarr; {req.end_date}
-                          </td>
+                            {/* Staff Member & ID */}
+                            <td className="py-3.5 px-4 align-middle">
+                              <div className="flex items-center gap-3">
+                                <div className={`w-9 h-9 rounded-xl flex items-center justify-center font-black text-xs shrink-0 shadow-2xs border ${getAvatarStyles(staff.department)}`}>
+                                  {staff.full_name
+                                    ? staff.full_name
+                                        .split(' ')
+                                        .filter((w) => !['Ar.', 'Er.', 'Dr.', 'Mr.', 'Ms.'].includes(w))
+                                        .map((n) => n[0])
+                                        .filter(Boolean)
+                                        .slice(0, 2)
+                                        .join('')
+                                        .toUpperCase() || 'AR'
+                                    : 'AR'}
+                                </div>
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-2">
+                                    <span className="font-bold text-xs text-[#053229] group-hover:text-[#355E58] transition-colors truncate">
+                                      {staff.full_name}
+                                    </span>
+                                    <span className="shrink-0 px-1.5 py-0.5 rounded font-mono text-[9px] font-bold bg-[#FAF8F5] text-[#355E58] border border-[#A78D78]/30">
+                                      {staff.employee_id || `ARC-${String(idx + 1).padStart(3, '0')}`}
+                                    </span>
+                                  </div>
+                                  <div className="text-[11px] font-mono text-[#5A7C76] flex items-center gap-1.5 mt-0.5 whitespace-nowrap">
+                                    <Mail className="w-3 h-3 text-[#A78D78] shrink-0" />
+                                    <span className="truncate max-w-[170px]" title={staff.email}>
+                                      {staff.email}
+                                    </span>
+                                    {staff.phone && (
+                                      <>
+                                        <span className="text-[#A78D78]">•</span>
+                                        <span className="text-[#A78D78] shrink-0 font-mono text-[10px]">
+                                          {staff.phone}
+                                        </span>
+                                      </>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                            </td>
 
-                          <td className="py-3 px-4 font-mono font-bold text-[#053229]">
-                            {req.days_count} {req.days_count === 1 ? 'day' : 'days'}
-                          </td>
+                            {/* Department */}
+                            <td className="py-3.5 px-4 align-middle">
+                              <span className={`px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider whitespace-nowrap inline-flex items-center gap-1.5 border ${getDeptBadgeStyle(staff.department)}`}>
+                                <span className="w-1.5 h-1.5 rounded-full bg-current opacity-75" />
+                                {formatDeptName(staff.department)}
+                              </span>
+                            </td>
 
-                          <td className="py-3 px-4 text-[#355E58] max-w-xs">{req.reason}</td>
+                            {/* Designation & Specialty */}
+                            <td className="py-3.5 px-4 align-middle">
+                              <div className="min-w-0 max-w-[220px]">
+                                <div className="font-semibold text-xs text-[#053229] truncate" title={staff.designation || 'Staff Associate'}>
+                                  {staff.designation || 'Staff Associate'}
+                                </div>
+                                <div className="text-[10px] font-mono text-[#A78D78] truncate mt-0.5" title={staff.role_title || staff.coa_registration_number || ''}>
+                                  {staff.role_title || (staff.coa_registration_number ? `COA: ${staff.coa_registration_number}` : 'Studio Team Member')}
+                                </div>
+                              </div>
+                            </td>
 
-                          <td className="py-3 px-4">
-                            <span
-                              className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                                req.status === 'approved'
-                                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                                  : req.status === 'rejected'
-                                  ? 'bg-red-50 text-red-800 border border-red-200'
-                                  : 'bg-amber-50 text-amber-800 border border-amber-200'
-                              }`}
-                            >
-                              {req.status}
-                            </span>
-                          </td>
+                            {/* Work Location */}
+                            <td className="py-3.5 px-4 align-middle">
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium text-[#355E58] bg-[#FAF8F5] border border-[#A78D78]/25 whitespace-nowrap">
+                                {staff.work_location === 'site' ? (
+                                  <HardHat className="w-3 h-3 text-amber-600 shrink-0" />
+                                ) : staff.work_location === 'hybrid' || staff.work_location === 'remote' ? (
+                                  <Laptop className="w-3 h-3 text-[#72B0AB] shrink-0" />
+                                ) : (
+                                  <Building className="w-3 h-3 text-[#053229] shrink-0" />
+                                )}
+                                <span className="capitalize">{staff.work_location || 'Studio'}</span>
+                              </span>
+                            </td>
 
-                          <td className="py-3 px-4 text-right">
-                            {req.status === 'pending' ? (
+                            {/* Blood & Demographics */}
+                            <td className="py-3.5 px-4 align-middle">
+                              <div>
+                                <div className="flex items-center gap-1.5">
+                                  <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold font-mono inline-flex items-center gap-1 shadow-2xs">
+                                    🩸 {staff.blood_group || '—'}
+                                  </span>
+                                  {staff.marital_status && (
+                                    <span className="text-[9px] text-[#A78D78] uppercase font-mono tracking-wider font-semibold">
+                                      {staff.marital_status}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[10px] font-mono text-[#5A7C76] flex items-center gap-1 mt-1">
+                                  <Calendar className="w-2.5 h-2.5 text-[#A78D78] shrink-0" />
+                                  <span>{staff.date_of_birth || 'DOB Pending'}</span>
+                                </div>
+                              </div>
+                            </td>
+
+                            {/* Leave Balance */}
+                            <td className="py-3.5 px-4 align-middle">
+                              <div className="w-28">
+                                <div className="flex items-center justify-between text-xs font-mono mb-1">
+                                  <span className="font-bold text-[#053229]">{balance}d</span>
+                                  <span className="text-[10px] text-[#A78D78]">of {quota}d</span>
+                                </div>
+                                <div className="w-full h-1.5 bg-[#FAF8F5] border border-[#A78D78]/25 rounded-full overflow-hidden shadow-2xs">
+                                  <div
+                                    className="h-full bg-[#72B0AB] rounded-full transition-all duration-300"
+                                    style={{ width: `${leavePercent}%` }}
+                                  />
+                                </div>
+                              </div>
+                            </td>
+
+                            {/* Employment Status */}
+                            <td className="py-3.5 px-4 text-center align-middle">
+                              <span
+                                className={`px-2.5 py-1 rounded-full text-[10px] font-bold uppercase inline-flex items-center gap-1.5 border whitespace-nowrap shadow-2xs ${
+                                  !staff.is_active || staff.employment_status === 'resigned' || staff.employment_status === 'terminated'
+                                    ? 'bg-zinc-100 text-zinc-600 border-zinc-300'
+                                    : staff.employment_status === 'probation' || staff.employment_type === 'probation'
+                                    ? 'bg-amber-50 text-amber-800 border-amber-300'
+                                    : staff.employment_status === 'notice_period'
+                                    ? 'bg-orange-50 text-orange-800 border-orange-300'
+                                    : 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                                }`}
+                              >
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full ${
+                                    !staff.is_active || staff.employment_status === 'resigned'
+                                      ? 'bg-zinc-400'
+                                      : staff.employment_status === 'probation'
+                                      ? 'bg-amber-500'
+                                      : 'bg-emerald-500 animate-pulse'
+                                  }`}
+                                />
+                                {staff.employment_status || (staff.is_active ? 'Active' : 'Offboarded')}
+                              </span>
+                            </td>
+
+                            {/* Actions */}
+                            <td className="py-3.5 px-4 text-right align-middle">
                               <div className="flex items-center justify-end gap-1.5">
                                 <button
-                                  onClick={() => handleLeaveDecision(req.id, req.user_id, req.days_count, 'rejected')}
-                                  className="px-2.5 py-1 text-xs font-bold text-red-600 hover:bg-red-50 rounded-lg border border-red-200 cursor-pointer"
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setSelectedStaffForDossier(staff);
+                                    setIsDossierModalOpen(true);
+                                  }}
+                                  className="p-1.5 rounded-lg bg-[#FAF8F5] hover:bg-[#053229] hover:text-[#E1D4C2] text-[#355E58] border border-[#A78D78]/25 transition-all shadow-2xs cursor-pointer"
+                                  title="View Master Dossier (Aadhar, PAN, Bank, Addresses)"
                                 >
-                                  Reject
+                                  <FileText className="w-3.5 h-3.5" />
                                 </button>
                                 <button
-                                  onClick={() => handleLeaveDecision(req.id, req.user_id, req.days_count, 'approved')}
-                                  className="px-3 py-1 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-lg text-xs font-bold shadow-xs cursor-pointer"
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleOpenEditStaff(staff);
+                                  }}
+                                  className="p-1.5 rounded-lg bg-[#FAF8F5] hover:bg-[#355E58] hover:text-white text-[#355E58] border border-[#A78D78]/25 transition-all shadow-2xs cursor-pointer"
+                                  title="Edit Staff Profile"
                                 >
-                                  Approve
+                                  <Edit2 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setSelectedStaffForRemoval(staff);
+                                    setIsRemoveModalOpen(true);
+                                  }}
+                                  className="p-1.5 rounded-lg bg-red-50 hover:bg-red-600 hover:text-white text-red-600 border border-red-200 transition-all shadow-2xs cursor-pointer"
+                                  title="Remove / Offboard Employee"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
                                 </button>
                               </div>
-                            ) : (
-                              <span className="text-[#A78D78] font-mono text-[11px]">Decided</span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
               )}
             </div>
           )}
+
+
+          {/* TAB 2: LEAVE GOVERNANCE */}
+          {activeTab === 'leaves' && (() => {
+            const pendingList = leaveRequests.filter((l) => l.status === 'pending');
+            const approvedList = leaveRequests.filter((l) => l.status === 'approved');
+            const rejectedList = leaveRequests.filter((l) => l.status === 'rejected');
+
+            const filteredLeaves = leaveRequests.filter((req) => {
+              const staff = getStaffForLeave(req);
+              const matchesStatus =
+                leaveStatusFilter === 'all' || req.status === leaveStatusFilter;
+              const matchesSearch =
+                staff.full_name?.toLowerCase().includes(leaveSearchQuery.toLowerCase()) ||
+                req.leave_type?.toLowerCase().includes(leaveSearchQuery.toLowerCase()) ||
+                req.reason?.toLowerCase().includes(leaveSearchQuery.toLowerCase());
+              const matchesDept =
+                leaveDeptFilter === 'all' || staff.department === leaveDeptFilter;
+
+              return matchesStatus && matchesSearch && matchesDept;
+            });
+
+            return (
+              <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-5 shadow-xs space-y-4">
+                
+                {/* Header & Status Filter Pills */}
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-[#A78D78]/20 pb-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h3 className="font-bold text-sm text-[#053229]">Staff Leave Applications Ledger</h3>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#053229]/10 text-[#053229] border border-[#053229]/20">
+                        Executive Routing Active
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#355E58]">
+                      HR audit ledger & live quota tracking. Approvals are routed exclusively to CEO. Double-click any row to view complete dossier.
+                    </p>
+                  </div>
+
+                  {/* Status Filter Chips */}
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      onClick={() => setLeaveStatusFilter('pending')}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                        leaveStatusFilter === 'pending'
+                          ? 'bg-[#FE9179] text-white shadow-xs'
+                          : 'bg-[#FAF8F5] text-[#355E58] hover:bg-white border border-[#A78D78]/20'
+                      }`}
+                    >
+                      <Clock className="w-3.5 h-3.5" />
+                      <span>Pending ({pendingList.length})</span>
+                    </button>
+
+                    <button
+                      onClick={() => setLeaveStatusFilter('approved')}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                        leaveStatusFilter === 'approved'
+                          ? 'bg-emerald-700 text-white shadow-xs'
+                          : 'bg-[#FAF8F5] text-[#355E58] hover:bg-white border border-[#A78D78]/20'
+                      }`}
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Approved ({approvedList.length})</span>
+                    </button>
+
+                    <button
+                      onClick={() => setLeaveStatusFilter('rejected')}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                        leaveStatusFilter === 'rejected'
+                          ? 'bg-red-700 text-white shadow-xs'
+                          : 'bg-[#FAF8F5] text-[#355E58] hover:bg-white border border-[#A78D78]/20'
+                      }`}
+                    >
+                      <XCircle className="w-3.5 h-3.5" />
+                      <span>Rejected ({rejectedList.length})</span>
+                    </button>
+
+                    <button
+                      onClick={() => setLeaveStatusFilter('all')}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                        leaveStatusFilter === 'all'
+                          ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
+                          : 'bg-[#FAF8F5] text-[#355E58] hover:bg-white border border-[#A78D78]/20'
+                      }`}
+                    >
+                      <span>All ({leaveRequests.length})</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Search & Department Filters */}
+                <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
+                  <div className="relative w-full sm:w-80">
+                    <Search className="w-3.5 h-3.5 text-[#355E58] absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      placeholder="Search employee, leave type, or reason..."
+                      value={leaveSearchQuery}
+                      onChange={(e) => setLeaveSearchQuery(e.target.value)}
+                      className="w-full pl-9 pr-3 py-1.5 bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs text-[#053229] focus:outline-none focus:ring-1 focus:ring-[#72B0AB]"
+                    />
+                  </div>
+
+                  <select
+                    value={leaveDeptFilter}
+                    onChange={(e) => setLeaveDeptFilter(e.target.value)}
+                    className="w-full sm:w-auto px-3 py-1.5 bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none"
+                  >
+                    <option value="all">All Departments</option>
+                    <option value="architecture">Architecture</option>
+                    <option value="site_engineering">Civil & Site</option>
+                    <option value="procurement">Procurement</option>
+                    <option value="hr">People & HR</option>
+                    <option value="ceo">Executive CEO</option>
+                  </select>
+                </div>
+
+                {filteredLeaves.length === 0 ? (
+                  <div className="py-16 text-center text-xs text-[#355E58] border border-dashed border-[#A78D78]/30 rounded-xl p-4">
+                    {leaveRequests.length === 0
+                      ? 'No leave requests recorded yet. Click "Apply Leave for Staff" above to log entries.'
+                      : 'No leave applications match the selected status or search filter.'}
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead className="bg-[#FAF8F5] border-b border-[#A78D78]/20 text-[#355E58] font-mono uppercase text-[10px] tracking-wider">
+                        <tr>
+                          <th className="py-3 px-4">Staff Member</th>
+                          <th className="py-3 px-4">Category</th>
+                          <th className="py-3 px-4">Date Range</th>
+                          <th className="py-3 px-4">Duration</th>
+                          <th className="py-3 px-4">Available Quota</th>
+                          <th className="py-3 px-4">Reason / Handover</th>
+                          <th className="py-3 px-4">Status</th>
+                          <th className="py-3 px-4 text-right">Approval Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#A78D78]/15">
+                        {filteredLeaves.map((req) => {
+                          const staff = getStaffForLeave(req);
+                          const balance = getStaffBalance(req.user_id);
+                          const isExceeded = req.status === 'pending' && req.days_count > balance.remaining;
+
+                          return (
+                            <tr
+                              key={req.id}
+                              onDoubleClick={() => {
+                                setSelectedLeaveForModal(req as any);
+                                setIsLeaveDetailsModalOpen(true);
+                              }}
+                              className="hover:bg-[#FAF8F5] transition-colors cursor-pointer group"
+                              title="Double-click to view complete leave dossier & handover reason"
+                            >
+                              <td className="py-3 px-4">
+                                <div className="font-bold text-[#053229] text-sm group-hover:text-[#355E58] transition-colors">
+                                  {staff.full_name}
+                                </div>
+                                <div className="text-[10px] font-mono text-[#355E58] flex items-center gap-1 mt-0.5">
+                                  <span className="px-1.5 py-0.2 rounded bg-[#053229]/10 text-[#053229] uppercase font-bold text-[9px]">
+                                    {staff.department.replace('_', ' ')}
+                                  </span>
+                                  <span>{staff.designation}</span>
+                                </div>
+                              </td>
+
+                              <td className="py-3 px-4">
+                                <span className="font-semibold text-[#053229] bg-[#FAF8F5] px-2 py-1 rounded-lg border border-[#A78D78]/20 inline-block">
+                                  {req.leave_type}
+                                </span>
+                              </td>
+
+                              <td className="py-3 px-4 font-mono text-[11px] text-[#355E58] whitespace-nowrap">
+                                <div>{req.start_date}</div>
+                                <div className="text-[10px] text-[#A78D78]">&darr; to {req.end_date}</div>
+                              </td>
+
+                              <td className="py-3 px-4">
+                                <div className="font-mono font-bold text-[#053229]">
+                                  {req.days_count} {req.days_count === 1 ? 'day' : 'days'}
+                                </div>
+                                {isExceeded && (
+                                  <div className="text-[9px] font-bold text-red-600 flex items-center gap-0.5 mt-0.5">
+                                    <AlertTriangle className="w-3 h-3 text-red-500 shrink-0" />
+                                    <span>Exceeds by {req.days_count - balance.remaining}d</span>
+                                  </div>
+                                )}
+                              </td>
+
+                              <td className="py-3 px-4 font-mono text-[11px]">
+                                <div className="font-bold text-[#053229]">
+                                  {balance.remaining} <span className="text-[#355E58] font-normal">days left</span>
+                                </div>
+                                <div className="text-[10px] text-[#A78D78]">
+                                  {balance.taken} / {balance.allocated} utilized
+                                </div>
+                              </td>
+
+                              <td className="py-3 px-4 text-[#355E58] max-w-xs">
+                                <p className="line-clamp-2" title={req.reason}>
+                                  {req.reason}
+                                </p>
+                              </td>
+
+                              <td className="py-3 px-4">
+                                <span
+                                  className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+                                    req.status === 'approved'
+                                      ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                                      : req.status === 'rejected'
+                                      ? 'bg-red-50 text-red-800 border border-red-200'
+                                      : 'bg-amber-50 text-amber-800 border border-amber-200'
+                                  }`}
+                                >
+                                  {req.status}
+                                </span>
+                                {req.reviewer?.full_name && (
+                                  <div className="text-[9px] font-mono text-[#A78D78] mt-0.5">
+                                    by {req.reviewer.full_name}
+                                  </div>
+                                )}
+                              </td>
+
+                              <td className="py-3 px-4 text-right">
+                                {req.status === 'pending' ? (
+                                  <div className="flex items-center justify-end gap-2">
+                                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                      <Clock className="w-3 h-3 text-amber-600 animate-pulse" />
+                                      Awaiting CEO Decision
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSelectedLeaveForModal(req as any);
+                                        setIsLeaveDetailsModalOpen(true);
+                                      }}
+                                      className="px-2.5 py-1 text-[11px] font-semibold text-[#053229] hover:bg-[#FAF8F5] rounded-lg border border-[#A78D78]/30 transition-colors cursor-pointer"
+                                    >
+                                      View Dossier
+                                    </button>
+                                  </div>
+                                ) : req.status === 'approved' ? (
+                                  <div className="flex items-center justify-end gap-2">
+                                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                      <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                                      Approved by CEO
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSelectedLeaveForModal(req as any);
+                                        setIsLeaveDetailsModalOpen(true);
+                                      }}
+                                      className="px-2.5 py-1 text-[11px] font-semibold text-[#355E58] hover:bg-[#FAF8F5] rounded-lg border border-[#A78D78]/20 transition-colors cursor-pointer"
+                                    >
+                                      Dossier
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <div className="flex items-center justify-end gap-2">
+                                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold bg-red-50 text-red-800 border border-red-200">
+                                      <XCircle className="w-3 h-3 text-red-600" />
+                                      Denied by CEO
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSelectedLeaveForModal(req as any);
+                                        setIsLeaveDetailsModalOpen(true);
+                                      }}
+                                      className="px-2.5 py-1 text-[11px] font-semibold text-[#355E58] hover:bg-[#FAF8F5] rounded-lg border border-[#A78D78]/20 transition-colors cursor-pointer"
+                                    >
+                                      Dossier
+                                    </button>
+                                  </div>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* TAB 3: APPRAISALS & EXECUTIVE SYNCS */}
           {activeTab === 'meetings' && (
@@ -991,115 +1847,236 @@ export default function PeopleAndHRHub() {
         </div>
       )}
 
-      {/* APPLY LEAVE MODAL */}
-      {isLeaveModalOpen && (
-        <div className="fixed inset-0 z-50 bg-[#053229]/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-[#A78D78]/30 rounded-3xl w-full max-w-lg p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-[#A78D78]/20 pb-3">
-              <h3 className="font-bold text-[#053229] text-base">Apply Leave on Behalf of Staff</h3>
-              <button onClick={() => setIsLeaveModalOpen(false)} className="text-[#355E58] hover:text-[#053229]">
-                <X className="w-5 h-5" />
-              </button>
+      {/* APPLY LEAVE ON BEHALF OF STAFF MODAL */}
+      {isLeaveModalOpen && (() => {
+        const selectedBalance = getStaffBalance(leaveForm.user_id);
+        const isQuotaExceeded = Number(leaveForm.days_count) > selectedBalance.remaining;
+
+        return (
+          <div className="fixed inset-0 z-50 bg-[#053229]/60 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white border border-[#A78D78]/30 rounded-3xl w-full max-w-lg p-6 shadow-2xl space-y-4">
+              <div className="flex items-center justify-between border-b border-[#A78D78]/20 pb-3">
+                <div className="flex items-center gap-2">
+                  <div className="p-2 bg-[#053229] text-[#E1D4C2] rounded-xl">
+                    <CalendarDays className="w-5 h-5 text-[#72B0AB]" />
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-[#053229] text-base">Apply Leave on Behalf of Staff</h3>
+                    <p className="text-[11px] text-[#355E58]">Governance record logged by HR</p>
+                  </div>
+                </div>
+                <button onClick={() => setIsLeaveModalOpen(false)} className="text-[#355E58] hover:text-[#053229]">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Staff Quota Context Card */}
+              {leaveForm.user_id && (
+                <div className="bg-[#FAF8F5] border border-[#A78D78]/25 rounded-2xl p-3 flex items-center justify-between">
+                  <div>
+                    <span className="text-[10px] font-mono uppercase font-bold text-[#355E58] block">
+                      Staff Member Available Quota
+                    </span>
+                    <div className="text-lg font-black text-[#053229]">
+                      {selectedBalance.remaining} <span className="text-xs font-semibold text-[#355E58]">Days Remaining</span>
+                    </div>
+                  </div>
+                  <div className="text-right text-[11px] font-mono text-[#A78D78]">
+                    <div>Allocated: {selectedBalance.allocated}</div>
+                    <div>Utilized: {selectedBalance.taken}</div>
+                  </div>
+                </div>
+              )}
+
+              <form onSubmit={handleLogLeave} className="space-y-3.5">
+                <div>
+                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Select Staff Member</label>
+                  <select
+                    value={leaveForm.user_id}
+                    onChange={(e) => setLeaveForm({ ...leaveForm, user_id: e.target.value })}
+                    className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] bg-white focus:outline-none"
+                  >
+                    {staffList.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.full_name} ({s.department.replace('_', ' ')})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Leave Category</label>
+                  <select
+                    value={leaveForm.leave_type}
+                    onChange={(e) => setLeaveForm({ ...leaveForm, leave_type: e.target.value })}
+                    className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none"
+                  >
+                    <option value="Casual Leave">Casual Leave</option>
+                    <option value="Sick Leave">Sick Leave</option>
+                    <option value="Compensatory Off">Compensatory Off</option>
+                    <option value="Bereavement Leave">Bereavement Leave</option>
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Start Date</label>
+                    <input
+                      type="date"
+                      required
+                      value={leaveForm.start_date}
+                      onChange={(e) => {
+                        const nextStart = e.target.value;
+                        const nextEnd = new Date(leaveForm.end_date) < new Date(nextStart) ? nextStart : leaveForm.end_date;
+                        const s = new Date(nextStart);
+                        const en = new Date(nextEnd);
+                        const days = Math.max(1, Math.ceil((en.getTime() - s.getTime()) / (1000 * 60 * 60 * 24)) + 1);
+                        setLeaveForm((prev) => ({
+                          ...prev,
+                          start_date: nextStart,
+                          end_date: nextEnd,
+                          days_count: days,
+                        }));
+                      }}
+                      className="w-full mt-1 px-3 py-2 font-mono border border-[#A78D78]/30 rounded-xl text-xs text-[#053229] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">End Date</label>
+                    <input
+                      type="date"
+                      required
+                      min={leaveForm.start_date}
+                      value={leaveForm.end_date}
+                      onChange={(e) => {
+                        const nextEnd = e.target.value;
+                        const s = new Date(leaveForm.start_date);
+                        const en = new Date(nextEnd);
+                        const days = Math.max(1, Math.ceil((en.getTime() - s.getTime()) / (1000 * 60 * 60 * 24)) + 1);
+                        setLeaveForm((prev) => ({
+                          ...prev,
+                          end_date: nextEnd,
+                          days_count: days,
+                        }));
+                      }}
+                      className="w-full mt-1 px-3 py-2 font-mono border border-[#A78D78]/30 rounded-xl text-xs text-[#053229] focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between">
+                    <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Total Days Count</label>
+                    {isQuotaExceeded && (
+                      <span className="text-[10px] font-bold text-red-600 flex items-center gap-1">
+                        <AlertTriangle className="w-3 h-3 text-red-500" /> Exceeds available quota ({selectedBalance.remaining}d left)
+                      </span>
+                    )}
+                  </div>
+                  <input
+                    type="number"
+                    min={1}
+                    required
+                    value={leaveForm.days_count}
+                    onChange={(e) => setLeaveForm({ ...leaveForm, days_count: Number(e.target.value) })}
+                    className="w-full mt-1 px-3 py-2 font-mono border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Reason / Justification</label>
+                  <textarea
+                    rows={2}
+                    required
+                    placeholder="Personal family commitment / medical leave / project handover notes..."
+                    value={leaveForm.reason}
+                    onChange={(e) => setLeaveForm({ ...leaveForm, reason: e.target.value })}
+                    className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
+                  />
+                </div>
+
+                <div className="pt-3 flex items-center justify-end gap-2 border-t border-[#A78D78]/20">
+                  <button
+                    type="button"
+                    onClick={() => setIsLeaveModalOpen(false)}
+                    className="px-4 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#355E58] hover:bg-[#FAF8F5] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={leaveSaving}
+                    className="px-5 py-2 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-md cursor-pointer disabled:opacity-50"
+                  >
+                    {leaveSaving && <Loader2 className="w-4 h-4 animate-spin text-[#72B0AB]" />}
+                    <span>Submit Leave Application</span>
+                  </button>
+                </div>
+              </form>
             </div>
-
-            <form onSubmit={handleLogLeave} className="space-y-3.5">
-              <div>
-                <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Select Staff Member</label>
-                <select
-                  value={leaveForm.user_id}
-                  onChange={(e) => setLeaveForm({ ...leaveForm, user_id: e.target.value })}
-                  className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] bg-white focus:outline-none"
-                >
-                  {staffList.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.full_name} ({s.department})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Leave Category</label>
-                <select
-                  value={leaveForm.leave_type}
-                  onChange={(e) => setLeaveForm({ ...leaveForm, leave_type: e.target.value })}
-                  className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none"
-                >
-                  <option value="Casual Leave">Casual Leave</option>
-                  <option value="Sick Leave">Sick Leave</option>
-                  <option value="Compensatory Off">Compensatory Off</option>
-                  <option value="Bereavement Leave">Bereavement Leave</option>
-                </select>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Start Date</label>
-                  <input
-                    type="date"
-                    required
-                    value={leaveForm.start_date}
-                    onChange={(e) => setLeaveForm({ ...leaveForm, start_date: e.target.value })}
-                    className="w-full mt-1 px-3 py-2 font-mono border border-[#A78D78]/30 rounded-xl text-xs text-[#053229] focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">End Date</label>
-                  <input
-                    type="date"
-                    required
-                    value={leaveForm.end_date}
-                    onChange={(e) => setLeaveForm({ ...leaveForm, end_date: e.target.value })}
-                    className="w-full mt-1 px-3 py-2 font-mono border border-[#A78D78]/30 rounded-xl text-xs text-[#053229] focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Total Days Count</label>
-                <input
-                  type="number"
-                  min={1}
-                  required
-                  value={leaveForm.days_count}
-                  onChange={(e) => setLeaveForm({ ...leaveForm, days_count: Number(e.target.value) })}
-                  className="w-full mt-1 px-3 py-2 font-mono border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Reason / Justification</label>
-                <textarea
-                  rows={2}
-                  required
-                  placeholder="Personal family commitment / medical leave..."
-                  value={leaveForm.reason}
-                  onChange={(e) => setLeaveForm({ ...leaveForm, reason: e.target.value })}
-                  className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
-                />
-              </div>
-
-              <div className="pt-3 flex items-center justify-end gap-2 border-t border-[#A78D78]/20">
-                <button
-                  type="button"
-                  onClick={() => setIsLeaveModalOpen(false)}
-                  className="px-4 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#355E58] hover:bg-[#FAF8F5] cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={leaveSaving}
-                  className="px-5 py-2 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-md cursor-pointer disabled:opacity-50"
-                >
-                  {leaveSaving && <Loader2 className="w-4 h-4 animate-spin text-[#72B0AB]" />}
-                  <span>Submit Leave</span>
-                </button>
-              </div>
-            </form>
           </div>
-        </div>
-      )}
+        );
+      })()}
+
+      {/* LEAVE DETAILS & COMPREHENSIVE DOSSIER MODAL (Double-Click Trigger) */}
+      <LeaveDetailsModal
+        isOpen={isLeaveDetailsModalOpen}
+        leave={selectedLeaveForModal}
+        onClose={() => {
+          setIsLeaveDetailsModalOpen(false);
+          setSelectedLeaveForModal(null);
+        }}
+        onDecisionMade={() => {
+          setIsLeaveDetailsModalOpen(false);
+          setSelectedLeaveForModal(null);
+          loadHRData();
+        }}
+      />
+
+      {/* ONBOARD NEW EMPLOYEE MODAL */}
+      <AddEmployeeModal
+        isOpen={isAddStaffModalOpen}
+        onClose={() => setIsAddStaffModalOpen(false)}
+        onEmployeeAdded={() => loadHRData()}
+      />
+
+      {/* EMPLOYEE DOSSIER MODAL (Double-Click Trigger) */}
+      <EmployeeDossierModal
+        isOpen={isDossierModalOpen}
+        employee={selectedStaffForDossier}
+        onClose={() => {
+          setIsDossierModalOpen(false);
+          setSelectedStaffForDossier(null);
+        }}
+        onEdit={(emp) => {
+          setIsDossierModalOpen(false);
+          const found = staffList.find((s) => s.id === emp.id);
+          if (found) handleOpenEditStaff(found);
+        }}
+        onRemove={(emp) => {
+          setIsDossierModalOpen(false);
+          const found = staffList.find((s) => s.id === emp.id);
+          if (found) {
+            setSelectedStaffForRemoval(found);
+            setIsRemoveModalOpen(true);
+          }
+        }}
+      />
+
+      {/* REMOVE / OFFBOARD EMPLOYEE MODAL */}
+      <RemoveEmployeeModal
+        isOpen={isRemoveModalOpen}
+        employee={selectedStaffForRemoval}
+        onClose={() => {
+          setIsRemoveModalOpen(false);
+          setSelectedStaffForRemoval(null);
+        }}
+        onEmployeeRemoved={() => {
+          setIsRemoveModalOpen(false);
+          setSelectedStaffForRemoval(null);
+          loadHRData();
+        }}
+      />
 
     </div>
   );

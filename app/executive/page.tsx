@@ -96,7 +96,7 @@ export default function CEOExecutiveHome() {
 
         {/* PORTAL 2: PROJECT PIPELINE */}
         <Link
-          href="/pipeline"
+          href="/dashboard"
           className="group relative bg-white border border-gray-200 rounded-2xl p-7 hover:border-gray-900 transition-all shadow-sm hover:shadow-md flex flex-col justify-between"
         >
           <div className="space-y-4">

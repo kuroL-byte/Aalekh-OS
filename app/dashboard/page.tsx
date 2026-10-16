@@ -31,18 +31,30 @@ import {
   Users2,
   LayoutDashboard,
   LogOut,
-  ExternalLink
+  ExternalLink,
+  Sparkles,
+  SlidersHorizontal,
+  Pin,
+  PinOff,
+  Columns3,
+  Link2,
+  ArrowUpDown,
+  Bell
 } from 'lucide-react';
+import ProjectDetailsModal, { PipelineProjectData } from '@/components/ProjectDetailsModal';
+import CompanyProjectsModal from '@/components/CompanyProjectsModal';
+import ExecutiveNotificationCenter from '@/components/ExecutiveNotificationCenter';
+import LeaveDetailsModal, { LeaveRequestRecord } from '@/components/LeaveDetailsModal';
 
 interface PipelineProject {
   id: string;
   company_name: string;
   project_name: string;
   referred_by: string;
-  probability: 'High' | 'Medium' | 'Low';
-  priority: 'Critical' | 'Urgent' | 'Important' | 'Other';
-  status: 'ENQ' | 'WIP' | 'REF' | 'Lead' | 'Completed' | 'Shelfed';
-  typology: 'EPC' | 'Turn-key' | 'PMC' | 'Architectural' | 'Self-Re-Development';
+  probability: 'High' | 'Medium' | 'Low' | string;
+  priority: 'Critical' | 'Urgent' | 'Important' | 'Other' | string;
+  status: 'ENQ' | 'WIP' | 'REF' | 'Lead' | 'Completed' | 'Shelfed' | string;
+  typology: 'Turnkey' | 'EPC' | 'Architectural' | 'Self Redev' | 'PMC' | string;
   ticket_size: number;
   project_owner: string;
   team: string;
@@ -51,28 +63,82 @@ interface PipelineProject {
   created_at: string;
 }
 
-type SortField =
-  | 'company_name'
-  | 'project_name'
-  | 'referred_by'
-  | 'probability'
-  | 'priority'
-  | 'status'
-  | 'typology'
-  | 'ticket_size'
-  | 'project_owner'
-  | 'team_value';
+type SortField = string;
 
-interface ColumnDef {
-  id: SortField;
+export interface SortRule {
+  columnId: string;
+  field?: string;
+  direction: 'asc' | 'desc';
+}
+
+export const getRuleColumnId = (rule?: SortRule | null): string => rule?.columnId || rule?.field || '';
+
+export const PRIORITY_WEIGHTS: Record<string, number> = {
+  critical: 40,
+  urgent: 30,
+  important: 20,
+  other: 10,
+};
+
+export const PROBABILITY_WEIGHTS: Record<string, number> = {
+  high: 30,
+  medium: 20,
+  low: 10,
+};
+
+export const STATUS_WEIGHTS: Record<string, number> = {
+  wip: 60,
+  lead: 50,
+  enq: 40,
+  ref: 30,
+  completed: 20,
+  shelfed: 10,
+};
+
+export const TYPOLOGY_WEIGHTS: Record<string, number> = {
+  turnkey: 50,
+  'turn-key': 50,
+  epc: 40,
+  architectural: 30,
+  'self redev': 20,
+  'self-re-development': 20,
+  'self-re-dev': 20,
+  pmc: 10,
+};
+
+export const DEFAULT_SORT_RULES: SortRule[] = [
+  { columnId: 'company_name', field: 'company_name', direction: 'asc' },
+];
+
+export const ALL_TIE_BREAKER_COLUMNS: SortRule[] = [
+  { columnId: 'priority', field: 'priority', direction: 'desc' },
+  { columnId: 'probability', field: 'probability', direction: 'desc' },
+  { columnId: 'status', field: 'status', direction: 'desc' },
+  { columnId: 'ticket_size', field: 'ticket_size', direction: 'desc' },
+  { columnId: 'typology', field: 'typology', direction: 'desc' },
+  { columnId: 'company_name', field: 'company_name', direction: 'asc' },
+  { columnId: 'project_name', field: 'project_name', direction: 'asc' },
+  { columnId: 'project_owner', field: 'project_owner', direction: 'asc' },
+  { columnId: 'referred_by', field: 'referred_by', direction: 'asc' },
+  { columnId: 'team_value', field: 'team_value', direction: 'desc' },
+  { columnId: 'sr_no', field: 'sr_no', direction: 'asc' },
+  { columnId: 'created_at', field: 'created_at', direction: 'desc' },
+];
+
+export interface ColumnDef {
+  id: string;
   label: string;
   minWidth: string;
   align?: 'left' | 'center' | 'right';
+  locked?: boolean;
+  isCustom?: boolean;
+  type?: 'text' | 'number' | 'date';
 }
 
 const DEFAULT_COLUMNS: ColumnDef[] = [
-  { id: 'company_name', label: 'Company Name', minWidth: '180px', align: 'left' },
-  { id: 'project_name', label: 'Project', minWidth: '270px', align: 'left' },
+  { id: 'company_name', label: 'Company Name', minWidth: '170px', align: 'left', locked: true },
+  { id: 'project_name', label: 'Project', minWidth: '260px', align: 'left', locked: true },
+  { id: 'sr_no', label: 'Sr. No.', minWidth: '90px', align: 'center' },
   { id: 'referred_by', label: 'Referred by', minWidth: '160px', align: 'left' },
   { id: 'probability', label: 'Probability', minWidth: '130px', align: 'center' },
   { id: 'priority', label: 'Priority', minWidth: '130px', align: 'center' },
@@ -81,6 +147,20 @@ const DEFAULT_COLUMNS: ColumnDef[] = [
   { id: 'ticket_size', label: 'Ticket Size', minWidth: '140px', align: 'right' },
   { id: 'project_owner', label: 'Project Owner', minWidth: '130px', align: 'center' },
   { id: 'team_value', label: 'Team', minWidth: '170px', align: 'left' },
+  { id: 'created_at', label: 'Date Added', minWidth: '130px', align: 'center' },
+];
+
+const INITIAL_VISIBLE_COLUMNS = [
+  'company_name',
+  'project_name',
+  'referred_by',
+  'probability',
+  'priority',
+  'status',
+  'typology',
+  'ticket_size',
+  'project_owner',
+  'team_value',
 ];
 
 export default function CEODashboardMaster() {
@@ -95,8 +175,20 @@ export default function CEODashboardMaster() {
   const [isStudioMenuOpen, setIsStudioMenuOpen] = useState(false);
   const studioMenuRef = useRef<HTMLDivElement | null>(null);
 
-  // Column Reordering State
+  // Column Reordering & Visibility State
   const [columns, setColumns] = useState<ColumnDef[]>(DEFAULT_COLUMNS);
+  const [visibleColumnIds, setVisibleColumnIds] = useState<string[]>(INITIAL_VISIBLE_COLUMNS);
+  const [isProjectLocked, setIsProjectLocked] = useState(true);
+  const [isColumnFilterOpen, setIsColumnFilterOpen] = useState(false);
+  const [columnSearchTerm, setColumnSearchTerm] = useState('');
+  const columnMenuRef = useRef<HTMLDivElement | null>(null);
+
+  // Dynamic Custom Columns State & Storage
+  const [customFieldValues, setCustomFieldValues] = useState<{ [key: string]: string }>({});
+  const [isAddColumnModalOpen, setIsAddColumnModalOpen] = useState(false);
+  const [newColumnName, setNewColumnName] = useState('');
+  const [newColumnType, setNewColumnType] = useState<'text' | 'number' | 'date'>('text');
+
   const [draggedColIndex, setDraggedColIndex] = useState<number | null>(null);
   const [dragOverColIndex, setDragOverColIndex] = useState<number | null>(null);
 
@@ -107,9 +199,10 @@ export default function CEODashboardMaster() {
   const [enteredPin, setEnteredPin] = useState('');
   const [pinError, setPinError] = useState(false);
 
-  // Sorting
-  const [sortColumn, setSortColumn] = useState<SortField>('company_name');
-  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
+  // Multi-Level Sorting State (Excel-style Multi-Sort Sequence)
+  const [sortRules, setSortRules] = useState<SortRule[]>(DEFAULT_SORT_RULES);
+  const sortColumn = getRuleColumnId(sortRules[0]) || 'company_name';
+  const sortDirection = sortRules[0]?.direction || 'asc';
 
   // Excel-Style Header Filter States
   const [activeHeaderMenu, setActiveHeaderMenu] = useState<string | null>(null);
@@ -123,6 +216,8 @@ export default function CEODashboardMaster() {
   const [selectedRowIndices, setSelectedRowIndices] = useState<number[]>([]);
   const [isMouseDown, setIsMouseDown] = useState(false);
 
+
+
   // Scroll-to-top Arrow
   const [showScrollTop, setShowScrollTop] = useState(false);
 
@@ -130,21 +225,67 @@ export default function CEODashboardMaster() {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [addingProject, setAddingProject] = useState(false);
   const [newProjectForm, setNewProjectForm] = useState({
-    company_name: 'Croda',
+    company_name: '',
     project_name: '',
     referred_by: '',
-    probability: 'High' as const,
-    priority: 'Urgent' as const,
-    status: 'Lead' as const,
-    typology: 'Turn-key' as const,
-    ticket_size: 1500000,
-    project_owner: 'Sarang',
-    team: '1 Arch, 1 Interior',
-    team_value: 2,
-    sr_no: '1c',
+    probability: '' as any,
+    priority: '' as any,
+    status: '' as any,
+    typology: '' as any,
+    ticket_size: '' as any,
+    project_owner: '',
+    team: '',
+    team_value: '' as any,
+    sr_no: '',
   });
 
-  // Strict CEO Route Guard
+  // Project Details & Company Portfolio Pop-up Modals State
+  const [activeProjectForModal, setActiveProjectForModal] = useState<PipelineProject | null>(null);
+  const [isProjectDetailsOpen, setIsProjectDetailsOpen] = useState(false);
+  const [activeCompanyForModal, setActiveCompanyForModal] = useState<string | null>(null);
+  const [isCompanyModalOpen, setIsCompanyModalOpen] = useState(false);
+
+  // Executive Notifications & Staff Leave Approvals (Exclusively CEO)
+  const [pendingLeaves, setPendingLeaves] = useState<LeaveRequestRecord[]>([]);
+  const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+  const [selectedLeaveForModal, setSelectedLeaveForModal] = useState<LeaveRequestRecord | null>(null);
+  const [isLeaveDetailsModalOpen, setIsLeaveDetailsModalOpen] = useState(false);
+
+  // Role Permissions: CEO & HR have full CRUD editing permissions; assigned users can view & browse
+  const userDept = (user?.department || '').toLowerCase().trim();
+  const isCEO = userDept === 'ceo';
+  const isHR = userDept === 'hr';
+  const canManageCRUD = isCEO || isHR;
+
+  const handleOpenProjectDetails = (row: PipelineProject) => {
+    setActiveProjectForModal(row);
+    setIsProjectDetailsOpen(true);
+  };
+
+  const handleOpenCompanyProjects = (companyName: string) => {
+    const trimmed = (companyName || '').trim();
+    if (!trimmed) {
+      studioToast.info('Unassigned Company', 'Please assign a company name to this project commission first.');
+      return;
+    }
+    setActiveCompanyForModal(trimmed);
+    setIsCompanyModalOpen(true);
+  };
+
+  const handleProjectUpdatedFromModal = (updated: PipelineProjectData) => {
+    setPipelineData((prev) =>
+      prev.map((p) => (p.id === updated.id ? { ...p, ...updated } : p))
+    );
+    setActiveProjectForModal((prev) => (prev && prev.id === updated.id ? { ...prev, ...updated } : prev));
+  };
+
+  const handleProjectDeletedFromModal = (deletedId: string) => {
+    setPipelineData((prev) => prev.filter((p) => p.id !== deletedId));
+    setIsProjectDetailsOpen(false);
+    setActiveProjectForModal(null);
+  };
+
+  // Strict Executive Route Guard: CEO Dashboard is restricted exclusively to executive leadership
   useEffect(() => {
     if (!authLoading) {
       if (!user) {
@@ -153,19 +294,83 @@ export default function CEODashboardMaster() {
       }
       const dept = (user.department || '').toLowerCase().trim();
       if (dept !== 'ceo') {
-        studioToast.error('Access Restricted', 'Executive Cockpit is restricted to CEO.');
+        studioToast.error('Access Restricted', 'CEO Executive Cockpit is restricted exclusively to executive leadership.');
         router.replace(getDepartmentHome(dept));
+        return;
       }
+      fetchPipeline();
+      fetchPendingLeaves();
+
+      // Realtime subscription for instant leave notifications on CEO dashboard
+      const leavesChannel = supabase
+        .channel('ceo-dashboard-leaves-realtime')
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'leave_requests' },
+          () => {
+            fetchPendingLeaves();
+          }
+        )
+        .subscribe();
+
+      return () => {
+        supabase.removeChannel(leavesChannel);
+      };
     }
   }, [user, authLoading, router]);
 
+  // Escape key listener for Modals and Popovers
   useEffect(() => {
-    if (user && user.department === 'ceo') {
-      fetchPipeline();
-    }
-  }, [user]);
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (isAddModalOpen) setIsAddModalOpen(false);
+        if (isColumnFilterOpen) setIsColumnFilterOpen(false);
+        if (isAddColumnModalOpen) setIsAddColumnModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isAddModalOpen, isColumnFilterOpen, isAddColumnModalOpen]);
 
-  // Outside click listener for Left Brand Menu and Filter Popovers
+  // Hydrate local preferences for columns & custom fields on mount
+  useEffect(() => {
+    try {
+      const savedCols = localStorage.getItem('ceo_matrix_custom_columns');
+      if (savedCols) {
+        const parsed = JSON.parse(savedCols);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setColumns((prev) => {
+            const existingIds = new Set(prev.map((c) => c.id));
+            const toAdd = parsed.filter((c: ColumnDef) => !existingIds.has(c.id));
+            return [...prev, ...toAdd];
+          });
+          setVisibleColumnIds((prev) => Array.from(new Set([...prev, ...parsed.map((c: ColumnDef) => c.id)])));
+        }
+      }
+
+      const savedVals = localStorage.getItem('ceo_matrix_custom_field_values');
+      if (savedVals) {
+        setCustomFieldValues(JSON.parse(savedVals));
+      }
+
+      const savedLocked = localStorage.getItem('ceo_matrix_project_locked');
+      if (savedLocked !== null) {
+        setIsProjectLocked(savedLocked === 'true');
+      }
+
+      const savedVisible = localStorage.getItem('ceo_matrix_visible_columns');
+      if (savedVisible) {
+        const parsed = JSON.parse(savedVisible);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setVisibleColumnIds(parsed);
+        }
+      }
+    } catch (e) {
+      console.warn('Failed to hydrate local column preferences', e);
+    }
+  }, []);
+
+  // Outside click listener for Brand Menu, Filter Popovers, and Column Menu
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       if (studioMenuRef.current && !studioMenuRef.current.contains(event.target as Node)) {
@@ -174,6 +379,9 @@ export default function CEODashboardMaster() {
       if (headerMenuRef.current && !headerMenuRef.current.contains(event.target as Node)) {
         setActiveHeaderMenu(null);
         setHeaderSearchTerm('');
+      }
+      if (columnMenuRef.current && !columnMenuRef.current.contains(event.target as Node)) {
+        setIsColumnFilterOpen(false);
       }
     }
     document.addEventListener('mousedown', handleClickOutside);
@@ -217,56 +425,285 @@ export default function CEODashboardMaster() {
     if (data) {
       const enriched = data.map((d: any) => ({
         ...d,
-        company_name: d.company_name || (d.project_name?.includes('Croda') ? 'Croda' : d.project_name?.includes('MAN') ? 'MAN Group' : 'Direct Enterprise'),
+        company_name:
+          d.company_name !== undefined && d.company_name !== null
+            ? d.company_name
+            : d.project_name?.includes('Croda')
+            ? 'Croda'
+            : d.project_name?.includes('MAN')
+            ? 'MAN Group'
+            : '',
       }));
       setPipelineData(enriched as PipelineProject[]);
     }
     setLoading(false);
   }
 
-  const getUniqueValues = (field: keyof PipelineProject): string[] => {
-    const raw = pipelineData.map((item) => String(item[field] ?? '')).filter(Boolean);
-    return Array.from(new Set(raw));
+  async function fetchPendingLeaves() {
+    try {
+      const { data, error } = await supabase
+        .from('leave_requests')
+        .select(`
+          id, user_id, leave_type, start_date, end_date, days_count, reason, status, created_at, reviewed_by,
+          user:user_profiles!leave_requests_user_id_fkey(*)
+        `)
+        .eq('status', 'pending')
+        .order('created_at', { ascending: false });
+
+      if (error) {
+        console.error('Error fetching pending leaves:', error);
+      } else if (data) {
+        setPendingLeaves(data as unknown as LeaveRequestRecord[]);
+      }
+    } catch (err) {
+      console.error('fetchPendingLeaves exception:', err);
+    }
+  }
+
+  const handleLeaveDecision = async (
+    leaveId: string,
+    decision: 'approved' | 'rejected',
+    daysCount: number,
+    userId: string
+  ) => {
+    try {
+      // 1. Update leave request in Supabase
+      const { error: reqError } = await supabase
+        .from('leave_requests')
+        .update({
+          status: decision,
+          reviewed_by: user?.id || null,
+        })
+        .eq('id', leaveId);
+
+      if (reqError) throw reqError;
+
+      // 2. If approved, deduct days from user_profiles.leaves_taken
+      if (decision === 'approved' && userId) {
+        const { data: userProf } = await supabase
+          .from('user_profiles')
+          .select('leaves_taken, full_name')
+          .eq('id', userId)
+          .maybeSingle();
+
+        const currentTaken = userProf?.leaves_taken || 0;
+        const newTaken = currentTaken + Number(daysCount);
+
+        const { error: profError } = await supabase
+          .from('user_profiles')
+          .update({ leaves_taken: newTaken })
+          .eq('id', userId);
+
+        if (profError) throw profError;
+
+        studioToast.success(
+          'Leave Approved & Quota Deducted',
+          `Approved ${daysCount} ${daysCount === 1 ? 'day' : 'days'} for ${userProf?.full_name || 'Staff'}. Quota recorded.`
+        );
+      } else {
+        studioToast.info('Leave Application Denied', 'The leave request was denied. No quota deducted.');
+      }
+
+      setPendingLeaves((prev) => prev.filter((l) => l.id !== leaveId));
+    } catch (err: unknown) {
+      studioToast.error('Decision Failed', err instanceof Error ? err.message : 'Database error');
+    }
   };
 
-  // Dynamic Filtering & Sorting
-  const filteredPipeline = useMemo(() => {
+  // Compute strictly visible columns in active display order
+  const visibleColumns = useMemo(() => {
+    return columns.filter((col) => visibleColumnIds.includes(col.id));
+  }, [columns, visibleColumnIds]);
+
+  // Dynamic Dependent / Cascading Candidate Row Extraction (Excel Standard)
+  // Evaluates candidate rows against all active filters EXCEPT the specified column
+  const getCandidateRowsForColumn = (excludeColId: string): PipelineProject[] => {
     return pipelineData.filter((item) => {
       for (const [colKey, selectedValues] of Object.entries(columnActiveFilters)) {
-        if (selectedValues && selectedValues.length > 0) {
-          const itemVal = String(item[colKey as keyof PipelineProject] ?? '');
-          if (!selectedValues.includes(itemVal)) {
-            return false;
-          }
+        if (colKey === excludeColId) continue;
+        if (!selectedValues || selectedValues.length === 0) continue;
+        if (selectedValues.includes('__NONE__') && selectedValues.length === 1) return false;
+
+        const validValues = selectedValues.filter((v) => v !== '__NONE__' && v !== '__ALL__');
+        if (validValues.length === 0) continue;
+
+        const rawVal = (item as any)[colKey] ?? customFieldValues[`${item.id}_${colKey}`];
+        const itemVal = String(rawVal ?? '').trim();
+        const isBlank = itemVal === '';
+
+        if (validValues.includes('(Blanks)')) {
+          if (isBlank) continue;
+        } else if (isBlank) {
+          return false;
+        }
+
+        if (colKey === 'company_name' || colKey === 'project_name' || colKey === 'referred_by') {
+          const match = validValues.some(
+            (term) => term !== '(Blanks)' && itemVal.toLowerCase().includes(term.toLowerCase().trim())
+          );
+          if (!match) return false;
+        } else {
+          const match = validValues.some(
+            (v) => v !== '(Blanks)' && v.toLowerCase().trim() === itemVal.toLowerCase().trim()
+          );
+          if (!match) return false;
         }
       }
       return true;
     });
-  }, [pipelineData, columnActiveFilters]);
+  };
 
-  const sortedPipeline = useMemo(() => {
-    return [...filteredPipeline].sort((a, b) => {
-      let valA: string | number = a[sortColumn];
-      let valB: string | number = b[sortColumn];
+  // Dynamic unique values with item counts and explicit (Blanks)
+  const getUniqueValuesForColumn = (field: string): { values: string[]; counts: Record<string, number> } => {
+    const candidateRows = getCandidateRowsForColumn(field);
+    const counts: Record<string, number> = {};
+    let blankCount = 0;
 
-      if (sortColumn === 'ticket_size' || sortColumn === 'team_value') {
-        valA = Number(valA) || 0;
-        valB = Number(valB) || 0;
+    candidateRows.forEach((item) => {
+      const raw = (item as any)[field] ?? customFieldValues[`${item.id}_${field}`];
+      const val = String(raw ?? '').trim();
+      if (!val) {
+        blankCount++;
       } else {
-        valA = String(valA || '').toLowerCase();
-        valB = String(valB || '').toLowerCase();
+        counts[val] = (counts[val] || 0) + 1;
       }
+    });
 
-      if (valA < valB) return sortDirection === 'asc' ? -1 : 1;
-      if (valA > valB) return sortDirection === 'asc' ? 1 : -1;
+    const values = Object.keys(counts);
+    if (blankCount > 0) {
+      values.push('(Blanks)');
+      counts['(Blanks)'] = blankCount;
+    }
+
+    return { values, counts };
+  };
+
+  const getUniqueValues = (field: string): string[] => getUniqueValuesForColumn(field).values;
+
+  // Dynamic Filtering across all active columns (Combined AND condition with (Blanks) support)
+  const filteredPipeline = useMemo(() => {
+    return pipelineData.filter((item) => {
+      for (const [colKey, selectedValues] of Object.entries(columnActiveFilters)) {
+        if (!selectedValues || selectedValues.length === 0) continue;
+
+        // If explicitly set to empty marker
+        if (selectedValues.includes('__NONE__') && selectedValues.length === 1) {
+          return false;
+        }
+
+        const validValues = selectedValues.filter((v) => v !== '__NONE__' && v !== '__ALL__');
+        if (validValues.length === 0) continue;
+
+        const rawVal = (item as any)[colKey] ?? customFieldValues[`${item.id}_${colKey}`];
+        const itemVal = String(rawVal ?? '').trim();
+        const isBlank = itemVal === '';
+
+        if (validValues.includes('(Blanks)')) {
+          if (isBlank) continue;
+        } else if (isBlank) {
+          return false;
+        }
+
+        // For text search columns, match substring
+        if (colKey === 'company_name' || colKey === 'project_name' || colKey === 'referred_by') {
+          const match = validValues.some(
+            (term) => term !== '(Blanks)' && itemVal.toLowerCase().includes(term.toLowerCase().trim())
+          );
+          if (!match) return false;
+        } else {
+          // Exact match for categorical fields
+          const match = validValues.some(
+            (v) => v !== '(Blanks)' && v.toLowerCase().trim() === itemVal.toLowerCase().trim()
+          );
+          if (!match) return false;
+        }
+      }
+      return true;
+    });
+  }, [pipelineData, columnActiveFilters, customFieldValues]);
+
+  // Ordinal Weight and Value Extractor for Hierarchical Sorting
+  const getSortWeightOrValue = (columnId: string, val: any): number | string => {
+    if (val === undefined || val === null) return '';
+    const str = String(val).trim();
+    if (!str) return '';
+
+    const lower = str.toLowerCase();
+
+    if (columnId === 'priority') {
+      return PRIORITY_WEIGHTS[lower] ?? 1;
+    }
+    if (columnId === 'probability') {
+      return PROBABILITY_WEIGHTS[lower] ?? 1;
+    }
+    if (columnId === 'status') {
+      return STATUS_WEIGHTS[lower] ?? 1;
+    }
+    if (columnId === 'typology') {
+      return TYPOLOGY_WEIGHTS[lower] ?? 1;
+    }
+    if (columnId === 'ticket_size' || columnId === 'team_value') {
+      const num = Number(str.replace(/[^0-9.-]/g, ''));
+      return isNaN(num) ? 0 : num;
+    }
+    return lower;
+  };
+
+  const getFieldRank = (field: string, val: any) => getSortWeightOrValue(field, val);
+
+  // Sorting Comparator with Automatic All-Column Tie-Breaking
+  const sortedPipeline = useMemo(() => {
+    // Active explicit sorts come first, followed by all remaining columns as universal tie-breakers
+    const effectiveSortRules: SortRule[] = [
+      ...sortRules,
+      ...ALL_TIE_BREAKER_COLUMNS.filter(
+        (tb) => !sortRules.some((sr) => getRuleColumnId(sr) === tb.columnId)
+      ),
+    ];
+
+    return [...filteredPipeline].sort((a, b) => {
+      for (const rule of effectiveSortRules) {
+        const colId = getRuleColumnId(rule);
+        if (!colId) continue;
+
+        const rawA = (a as any)[colId] ?? customFieldValues[`${a.id}_${colId}`];
+        const rawB = (b as any)[colId] ?? customFieldValues[`${b.id}_${colId}`];
+
+        // Sinking empty / blank / undefined values to bottom regardless of direction
+        const isEmptyA = rawA === undefined || rawA === null || String(rawA).trim() === '';
+        const isEmptyB = rawB === undefined || rawB === null || String(rawB).trim() === '';
+
+        if (isEmptyA && !isEmptyB) return 1;
+        if (!isEmptyA && isEmptyB) return -1;
+        if (isEmptyA && isEmptyB) continue; // Ties on empty, proceed to next column tie-breaker
+
+        const valA = getSortWeightOrValue(colId, rawA);
+        const valB = getSortWeightOrValue(colId, rawB);
+
+        if (typeof valA === 'number' && typeof valB === 'number') {
+          if (valA !== valB) {
+            return rule.direction === 'desc' ? valB - valA : valA - valB;
+          }
+        } else {
+          const strA = String(valA);
+          const strB = String(valB);
+          const cmp = strA.localeCompare(strB, undefined, { sensitivity: 'base', numeric: true });
+          if (cmp !== 0) {
+            return rule.direction === 'desc' ? -cmp : cmp;
+          }
+        }
+        // If values tie, proceed to next column as tie-breaker
+      }
       return 0;
     });
-  }, [filteredPipeline, sortColumn, sortDirection]);
+  }, [filteredPipeline, sortRules, customFieldValues]);
 
   // Live Projects Count
   const liveProjectsCount = useMemo(() => {
     return filteredPipeline.filter((p) => p.status === 'WIP').length;
   }, [filteredPipeline]);
+
+
 
   // Multi-Row & Multi-Cell Range Selection Handlers
   const handleCellMouseDown = (r: number, c: number, e: React.MouseEvent) => {
@@ -330,7 +767,7 @@ export default function CEODashboardMaster() {
       const rowList: number[] = [];
       for (let r = rMin; r <= rMax; r++) {
         rowList.push(r);
-        columns.forEach((_, cIdx) => {
+        visibleColumns.forEach((_, cIdx) => {
           newMap[`${r}-${cIdx}`] = true;
         });
       }
@@ -343,7 +780,7 @@ export default function CEODashboardMaster() {
         : [...selectedRowIndices, rIdx];
 
       const newMap: { [key: string]: boolean } = { ...selectedCells };
-      columns.forEach((_, cIdx) => {
+      visibleColumns.forEach((_, cIdx) => {
         if (isAlreadySelected) {
           delete newMap[`${rIdx}-${cIdx}`];
         } else {
@@ -354,7 +791,7 @@ export default function CEODashboardMaster() {
       setSelectedRowIndices(updatedRows);
     } else {
       const newMap: { [key: string]: boolean } = {};
-      columns.forEach((_, cIdx) => {
+      visibleColumns.forEach((_, cIdx) => {
         newMap[`${rIdx}-${cIdx}`] = true;
       });
       setSelectedCells(newMap);
@@ -377,10 +814,11 @@ export default function CEODashboardMaster() {
       const c = parseInt(cStr, 10);
 
       const row = sortedPipeline[r];
-      const colDef = columns[c];
+      const colDef = visibleColumns[c];
       if (row && colDef) {
-        const val = row[colDef.id as keyof PipelineProject];
-        if (typeof val === 'number') {
+        const rawVal = (row as any)[colDef.id] ?? customFieldValues[`${row.id}_${colDef.id}`];
+        const val = typeof rawVal === 'number' ? rawVal : Number(rawVal);
+        if (!isNaN(val) && rawVal !== '' && rawVal !== null && rawVal !== undefined) {
           sum += val;
           numCount++;
           if (val < minVal) minVal = val;
@@ -398,7 +836,7 @@ export default function CEODashboardMaster() {
       totalCells: keys.length,
       rowCount: selectedRowIndices.length,
     };
-  }, [selectedCells, sortedPipeline, columns, selectedRowIndices]);
+  }, [selectedCells, sortedPipeline, visibleColumns, selectedRowIndices, customFieldValues]);
 
   // Column Reorder (Drag & Drop)
   const handleColumnDrop = (targetColIdx: number) => {
@@ -408,15 +846,168 @@ export default function CEODashboardMaster() {
       return;
     }
 
-    const updated = [...columns];
-    const [moved] = updated.splice(draggedColIndex, 1);
-    updated.splice(targetColIdx, 0, moved);
+    const sourceCol = visibleColumns[draggedColIndex];
+    const targetCol = visibleColumns[targetColIdx];
+    if (!sourceCol || !targetCol) return;
 
-    setColumns(updated);
+    const updated = [...columns];
+    const sourceGlobalIdx = updated.findIndex((c) => c.id === sourceCol.id);
+    const targetGlobalIdx = updated.findIndex((c) => c.id === targetCol.id);
+
+    if (sourceGlobalIdx !== -1 && targetGlobalIdx !== -1) {
+      const [moved] = updated.splice(sourceGlobalIdx, 1);
+      updated.splice(targetGlobalIdx, 0, moved);
+
+      setColumns(updated);
+      setSelectedCells({});
+      studioToast.success('Column Reordered', `Moved "${moved.label}"`);
+    }
+
     setDraggedColIndex(null);
     setDragOverColIndex(null);
-    setSelectedCells({});
-    studioToast.success('Column Reordered', `Moved "${moved.label}" to position ${targetColIdx + 1}`);
+  };
+
+  // Sticky Positioning for Frozen Columns (Company Name & Project)
+  const getColumnStickyStyle = (colId: string) => {
+    if (!isProjectLocked) {
+      return { isSticky: false, left: 0, isBorder: false };
+    }
+
+    const visibleIndex = visibleColumns.findIndex((c) => c.id === colId);
+    if (visibleIndex === -1) {
+      return { isSticky: false, left: 0, isBorder: false };
+    }
+
+    // A column is sticky if it is locked (company_name or project_name)
+    const isLockedCol = colId === 'company_name' || colId === 'project_name';
+    if (!isLockedCol) {
+      return { isSticky: false, left: 0, isBorder: false };
+    }
+
+    // Calculate left offset based on preceding visible sticky columns
+    let leftOffset = 48; // row index (#) column is 48px wide
+    for (let i = 0; i < visibleIndex; i++) {
+      const prevCol = visibleColumns[i];
+      if (prevCol.id === 'company_name' || prevCol.id === 'project_name') {
+        const prevWidth = prevCol.id === 'company_name' ? 170 : 260;
+        leftOffset += prevWidth;
+      }
+    }
+
+    // Check if this is the last locked column visible
+    const nextCol = visibleColumns[visibleIndex + 1];
+    const isLastLocked = !nextCol || !(nextCol.id === 'company_name' || nextCol.id === 'project_name');
+
+    return {
+      isSticky: true,
+      left: leftOffset,
+      isBorder: isLastLocked,
+    };
+  };
+
+  // Column Visibility Handlers
+  const toggleColumnVisibility = (colId: string) => {
+    setVisibleColumnIds((prev) => {
+      const next = prev.includes(colId)
+        ? prev.filter((id) => id !== colId)
+        : [...prev, colId];
+      if (next.length === 0) return prev;
+      try {
+        localStorage.setItem('ceo_matrix_visible_columns', JSON.stringify(next));
+      } catch { }
+      return next;
+    });
+  };
+
+  const handleSelectAllColumns = () => {
+    const allIds = columns.map((c) => c.id);
+    setVisibleColumnIds(allIds);
+    try {
+      localStorage.setItem('ceo_matrix_visible_columns', JSON.stringify(allIds));
+    } catch { }
+  };
+
+  const handleResetDefaultColumns = () => {
+    setVisibleColumnIds(INITIAL_VISIBLE_COLUMNS);
+    try {
+      localStorage.setItem('ceo_matrix_visible_columns', JSON.stringify(INITIAL_VISIBLE_COLUMNS));
+    } catch { }
+  };
+
+  const toggleProjectLock = () => {
+    setIsProjectLocked((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('ceo_matrix_project_locked', String(next));
+      } catch { }
+      studioToast.info(
+        next ? 'Project Column Locked' : 'Project Column Unlocked',
+        next
+          ? 'Company Name & Project remain fixed while scrolling columns horizontally.'
+          : 'Columns will scroll freely.'
+      );
+      return next;
+    });
+  };
+
+  // Dynamic Custom Columns Handlers
+  const handleAddDynamicColumn = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newColumnName.trim()) return;
+
+    const colId = `custom_${Date.now()}`;
+    const newCol: ColumnDef = {
+      id: colId,
+      label: newColumnName.trim(),
+      minWidth: '160px',
+      align: newColumnType === 'number' ? 'right' : 'left',
+      isCustom: true,
+      type: newColumnType,
+    };
+
+    setColumns((prev) => {
+      const updated = [...prev, newCol];
+      try {
+        const customOnly = updated.filter((c) => c.isCustom);
+        localStorage.setItem('ceo_matrix_custom_columns', JSON.stringify(customOnly));
+      } catch { }
+      return updated;
+    });
+
+    setVisibleColumnIds((prev) => {
+      const updated = [...prev, colId];
+      try {
+        localStorage.setItem('ceo_matrix_visible_columns', JSON.stringify(updated));
+      } catch { }
+      return updated;
+    });
+
+    setNewColumnName('');
+    setIsAddColumnModalOpen(false);
+    studioToast.success('Dynamic Column Added', `"${newCol.label}" is now visible in the matrix.`);
+  };
+
+  const handleDeleteCustomColumn = (colId: string) => {
+    setColumns((prev) => {
+      const updated = prev.filter((c) => c.id !== colId);
+      try {
+        const customOnly = updated.filter((c) => c.isCustom);
+        localStorage.setItem('ceo_matrix_custom_columns', JSON.stringify(customOnly));
+      } catch { }
+      return updated;
+    });
+    setVisibleColumnIds((prev) => prev.filter((id) => id !== colId));
+    studioToast.info('Column Removed', 'Custom dynamic column was deleted.');
+  };
+
+  const handleCustomFieldUpdate = (rowId: string, colId: string, val: string) => {
+    setCustomFieldValues((prev) => {
+      const updated = { ...prev, [`${rowId}_${colId}`]: val };
+      try {
+        localStorage.setItem('ceo_matrix_custom_field_values', JSON.stringify(updated));
+      } catch { }
+      return updated;
+    });
   };
 
   // Financial KPIs
@@ -446,7 +1037,9 @@ export default function CEODashboardMaster() {
   }, [filteredPipeline]);
 
   const hasAnyFilterActive = useMemo(() => {
-    return Object.values(columnActiveFilters).some((arr) => arr && arr.length > 0);
+    return Object.values(columnActiveFilters).some(
+      (arr) => arr && arr.length > 0 && !(arr.length === 1 && arr[0] === '__ALL__')
+    );
   }, [columnActiveFilters]);
 
   const handleResetAllFilters = () => {
@@ -458,25 +1051,48 @@ export default function CEODashboardMaster() {
     studioToast.info('Filters Reset', 'Displaying all studio master commissions.');
   };
 
+  const setColumnSingleFilter = (colKey: string, val: string) => {
+    setColumnActiveFilters((prev) => {
+      const next = { ...prev };
+      if (!val || val === '__ALL__') {
+        delete next[colKey];
+      } else {
+        next[colKey] = [val];
+      }
+      return next;
+    });
+  };
+
+  const removeColumnFilter = (colKey: string) => {
+    setColumnActiveFilters((prev) => {
+      const next = { ...prev };
+      delete next[colKey];
+      return next;
+    });
+  };
+
   const toggleColumnValue = (colKey: string, val: string, allVals: string[]) => {
     setColumnActiveFilters((prev) => {
-      const currentSelected = prev[colKey] ? [...prev[colKey]] : [...allVals];
-      const exists = currentSelected.includes(val);
+      const prevVals = prev[colKey] ? prev[colKey].filter((v) => v !== '__NONE__') : [...allVals];
+      const exists = prevVals.includes(val);
       let updated: string[];
 
       if (exists) {
-        updated = currentSelected.filter((v) => v !== val);
+        updated = prevVals.filter((v) => v !== val);
       } else {
-        updated = [...currentSelected, val];
+        updated = [...prevVals, val];
       }
 
-      if (updated.length === allVals.length) {
-        const next = { ...prev };
+      const next = { ...prev };
+      if (updated.length === 0) {
+        next[colKey] = ['__NONE__'];
+      } else if (updated.length === allVals.length) {
         delete next[colKey];
-        return next;
+      } else {
+        next[colKey] = updated;
       }
 
-      return { ...prev, [colKey]: updated };
+      return next;
     });
   };
 
@@ -495,9 +1111,50 @@ export default function CEODashboardMaster() {
     }));
   };
 
-  const handleSortCommand = (field: SortField, dir: 'asc' | 'desc') => {
-    setSortColumn(field);
-    setSortDirection(dir);
+  const handleSelectMatching = (colKey: string, matchingVals: string[], allVals: string[]) => {
+    setColumnActiveFilters((prev) => {
+      const prevVals = prev[colKey] ? prev[colKey].filter((v) => v !== '__NONE__') : [];
+      const merged = Array.from(new Set([...prevVals, ...matchingVals]));
+      const next = { ...prev };
+      if (merged.length === allVals.length) {
+        delete next[colKey];
+      } else {
+        next[colKey] = merged;
+      }
+      return next;
+    });
+  };
+
+  const handleClearMatching = (colKey: string, matchingVals: string[]) => {
+    setColumnActiveFilters((prev) => {
+      const prevVals = prev[colKey] ? prev[colKey].filter((v) => v !== '__NONE__') : [];
+      const updated = prevVals.filter((v) => !matchingVals.includes(v));
+      const next = { ...prev };
+      if (updated.length === 0) {
+        next[colKey] = ['__NONE__'];
+      } else {
+        next[colKey] = updated;
+      }
+      return next;
+    });
+  };
+
+  const handleResetSort = () => {
+    setSortRules([...DEFAULT_SORT_RULES]);
+    setActiveHeaderMenu(null);
+    studioToast.info('Sort Reset', 'Default view restored.');
+  };
+
+  const handleSortCommand = (colId: string, dir: 'asc' | 'desc') => {
+    setSortRules((prev) => {
+      const remaining = prev.filter((r) => getRuleColumnId(r) !== colId);
+      return [{ columnId: colId, field: colId, direction: dir }, ...remaining];
+    });
+    setActiveHeaderMenu(null);
+  };
+
+  const handleClearSort = (colId: string) => {
+    setSortRules((prev) => prev.filter((r) => getRuleColumnId(r) !== colId));
     setActiveHeaderMenu(null);
   };
 
@@ -536,52 +1193,105 @@ export default function CEODashboardMaster() {
   };
 
   // Add Commission Form Submit
-  const handleAddProject = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleAddProject = async (e?: React.FormEvent, keepOpen: boolean = false) => {
+    if (e) e.preventDefault();
+    if (!newProjectForm.project_name.trim()) {
+      studioToast.error('Validation Error', 'Project name is required.');
+      return;
+    }
     setAddingProject(true);
 
+    const payload = {
+      company_name: newProjectForm.company_name.trim(),
+      project_name: newProjectForm.project_name.trim(),
+      referred_by: newProjectForm.referred_by.trim(),
+      probability: newProjectForm.probability || ('' as any),
+      priority: newProjectForm.priority || ('' as any),
+      status: newProjectForm.status || ('' as any),
+      typology: newProjectForm.typology || ('' as any),
+      ticket_size: Number(newProjectForm.ticket_size) || 0,
+      project_owner: newProjectForm.project_owner || '',
+      team: newProjectForm.team.trim(),
+      team_value: Number(newProjectForm.team_value) || 0,
+      sr_no: newProjectForm.sr_no.trim() || `${pipelineData.length + 1}c`,
+    };
+
     try {
-      const { error } = await supabase.from('ceo_pipeline_projects').insert([
-        {
-          company_name: newProjectForm.company_name.trim(),
-          project_name: newProjectForm.project_name.trim(),
-          referred_by: newProjectForm.referred_by.trim() || 'Direct Studio Lead',
-          probability: newProjectForm.probability,
-          priority: newProjectForm.priority,
-          status: newProjectForm.status,
-          typology: newProjectForm.typology,
-          ticket_size: Number(newProjectForm.ticket_size),
-          project_owner: newProjectForm.project_owner,
-          team: newProjectForm.team,
-          team_value: Number(newProjectForm.team_value),
-          sr_no: newProjectForm.sr_no.trim() || '1a',
-        },
-      ]);
+      const { data, error } = await supabase
+        .from('ceo_pipeline_projects')
+        .insert([payload])
+        .select();
 
       if (error) throw error;
 
-      studioToast.success('Commission Registered', 'New row created in master matrix.');
-      setIsAddModalOpen(false);
+      if (data && data.length > 0) {
+        setPipelineData((prev) => [...prev, data[0] as PipelineProject]);
+      }
+
+      studioToast.success('Commission Registered', `"${payload.project_name}" added to master matrix.`);
+
+      if (!keepOpen) {
+        setIsAddModalOpen(false);
+      }
+
       setNewProjectForm({
-        company_name: 'Croda',
+        company_name: '',
         project_name: '',
         referred_by: '',
-        probability: 'High',
-        priority: 'Urgent',
-        status: 'Lead',
-        typology: 'Turn-key',
-        ticket_size: 1500000,
-        project_owner: 'Sarang',
-        team: '1 Arch, 1 Interior',
-        team_value: 2,
-        sr_no: '1c',
+        probability: '' as any,
+        priority: '' as any,
+        status: '' as any,
+        typology: '' as any,
+        ticket_size: '' as any,
+        project_owner: '',
+        team: '',
+        team_value: '' as any,
+        sr_no: '',
       });
-      fetchPipeline();
+
+      await fetchPipeline();
     } catch (err: unknown) {
       const msg = (err as { message?: string })?.message || 'Failed to add project';
       studioToast.error('Registration Failed', msg);
     } finally {
       setAddingProject(false);
+    }
+  };
+
+  // Quick Blank Row Append directly into Matrix
+  const handleQuickAddRow = async () => {
+    const nextIdx = pipelineData.length + 1;
+    const payload = {
+      company_name: '',
+      project_name: '',
+      referred_by: '',
+      probability: '' as any,
+      priority: '' as any,
+      status: '' as any,
+      typology: '' as any,
+      ticket_size: 0,
+      project_owner: '',
+      team: '',
+      team_value: 0,
+      sr_no: `${nextIdx}c`,
+    };
+
+    try {
+      const { data, error } = await supabase
+        .from('ceo_pipeline_projects')
+        .insert([payload])
+        .select();
+
+      if (error) throw error;
+
+      if (data && data.length > 0) {
+        setPipelineData((prev) => [...prev, data[0] as PipelineProject]);
+      }
+      studioToast.success('Blank Row Added', `Blank row #${nextIdx} created. Click any cell to fill details.`);
+      await fetchPipeline();
+    } catch (err: unknown) {
+      const msg = (err as { message?: string })?.message || 'Failed to append row';
+      studioToast.error('Failed to Append Row', msg);
     }
   };
 
@@ -616,7 +1326,7 @@ export default function CEODashboardMaster() {
       case 'High': return 'bg-[#0f6b43] text-white border-transparent';
       case 'Medium': return 'bg-[#1b72e8] text-white border-transparent';
       case 'Low': return 'bg-[#d93025] text-white border-transparent';
-      default: return 'bg-zinc-100 text-zinc-700';
+      default: return 'bg-zinc-50 text-zinc-400 border-zinc-200 font-normal';
     }
   };
 
@@ -625,7 +1335,8 @@ export default function CEODashboardMaster() {
       case 'Critical': return 'bg-[#a50e0e] text-white';
       case 'Urgent': return 'bg-[#fce8e6] text-[#c5221f] border border-[#ea4335]/30 font-bold';
       case 'Important': return 'bg-[#fef7e0] text-[#b06000] border border-[#f9ab00]/40 font-bold';
-      default: return 'bg-zinc-100 text-zinc-700';
+      case 'Other': return 'bg-zinc-100 text-zinc-700 font-bold';
+      default: return 'bg-zinc-50 text-zinc-400 border-zinc-200 font-normal';
     }
   };
 
@@ -636,19 +1347,22 @@ export default function CEODashboardMaster() {
       case 'ENQ': return 'bg-[#f3e8fd] text-[#7627bb] font-bold border border-[#9334e6]/30';
       case 'REF': return 'bg-[#e0f2fe] text-[#0369a1] font-bold border border-[#0284c7]/30';
       case 'Completed': return 'bg-[#053229] text-[#E1D4C2] font-bold';
-      case 'Shelfed': return 'bg-zinc-200 text-zinc-600';
-      default: return 'bg-zinc-100 text-zinc-700';
+      case 'Shelfed': return 'bg-zinc-200 text-zinc-600 font-bold';
+      default: return 'bg-zinc-50 text-zinc-400 border-zinc-200 font-normal';
     }
   };
 
   const getTypologyBadge = (typ: string) => {
     switch (typ) {
+      case 'Turnkey':
       case 'Turn-key': return 'bg-[#880e4f] text-white font-bold';
       case 'EPC': return 'bg-[#c2410c] text-white font-bold';
       case 'PMC': return 'bg-[#1e3a8a] text-white font-bold';
       case 'Architectural': return 'bg-[#053229] text-[#E1D4C2] font-bold';
-      case 'Self-Re-Development': return 'bg-[#581c87] text-white font-bold';
-      default: return 'bg-zinc-800 text-white';
+      case 'Self Redev':
+      case 'Self-Re-Development':
+      case 'Self-Re-Dev': return 'bg-[#581c87] text-white font-bold';
+      default: return 'bg-zinc-50 text-zinc-400 border-zinc-200 font-normal';
     }
   };
 
@@ -656,16 +1370,20 @@ export default function CEODashboardMaster() {
     switch (owner) {
       case 'Sarang': return 'bg-[#78350f] text-white font-bold';
       case 'Jayesh': return 'bg-[#1d4ed8] text-white font-bold';
-      default: return 'bg-[#053229] text-[#E1D4C2] font-bold';
+      case 'Anagh': return 'bg-[#053229] text-[#E1D4C2] font-bold';
+      default: return 'bg-zinc-50 text-zinc-400 border-zinc-200 font-normal';
     }
   };
 
   const renderHeaderFilter = (colDef: ColumnDef, cIdx: number) => {
-    const isSorted = sortColumn === colDef.id;
+    const sortRuleIdx = sortRules.findIndex((r) => getRuleColumnId(r) === colDef.id);
+    const activeSortRule = sortRuleIdx !== -1 ? sortRules[sortRuleIdx] : null;
+    const isSorted = activeSortRule !== null;
+    const sortDirection = activeSortRule?.direction || 'asc';
     const hasFilter = Boolean(columnActiveFilters[colDef.id]);
     const isOpen = activeHeaderMenu === colDef.id;
 
-    const allValues = getUniqueValues(colDef.id as keyof PipelineProject);
+    const { values: allValues, counts: valueCounts } = getUniqueValuesForColumn(colDef.id);
     const currentlySelected = columnActiveFilters[colDef.id] ?? allValues;
 
     const visibleOptions = allValues.filter((v) =>
@@ -691,13 +1409,11 @@ export default function CEODashboardMaster() {
               setHeaderSearchTerm('');
             }
           }}
-          className={`flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md cursor-grab active:cursor-grabbing select-none transition-all ${
-            dragOverColIndex === cIdx ? 'bg-[#72B0AB]/40 border-l-2 border-[#053229]' : ''
-          } ${
-            hasFilter
+          className={`flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md cursor-grab active:cursor-grabbing select-none transition-all ${dragOverColIndex === cIdx ? 'bg-[#72B0AB]/40 border-l-2 border-[#053229]' : ''
+            } ${hasFilter
               ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
               : 'hover:bg-[#FCEBA2] text-[#053229]'
-          }`}
+            }`}
           title="Drag column to reorder • Click to Filter & Sort"
         >
           <div className="flex items-center gap-1.5 truncate">
@@ -706,13 +1422,27 @@ export default function CEODashboardMaster() {
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
-            {hasFilter ? (
+            {hasFilter && (
               <Filter className="w-3.5 h-3.5 text-[#72B0AB] fill-[#72B0AB]" />
-            ) : isSorted ? (
-              sortDirection === 'asc' ? <ArrowUp className="w-3.5 h-3.5 text-[#053229]" /> : <ArrowDown className="w-3.5 h-3.5 text-[#053229]" />
-            ) : (
-              <ChevronDown className="w-3.5 h-3.5 opacity-60" />
             )}
+            {isSorted ? (
+              <span
+                className={`p-1 rounded text-[10px] flex items-center ${
+                  hasFilter
+                    ? 'bg-[#E1D4C2] text-[#053229]'
+                    : 'bg-[#053229] text-[#E1D4C2]'
+                }`}
+                title={activeSortRule?.direction === 'desc' ? 'Sorted Descending' : 'Sorted Ascending'}
+              >
+                {activeSortRule?.direction === 'desc' ? (
+                  <ArrowDown className="w-2.5 h-2.5" />
+                ) : (
+                  <ArrowUp className="w-2.5 h-2.5" />
+                )}
+              </span>
+            ) : !hasFilter ? (
+              <ChevronDown className="w-3.5 h-3.5 opacity-60" />
+            ) : null}
           </div>
         </div>
 
@@ -723,36 +1453,79 @@ export default function CEODashboardMaster() {
             className="absolute left-0 mt-2 w-80 max-w-[92vw] max-h-[82vh] overflow-y-auto bg-white border border-[#A78D78]/30 rounded-2xl shadow-2xl z-[70] p-4 space-y-3.5 text-xs text-zinc-900 normal-case font-normal select-none"
             style={{ minWidth: '300px' }}
           >
-            <div className="space-y-1.5 pb-2.5 border-b border-[#A78D78]/15">
-              <span className="text-[10px] uppercase font-mono font-bold tracking-wider text-[#355E58] block">
-                Sort Sequence
-              </span>
-              <button
-                type="button"
-                onClick={() => handleSortCommand(colDef.id, 'asc')}
-                className={`w-full text-left px-3 py-2 rounded-xl flex items-center justify-between text-xs font-semibold transition-all cursor-pointer ${
-                  isSorted && sortDirection === 'asc'
-                    ? 'bg-[#053229] text-[#E1D4C2]'
-                    : 'hover:bg-zinc-100 text-zinc-800'
-                }`}
-              >
-                <span>Top to Down (A → Z / Min → Max)</span>
-                <ArrowUp className="w-3.5 h-3.5 shrink-0 text-[#72B0AB]" />
-              </button>
+            {/* Sort Controls */}
+            {(() => {
+              const isRanked = ['probability', 'priority', 'status', 'typology'].includes(colDef.id);
+              const isNumeric = ['ticket_size', 'team_value', 'sr_no'].includes(colDef.id);
+              const primarySortLabel = isRanked
+                ? 'Sort Max → Min (High to Low)'
+                : isNumeric
+                ? 'Sort Largest to Smallest'
+                : 'Sort A → Z (Ascending)';
+              const primarySortDir: 'asc' | 'desc' = isRanked || isNumeric ? 'desc' : 'asc';
 
-              <button
-                type="button"
-                onClick={() => handleSortCommand(colDef.id, 'desc')}
-                className={`w-full text-left px-3 py-2 rounded-xl flex items-center justify-between text-xs font-semibold transition-all cursor-pointer ${
-                  isSorted && sortDirection === 'desc'
-                    ? 'bg-[#053229] text-[#E1D4C2]'
-                    : 'hover:bg-zinc-100 text-zinc-800'
-                }`}
-              >
-                <span>Down to Top (Z → A / Max → Min)</span>
-                <ArrowDown className="w-3.5 h-3.5 shrink-0 text-[#72B0AB]" />
-              </button>
-            </div>
+              const secondarySortLabel = isRanked
+                ? 'Sort Min → Max (Low to High)'
+                : isNumeric
+                ? 'Sort Smallest to Largest'
+                : 'Sort Z → A (Descending)';
+              const secondarySortDir: 'asc' | 'desc' = isRanked || isNumeric ? 'asc' : 'desc';
+
+              return (
+                <div className="space-y-1.5 pb-2.5 border-b border-[#A78D78]/15">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] uppercase font-mono font-bold tracking-wider text-[#355E58] block">
+                      Sort
+                    </span>
+                    {isSorted && (
+                      <button
+                        type="button"
+                        onClick={() => handleClearSort(colDef.id)}
+                        className="text-[10px] text-red-600 hover:underline font-bold cursor-pointer"
+                      >
+                        Clear Sort
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => handleSortCommand(colDef.id, primarySortDir)}
+                      className={`w-full text-left px-3 py-2 rounded-xl flex items-center justify-between text-xs font-semibold transition-all cursor-pointer ${
+                        isSorted && activeSortRule?.direction === primarySortDir
+                          ? 'bg-[#053229] text-[#E1D4C2]'
+                          : 'hover:bg-zinc-100 text-zinc-800'
+                      }`}
+                    >
+                      <span>{primarySortLabel}</span>
+                      {primarySortDir === 'desc' ? (
+                        <ArrowDown className="w-3.5 h-3.5 shrink-0 text-[#72B0AB]" />
+                      ) : (
+                        <ArrowUp className="w-3.5 h-3.5 shrink-0 text-[#72B0AB]" />
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleSortCommand(colDef.id, secondarySortDir)}
+                      className={`w-full text-left px-3 py-2 rounded-xl flex items-center justify-between text-xs font-semibold transition-all cursor-pointer ${
+                        isSorted && activeSortRule?.direction === secondarySortDir
+                          ? 'bg-[#053229] text-[#E1D4C2]'
+                          : 'hover:bg-zinc-100 text-zinc-800'
+                      }`}
+                    >
+                      <span>{secondarySortLabel}</span>
+                      {secondarySortDir === 'desc' ? (
+                        <ArrowDown className="w-3.5 h-3.5 shrink-0 text-[#72B0AB]" />
+                      ) : (
+                        <ArrowUp className="w-3.5 h-3.5 shrink-0 text-[#72B0AB]" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
 
             {allValues.length > 0 && (
               <div className="space-y-2 pt-0.5">
@@ -761,21 +1534,43 @@ export default function CEODashboardMaster() {
                     Filter Values ({allValues.length})
                   </span>
                   <div className="flex items-center gap-2 text-[11px] font-bold">
-                    <button
-                      type="button"
-                      onClick={() => handleSelectAllForColumn(colDef.id)}
-                      className="text-[#053229] hover:underline cursor-pointer"
-                    >
-                      Select All
-                    </button>
-                    <span className="text-zinc-300">•</span>
-                    <button
-                      type="button"
-                      onClick={() => handleClearAllForColumn(colDef.id)}
-                      className="text-red-600 hover:underline cursor-pointer"
-                    >
-                      Clear
-                    </button>
+                    {headerSearchTerm.trim() ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectMatching(colDef.id, visibleOptions, allValues)}
+                          className="text-[#053229] hover:underline cursor-pointer"
+                        >
+                          Select Matching ({visibleOptions.length})
+                        </button>
+                        <span className="text-zinc-300">•</span>
+                        <button
+                          type="button"
+                          onClick={() => handleClearMatching(colDef.id, visibleOptions)}
+                          className="text-red-600 hover:underline cursor-pointer"
+                        >
+                          Clear Matching
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectAllForColumn(colDef.id)}
+                          className="text-[#053229] hover:underline cursor-pointer"
+                        >
+                          Select All
+                        </button>
+                        <span className="text-zinc-300">•</span>
+                        <button
+                          type="button"
+                          onClick={() => handleClearAllForColumn(colDef.id)}
+                          className="text-red-600 hover:underline cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -796,19 +1591,28 @@ export default function CEODashboardMaster() {
                   ) : (
                     visibleOptions.map((optVal) => {
                       const isChecked = currentlySelected.includes(optVal);
+                      const count = valueCounts[optVal] ?? 0;
+                      const isBlankOpt = optVal === '(Blanks)';
 
                       return (
                         <label
                           key={optVal}
-                          className="flex items-center gap-2.5 px-2 py-1.5 hover:bg-white rounded-lg cursor-pointer text-xs font-medium text-zinc-800 transition-colors"
+                          className="flex items-center justify-between gap-2.5 px-2 py-1.5 hover:bg-white rounded-lg cursor-pointer text-xs font-medium text-zinc-800 transition-colors"
                         >
-                          <input
-                            type="checkbox"
-                            checked={isChecked}
-                            onChange={() => toggleColumnValue(colDef.id, optVal, allValues)}
-                            className="w-3.5 h-3.5 rounded text-[#053229] focus:ring-0 cursor-pointer"
-                          />
-                          <span className="truncate">{optVal}</span>
+                          <div className="flex items-center gap-2.5 truncate">
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => toggleColumnValue(colDef.id, optVal, allValues)}
+                              className="w-3.5 h-3.5 rounded text-[#053229] focus:ring-0 cursor-pointer"
+                            />
+                            <span className={`truncate ${isBlankOpt ? 'italic text-zinc-500 font-semibold' : ''}`}>
+                              {optVal}
+                            </span>
+                          </div>
+                          <span className="text-[10px] font-mono text-zinc-400 shrink-0">
+                            {count}
+                          </span>
                         </label>
                       );
                     })
@@ -843,59 +1647,167 @@ export default function CEODashboardMaster() {
     );
   };
 
+  const renderColumnQuickFilter = (colDef: ColumnDef) => {
+    const activeVals = columnActiveFilters[colDef.id] || [];
+    const activeVal = activeVals[0] || '';
+    const isFiltered = activeVals.length > 0 && activeVal !== '__ALL__';
+
+    switch (colDef.id) {
+      case 'priority':
+      case 'probability':
+      case 'typology':
+      case 'status':
+      case 'project_owner': {
+        const { values: availableValues, counts: valueCounts } = getUniqueValuesForColumn(colDef.id);
+        const labelMap: Record<string, string> = {
+          priority: 'All Priority',
+          probability: 'All Probability',
+          typology: 'All Typology',
+          status: 'All Status',
+          project_owner: 'All Owners',
+        };
+
+        return (
+          <select
+            value={activeVal || '__ALL__'}
+            onChange={(e) => setColumnSingleFilter(colDef.id, e.target.value)}
+            className={`w-full py-1 px-1.5 rounded-lg text-[11px] font-bold border transition-all cursor-pointer focus:outline-none ${
+              isFiltered
+                ? 'bg-[#053229] text-[#E1D4C2] border-[#053229] shadow-2xs'
+                : 'bg-white text-zinc-700 border-zinc-200 hover:border-zinc-300'
+            }`}
+          >
+            <option value="__ALL__" className="bg-white text-zinc-700">
+              {labelMap[colDef.id] || 'All'}
+            </option>
+            {availableValues.map((val) => (
+              <option key={val} value={val} className="bg-white text-zinc-900">
+                {val} ({valueCounts[val] ?? 0})
+              </option>
+            ))}
+          </select>
+        );
+      }
+
+      default:
+        return (
+          <div className="relative flex items-center">
+            <input
+              type="text"
+              placeholder={`Filter...`}
+              value={activeVal}
+              onChange={(e) => setColumnSingleFilter(colDef.id, e.target.value)}
+              className={`w-full py-1 pl-2 pr-5 rounded-lg text-[11px] border transition-all focus:outline-none placeholder:text-zinc-400 ${
+                isFiltered
+                  ? 'bg-[#053229] text-[#E1D4C2] placeholder:text-[#E1D4C2]/60 border-[#053229] font-bold'
+                  : 'bg-white text-zinc-800 border-zinc-200 hover:border-zinc-300'
+              }`}
+            />
+            {isFiltered && (
+              <button
+                type="button"
+                onClick={() => removeColumnFilter(colDef.id)}
+                className="absolute right-1 text-[#E1D4C2]/70 hover:text-white text-[10px] p-0.5 cursor-pointer"
+                title="Clear filter"
+              >
+                ✕
+              </button>
+            )}
+          </div>
+        );
+    }
+  };
+
   const renderCellContent = (row: PipelineProject, colId: SortField, rIdx: number) => {
     switch (colId) {
-      case 'company_name':
+      case 'company_name': {
         return (
-          <input
-            type="text"
-            defaultValue={row.company_name}
-            onBlur={(e) => {
-              if (e.target.value !== row.company_name) {
-                handleInlineUpdate(row.id, 'company_name', e.target.value);
-              }
+          <div
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              handleOpenCompanyProjects(row.company_name);
             }}
-            className="w-full bg-transparent font-bold text-[#053229] focus:outline-none focus:bg-amber-50/50 rounded px-1.5 py-0.5 border border-transparent hover:border-zinc-200"
-          />
+            className="w-full flex items-center group/comp"
+            title={row.company_name ? `Double-click to view all projects for "${row.company_name}"` : 'Double-click to browse company portfolio'}
+          >
+            <input
+              type="text"
+              defaultValue={row.company_name || ''}
+              readOnly={!canManageCRUD}
+              placeholder="Company..."
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                handleOpenCompanyProjects(row.company_name);
+              }}
+              onBlur={(e) => {
+                if (canManageCRUD && e.target.value !== (row.company_name || '')) {
+                  handleInlineUpdate(row.id, 'company_name', e.target.value);
+                }
+              }}
+              className={`w-full min-w-0 bg-transparent font-bold text-[#053229] focus:outline-none rounded px-1.5 py-0.5 border border-transparent placeholder:text-zinc-300 placeholder:font-normal cursor-pointer ${
+                canManageCRUD ? 'focus:bg-amber-50/50 hover:border-zinc-200' : 'cursor-pointer select-none'
+              }`}
+            />
+          </div>
         );
+      }
 
       case 'project_name':
         return (
-          <input
-            type="text"
-            defaultValue={row.project_name}
-            onBlur={(e) => {
-              if (e.target.value !== row.project_name) {
-                handleInlineUpdate(row.id, 'project_name', e.target.value);
-              }
+          <div
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              handleOpenProjectDetails(row);
             }}
-            className="w-full bg-transparent font-semibold text-[#053229] focus:outline-none focus:bg-amber-50/50 rounded px-1.5 py-0.5 border border-transparent hover:border-zinc-200"
-          />
+            className="w-full flex items-center group/prj"
+            title="Double-click to open full project details & scope"
+          >
+            <input
+              type="text"
+              defaultValue={row.project_name || ''}
+              readOnly={!canManageCRUD}
+              placeholder="Project name..."
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                handleOpenProjectDetails(row);
+              }}
+              onBlur={(e) => {
+                if (canManageCRUD && e.target.value !== (row.project_name || '')) {
+                  handleInlineUpdate(row.id, 'project_name', e.target.value);
+                }
+              }}
+              className={`w-full bg-transparent font-semibold text-[#053229] focus:outline-none rounded px-1.5 py-0.5 border border-transparent placeholder:text-zinc-300 placeholder:font-normal cursor-pointer ${
+                canManageCRUD ? 'focus:bg-amber-50/50 hover:border-zinc-200' : 'cursor-pointer select-none'
+              }`}
+            />
+          </div>
         );
 
       case 'referred_by':
         return (
           <input
             type="text"
-            defaultValue={row.referred_by}
+            defaultValue={row.referred_by || ''}
+            placeholder="Referred by..."
             onBlur={(e) => {
-              if (e.target.value !== row.referred_by) {
+              if (e.target.value !== (row.referred_by || '')) {
                 handleInlineUpdate(row.id, 'referred_by', e.target.value);
               }
             }}
-            className="w-full bg-transparent text-[#355E58] focus:outline-none focus:bg-amber-50/50 rounded px-1.5 py-0.5 border border-transparent hover:border-zinc-200"
+            className="w-full bg-transparent text-[#355E58] focus:outline-none focus:bg-amber-50/50 rounded px-1.5 py-0.5 border border-transparent hover:border-zinc-200 placeholder:text-zinc-300 placeholder:font-normal"
           />
         );
 
       case 'probability':
         return (
           <select
-            value={row.probability}
+            value={row.probability || ''}
             onChange={(e) => handleInlineUpdate(row.id, 'probability', e.target.value)}
             className={`px-3 py-1 rounded-full text-[11px] font-black appearance-none text-center cursor-pointer shadow-2xs border ${getProbabilityBadge(
               row.probability
             )}`}
           >
+            <option value="" className="bg-white text-zinc-400">—</option>
             <option value="High" className="bg-white text-zinc-900">High</option>
             <option value="Medium" className="bg-white text-zinc-900">Medium</option>
             <option value="Low" className="bg-white text-zinc-900">Low</option>
@@ -905,12 +1817,13 @@ export default function CEODashboardMaster() {
       case 'priority':
         return (
           <select
-            value={row.priority}
+            value={row.priority || ''}
             onChange={(e) => handleInlineUpdate(row.id, 'priority', e.target.value)}
             className={`px-3 py-1 rounded-md text-[11px] font-black appearance-none text-center cursor-pointer shadow-2xs ${getPriorityBadge(
               row.priority
             )}`}
           >
+            <option value="" className="bg-white text-zinc-400">—</option>
             <option value="Critical" className="bg-white text-zinc-900">Critical</option>
             <option value="Urgent" className="bg-white text-zinc-900">Urgent</option>
             <option value="Important" className="bg-white text-zinc-900">Important</option>
@@ -921,12 +1834,13 @@ export default function CEODashboardMaster() {
       case 'status':
         return (
           <select
-            value={row.status}
+            value={row.status || ''}
             onChange={(e) => handleInlineUpdate(row.id, 'status', e.target.value)}
             className={`px-3 py-1 rounded-md text-[11px] font-black appearance-none text-center cursor-pointer shadow-2xs ${getStatusBadge(
               row.status
             )}`}
           >
+            <option value="" className="bg-white text-zinc-400">—</option>
             <option value="Lead" className="bg-white text-zinc-900">LEAD</option>
             <option value="WIP" className="bg-white text-zinc-900">WIP</option>
             <option value="ENQ" className="bg-white text-zinc-900">ENQ</option>
@@ -939,17 +1853,18 @@ export default function CEODashboardMaster() {
       case 'typology':
         return (
           <select
-            value={row.typology}
+            value={row.typology || ''}
             onChange={(e) => handleInlineUpdate(row.id, 'typology', e.target.value)}
             className={`px-3 py-1 rounded-md text-[11px] font-black appearance-none text-center cursor-pointer shadow-2xs ${getTypologyBadge(
               row.typology
             )}`}
           >
-            <option value="Turn-key" className="bg-white text-zinc-900">Turnkey</option>
+            <option value="" className="bg-white text-zinc-400">—</option>
+            <option value="Turnkey" className="bg-white text-zinc-900">Turnkey</option>
             <option value="EPC" className="bg-white text-zinc-900">EPC</option>
-            <option value="PMC" className="bg-white text-zinc-900">PMC</option>
             <option value="Architectural" className="bg-white text-zinc-900">Architectural</option>
-            <option value="Self-Re-Development" className="bg-white text-zinc-900">Self-Re-Dev</option>
+            <option value="Self Redev" className="bg-white text-zinc-900">Self Redev</option>
+            <option value="PMC" className="bg-white text-zinc-900">PMC</option>
           </select>
         );
 
@@ -959,26 +1874,28 @@ export default function CEODashboardMaster() {
         ) : (
           <input
             type="number"
-            defaultValue={row.ticket_size}
+            defaultValue={row.ticket_size ? row.ticket_size : ''}
+            placeholder="0"
             onBlur={(e) => {
-              const num = Number(e.target.value);
-              if (num !== row.ticket_size) {
+              const num = Number(e.target.value) || 0;
+              if (num !== (row.ticket_size || 0)) {
                 handleInlineUpdate(row.id, 'ticket_size', num);
               }
             }}
-            className="w-full text-right bg-transparent focus:outline-none focus:bg-amber-50/50 rounded px-1.5 py-0.5 border border-transparent hover:border-zinc-200"
+            className="w-full text-right bg-transparent focus:outline-none focus:bg-amber-50/50 rounded px-1.5 py-0.5 border border-transparent hover:border-zinc-200 placeholder:text-zinc-300 font-mono"
           />
         );
 
       case 'project_owner':
         return (
           <select
-            value={row.project_owner}
+            value={row.project_owner || ''}
             onChange={(e) => handleInlineUpdate(row.id, 'project_owner', e.target.value)}
             className={`px-3 py-1 rounded-md text-[11px] font-black appearance-none text-center cursor-pointer shadow-2xs ${getOwnerBadge(
               row.project_owner
             )}`}
           >
+            <option value="" className="bg-white text-zinc-400">—</option>
             <option value="Sarang" className="bg-white text-zinc-900">Sarang</option>
             <option value="Jayesh" className="bg-white text-zinc-900">Jayesh</option>
             <option value="Anagh" className="bg-white text-zinc-900">Anagh</option>
@@ -989,32 +1906,113 @@ export default function CEODashboardMaster() {
         return (
           <div className="flex items-center gap-1.5">
             <span className="w-5 h-5 rounded-full bg-zinc-100 border border-zinc-200 font-mono text-[10px] font-bold flex items-center justify-center text-zinc-700">
-              {row.team_value}
+              {row.team_value || '—'}
             </span>
             <input
               type="text"
-              defaultValue={row.team}
+              defaultValue={row.team || ''}
+              placeholder="Team..."
               onBlur={(e) => {
-                if (e.target.value !== row.team) {
+                if (e.target.value !== (row.team || '')) {
                   handleInlineUpdate(row.id, 'team', e.target.value);
                 }
               }}
-              className="w-full bg-transparent text-[11px] text-zinc-600 focus:outline-none focus:bg-amber-50/50 rounded px-1 py-0.5 border border-transparent hover:border-zinc-200 truncate"
+              className="w-full bg-transparent text-[11px] text-zinc-600 focus:outline-none focus:bg-amber-50/50 rounded px-1 py-0.5 border border-transparent hover:border-zinc-200 truncate placeholder:text-zinc-300"
             />
           </div>
         );
 
-      default:
-        return null;
+      case 'sr_no':
+        return (
+          <input
+            type="text"
+            defaultValue={row.sr_no || ''}
+            placeholder="—"
+            onBlur={(e) => {
+              if (e.target.value !== (row.sr_no || '')) {
+                handleInlineUpdate(row.id, 'sr_no' as any, e.target.value);
+              }
+            }}
+            className="w-full text-center font-mono font-bold text-zinc-700 bg-transparent focus:outline-none focus:bg-amber-50/50 rounded px-1.5 py-0.5 border border-transparent hover:border-zinc-200 placeholder:text-zinc-300"
+          />
+        );
+
+      case 'created_at':
+        return (
+          <span className="font-mono text-[11px] text-zinc-500 block text-center truncate">
+            {row.created_at
+              ? new Date(row.created_at).toLocaleDateString('en-IN', {
+                day: '2-digit',
+                month: 'short',
+                year: 'numeric',
+              })
+              : '—'}
+          </span>
+        );
+
+      default: {
+        const colDef = columns.find((c) => c.id === colId);
+        const cellKey = `${row.id}_${colId}`;
+        const val = customFieldValues[cellKey] ?? '';
+
+        if (colDef?.type === 'number') {
+          return (
+            <input
+              type="number"
+              value={val}
+              placeholder="0"
+              onChange={(e) => handleCustomFieldUpdate(row.id, colId, e.target.value)}
+              className="w-full text-right font-mono text-zinc-800 bg-transparent focus:outline-none focus:bg-amber-50/50 rounded px-1.5 py-0.5 border border-transparent hover:border-zinc-200"
+            />
+          );
+        }
+
+        if (colDef?.type === 'date') {
+          return (
+            <input
+              type="date"
+              value={val}
+              onChange={(e) => handleCustomFieldUpdate(row.id, colId, e.target.value)}
+              className="w-full text-center font-mono text-[11px] text-zinc-800 bg-transparent focus:outline-none focus:bg-amber-50/50 rounded px-1.5 py-0.5 border border-transparent hover:border-zinc-200"
+            />
+          );
+        }
+
+        return (
+          <input
+            type="text"
+            value={val}
+            placeholder="—"
+            onChange={(e) => handleCustomFieldUpdate(row.id, colId, e.target.value)}
+            className="w-full text-zinc-800 bg-transparent focus:outline-none focus:bg-amber-50/50 rounded px-1.5 py-0.5 border border-transparent hover:border-zinc-200 text-xs"
+          />
+        );
+      }
     }
   };
 
+  // Render Guard: Block non-CEO departments from viewing the Executive Dashboard
+  if (user && (user.department || '').toLowerCase().trim() !== 'ceo') {
+    return (
+      <div className="min-h-screen bg-[#FAF8F5] flex flex-col items-center justify-center p-6 text-center">
+        <div className="w-16 h-16 rounded-3xl bg-[#053229] text-[#72B0AB] flex items-center justify-center font-bold text-2xl shadow-xl mb-4">
+          <Lock className="w-8 h-8 text-[#FE9179]" />
+        </div>
+        <h2 className="text-xl font-black text-[#053229]">Access Restricted</h2>
+        <p className="text-xs text-[#355E58] max-w-sm mt-1 mb-4">
+          The CEO Executive Cockpit is restricted exclusively to executive leadership. Redirecting you to your department home...
+        </p>
+        <div className="w-6 h-6 border-2 border-[#053229] border-t-transparent rounded-full animate-spin mx-auto" />
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#FAF8F5] text-[#1E293B] p-4 md:p-6 space-y-4 font-sans selection:bg-[#A78D78] selection:text-white select-none">
-      
+
       {/* Top Banner with Dynamic Left-Hand "Archemist Studio OS" Dropdown Trigger */}
       <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-4 md:p-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4 relative">
-        
+
         {/* Dynamic Left Brand Menu */}
         <div className="flex items-center gap-3.5" ref={studioMenuRef}>
           <div className="relative">
@@ -1043,8 +2041,10 @@ export default function CEODashboardMaster() {
               <div className="absolute left-0 top-full mt-2 w-72 bg-[#053229] border border-[#A78D78]/40 rounded-2xl shadow-2xl z-[80] p-3 text-[#E1D4C2] space-y-2 animate-in fade-in slide-in-from-top-2 duration-150">
                 <div className="px-3 py-2 border-b border-[#A78D78]/20 flex items-center justify-between">
                   <div>
-                    <div className="text-xs font-extrabold text-[#E1D4C2]">Anagh Kulkarni</div>
-                    <div className="text-[10px] font-mono uppercase text-[#BCDDDC]">Executive CEO Cockpit</div>
+                    <div className="text-xs font-extrabold text-[#E1D4C2]">{user?.full_name || 'Chief Executive'}</div>
+                    <div className="text-[10px] font-mono uppercase text-[#BCDDDC]">
+                      {canManageCRUD ? 'Executive Cockpit' : `${user?.department?.replace('_', ' ') || 'Team'} Workspace`}
+                    </div>
                   </div>
                   <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
                 </div>
@@ -1053,7 +2053,7 @@ export default function CEODashboardMaster() {
                   <span className="text-[9px] uppercase font-mono tracking-wider text-[#BCDDDC] px-2 block pt-1">
                     Department Hubs
                   </span>
-                  
+
                   <Link
                     href="/dashboard"
                     onClick={() => setIsStudioMenuOpen(false)}
@@ -1129,6 +2129,61 @@ export default function CEODashboardMaster() {
 
         {/* Global Action Controls */}
         <div className="flex flex-wrap items-center gap-2">
+          {/* Executive Notifications Bell & Popover Center */}
+          <div className="relative">
+            <button
+              id="executive-notifications-bell"
+              type="button"
+              onClick={() => setIsNotificationsOpen(!isNotificationsOpen)}
+              className={`relative px-3.5 py-1.5 rounded-xl border text-xs font-bold transition-all flex items-center gap-2 cursor-pointer shadow-2xs ${
+                isNotificationsOpen
+                  ? 'bg-[#053229] text-[#E1D4C2] border-[#72B0AB]/50 shadow-md ring-2 ring-[#72B0AB]/30'
+                  : pendingLeaves.length > 0
+                  ? 'bg-amber-50 text-[#053229] border-amber-300 hover:bg-amber-100'
+                  : 'bg-white text-[#053229] border-[#A78D78]/30 hover:bg-[#FAF8F5]'
+              }`}
+              title="Executive Leave Approval Requests & Notifications"
+            >
+              <Bell className={`w-3.5 h-3.5 ${pendingLeaves.length > 0 ? 'text-[#FE9179] animate-bounce' : 'text-[#355E58]'}`} />
+              <span>Leaves</span>
+              {pendingLeaves.length > 0 ? (
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-black bg-red-600 text-white animate-pulse">
+                  {pendingLeaves.length}
+                </span>
+              ) : (
+                <span className="px-1.5 py-0.2 rounded-full text-[9px] font-mono text-[#355E58] bg-[#FAF8F5] border border-[#A78D78]/20">
+                  0
+                </span>
+              )}
+            </button>
+
+            <ExecutiveNotificationCenter
+              isOpen={isNotificationsOpen}
+              onClose={() => setIsNotificationsOpen(false)}
+              pendingLeaves={pendingLeaves}
+              onQuickApprove={(leave: LeaveRequestRecord) =>
+                handleLeaveDecision(
+                  leave.id,
+                  'approved',
+                  leave.days_count,
+                  leave.user_id || leave.user?.id || ''
+                )
+              }
+              onQuickDeny={(leave: LeaveRequestRecord) =>
+                handleLeaveDecision(
+                  leave.id,
+                  'rejected',
+                  leave.days_count,
+                  leave.user_id || leave.user?.id || ''
+                )
+              }
+              onSelectLeave={(leave: LeaveRequestRecord) => {
+                setSelectedLeaveForModal(leave);
+                setIsLeaveDetailsModalOpen(true);
+              }}
+            />
+          </div>
+
           {hasAnyFilterActive && (
             <button
               onClick={handleResetAllFilters}
@@ -1159,10 +2214,11 @@ export default function CEODashboardMaster() {
 
           <button
             onClick={() => setIsAddModalOpen(true)}
-            className="px-3.5 py-1.5 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] border border-[#A78D78]/30 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-xs cursor-pointer"
+            className="px-4 py-2 bg-[#053229] hover:bg-[#074337] active:scale-95 text-[#E1D4C2] border border-[#A78D78]/30 rounded-full text-xs font-bold flex items-center gap-2 transition-all shadow-xs cursor-pointer"
+            title="Open Commission Registrar Modal"
           >
             <Plus className="w-4 h-4 text-[#72B0AB]" />
-            <span>Add Commission</span>
+            <span>Add Project</span>
           </button>
         </div>
       </div>
@@ -1174,7 +2230,7 @@ export default function CEODashboardMaster() {
         3rd: Monthly Project Revenue (WIP)
       */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-        
+
         {/* 1st: Total Number of Projects */}
         <div className="bg-white border border-[#A78D78]/25 rounded-xl p-3.5 shadow-xs flex flex-col justify-between">
           <div>
@@ -1204,7 +2260,7 @@ export default function CEODashboardMaster() {
           <div>
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
-                Lead Cashflow 
+                Lead Cashflow
               </span>
               {isCashflowUnlocked ? (
                 <button
@@ -1253,10 +2309,10 @@ export default function CEODashboardMaster() {
           <div>
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
-                Monthly Project Revenue 
+                Monthly Project Revenue
               </span>
               <span className="px-2 py-0.2 rounded-full text-[9px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 font-mono">
-               
+
               </span>
             </div>
             <div className="text-xl md:text-2xl font-black text-[#053229] mt-1">
@@ -1275,6 +2331,261 @@ export default function CEODashboardMaster() {
 
       {/* SPREADSHEET CANVAS */}
       <div className="bg-white border border-[#A78D78]/25 rounded-2xl shadow-xs overflow-hidden relative">
+        {/* Matrix Canvas Toolbar Header */}
+        <div className="px-4 py-3 bg-[#FAF8F5]/90 border-b border-[#A78D78]/20 flex flex-wrap items-center justify-between gap-3 select-none">
+          <div className="flex items-center gap-2.5">
+            <div className="w-7 h-7 rounded-lg bg-[#053229] text-[#E1D4C2] flex items-center justify-center font-bold text-xs shadow-2xs">
+              <TableIcon className="w-3.5 h-3.5 text-[#72B0AB]" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h3 className="font-bold text-[#053229] text-xs md:text-sm tracking-tight">
+                  Master Commission Matrix
+                </h3>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#053229]/10 text-[#053229]">
+                  {sortedPipeline.length} Rows
+                </span>
+                {hasAnyFilterActive && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                    Filtered
+                  </span>
+                )}
+                {(hasAnyFilterActive || sortRules.length > 0) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (hasAnyFilterActive) handleResetAllFilters();
+                      handleResetSort();
+                    }}
+                    className="px-2 py-0.5 rounded-full text-[10px] font-bold text-red-600 hover:bg-red-50 transition-colors cursor-pointer border border-red-200 flex items-center gap-1"
+                    title="Reset all filters and restore default view"
+                  >
+                    <RotateCcw className="w-2.5 h-2.5" />
+                    <span>Reset View</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Horizontal Freeze / Lock Project Toggle */}
+            <button
+              type="button"
+              onClick={toggleProjectLock}
+              className={`px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer border shadow-2xs ${isProjectLocked
+                  ? 'bg-[#053229] text-[#E1D4C2] border-[#053229] hover:bg-[#355E58]'
+                  : 'bg-white text-zinc-600 border-zinc-200 hover:bg-zinc-50'
+                }`}
+              title={
+                isProjectLocked
+                  ? 'Project & Company columns are locked/frozen horizontally on scroll'
+                  : 'Columns scroll freely without freezing'
+              }
+            >
+              {isProjectLocked ? (
+                <>
+                  <Pin className="w-3.5 h-3.5 text-[#72B0AB] fill-[#72B0AB]" />
+                  <span>Project Locked</span>
+                </>
+              ) : (
+                <>
+                  <PinOff className="w-3.5 h-3.5 text-zinc-400" />
+                  <span>Project Free</span>
+                </>
+              )}
+            </button>
+
+            {/* Column Visibility Filter Popover */}
+            <div className="relative" ref={columnMenuRef}>
+              <button
+                type="button"
+                onClick={() => setIsColumnFilterOpen(!isColumnFilterOpen)}
+                className={`px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer border shadow-2xs ${isColumnFilterOpen
+                    ? 'bg-[#053229] text-[#E1D4C2] border-[#053229]'
+                    : 'bg-white hover:bg-zinc-50 text-[#053229] border-[#A78D78]/30'
+                  }`}
+                title="Filter which columns to show or hide, and add dynamic custom columns"
+              >
+                <Columns3 className="w-3.5 h-3.5 text-[#72B0AB]" />
+                <span>Columns ({visibleColumns.length}/{columns.length})</span>
+                <ChevronDown className={`w-3 h-3 text-[#A78D78] transition-transform ${isColumnFilterOpen ? 'rotate-180' : ''}`} />
+              </button>
+
+              {isColumnFilterOpen && (
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="absolute right-0 mt-2 w-80 max-w-[95vw] bg-white border border-[#A78D78]/30 rounded-2xl shadow-2xl z-[75] p-3.5 space-y-3 animate-in fade-in slide-in-from-top-2 duration-150"
+                >
+                  <div className="flex items-center justify-between pb-2 border-b border-[#A78D78]/15">
+                    <div>
+                      <span className="font-extrabold text-xs text-[#053229] block">
+                        Column Visibility & Fields
+                      </span>
+                      <span className="text-[10px] text-zinc-500 font-mono">
+                        {visibleColumnIds.length} of {columns.length} columns active
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold">
+                      <button
+                        type="button"
+                        onClick={handleSelectAllColumns}
+                        className="text-[#053229] hover:underline cursor-pointer"
+                      >
+                        All
+                      </button>
+                      <span className="text-zinc-300">•</span>
+                      <button
+                        type="button"
+                        onClick={handleResetDefaultColumns}
+                        className="text-zinc-500 hover:underline cursor-pointer"
+                      >
+                        Reset
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      placeholder="Filter column names..."
+                      value={columnSearchTerm}
+                      onChange={(e) => setColumnSearchTerm(e.target.value)}
+                      className="w-full pl-8 pr-3 py-1.5 bg-zinc-50 border border-zinc-200 rounded-xl text-xs text-zinc-800 focus:outline-none focus:ring-1 focus:ring-[#053229]"
+                    />
+                  </div>
+
+                  <div className="max-h-60 overflow-y-auto space-y-1 pr-1 overscroll-contain">
+                    {columns
+                      .filter((c) => c.label.toLowerCase().includes(columnSearchTerm.toLowerCase()))
+                      .map((col) => {
+                        const isVisible = visibleColumnIds.includes(col.id);
+
+                        return (
+                          <div
+                            key={col.id}
+                            className="flex items-center justify-between px-2.5 py-1.5 hover:bg-zinc-50 rounded-lg text-xs transition-colors group"
+                          >
+                            <label className="flex items-center gap-2 cursor-pointer select-none flex-1 truncate">
+                              <input
+                                type="checkbox"
+                                checked={isVisible}
+                                onChange={() => toggleColumnVisibility(col.id)}
+                                className="w-3.5 h-3.5 rounded text-[#053229] focus:ring-0 cursor-pointer"
+                              />
+                              <span className={`truncate font-medium ${isVisible ? 'text-zinc-900 font-semibold' : 'text-zinc-400'}`}>
+                                {col.label}
+                              </span>
+                            </label>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {col.locked && isProjectLocked && (
+                                <span title="Locked Column">
+                                  <Pin className="w-3 h-3 text-[#72B0AB]" />
+                                </span>
+                              )}
+                              {col.isCustom && (
+                                <span className="text-[9px] px-1.5 py-0.2 bg-emerald-50 text-emerald-700 rounded font-mono font-bold">
+                                  Custom
+                                </span>
+                              )}
+                              {col.isCustom && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteCustomColumn(col.id)}
+                                  className="p-1 hover:bg-red-50 text-zinc-400 hover:text-red-600 rounded transition-colors cursor-pointer"
+                                  title="Delete dynamic column"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                  </div>
+
+                  <div className="pt-2 border-t border-[#A78D78]/15">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsColumnFilterOpen(false);
+                        setIsAddColumnModalOpen(true);
+                      }}
+                      className="w-full py-1.5 px-3 bg-[#053229]/5 hover:bg-[#053229]/10 text-[#053229] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer border border-dashed border-[#053229]/30"
+                    >
+                      <Plus className="w-3.5 h-3.5 text-[#053229]" />
+                      <span>+ Add Dynamic Column</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={handleQuickAddRow}
+              className="px-3 py-1.5 bg-white hover:bg-zinc-50 active:scale-95 text-[#053229] border border-[#A78D78]/30 rounded-full text-xs font-bold flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer"
+              title="Add a blank row directly to matrix"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-[#A78D78]" />
+              <span>Quick Row</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsAddModalOpen(true)}
+              className="px-3.5 py-1.5 bg-[#053229] hover:bg-[#074337] active:scale-95 text-[#E1D4C2] rounded-full text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs cursor-pointer border border-[#A78D78]/30"
+              title="Open Commission Registrar Pop-up"
+            >
+              <Plus className="w-3.5 h-3.5 text-[#72B0AB]" />
+              <span>Add Commission</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Active Filter Chips Ribbon */}
+        {hasAnyFilterActive && (
+          <div className="p-2.5 bg-white border border-[#A78D78]/25 rounded-2xl flex flex-wrap items-center gap-2 shadow-2xs animate-in fade-in duration-150">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-[#053229] mr-1">
+              <Filter className="w-3.5 h-3.5 text-[#72B0AB] fill-[#72B0AB]" />
+              <span>Active Filters:</span>
+            </div>
+            {Object.entries(columnActiveFilters).map(([colId, vals]) => {
+              const col = columns.find((c) => c.id === colId);
+              const label = col?.label || colId;
+              const displayVal = vals.filter((v) => v !== '__NONE__').join(', ');
+              if (!displayVal) return null;
+
+              return (
+                <span
+                  key={colId}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-[#053229] text-[#E1D4C2] shadow-2xs"
+                >
+                  <span className="text-[#72B0AB] font-mono uppercase text-[9px]">{label}:</span>
+                  <span>{displayVal}</span>
+                  <button
+                    type="button"
+                    onClick={() => removeColumnFilter(colId)}
+                    className="hover:text-red-300 ml-0.5 cursor-pointer font-mono text-[10px]"
+                    title={`Remove ${label} filter`}
+                  >
+                    ✕
+                  </button>
+                </span>
+              );
+            })}
+            <button
+              type="button"
+              onClick={handleResetAllFilters}
+              className="ml-auto text-xs text-red-600 font-bold hover:underline cursor-pointer px-2 py-0.5"
+            >
+              Reset All Filters
+            </button>
+          </div>
+        )}
+
         {loading ? (
           <div className="py-24 flex items-center justify-center text-xs font-mono font-bold text-[#355E58]">
             <Loader2 className="w-5 h-5 animate-spin mr-2 text-[#72B0AB]" />
@@ -1283,111 +2594,291 @@ export default function CEODashboardMaster() {
         ) : (
           <div className="overflow-x-auto min-h-[580px] max-h-[75vh] pb-44">
             <table className="w-full text-left text-xs border-collapse">
-              {/* Sticky Locked Header Row */}
+              {/* Sticky Locked Header Block */}
               <thead className="sticky top-0 z-30 shadow-xs">
+                {/* Primary Column Header Row */}
                 <tr className="bg-[#FFF8D6] border-b-2 border-[#EAD267] text-[#053229] font-mono uppercase text-[11px] tracking-wider select-none">
                   {/* Sticky Row Number Index Column */}
-                  <th className="py-2.5 px-3 text-center w-12 border-r border-[#EAD267] text-zinc-500 font-mono sticky left-0 bg-[#FFF8D6] z-40">
+                  <th
+                    style={{ width: '48px', minWidth: '48px', maxWidth: '48px' }}
+                    className="py-2.5 px-3 text-center w-12 border-r border-[#EAD267] text-zinc-500 font-mono sticky left-0 bg-[#FFF8D6] z-40"
+                  >
                     #
                   </th>
 
-                  {/* Drag-and-Drop Reorderable Columns */}
-                  {columns.map((colDef, cIdx) => (
-                    <th
-                      key={colDef.id}
-                      style={{ minWidth: colDef.minWidth }}
-                      className={`py-2 px-2 whitespace-nowrap ${
-                        colDef.align === 'center'
-                          ? 'text-center'
-                          : colDef.align === 'right'
-                          ? 'text-right'
-                          : 'text-left'
-                      }`}
-                    >
-                      {renderHeaderFilter(colDef, cIdx)}
-                    </th>
-                  ))}
+                  {/* Drag-and-Drop Reorderable Columns with Sticky Support */}
+                  {visibleColumns.map((colDef, cIdx) => {
+                    const stickyStyle = getColumnStickyStyle(colDef.id);
+
+                    return (
+                      <th
+                        key={colDef.id}
+                        style={{
+                          minWidth: colDef.minWidth,
+                          ...(stickyStyle.isSticky
+                            ? {
+                              left: `${stickyStyle.left}px`,
+                              width:
+                                colDef.id === 'company_name'
+                                  ? '170px'
+                                  : colDef.id === 'project_name'
+                                    ? '260px'
+                                    : colDef.minWidth,
+                            }
+                            : {}),
+                        }}
+                        className={`py-2 px-2 whitespace-nowrap ${stickyStyle.isSticky ? 'sticky z-35 bg-[#FFF8D6]' : 'relative z-10'
+                          } ${stickyStyle.isBorder
+                            ? 'border-r-2 border-[#A78D78]/40 shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)]'
+                            : ''
+                          } ${colDef.align === 'center'
+                            ? 'text-center'
+                            : colDef.align === 'right'
+                              ? 'text-right'
+                              : 'text-left'
+                          }`}
+                      >
+                        {renderHeaderFilter(colDef, cIdx)}
+                      </th>
+                    );
+                  })}
 
                   <th className="py-2.5 px-2 text-right text-zinc-500 whitespace-nowrap min-w-[40px]"></th>
+                </tr>
+
+                {/* Secondary Sticky Interactive Row-Level Filter Row */}
+                <tr className="bg-[#FAF8F5] border-b border-[#A78D78]/30 select-none">
+                  {/* Row Index Column: Filter Indicator / Reset */}
+                  <th
+                    style={{ width: '48px', minWidth: '48px', maxWidth: '48px' }}
+                    className="py-1.5 px-1 text-center w-12 border-r border-[#A78D78]/20 sticky left-0 bg-[#FAF8F5] z-40"
+                  >
+                    {hasAnyFilterActive ? (
+                      <button
+                        type="button"
+                        onClick={handleResetAllFilters}
+                        className="w-5 h-5 mx-auto rounded-full bg-red-100 hover:bg-red-200 text-red-700 flex items-center justify-center font-bold text-[10px] transition-colors cursor-pointer"
+                        title="Reset all filters"
+                      >
+                        ✕
+                      </button>
+                    ) : (
+                      <Filter className="w-3.5 h-3.5 text-zinc-400 mx-auto" />
+                    )}
+                  </th>
+
+                  {/* Row-Level Filter Inputs for Every Column */}
+                  {visibleColumns.map((colDef) => {
+                    const stickyStyle = getColumnStickyStyle(colDef.id);
+
+                    return (
+                      <th
+                        key={`filter-row-${colDef.id}`}
+                        style={{
+                          minWidth: colDef.minWidth,
+                          ...(stickyStyle.isSticky
+                            ? {
+                              left: `${stickyStyle.left}px`,
+                              width:
+                                colDef.id === 'company_name'
+                                  ? '170px'
+                                  : colDef.id === 'project_name'
+                                    ? '260px'
+                                    : colDef.minWidth,
+                            }
+                            : {}),
+                        }}
+                        className={`py-1.5 px-2 whitespace-nowrap ${
+                          stickyStyle.isSticky ? 'sticky z-35 bg-[#FAF8F5]' : 'relative z-10 bg-[#FAF8F5]'
+                        } ${
+                          stickyStyle.isBorder
+                            ? 'border-r-2 border-[#A78D78]/40 shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)]'
+                            : 'border-r border-[#A78D78]/15'
+                        }`}
+                      >
+                        {renderColumnQuickFilter(colDef)}
+                      </th>
+                    );
+                  })}
+
+                  <th className="py-1.5 px-2 whitespace-nowrap min-w-[40px] bg-[#FAF8F5]"></th>
                 </tr>
               </thead>
 
               <tbody className="divide-y divide-[#A78D78]/20 bg-white">
                 {sortedPipeline.length === 0 ? (
                   <tr>
-                    <td colSpan={columns.length + 2} className="py-16 text-center text-xs text-[#355E58]">
-                      No commissions match your active filter criteria.{' '}
-                      <button
-                        onClick={handleResetAllFilters}
-                        className="font-bold underline text-[#053229] ml-1 cursor-pointer"
-                      >
-                        Reset All Filters
-                      </button>
+                    <td colSpan={visibleColumns.length + 2} className="py-16 text-center text-xs text-[#355E58]">
+                      <div className="flex flex-col items-center justify-center gap-3">
+                        <p className="text-zinc-500 font-medium">
+                          No commissions match your active filter criteria.
+                        </p>
+                        <div className="flex items-center gap-2">
+                          {hasAnyFilterActive && (
+                            <button
+                              type="button"
+                              onClick={handleResetAllFilters}
+                              className="px-3.5 py-1.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 rounded-xl font-bold cursor-pointer transition-all"
+                            >
+                              Reset All Filters
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setIsAddModalOpen(true)}
+                            className="px-4 py-1.5 bg-[#053229] hover:bg-[#355E58] active:scale-95 text-[#E1D4C2] rounded-full font-bold flex items-center gap-1.5 cursor-pointer shadow-xs transition-all"
+                          >
+                            <Plus className="w-3.5 h-3.5 text-[#72B0AB]" />
+                            <span>Add New Commission</span>
+                          </button>
+                        </div>
+                      </div>
                     </td>
                   </tr>
                 ) : (
-                  sortedPipeline.map((row, rIdx) => {
-                    const isRowSelected = selectedRowIndices.includes(rIdx);
+                  <>
+                    {sortedPipeline.map((row, rIdx) => {
+                      const isRowSelected = selectedRowIndices.includes(rIdx);
 
-                    return (
-                      <tr
-                        key={row.id}
-                        className={`transition-colors group text-zinc-800 ${
-                          isRowSelected ? 'bg-[#72B0AB]/15' : 'hover:bg-[#FAF8F5]'
-                        }`}
-                      >
-                        {/* Numbered Row Index: Click selects row, Shift/Ctrl selects multiple rows */}
-                        <td
-                          onClick={(e) => selectRow(rIdx, e)}
-                          className={`py-2 px-2 text-center border-r border-[#A78D78]/15 font-mono text-[11px] font-bold select-none cursor-pointer sticky left-0 z-20 ${
+                      return (
+                        <tr
+                          key={row.id}
+                          className={`transition-all duration-150 group text-zinc-800 ${
                             isRowSelected
-                              ? 'bg-[#053229] text-[#E1D4C2]'
-                              : 'bg-[#FAF8F5]/80 text-[#355E58] hover:bg-[#E1D4C2]/50'
+                              ? 'bg-[#72B0AB]/15'
+                              : 'hover:bg-[#FAF8F5]'
                           }`}
-                          title="Click to select row • Shift-Click to select multiple rows"
                         >
-                          {rIdx + 1}
-                        </td>
-
-                        {/* Dynamic Rendered Columns with Multi-Cell Drag Selection */}
-                        {columns.map((colDef, cIdx) => {
-                          const isSelected = selectedCells[`${rIdx}-${cIdx}`];
-
-                          return (
-                            <td
-                              key={colDef.id}
-                              onMouseDown={(e) => handleCellMouseDown(rIdx, cIdx, e)}
-                              onMouseEnter={() => handleCellMouseEnter(rIdx, cIdx)}
-                              className={`py-2 px-3 transition-all ${
-                                isSelected
-                                  ? 'bg-[#72B0AB]/20 ring-1 ring-inset ring-[#053229]'
-                                  : ''
-                              } ${
-                                colDef.align === 'center'
-                                  ? 'text-center'
-                                  : colDef.align === 'right'
-                                  ? 'text-right'
-                                  : 'text-left'
-                              }`}
-                            >
-                              {renderCellContent(row, colDef.id, rIdx)}
-                            </td>
-                          );
-                        })}
-
-                        {/* Delete Row Action */}
-                        <td className="py-2 px-2 text-right">
-                          <button
-                            onClick={() => handleDeleteRow(row.id, row.project_name)}
-                            className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-red-50 text-red-600 transition-all cursor-pointer"
-                            title="Delete Commission (CEO Only)"
+                          {/* Numbered Row Index: Click selects row, Shift/Ctrl selects multiple rows */}
+                          <td
+                            onClick={(e) => selectRow(rIdx, e)}
+                            style={{ width: '48px', minWidth: '48px', maxWidth: '48px' }}
+                            className={`py-2 px-2 text-center border-r border-[#A78D78]/15 font-mono text-[11px] font-bold select-none cursor-pointer sticky left-0 z-20 ${
+                              isRowSelected
+                                ? 'bg-[#053229] text-[#E1D4C2]'
+                                : 'bg-[#FAF8F5] text-[#355E58] group-hover:bg-[#E1D4C2]/50'
+                            }`}
+                            title="Click to select row • Shift-Click to select multiple rows"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            {rIdx + 1}
+                          </td>
+
+                          {/* Dynamic Rendered Columns with Sticky Support & Multi-Cell Drag Selection */}
+                          {visibleColumns.map((colDef, cIdx) => {
+                            const isSelected = selectedCells[`${rIdx}-${cIdx}`];
+                            const stickyStyle = getColumnStickyStyle(colDef.id);
+
+                            // Opaque backgrounds so horizontally scrolled columns don't show underneath
+                            let cellBg = 'bg-white group-hover:bg-[#FAF8F5]';
+                            if (isSelected) {
+                              cellBg = 'bg-[#72B0AB]/20';
+                            } else if (isRowSelected) {
+                              cellBg = 'bg-[#72B0AB]/15';
+                            }
+
+                            return (
+                              <td
+                                key={colDef.id}
+                                onMouseDown={(e) => handleCellMouseDown(rIdx, cIdx, e)}
+                                onMouseEnter={() => handleCellMouseEnter(rIdx, cIdx)}
+                                onDoubleClick={(e) => {
+                                  if (colDef.id === 'company_name') {
+                                    e.stopPropagation();
+                                    handleOpenCompanyProjects(row.company_name);
+                                  } else if (colDef.id === 'project_name') {
+                                    e.stopPropagation();
+                                    handleOpenProjectDetails(row);
+                                  }
+                                }}
+                                style={{
+                                  minWidth: colDef.minWidth,
+                                  ...(stickyStyle.isSticky
+                                    ? {
+                                      left: `${stickyStyle.left}px`,
+                                      width:
+                                        colDef.id === 'company_name'
+                                          ? '170px'
+                                          : colDef.id === 'project_name'
+                                            ? '260px'
+                                            : colDef.minWidth,
+                                    }
+                                    : {}),
+                                }}
+                                className={`py-2 px-3 transition-all ${cellBg} ${stickyStyle.isSticky ? 'sticky z-15' : 'relative z-1'
+                                  } ${stickyStyle.isBorder
+                                    ? 'border-r-2 border-[#A78D78]/40 shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)]'
+                                    : ''
+                                  } ${isSelected ? 'ring-1 ring-inset ring-[#053229]' : ''
+                                  } ${colDef.align === 'center'
+                                    ? 'text-center'
+                                    : colDef.align === 'right'
+                                      ? 'text-right'
+                                      : 'text-left'
+                                  }`}
+                              >
+                                {renderCellContent(row, colDef.id, rIdx)}
+                              </td>
+                            );
+                          })}
+
+                          {/* Delete Row Action (CEO & HR Only) */}
+                          <td className="py-2 px-2 text-right">
+                            {canManageCRUD && (
+                              <button
+                                onClick={() => handleDeleteRow(row.id, row.project_name)}
+                                className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-red-50 text-red-600 transition-all cursor-pointer"
+                                title="Delete Commission (CEO / HR Only)"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+
+                    {/* Interactive Row Addition directly at bottom of table */}
+                    <tr className="bg-[#FAF8F5]/60 hover:bg-[#FAF8F5] transition-colors border-t border-dashed border-[#A78D78]/40 group/addrow">
+                      <td
+                        style={{ width: '48px', minWidth: '48px', maxWidth: '48px' }}
+                        className="py-2.5 px-2 text-center border-r border-[#A78D78]/15 font-mono text-xs text-[#355E58] sticky left-0 bg-[#FAF8F5] z-20"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setIsAddModalOpen(true)}
+                          className="w-5 h-5 mx-auto rounded-full bg-[#053229]/10 group-hover/addrow:bg-[#053229] group-hover/addrow:text-[#E1D4C2] text-[#053229] flex items-center justify-center transition-all cursor-pointer shadow-2xs"
+                          title="Add Row to Matrix"
+                        >
+                          <Plus className="w-3 h-3" />
+                        </button>
+                      </td>
+                      <td colSpan={visibleColumns.length + 1} className="py-2.5 px-3">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => setIsAddModalOpen(true)}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-[#053229] hover:bg-[#074337] active:scale-95 text-[#E1D4C2] rounded-full text-xs font-bold transition-all shadow-2xs cursor-pointer border border-[#A78D78]/30"
+                          >
+                            <Plus className="w-3.5 h-3.5 text-[#72B0AB]" />
+                            <span>Add Commission (Pop-up Box)</span>
                           </button>
-                        </td>
-                      </tr>
-                    );
-                  })
+
+                          <button
+                            type="button"
+                            onClick={handleQuickAddRow}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-zinc-50 active:scale-95 text-[#053229] border border-[#A78D78]/30 rounded-full text-xs font-semibold transition-all cursor-pointer shadow-2xs"
+                          >
+                            <Sparkles className="w-3.5 h-3.5 text-[#A78D78]" />
+                            <span>+ Quick Blank Row</span>
+                          </button>
+
+                          <span className="text-[11px] text-[#355E58] font-mono hidden sm:inline">
+                            • Append new project commission row to the master matrix
+                          </span>
+                        </div>
+                      </td>
+                    </tr>
+                  </>
                 )}
               </tbody>
 
@@ -1395,10 +2886,13 @@ export default function CEODashboardMaster() {
               {sortedPipeline.length > 0 && (
                 <tfoot>
                   <tr className="bg-[#FAF8F5] border-t-2 border-[#A78D78]/30 font-mono text-xs font-black text-[#053229]">
-                    <td className="py-3 px-2 text-center text-zinc-400 border-r border-[#A78D78]/20 sticky left-0 bg-[#FAF8F5]">
+                    <td
+                      style={{ width: '48px', minWidth: '48px', maxWidth: '48px' }}
+                      className="py-3 px-2 text-center text-zinc-400 border-r border-[#A78D78]/20 sticky left-0 bg-[#FAF8F5] z-20"
+                    >
                       ∑
                     </td>
-                    <td colSpan={columns.length - 2} className="py-3 px-3 uppercase text-[11px] text-[#355E58]">
+                    <td colSpan={Math.max(1, visibleColumns.length - 1)} className="py-3 px-3 uppercase text-[11px] text-[#355E58]">
                       Total Filtered Summary ({sortedPipeline.length} Projects Tracked)
                     </td>
                     <td className="py-3 px-3 text-right">
@@ -1473,273 +2967,448 @@ export default function CEODashboardMaster() {
 
       {/* Add Commission Modal */}
       {isAddModalOpen && (
-        <div className="fixed inset-0 z-50 bg-[#053229]/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-[#A78D78]/30 rounded-3xl w-full max-w-xl p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+        <div
+          onClick={() => setIsAddModalOpen(false)}
+          className="fixed inset-0 z-50 bg-[#053229]/70 backdrop-blur-xs flex items-center justify-center p-3 md:p-6 animate-in fade-in duration-150"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white border border-[#A78D78]/30 rounded-3xl w-full max-w-2xl p-6 md:p-7 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto animate-in zoom-in-95 duration-150 text-zinc-900"
+          >
             <div className="flex items-center justify-between border-b border-[#A78D78]/20 pb-3">
-              <div>
-                <span className="text-[10px] font-mono font-bold uppercase text-[#355E58]">
-                  Commission Registrar
-                </span>
-                <h3 className="font-bold text-[#053229] text-base">
-                  Add New Commission to Master Matrix
-                </h3>
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-xl bg-[#053229] text-[#E1D4C2] flex items-center justify-center font-bold shadow-xs">
+                  <TableIcon className="w-4 h-4 text-[#72B0AB]" />
+                </div>
+                <div>
+                  <span className="text-[10px] font-mono font-bold uppercase text-[#355E58]">
+                    Commission Registrar • Archemist Studio OS
+                  </span>
+                  <h3 className="font-bold text-[#053229] text-base">
+                    Add New Commission to Master Matrix
+                  </h3>
+                </div>
               </div>
               <button
+                type="button"
                 onClick={() => setIsAddModalOpen(false)}
-                className="text-[#355E58] hover:text-[#053229]"
+                className="p-1.5 rounded-lg text-[#355E58] hover:text-[#053229] hover:bg-zinc-100 transition-colors cursor-pointer"
+                title="Close (Esc)"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleAddProject} className="space-y-3.5">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
-                    Company Name
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="Croda / MAN Group"
-                    value={newProjectForm.company_name}
-                    onChange={(e) =>
-                      setNewProjectForm({ ...newProjectForm, company_name: e.target.value })
-                    }
-                    className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
-                  />
+            <form onSubmit={(e) => handleAddProject(e, false)} className="space-y-4">
+              {/* Section 1: Client & Project Identity */}
+              <div className="space-y-3 bg-[#FAF8F5]/60 p-3.5 rounded-2xl border border-[#A78D78]/20">
+                <span className="text-[10px] font-mono uppercase font-bold text-[#355E58] tracking-wider block">
+                  1. Client & Scope Identification
+                </span>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                      Company Name *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="e.g. Croda / MAN Group"
+                      value={newProjectForm.company_name}
+                      onChange={(e) =>
+                        setNewProjectForm({ ...newProjectForm, company_name: e.target.value })
+                      }
+                      className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 bg-white rounded-xl text-xs font-semibold text-[#053229] focus:outline-none focus:ring-1 focus:ring-[#053229]"
+                    />
+                    <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
+                      <span className="text-[10px] text-[#355E58] font-mono">Quick:</span>
+                      {['Croda', 'MAN Group', 'Direct Enterprise'].map((cName) => (
+                        <button
+                          key={cName}
+                          type="button"
+                          onClick={() => setNewProjectForm({ ...newProjectForm, company_name: cName })}
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition-all cursor-pointer ${newProjectForm.company_name === cName
+                              ? 'bg-[#053229] text-[#E1D4C2] border-[#053229]'
+                              : 'bg-white hover:bg-zinc-100 text-zinc-700 border-zinc-200'
+                            }`}
+                        >
+                          {cName}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                      Project Name / Scope *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="e.g. Croda - ADMIN 3rd Floor Renovation"
+                      value={newProjectForm.project_name}
+                      onChange={(e) =>
+                        setNewProjectForm({ ...newProjectForm, project_name: e.target.value })
+                      }
+                      className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 bg-white rounded-xl text-xs font-semibold text-[#053229] focus:outline-none focus:ring-1 focus:ring-[#053229]"
+                    />
+                    <p className="text-[10px] text-zinc-400 mt-1">Specific scope or cabin description</p>
+                  </div>
                 </div>
-                <div>
-                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
-                    Project Name
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. EWB TABLES 1st floor"
-                    value={newProjectForm.project_name}
-                    onChange={(e) =>
-                      setNewProjectForm({ ...newProjectForm, project_name: e.target.value })
-                    }
-                    className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
-                  />
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                  <div>
+                    <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                      Referred By
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Director Referral / Procurement Desk"
+                      value={newProjectForm.referred_by}
+                      onChange={(e) =>
+                        setNewProjectForm({ ...newProjectForm, referred_by: e.target.value })
+                      }
+                      className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 bg-white rounded-xl text-xs font-semibold text-[#053229] focus:outline-none focus:ring-1 focus:ring-[#053229]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                      Reference Sr. No.
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. 1c, 1b, LD 05"
+                      value={newProjectForm.sr_no}
+                      onChange={(e) =>
+                        setNewProjectForm({ ...newProjectForm, sr_no: e.target.value })
+                      }
+                      className="w-full mt-1 px-3 py-2 font-mono border border-[#A78D78]/30 bg-white rounded-xl text-xs font-semibold text-[#053229] focus:outline-none focus:ring-1 focus:ring-[#053229]"
+                    />
+                  </div>
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
-                    Referred By
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="Croda Facilities / Direct Client"
-                    value={newProjectForm.referred_by}
-                    onChange={(e) =>
-                      setNewProjectForm({ ...newProjectForm, referred_by: e.target.value })
-                    }
-                    className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
-                  />
-                </div>
+              {/* Section 2: Commercials & Typology */}
+              <div className="space-y-3 bg-[#FAF8F5]/60 p-3.5 rounded-2xl border border-[#A78D78]/20">
+                <span className="text-[10px] font-mono uppercase font-bold text-[#355E58] tracking-wider block">
+                  2. Commercial Valuation & Typology
+                </span>
 
-                <div>
-                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
-                    Reference Sr. No.
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="1c, 1b, LD 05"
-                    value={newProjectForm.sr_no}
-                    onChange={(e) =>
-                      setNewProjectForm({ ...newProjectForm, sr_no: e.target.value })
-                    }
-                    className="w-full mt-1 px-3 py-2 font-mono border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
-                  />
-                </div>
-              </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                      Typology
+                    </label>
+                    <select
+                      value={newProjectForm.typology}
+                      onChange={(e) =>
+                        setNewProjectForm({
+                          ...newProjectForm,
+                          typology: e.target.value as any,
+                        })
+                      }
+                      className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none"
+                    >
+                      <option value="">Select Typology...</option>
+                      <option value="Turnkey">Turnkey</option>
+                      <option value="EPC">EPC</option>
+                      <option value="Architectural">Architectural</option>
+                      <option value="Self Redev">Self Redev</option>
+                      <option value="PMC">PMC</option>
+                    </select>
+                  </div>
 
-              <div className="grid grid-cols-3 gap-3">
-                <div>
-                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
-                    Probability
-                  </label>
-                  <select
-                    value={newProjectForm.probability}
-                    onChange={(e) =>
-                      setNewProjectForm({
-                        ...newProjectForm,
-                        probability: e.target.value as any,
-                      })
-                    }
-                    className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none"
-                  >
-                    <option value="High">High</option>
-                    <option value="Medium">Medium</option>
-                    <option value="Low">Low</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
-                    Priority
-                  </label>
-                  <select
-                    value={newProjectForm.priority}
-                    onChange={(e) =>
-                      setNewProjectForm({
-                        ...newProjectForm,
-                        priority: e.target.value as any,
-                      })
-                    }
-                    className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none"
-                  >
-                    <option value="Critical">Critical</option>
-                    <option value="Urgent">Urgent</option>
-                    <option value="Important">Important</option>
-                    <option value="Other">Other</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
-                    Status
-                  </label>
-                  <select
-                    value={newProjectForm.status}
-                    onChange={(e) =>
-                      setNewProjectForm({
-                        ...newProjectForm,
-                        status: e.target.value as any,
-                      })
-                    }
-                    className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none"
-                  >
-                    <option value="Lead">Lead</option>
-                    <option value="WIP">WIP</option>
-                    <option value="ENQ">ENQ</option>
-                    <option value="REF">REF</option>
-                    <option value="Completed">Completed</option>
-                    <option value="Shelfed">Shelfed</option>
-                  </select>
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                        Ticket Size (₹)
+                      </label>
+                      <span className="text-xs font-mono font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                        {formatINR(Number(newProjectForm.ticket_size) || 0)}
+                      </span>
+                    </div>
+                    <input
+                      type="number"
+                      min={0}
+                      placeholder="0"
+                      value={newProjectForm.ticket_size}
+                      onChange={(e) =>
+                        setNewProjectForm({
+                          ...newProjectForm,
+                          ticket_size: Number(e.target.value),
+                        })
+                      }
+                      className="w-full mt-1 px-3 py-2 font-mono border border-[#A78D78]/30 bg-white rounded-xl text-xs font-bold text-[#053229] focus:outline-none focus:ring-1 focus:ring-[#053229]"
+                    />
+                  </div>
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
-                    Typology
-                  </label>
-                  <select
-                    value={newProjectForm.typology}
-                    onChange={(e) =>
-                      setNewProjectForm({
-                        ...newProjectForm,
-                        typology: e.target.value as any,
-                      })
-                    }
-                    className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none"
-                  >
-                    <option value="Turn-key">Turnkey</option>
-                    <option value="EPC">EPC</option>
-                    <option value="PMC">PMC</option>
-                    <option value="Architectural">Architectural</option>
-                    <option value="Self-Re-Development">Self-Re-Development</option>
-                  </select>
-                </div>
+              {/* Section 3: Priority, Probability & Status */}
+              <div className="space-y-3 bg-[#FAF8F5]/60 p-3.5 rounded-2xl border border-[#A78D78]/20">
+                <span className="text-[10px] font-mono uppercase font-bold text-[#355E58] tracking-wider block">
+                  3. Pipeline Prioritization
+                </span>
 
-                <div>
-                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
-                    Ticket Size (₹)
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    required
-                    value={newProjectForm.ticket_size}
-                    onChange={(e) =>
-                      setNewProjectForm({
-                        ...newProjectForm,
-                        ticket_size: Number(e.target.value),
-                      })
-                    }
-                    className="w-full mt-1 px-3 py-2 font-mono border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none"
-                  />
-                </div>
-              </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                      Probability
+                    </label>
+                    <select
+                      value={newProjectForm.probability}
+                      onChange={(e) =>
+                        setNewProjectForm({
+                          ...newProjectForm,
+                          probability: e.target.value as any,
+                        })
+                      }
+                      className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none"
+                    >
+                      <option value="">Select Probability...</option>
+                      <option value="High">High (80%)</option>
+                      <option value="Medium">Medium (40%)</option>
+                      <option value="Low">Low (10%)</option>
+                    </select>
+                  </div>
 
-              <div className="grid grid-cols-3 gap-3">
-                <div>
-                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
-                    Project Owner
-                  </label>
-                  <select
-                    value={newProjectForm.project_owner}
-                    onChange={(e) =>
-                      setNewProjectForm({
-                        ...newProjectForm,
-                        project_owner: e.target.value,
-                      })
-                    }
-                    className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none"
-                  >
-                    <option value="Sarang">Sarang</option>
-                    <option value="Jayesh">Jayesh</option>
-                    <option value="Anagh">Anagh</option>
-                  </select>
-                </div>
+                  <div>
+                    <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                      Priority
+                    </label>
+                    <select
+                      value={newProjectForm.priority}
+                      onChange={(e) =>
+                        setNewProjectForm({
+                          ...newProjectForm,
+                          priority: e.target.value as any,
+                        })
+                      }
+                      className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none"
+                    >
+                      <option value="">Select Priority...</option>
+                      <option value="Critical">Critical</option>
+                      <option value="Urgent">Urgent</option>
+                      <option value="Important">Important</option>
+                      <option value="Other">Other</option>
+                    </select>
+                  </div>
 
-                <div>
-                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
-                    Team Headcount
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    value={newProjectForm.team_value}
-                    onChange={(e) =>
-                      setNewProjectForm({
-                        ...newProjectForm,
-                        team_value: Number(e.target.value),
-                      })
-                    }
-                    className="w-full mt-1 px-3 py-2 font-mono border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
-                    Team Composition
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="2 Arch, 1 Civil"
-                    value={newProjectForm.team}
-                    onChange={(e) =>
-                      setNewProjectForm({
-                        ...newProjectForm,
-                        team: e.target.value,
-                      })
-                    }
-                    className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs text-[#053229] focus:outline-none"
-                  />
+                  <div>
+                    <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                      Status
+                    </label>
+                    <select
+                      value={newProjectForm.status}
+                      onChange={(e) =>
+                        setNewProjectForm({
+                          ...newProjectForm,
+                          status: e.target.value as any,
+                        })
+                      }
+                      className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none"
+                    >
+                      <option value="">Select Status...</option>
+                      <option value="Lead">LEAD</option>
+                      <option value="WIP">WIP</option>
+                      <option value="ENQ">ENQ</option>
+                      <option value="REF">REF</option>
+                      <option value="Completed">Completed</option>
+                      <option value="Shelfed">Shelfed</option>
+                    </select>
+                  </div>
                 </div>
               </div>
 
-              <div className="pt-3 flex items-center justify-end gap-2 border-t border-[#A78D78]/20">
+              {/* Section 4: Project Owner & Team */}
+              <div className="space-y-3 bg-[#FAF8F5]/60 p-3.5 rounded-2xl border border-[#A78D78]/20">
+                <span className="text-[10px] font-mono uppercase font-bold text-[#355E58] tracking-wider block">
+                  4. Execution & Team Allocation
+                </span>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                      Project Owner
+                    </label>
+                    <select
+                      value={newProjectForm.project_owner}
+                      onChange={(e) =>
+                        setNewProjectForm({
+                          ...newProjectForm,
+                          project_owner: e.target.value,
+                        })
+                      }
+                      className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none"
+                    >
+                      <option value="">Select Owner...</option>
+                      <option value="Sarang">Sarang</option>
+                      <option value="Jayesh">Jayesh</option>
+                      <option value="Anagh">Anagh</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                      Team Headcount
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      placeholder="0"
+                      value={newProjectForm.team_value}
+                      onChange={(e) =>
+                        setNewProjectForm({
+                          ...newProjectForm,
+                          team_value: Number(e.target.value),
+                        })
+                      }
+                      className="w-full mt-1 px-3 py-2 font-mono border border-[#A78D78]/30 bg-white rounded-xl text-xs font-bold text-[#053229] focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                      Team Composition
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. 2 Arch, 1 Civil"
+                      value={newProjectForm.team}
+                      onChange={(e) =>
+                        setNewProjectForm({
+                          ...newProjectForm,
+                          team: e.target.value,
+                        })
+                      }
+                      className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 bg-white rounded-xl text-xs text-[#053229] focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Form Action Controls */}
+              <div className="pt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#A78D78]/20">
                 <button
                   type="button"
                   onClick={() => setIsAddModalOpen(false)}
-                  className="px-4 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#355E58] hover:bg-[#FAF8F5] cursor-pointer"
+                  className="px-4 py-2 border border-[#A78D78]/30 rounded-full text-xs font-bold text-[#355E58] hover:bg-[#FAF8F5] cursor-pointer"
+                >
+                  Cancel
+                </button>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={addingProject}
+                    onClick={(e) => handleAddProject(e, true)}
+                    className="px-4 py-2 border border-[#053229] text-[#053229] hover:bg-emerald-50 rounded-full text-xs font-bold transition-all cursor-pointer disabled:opacity-50"
+                    title="Save current commission and keep form open for next row"
+                  >
+                    Save & Add Another
+                  </button>
+
+                  <button
+                    type="submit"
+                    disabled={addingProject}
+                    className="px-5 py-2 bg-[#053229] hover:bg-[#074337] active:scale-95 text-[#E1D4C2] rounded-full text-xs font-bold flex items-center gap-2 transition-all shadow-md cursor-pointer disabled:opacity-50"
+                  >
+                    {addingProject ? (
+                      <Loader2 className="w-4 h-4 animate-spin text-[#72B0AB]" />
+                    ) : (
+                      <Plus className="w-4 h-4 text-[#72B0AB]" />
+                    )}
+                    <span>Commit to Matrix</span>
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* DYNAMIC COLUMN CREATION MODAL */}
+      {isAddColumnModalOpen && (
+        <div className="fixed inset-0 z-50 bg-[#053229]/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-[#A78D78]/30 rounded-3xl w-full max-w-md p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-[#A78D78]/20 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-xl bg-[#053229] text-[#E1D4C2] flex items-center justify-center shadow-xs">
+                  <Columns3 className="w-4 h-4 text-[#72B0AB]" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-[#053229] text-sm">Add Dynamic Matrix Column</h3>
+                  <p className="text-[10px] text-zinc-500 font-mono">Custom operational attributes for studio projects</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setIsAddColumnModalOpen(false)}
+                className="text-[#355E58] hover:text-[#053229] p-1.5 rounded-lg hover:bg-zinc-100 transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleAddDynamicColumn} className="space-y-4">
+              <div>
+                <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
+                  Column Header Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  placeholder="e.g. Site Supervisor, Handover Target, Soil Report"
+                  value={newColumnName}
+                  onChange={(e) => setNewColumnName(e.target.value)}
+                  className="w-full px-3.5 py-2.5 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none focus:ring-2 focus:ring-[#053229]/20"
+                />
+              </div>
+
+              <div>
+                <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
+                  Data Type
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {(['text', 'number', 'date'] as const).map((type) => (
+                    <button
+                      key={type}
+                      type="button"
+                      onClick={() => setNewColumnType(type)}
+                      className={`py-2 px-3 rounded-xl border text-xs font-bold capitalize transition-all cursor-pointer ${newColumnType === type
+                          ? 'bg-[#053229] text-[#E1D4C2] border-[#053229] shadow-xs'
+                          : 'bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100'
+                        }`}
+                    >
+                      {type === 'text' ? '📝 Text' : type === 'number' ? '🔢 Number' : '📅 Date'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="bg-[#FAF8F5] p-3 rounded-xl border border-[#A78D78]/20 text-[11px] text-[#355E58]">
+                <span className="font-bold text-[#053229]">Live Spreadsheet Behavior:</span>
+                <p className="mt-0.5 text-zinc-600">
+                  This column will be added instantly to the master matrix. You can enter values per project row, filter & sort, and hide or show it anytime.
+                </p>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#A78D78]/15">
+                <button
+                  type="button"
+                  onClick={() => setIsAddColumnModalOpen(false)}
+                  className="px-4 py-2 border border-[#A78D78]/30 rounded-full text-xs font-bold text-[#355E58] hover:bg-[#FAF8F5] cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  disabled={addingProject}
-                  className="px-5 py-2 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-md cursor-pointer disabled:opacity-50"
+                  className="px-5 py-2 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-full text-xs font-bold flex items-center gap-1.5 shadow-md cursor-pointer"
                 >
-                  {addingProject && <Loader2 className="w-4 h-4 animate-spin text-[#72B0AB]" />}
-                  <span>Commit to Matrix</span>
+                  <Plus className="w-3.5 h-3.5 text-[#72B0AB]" />
+                  <span>Create Column</span>
                 </button>
               </div>
             </form>
@@ -1775,11 +3444,10 @@ export default function CEODashboardMaster() {
                   setEnteredPin(e.target.value);
                   setPinError(false);
                 }}
-                className={`w-full px-3 py-2 font-mono text-center tracking-widest text-base border rounded-xl focus:outline-none ${
-                  pinError
+                className={`w-full px-3 py-2 font-mono text-center tracking-widest text-base border rounded-xl focus:outline-none ${pinError
                     ? 'border-red-500 bg-red-50 text-red-900'
                     : 'border-[#A78D78]/30 text-[#053229]'
-                }`}
+                  }`}
               />
 
               {pinError && (
@@ -1807,6 +3475,49 @@ export default function CEODashboardMaster() {
           </div>
         </div>
       )}
+
+      {/* Project Details Modal (Triggered by Double-Click on Project Name) */}
+      <ProjectDetailsModal
+        project={activeProjectForModal}
+        isOpen={isProjectDetailsOpen}
+        onClose={() => {
+          setIsProjectDetailsOpen(false);
+          setActiveProjectForModal(null);
+        }}
+        onProjectUpdated={handleProjectUpdatedFromModal}
+        onProjectDeleted={handleProjectDeletedFromModal}
+      />
+
+      {/* Company Projects Portfolio Modal (Triggered by Double-Click on Company Name) */}
+      <CompanyProjectsModal
+        companyName={activeCompanyForModal || ''}
+        allProjects={pipelineData}
+        isOpen={isCompanyModalOpen}
+        onClose={() => {
+          setIsCompanyModalOpen(false);
+          setActiveCompanyForModal(null);
+        }}
+        onSelectProject={(selectedPrj) => {
+          setIsCompanyModalOpen(false);
+          setActiveProjectForModal(selectedPrj as PipelineProject);
+          setIsProjectDetailsOpen(true);
+        }}
+      />
+
+      {/* Leave Details / Full Dossier Modal for CEO */}
+      <LeaveDetailsModal
+        isOpen={isLeaveDetailsModalOpen}
+        leave={selectedLeaveForModal}
+        onClose={() => {
+          setIsLeaveDetailsModalOpen(false);
+          setSelectedLeaveForModal(null);
+        }}
+        onDecisionMade={() => {
+          setIsLeaveDetailsModalOpen(false);
+          setSelectedLeaveForModal(null);
+          fetchPendingLeaves();
+        }}
+      />
 
     </div>
   );

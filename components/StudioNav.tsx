@@ -1,10 +1,15 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useAuth, getDepartmentHome } from '@/context/AuthContext';
+import { createClient } from '@/lib/supabaseClient';
+import { studioToast } from '@/lib/toast';
 import ApplyLeaveModal from '@/components/ApplyLeaveModal';
+import EmployeeNotificationCenter, {
+  EmployeeLeaveNotification,
+} from '@/components/EmployeeNotificationCenter';
 import {
   Compass,
   HardHat,
@@ -14,7 +19,9 @@ import {
   LogOut,
   Menu,
   X,
-  CalendarDays
+  CalendarDays,
+  Bell,
+  FileText,
 } from 'lucide-react';
 
 interface NavItem {
@@ -35,8 +42,123 @@ const ALL_NAV_ITEMS: NavItem[] = [
 export default function StudioNav() {
   const pathname = usePathname();
   const { user, loading, signOut } = useAuth();
+  const supabase = createClient();
+
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isLeaveModalOpen, setIsLeaveModalOpen] = useState(false);
+  const [leaveModalTab, setLeaveModalTab] = useState<'apply' | 'history'>('history');
+
+  // Employee Notification State
+  const [notifications, setNotifications] = useState<EmployeeLeaveNotification[]>([]);
+  const [isNotificationOpen, setIsNotificationOpen] = useState(false);
+
+  const fetchUserNotifications = useCallback(async () => {
+    if (!user?.id) return;
+    try {
+      const { data, error } = await supabase
+        .from('leave_requests')
+        .select('id, leave_type, start_date, end_date, days_count, reason, status, created_at, reviewed_by')
+        .eq('user_id', user.id)
+        .order('created_at', { ascending: false });
+
+      if (error) {
+        console.error('Error fetching employee leave notifications:', error);
+        return;
+      }
+
+      if (data) {
+        let readIds: string[] = [];
+        try {
+          const stored = localStorage.getItem(`archemist_read_leaves_${user.id}`);
+          if (stored) {
+            readIds = JSON.parse(stored);
+          }
+        } catch {
+          readIds = [];
+        }
+
+        const mapped: EmployeeLeaveNotification[] = data.map((item) => {
+          // If pending, it's not an unread decision yet; if approved/rejected, it's unread unless in readIds
+          const isDecided = item.status === 'approved' || item.status === 'rejected';
+          const isRead = isDecided ? readIds.includes(item.id) : true;
+          return {
+            ...item,
+            isRead,
+          };
+        });
+
+        setNotifications(mapped);
+      }
+    } catch (err) {
+      console.error('Failed to load employee leave notifications:', err);
+    }
+  }, [user?.id, supabase]);
+
+  // Initial load and Realtime sync for employee leave updates
+  useEffect(() => {
+    if (!user?.id) return;
+    fetchUserNotifications();
+
+    const channel = supabase
+      .channel(`employee_leaves_nav_${user.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'leave_requests',
+          filter: `user_id=eq.${user.id}`,
+        },
+        (payload) => {
+          fetchUserNotifications();
+
+          if (payload.eventType === 'UPDATE') {
+            const newRecord = payload.new as any;
+            if (newRecord.status === 'approved') {
+              studioToast.success(
+                'Leave Approved by CEO!',
+                `Your ${newRecord.leave_type} for ${newRecord.days_count} ${
+                  newRecord.days_count === 1 ? 'day' : 'days'
+                } was approved by the CEO. Quota recorded in your ledger.`
+              );
+            } else if (newRecord.status === 'rejected') {
+              studioToast.error(
+                'Leave Denied by CEO',
+                `Your ${newRecord.leave_type} request for ${newRecord.days_count} ${
+                  newRecord.days_count === 1 ? 'day' : 'days'
+                } was denied by the executive office.`
+              );
+            }
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [user?.id, fetchUserNotifications, supabase]);
+
+  const handleMarkAllAsRead = () => {
+    if (!user?.id) return;
+    const allIds = notifications.map((n) => n.id);
+    try {
+      localStorage.setItem(`archemist_read_leaves_${user.id}`, JSON.stringify(allIds));
+    } catch {
+      // fallback
+    }
+    setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+  };
+
+  const handleOpenLedger = () => {
+    setLeaveModalTab('history');
+    setIsLeaveModalOpen(true);
+  };
+
+  const handleOpenApply = () => {
+    setLeaveModalTab('apply');
+    setIsLeaveModalOpen(true);
+  };
 
   // SUPPRESS top navbar completely on /dashboard (CEO Cockpit has its own dynamic left dropdown)
   if (loading || !user || pathname === '/login' || pathname === '/dashboard') {
@@ -52,6 +174,7 @@ export default function StudioNav() {
   });
 
   const defaultLanding = getDepartmentHome(userDept);
+  const unreadCount = notifications.filter((n) => !n.isRead).length;
 
   return (
     <>
@@ -99,16 +222,64 @@ export default function StudioNav() {
           </div>
 
           {/* Profile & Controls */}
-          <div className="hidden md:flex items-center gap-3">
+          <div className="hidden md:flex items-center gap-2.5">
             {!isCEO && (
-              <button
-                type="button"
-                onClick={() => setIsLeaveModalOpen(true)}
-                className="px-3 py-1.5 bg-[#355E58] hover:bg-[#72B0AB] hover:text-[#053229] text-[#E1D4C2] border border-[#A78D78]/40 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer"
-              >
-                <CalendarDays className="w-3.5 h-3.5" />
-                <span>Apply Leave</span>
-              </button>
+              <>
+                {/* Employee Leave Notification Center */}
+                <div className="relative">
+                  <button
+                    id="employee-notifications-bell"
+                    type="button"
+                    onClick={() => setIsNotificationOpen(!isNotificationOpen)}
+                    className={`relative p-2 rounded-xl border text-xs font-bold transition-all flex items-center justify-center cursor-pointer ${
+                      isNotificationOpen
+                        ? 'bg-[#355E58] text-[#E1D4C2] border-[#72B0AB]/60 shadow-xs ring-2 ring-[#72B0AB]/20'
+                        : unreadCount > 0
+                        ? 'bg-[#355E58] text-[#FE9179] border-[#FE9179]/50 hover:bg-[#355E58]/80'
+                        : 'bg-[#355E58]/50 text-[#E1D4C2]/80 border-[#A78D78]/30 hover:text-[#E1D4C2] hover:bg-[#355E58]'
+                    }`}
+                    title="Leave Decisions & Governance Notifications"
+                  >
+                    <Bell className={`w-4 h-4 ${unreadCount > 0 ? 'text-[#FE9179] animate-bounce' : 'text-[#72B0AB]'}`} />
+                    {unreadCount > 0 && (
+                      <span className="absolute -top-1 -right-1 px-1.5 py-0.2 rounded-full text-[9px] font-mono font-black bg-[#FE9179] text-[#053229] shadow-xs animate-pulse">
+                        {unreadCount}
+                      </span>
+                    )}
+                  </button>
+
+                  <EmployeeNotificationCenter
+                    isOpen={isNotificationOpen}
+                    onClose={() => setIsNotificationOpen(false)}
+                    notifications={notifications}
+                    onMarkAllAsRead={handleMarkAllAsRead}
+                    onOpenLeavePortal={handleOpenLedger}
+                  />
+                </div>
+
+                {/* My Leaves & Ledger Button */}
+                <button
+                  id="my-leaves-ledger-button"
+                  type="button"
+                  onClick={handleOpenLedger}
+                  className="px-3 py-1.5 bg-[#355E58]/60 hover:bg-[#355E58] text-[#E1D4C2] border border-[#A78D78]/40 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                  title="View personal leave records, status & annual balance"
+                >
+                  <FileText className="w-3.5 h-3.5 text-[#72B0AB]" />
+                  <span>My Leaves &amp; Ledger</span>
+                </button>
+
+                {/* Quick Apply Leave Button */}
+                <button
+                  type="button"
+                  onClick={handleOpenApply}
+                  className="px-3 py-1.5 bg-[#72B0AB] hover:bg-[#BCDDDC] text-[#053229] rounded-xl text-xs font-black transition-all flex items-center gap-1.5 shadow-xs cursor-pointer"
+                  title="Submit leave application to CEO"
+                >
+                  <CalendarDays className="w-3.5 h-3.5" />
+                  <span>Apply Leave</span>
+                </button>
+              </>
             )}
 
             <div className="flex items-center gap-2.5 pl-3 border-l border-[#A78D78]/30">
@@ -140,13 +311,30 @@ export default function StudioNav() {
           {/* Mobile Toggle */}
           <div className="flex md:hidden items-center gap-2">
             {!isCEO && (
-              <button
-                type="button"
-                onClick={() => setIsLeaveModalOpen(true)}
-                className="p-2 rounded-xl bg-[#355E58] text-[#E1D4C2] text-xs font-bold flex items-center gap-1"
-              >
-                <CalendarDays className="w-4 h-4" />
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => setIsNotificationOpen(!isNotificationOpen)}
+                  className="relative p-2 rounded-xl bg-[#355E58] text-[#E1D4C2] text-xs font-bold flex items-center gap-1 cursor-pointer"
+                  title="Notifications"
+                >
+                  <Bell className="w-4 h-4 text-[#72B0AB]" />
+                  {unreadCount > 0 && (
+                    <span className="absolute -top-1 -right-1 px-1 py-0.2 rounded-full text-[8px] font-mono font-black bg-[#FE9179] text-[#053229]">
+                      {unreadCount}
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleOpenLedger}
+                  className="p-2 rounded-xl bg-[#355E58] text-[#E1D4C2] text-xs font-bold flex items-center gap-1"
+                  title="My Leaves"
+                >
+                  <CalendarDays className="w-4 h-4" />
+                </button>
+              </>
             )}
             <button
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
@@ -177,6 +365,33 @@ export default function StudioNav() {
               </button>
             </div>
 
+            {!isCEO && (
+              <div className="grid grid-cols-2 gap-2 mb-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleOpenLedger();
+                    setMobileMenuOpen(false);
+                  }}
+                  className="p-2 rounded-xl bg-[#355E58]/50 border border-[#A78D78]/30 text-xs font-bold text-[#E1D4C2] flex items-center justify-center gap-1.5"
+                >
+                  <FileText className="w-3.5 h-3.5 text-[#72B0AB]" />
+                  <span>My Leave Ledger</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleOpenApply();
+                    setMobileMenuOpen(false);
+                  }}
+                  className="p-2 rounded-xl bg-[#72B0AB] text-[#053229] text-xs font-black flex items-center justify-center gap-1.5"
+                >
+                  <CalendarDays className="w-3.5 h-3.5" />
+                  <span>Apply Leave</span>
+                </button>
+              </div>
+            )}
+
             <nav className="space-y-1">
               {visibleNavItems.map((item) => {
                 const Icon = item.icon;
@@ -206,6 +421,10 @@ export default function StudioNav() {
       <ApplyLeaveModal
         isOpen={isLeaveModalOpen}
         onClose={() => setIsLeaveModalOpen(false)}
+        initialTab={leaveModalTab}
+        onSubmitted={() => {
+          fetchUserNotifications();
+        }}
       />
     </>
   );

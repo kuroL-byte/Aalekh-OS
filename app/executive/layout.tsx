@@ -8,9 +8,7 @@ export default function ExecutiveLayout({ children }: { children: React.ReactNod
   const pathname = usePathname();
 
   const navItems = [
-    { label: 'Executive Home', href: '/', icon: Home },
-    { label: 'Priority Cockpit', href: '/dashboard', icon: LayoutDashboard },
-    { label: 'Pipeline View', href: '/pipeline', icon: GitPullRequest },
+    { label: 'CEO Cockpit', href: '/dashboard', icon: LayoutDashboard },
   ];
 
   return (

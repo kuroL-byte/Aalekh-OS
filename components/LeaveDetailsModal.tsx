@@ -1,0 +1,513 @@
+'use client';
+
+import React, { useState, useEffect } from 'react';
+import { createClient } from '@/lib/supabaseClient';
+import { useAuth } from '@/context/AuthContext';
+import { studioToast } from '@/lib/toast';
+import {
+  X,
+  User,
+  Calendar,
+  Clock,
+  Shield,
+  CheckCircle2,
+  XCircle,
+  AlertTriangle,
+  FileText,
+  Building,
+  Mail,
+  Phone,
+  Briefcase,
+  Check,
+  Send,
+  Info
+} from 'lucide-react';
+
+export interface LeaveRequestRecord {
+  id: string;
+  user_id: string;
+  leave_type: string;
+  start_date: string;
+  end_date: string;
+  days_count: number;
+  reason: string;
+  status: 'pending' | 'approved' | 'rejected' | string;
+  reviewed_by?: string | null;
+  created_at: string;
+  staff?: {
+    full_name?: string;
+    department?: string;
+    designation?: string;
+    email?: string;
+    phone?: string;
+  } | null;
+  user?: {
+    id?: string;
+    full_name?: string;
+    department?: string;
+    designation?: string;
+    email?: string;
+    phone?: string;
+    allocated_leaves_per_year?: number;
+    leaves_taken?: number;
+    emergency_contact?: string;
+    work_location?: string;
+  } | null;
+  reviewer?: {
+    full_name?: string;
+  } | null;
+}
+
+interface LeaveDetailsModalProps {
+  leave: LeaveRequestRecord | null;
+  isOpen: boolean;
+  onClose: () => void;
+  onDecisionMade?: (leaveId: string, decision: 'approved' | 'rejected', daysCount: number, userId: string) => void;
+}
+
+export default function LeaveDetailsModal({
+  leave,
+  isOpen,
+  onClose,
+  onDecisionMade,
+}: LeaveDetailsModalProps) {
+  const { user } = useAuth();
+  const supabase = createClient();
+
+  const [reviewNote, setReviewNote] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [employeeProfile, setEmployeeProfile] = useState<{
+    allocated_leaves_per_year: number;
+    leaves_taken: number;
+    email?: string;
+    phone?: string;
+    emergency_contact?: string;
+    work_location?: string;
+  }>({
+    allocated_leaves_per_year: 18,
+    leaves_taken: 0,
+  });
+
+  const isCEO = (user?.department || '').toLowerCase().trim() === 'ceo';
+
+  // Fetch employee profile data for live balance
+  useEffect(() => {
+    if (!leave || !isOpen) return;
+
+    setReviewNote('');
+    const targetUserId = leave.user_id || leave.user?.id;
+
+    if (targetUserId) {
+      supabase
+        .from('user_profiles')
+        .select('allocated_leaves_per_year, leaves_taken, email, phone, emergency_contact, work_location')
+        .eq('id', targetUserId)
+        .maybeSingle()
+        .then(({ data }) => {
+          if (data) {
+            setEmployeeProfile({
+              allocated_leaves_per_year: data.allocated_leaves_per_year ?? 18,
+              leaves_taken: data.leaves_taken ?? 0,
+              email: data.email,
+              phone: data.phone,
+              emergency_contact: data.emergency_contact,
+              work_location: data.work_location,
+            });
+          }
+        });
+    }
+  }, [leave, isOpen, supabase]);
+
+  // Close on ESC
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && isOpen) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
+
+  if (!isOpen || !leave) return null;
+
+  const staffName = leave.user?.full_name || leave.staff?.full_name || 'Staff Member';
+  const staffDept = leave.user?.department || leave.staff?.department || 'studio';
+  const staffDesignation = leave.user?.designation || leave.staff?.designation || 'Team Member';
+  const staffEmail = employeeProfile.email || leave.user?.email || leave.staff?.email || '—';
+  const staffPhone = employeeProfile.phone || leave.user?.phone || leave.staff?.phone || '—';
+
+  const remainingQuota = employeeProfile.allocated_leaves_per_year - employeeProfile.leaves_taken;
+  const isExceeded = leave.status === 'pending' && leave.days_count > remainingQuota;
+
+  const handleDecision = async (decision: 'approved' | 'rejected') => {
+    if (!isCEO) {
+      studioToast.error('Unauthorized', 'Only the Chief Executive Officer has authority to approve or deny leaves.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const targetUserId = leave.user_id || leave.user?.id || '';
+      const updateData: {
+        status: 'approved' | 'rejected';
+        reviewed_by: string;
+        reason?: string;
+      } = {
+        status: decision,
+        reviewed_by: user?.id || '',
+      };
+
+      if (decision === 'rejected' && reviewNote.trim()) {
+        updateData.reason = `${leave.reason} (CEO Rejection Note: ${reviewNote.trim()})`;
+      } else if (decision === 'approved' && reviewNote.trim()) {
+        updateData.reason = `${leave.reason} (CEO Approval Remarks: ${reviewNote.trim()})`;
+      }
+
+      // 1. Update leave_requests status in Supabase
+      const { error: reqError } = await supabase
+        .from('leave_requests')
+        .update(updateData)
+        .eq('id', leave.id);
+
+      if (reqError) throw reqError;
+
+      // 2. If approved, deduct leave days from employee quota in user_profiles
+      if (decision === 'approved' && targetUserId) {
+        const newTaken = employeeProfile.leaves_taken + Number(leave.days_count);
+        const { error: profError } = await supabase
+          .from('user_profiles')
+          .update({ leaves_taken: newTaken })
+          .eq('id', targetUserId);
+
+        if (profError) throw profError;
+
+        setEmployeeProfile((prev) => ({ ...prev, leaves_taken: newTaken }));
+        studioToast.success(
+          'Leave Approved & Quota Deducted',
+          `Approved ${leave.days_count} ${leave.days_count === 1 ? 'day' : 'days'} for ${staffName}. Annual quota updated.`
+        );
+      } else {
+        studioToast.info(
+          'Leave Application Denied',
+          `Request for ${staffName} was denied. No days deducted.`
+        );
+      }
+
+      if (onDecisionMade) {
+        onDecisionMade(leave.id, decision, leave.days_count, targetUserId);
+      }
+
+      onClose();
+    } catch (err: any) {
+      console.error('Decision execution failed:', err);
+      studioToast.error('Decision Failed', err.message || 'Could not process leave decision.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const formatDate = (dateStr: string) => {
+    try {
+      const d = new Date(dateStr);
+      return d.toLocaleDateString('en-US', {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      });
+    } catch {
+      return dateStr;
+    }
+  };
+
+  return (
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-[100] bg-[#053229]/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 md:p-8 animate-in fade-in duration-150"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-[#FAF8F5] border border-[#A78D78]/30 rounded-3xl w-full max-w-2xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150 text-[#053229]"
+      >
+        {/* =========================================================
+            HEADER BAR
+        ========================================================= */}
+        <div className="bg-[#053229] text-[#E1D4C2] px-6 py-4.5 border-b border-[#A78D78]/30 flex items-center justify-between gap-4 shrink-0">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-10 h-10 rounded-2xl bg-[#72B0AB] text-[#053229] font-black flex items-center justify-center text-base shadow-sm shrink-0">
+              <Calendar className="w-5 h-5 text-[#053229]" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#BCDDDC]">
+                  Employee Leave Dossier &bull; Archemist Studio OS
+                </span>
+                {isCEO ? (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#72B0AB]/20 text-[#72B0AB] border border-[#72B0AB]/40">
+                    <Shield className="w-2.5 h-2.5" /> CEO Approval Authority
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#A78D78]/25 text-[#E1D4C2] border border-[#A78D78]/40">
+                    <FileText className="w-2.5 h-2.5" /> HR Audit Record
+                  </span>
+                )}
+              </div>
+              <h2 className="text-base sm:text-lg font-bold text-white truncate max-w-md mt-0.5">
+                {leave.leave_type} &bull; {staffName}
+              </h2>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-[#E1D4C2] transition-colors cursor-pointer"
+            title="Close (Esc)"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* =========================================================
+            MODAL BODY CONTAINER
+        ========================================================= */}
+        <div className="flex-1 overflow-y-auto p-6 md:p-8 space-y-6">
+          {/* Employee Identity Card */}
+          <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-5 shadow-2xs space-y-3">
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex items-center gap-3.5">
+                <div className="w-12 h-12 rounded-2xl bg-[#053229]/5 border border-[#A78D78]/30 flex items-center justify-center text-[#053229] font-black text-lg">
+                  {staffName.charAt(0).toUpperCase()}
+                </div>
+                <div>
+                  <h3 className="font-extrabold text-base text-[#053229]">
+                    {staffName}
+                  </h3>
+                  <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+                    <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-[#053229] text-[#E1D4C2]">
+                      {staffDept.replace('_', ' ')}
+                    </span>
+                    <span className="text-xs text-[#355E58] font-medium">
+                      {staffDesignation}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Status Badge */}
+              <div className="text-right shrink-0">
+                <span
+                  className={`px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider inline-flex items-center gap-1.5 border ${
+                    leave.status === 'approved'
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : leave.status === 'rejected'
+                      ? 'bg-red-50 text-red-800 border-red-200'
+                      : 'bg-amber-50 text-amber-800 border-amber-200 animate-pulse'
+                  }`}
+                >
+                  {leave.status === 'approved' ? (
+                    <>
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>Approved by CEO</span>
+                    </>
+                  ) : leave.status === 'rejected' ? (
+                    <>
+                      <XCircle className="w-3.5 h-3.5 text-red-600" />
+                      <span>Denied by CEO</span>
+                    </>
+                  ) : (
+                    <>
+                      <Clock className="w-3.5 h-3.5 text-amber-600" />
+                      <span>Pending CEO Approval</span>
+                    </>
+                  )}
+                </span>
+                {leave.reviewer?.full_name && (
+                  <div className="text-[10px] font-mono text-[#A78D78] mt-1">
+                    Reviewed by: {leave.reviewer.full_name}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Quick Contact & Work Details */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-3 border-t border-[#A78D78]/15 text-xs text-[#355E58]">
+              <div className="flex items-center gap-2">
+                <Mail className="w-3.5 h-3.5 text-[#72B0AB] shrink-0" />
+                <span className="truncate">{staffEmail}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <Phone className="w-3.5 h-3.5 text-[#72B0AB] shrink-0" />
+                <span>{staffPhone}</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Leave Schedule & Quota Metrics Grid */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {/* Duration */}
+            <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-4 shadow-2xs space-y-1">
+              <span className="text-[10px] font-mono font-bold uppercase text-[#355E58] block">
+                Requested Duration
+              </span>
+              <div className="text-xl font-black text-[#053229]">
+                {leave.days_count} {leave.days_count === 1 ? 'Day' : 'Days'}
+              </div>
+              <span className="text-[11px] font-mono text-[#A78D78] block">
+                {leave.leave_type}
+              </span>
+            </div>
+
+            {/* Date Range */}
+            <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-4 shadow-2xs space-y-1 sm:col-span-2">
+              <span className="text-[10px] font-mono font-bold uppercase text-[#355E58] block">
+                Scheduled Absence Window
+              </span>
+              <div className="text-xs font-bold text-[#053229] space-y-0.5">
+                <div>From: <strong className="text-emerald-900">{formatDate(leave.start_date)}</strong></div>
+                <div>To: <strong className="text-emerald-900">{formatDate(leave.end_date)}</strong></div>
+              </div>
+            </div>
+          </div>
+
+          {/* Annual Quota Analysis Strip */}
+          <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-4.5 shadow-2xs space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wider text-[#053229]">
+                Annual Leave Quota Ledger
+              </span>
+              <span className="text-xs font-mono font-extrabold text-emerald-800">
+                {remainingQuota} Days Remaining
+              </span>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 text-center text-xs">
+              <div className="bg-[#FAF8F5] p-2 rounded-xl border border-[#A78D78]/20">
+                <span className="text-[10px] font-mono text-[#355E58] block">Allocated / Year</span>
+                <strong className="text-[#053229] font-bold">{employeeProfile.allocated_leaves_per_year}d</strong>
+              </div>
+              <div className="bg-[#FAF8F5] p-2 rounded-xl border border-[#A78D78]/20">
+                <span className="text-[10px] font-mono text-[#355E58] block">Utilized to Date</span>
+                <strong className="text-[#053229] font-bold">{employeeProfile.leaves_taken}d</strong>
+              </div>
+              <div className="bg-[#FAF8F5] p-2 rounded-xl border border-[#A78D78]/20">
+                <span className="text-[10px] font-mono text-[#355E58] block">Balance</span>
+                <strong className={`font-bold ${remainingQuota < 3 ? 'text-red-700' : 'text-emerald-800'}`}>
+                  {remainingQuota}d
+                </strong>
+              </div>
+            </div>
+
+            {isExceeded && (
+              <div className="p-3 bg-red-50 border border-red-200 text-red-800 rounded-xl text-xs flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                <span>
+                  <strong>Quota Warning:</strong> This request for {leave.days_count} days exceeds {staffName}'s remaining balance of {remainingQuota} days by {leave.days_count - remainingQuota} days.
+                </span>
+              </div>
+            )}
+          </div>
+
+          {/* Detailed Reason Box */}
+          <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-5 shadow-2xs space-y-2.5">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <FileText className="w-4 h-4 text-[#72B0AB]" />
+                <h4 className="text-xs font-bold uppercase tracking-wider text-[#053229]">
+                  Detailed Statement of Reason & Operational Handover
+                </h4>
+              </div>
+              <span className="text-[10px] font-mono text-[#A78D78]">
+                Applied: {new Date(leave.created_at).toLocaleDateString()}
+              </span>
+            </div>
+
+            <div className="p-4 bg-[#FAF8F5] border border-[#A78D78]/20 rounded-xl text-xs text-[#053229] whitespace-pre-wrap leading-relaxed font-sans">
+              {leave.reason ? leave.reason : <span className="text-zinc-400 italic">No detailed reason provided.</span>}
+            </div>
+          </div>
+
+          {/* CEO Decision & Remarks Box (CEO Exclusive for Pending Leaves) */}
+          {isCEO && leave.status === 'pending' && (
+            <div className="bg-amber-50/60 border border-amber-200 rounded-2xl p-5 space-y-3">
+              <div className="flex items-center gap-2">
+                <Shield className="w-4 h-4 text-amber-700" />
+                <h4 className="text-xs font-bold uppercase tracking-wider text-amber-900">
+                  CEO Executive Decision & Sign-off
+                </h4>
+              </div>
+
+              <p className="text-xs text-amber-800">
+                Approving this application will automatically deduct <strong>{leave.days_count} days</strong> from {staffName}'s quota balance.
+              </p>
+
+              <div>
+                <label className="text-[11px] font-mono uppercase font-bold text-amber-900 block mb-1">
+                  CEO Remarks / Review Notes (Optional)
+                </label>
+                <textarea
+                  rows={3}
+                  value={reviewNote}
+                  onChange={(e) => setReviewNote(e.target.value)}
+                  placeholder="e.g. Approved with condition that drawings are handed over to Priya prior to absence..."
+                  className="w-full px-3.5 py-2 bg-white border border-amber-300 rounded-xl text-xs text-[#053229] focus:outline-none focus:ring-1 focus:ring-[#053229]"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => handleDecision('rejected')}
+                  disabled={submitting}
+                  className="px-4 py-2 bg-red-600 hover:bg-red-700 active:scale-95 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+                >
+                  <XCircle className="w-3.5 h-3.5" />
+                  <span>{submitting ? 'Processing...' : 'Deny Application'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleDecision('approved')}
+                  disabled={submitting}
+                  className="px-5 py-2 bg-[#053229] hover:bg-[#074337] active:scale-95 text-[#E1D4C2] rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+                >
+                  <Check className="w-3.5 h-3.5 text-[#72B0AB]" />
+                  <span>{submitting ? 'Processing...' : 'Approve & Deduct Quota'}</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* HR Governance Read-Only Notice */}
+          {!isCEO && (
+            <div className="p-4 bg-white border border-[#A78D78]/25 rounded-2xl flex items-start gap-3 text-xs text-[#355E58]">
+              <Info className="w-4 h-4 text-[#72B0AB] shrink-0 mt-0.5" />
+              <div>
+                <strong className="text-[#053229] block">HR Record & Audit Compliance:</strong>
+                All employee leave applications are routed directly to the Chief Executive Officer for executive approval. HR maintains this ledger for audit, attendance tracking, and payroll reconciliation.
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* =========================================================
+            FOOTER BAR
+        ========================================================= */}
+        <div className="bg-white border-t border-[#A78D78]/20 px-6 py-3.5 flex items-center justify-between gap-4 shrink-0">
+          <div className="text-[11px] font-mono text-[#355E58]">
+            Reference ID: <span className="font-bold text-[#053229]">{leave.id.slice(0, 8)}</span>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-5 py-2 border border-[#A78D78]/30 hover:bg-[#FAF8F5] text-[#053229] rounded-xl text-xs font-bold transition-all cursor-pointer"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

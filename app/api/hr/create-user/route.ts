@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { readAllEmployeeRecords, writeAllEmployeeRecords } from '@/app/api/hr/employees/route';
 
 export async function POST(req: Request) {
   try {
@@ -18,10 +19,32 @@ export async function POST(req: Request) {
     const {
       full_name,
       email,
+      personal_email,
       phone,
       department,
       designation,
       role_title,
+      employee_id,
+      employment_type,
+      employment_status,
+      work_location,
+      coa_registration_number,
+      emergency_contact,
+      emergency_contact_name,
+      father_or_spouse_name,
+      date_of_birth,
+      joining_date,
+      blood_group,
+      marital_status,
+      anniversary_date,
+      current_address,
+      permanent_address,
+      aadhar_number,
+      pan_number,
+      bank_name,
+      bank_account_number,
+      bank_ifsc_code,
+      uan_pf_number,
       allocated_leaves_per_year,
       can_approve_budget,
       can_advance_stage,
@@ -32,6 +55,7 @@ export async function POST(req: Request) {
 
     const temporaryPassword = default_password || 'Archemist@123';
 
+    // 1. Create auth user in Supabase
     const { data: authUser, error: authError } = await supabaseAdmin.auth.admin.createUser({
       email: email.toLowerCase().trim(),
       password: temporaryPassword,
@@ -42,6 +66,8 @@ export async function POST(req: Request) {
         designation,
         role_title,
         phone,
+        employment_type: employment_type || 'full_time',
+        work_location: work_location || 'studio',
       },
     });
 
@@ -49,16 +75,24 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: authError.message }, { status: 400 });
     }
 
+    const userId = authUser.user.id;
+
+    // 2. Upsert into user_profiles in Supabase
     const { error: profileError } = await supabaseAdmin
       .from('user_profiles')
       .upsert({
-        id: authUser.user.id,
+        id: userId,
         full_name,
         email: email.toLowerCase().trim(),
-        phone,
+        phone: phone || null,
         department,
-        designation,
-        role_title,
+        designation: designation || null,
+        role_title: role_title || null,
+        employment_type: employment_type || 'full_time',
+        work_location: work_location || 'studio',
+        coa_registration_number: coa_registration_number || null,
+        emergency_contact: emergency_contact || null,
+        joining_date: joining_date || new Date().toISOString().split('T')[0],
         allocated_leaves_per_year: Number(allocated_leaves_per_year) || 18,
         leaves_taken: 0,
         can_approve_budget: !!can_approve_budget,
@@ -72,13 +106,61 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: profileError.message }, { status: 400 });
     }
 
+    // 3. Persist all 30+ extended fields into data/employee_records.json
+    const all = readAllEmployeeRecords();
+    const existingCount = Object.keys(all).length;
+    const computedEmpId = employee_id || `ARC-${String(existingCount + 1).padStart(3, '0')}`;
+
+    all[userId] = {
+      id: userId,
+      employee_id: computedEmpId,
+      full_name,
+      email: email.toLowerCase().trim(),
+      personal_email: personal_email || '',
+      phone: phone || '',
+      emergency_contact: emergency_contact || '',
+      emergency_contact_name: emergency_contact_name || '',
+      father_or_spouse_name: father_or_spouse_name || '',
+      department,
+      designation: designation || '',
+      role_title: role_title || '',
+      coa_registration_number: coa_registration_number || '',
+      date_of_birth: date_of_birth || '',
+      joining_date: joining_date || new Date().toISOString().split('T')[0],
+      employment_type: employment_type || 'full_time',
+      employment_status: employment_status || 'active',
+      work_location: work_location || 'studio',
+      blood_group: blood_group || 'O+',
+      marital_status: marital_status || 'single',
+      anniversary_date: anniversary_date || '',
+      current_address: current_address || '',
+      permanent_address: permanent_address || '',
+      aadhar_number: aadhar_number || '',
+      pan_number: pan_number || '',
+      bank_name: bank_name || '',
+      bank_account_number: bank_account_number || '',
+      bank_ifsc_code: bank_ifsc_code || '',
+      uan_pf_number: uan_pf_number || '',
+      allocated_leaves_per_year: Number(allocated_leaves_per_year) || 18,
+      leaves_taken: 0,
+      is_active: true,
+      can_approve_budget: !!can_approve_budget,
+      can_advance_stage: !!can_advance_stage,
+      can_release_gfc: !!can_release_gfc,
+      can_log_blocker: can_log_blocker !== undefined ? can_log_blocker : true,
+      created_at: new Date().toISOString(),
+    };
+
+    writeAllEmployeeRecords(all);
+
     return NextResponse.json({
       success: true,
-      userId: authUser.user.id,
+      userId,
+      employee_id: computedEmpId,
       temporaryPassword,
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Internal Server Error';
     return NextResponse.json({ error: message }, { status: 500 });
   }
-}
+}

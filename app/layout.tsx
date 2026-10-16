@@ -3,6 +3,7 @@ import { Geist, Geist_Mono } from 'next/font/google';
 import './globals.css';
 import { AuthProvider } from '@/context/AuthContext';
 import StudioNav from '@/components/StudioNav';
+import RouteGuard from '@/components/RouteGuard';
 import { Toaster } from 'sonner';
 
 const geistSans = Geist({
@@ -29,8 +30,10 @@ export default function RootLayout({
     <html lang="en">
       <body className={`${geistSans.variable} ${geistMono.variable} antialiased min-h-screen bg-[#E1D4C2] text-[#053229]`}>
         <AuthProvider>
-          <StudioNav />
-          {children}
+          <RouteGuard>
+            <StudioNav />
+            {children}
+          </RouteGuard>
           <Toaster
             position="bottom-right"
             toastOptions={{
