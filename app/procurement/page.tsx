@@ -18,7 +18,10 @@ import {
   Receipt,
   Layers,
   CheckCircle2,
-  AlertCircle
+  AlertCircle,
+  Briefcase,
+  ChevronRight,
+  FolderGit2
 } from 'lucide-react';
 
 interface Project {
@@ -63,16 +66,28 @@ interface MaterialSpec {
   project?: { project_code: string; project_name: string };
 }
 
+interface ProjectVendorItem {
+  id: string;
+  project_id: string;
+  name: string;
+  category: string;
+  work: string;
+  contact: string;
+  email?: string;
+}
+
 export default function ProcurementMaster() {
   const router = useRouter();
   const { user, loading: authLoading } = useAuth();
   const supabase = createClient();
 
-  const [activeTab, setActiveTab] = useState<'deliveries' | 'vendors' | 'specs'>('deliveries');
+  const [activeTab, setActiveTab] = useState<'deliveries' | 'contractors' | 'specs' | 'vendors'>('deliveries');
   const [projects, setProjects] = useState<Project[]>([]);
   const [contractors, setContractors] = useState<Contractor[]>([]);
   const [deliveries, setDeliveries] = useState<Delivery[]>([]);
   const [specs, setSpecs] = useState<MaterialSpec[]>([]);
+  const [projectVendors, setProjectVendors] = useState<ProjectVendorItem[]>([]);
+  const [selectedProjectId, setSelectedProjectId] = useState<string>('');
   const [loading, setLoading] = useState(true);
 
   // Delivery Modal
@@ -124,7 +139,7 @@ export default function ProcurementMaster() {
   async function loadProcurementData() {
     setLoading(true);
 
-    const [projectsRes, contractorsRes, deliveriesRes, specsRes] = await Promise.all([
+    const [projectsRes, contractorsRes, deliveriesRes, specsRes, projectVendorsRes] = await Promise.all([
       supabase.from('projects').select('id, project_code, project_name').order('created_at', { ascending: false }),
       supabase.from('contractors').select('*').order('company_name', { ascending: true }),
       supabase
@@ -143,18 +158,40 @@ export default function ProcurementMaster() {
           project:projects(project_code, project_name)
         `)
         .order('material_name', { ascending: true }),
+      supabase.from('project_vendors').select('*').order('created_at', { ascending: false }),
     ]);
 
     if (projectsRes.data) {
       const pData = projectsRes.data as Project[];
       setProjects(pData);
-      if (pData.length > 0 && !deliveryForm.project_id) {
-        setDeliveryForm((prev) => ({ ...prev, project_id: pData[0].id }));
+      if (pData.length > 0) {
+        if (!deliveryForm.project_id) {
+          setDeliveryForm((prev) => ({ ...prev, project_id: pData[0].id }));
+        }
+        if (!selectedProjectId) {
+          setSelectedProjectId(pData[0].id);
+        }
       }
     }
+
     if (contractorsRes.data) setContractors(contractorsRes.data as Contractor[]);
     if (deliveriesRes.data) setDeliveries(deliveriesRes.data as unknown as Delivery[]);
     if (specsRes.data) setSpecs(specsRes.data as unknown as MaterialSpec[]);
+
+    if (projectVendorsRes.data && projectVendorsRes.data.length > 0) {
+      setProjectVendors(projectVendorsRes.data as ProjectVendorItem[]);
+    } else if (deliveriesRes.data) {
+      // Automatic fallback mapping from delivery records if a separate project_vendors table does not exist
+      const generatedVendors: ProjectVendorItem[] = deliveriesRes.data.map((d: any, idx: number) => ({
+        id: d.id || String(idx),
+        project_id: d.project_id,
+        name: d.supplier_name || 'Vendor',
+        category: 'Material Supply',
+        work: d.material_description || 'Site Supply',
+        contact: d.vehicle_number ? `Transport: ${d.vehicle_number}` : 'On File',
+      }));
+      setProjectVendors(generatedVendors);
+    }
 
     setLoading(false);
   }
@@ -248,9 +285,11 @@ export default function ProcurementMaster() {
     return null;
   }
 
+  const filteredProjectVendors = projectVendors.filter((v) => v.project_id === selectedProjectId);
+  const activeSelectedProject = projects.find((p) => p.id === selectedProjectId);
+
   return (
     <div className="min-h-screen bg-[#FAF8F5] text-[#053229] p-4 md:p-6 space-y-6 font-sans selection:bg-[#A78D78] selection:text-white">
-      
       {/* Header Banner */}
       <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-6 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center gap-4">
@@ -275,7 +314,7 @@ export default function ProcurementMaster() {
             </button>
           )}
 
-          {activeTab === 'vendors' && (
+          {activeTab === 'contractors' && (
             <button
               onClick={() => setIsContractorModalOpen(true)}
               className="px-4 py-2 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] border border-[#A78D78]/30 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-xs cursor-pointer"
@@ -287,26 +326,24 @@ export default function ProcurementMaster() {
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-2 border-b border-[#A78D78]/30 pb-3">
+      <div className="flex items-center gap-2 border-b border-[#A78D78]/30 pb-3 overflow-x-auto">
         <button
           onClick={() => setActiveTab('deliveries')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
-            activeTab === 'deliveries'
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${activeTab === 'deliveries'
               ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
               : 'bg-white border border-[#A78D78]/30 text-[#355E58] hover:bg-[#FAF8F5]'
-          }`}
+            }`}
         >
           <Receipt className="w-3.5 h-3.5" />
           <span>Inward Material Deliveries ({deliveries.length})</span>
         </button>
 
         <button
-          onClick={() => setActiveTab('vendors')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
-            activeTab === 'vendors'
+          onClick={() => setActiveTab('contractors')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${activeTab === 'contractors'
               ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
               : 'bg-white border border-[#A78D78]/30 text-[#355E58] hover:bg-[#FAF8F5]'
-          }`}
+            }`}
         >
           <Building2 className="w-3.5 h-3.5" />
           <span>Trade Contractors & Vendors ({contractors.length})</span>
@@ -314,14 +351,25 @@ export default function ProcurementMaster() {
 
         <button
           onClick={() => setActiveTab('specs')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
-            activeTab === 'specs'
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${activeTab === 'specs'
               ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
               : 'bg-white border border-[#A78D78]/30 text-[#355E58] hover:bg-[#FAF8F5]'
-          }`}
+            }`}
         >
           <Layers className="w-3.5 h-3.5" />
           <span>Approved Material Specs ({specs.length})</span>
+        </button>
+
+        {/* NEW VENDORS TAB */}
+        <button
+          onClick={() => setActiveTab('vendors')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${activeTab === 'vendors'
+              ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
+              : 'bg-white border border-[#A78D78]/30 text-[#355E58] hover:bg-[#FAF8F5]'
+            }`}
+        >
+          <Briefcase className="w-3.5 h-3.5" />
+          <span>Vendors ({projectVendors.length})</span>
         </button>
       </div>
 
@@ -379,8 +427,8 @@ export default function ProcurementMaster() {
             </div>
           )}
 
-          {/* TAB 2: VENDORS */}
-          {activeTab === 'vendors' && (
+          {/* TAB 2: TRADE CONTRACTORS & VENDORS */}
+          {activeTab === 'contractors' && (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {contractors.length === 0 ? (
                 <div className="col-span-3 py-16 text-center text-xs text-[#355E58] border border-dashed border-[#A78D78]/30 rounded-xl">
@@ -457,6 +505,97 @@ export default function ProcurementMaster() {
                   )}
                 </tbody>
               </table>
+            </div>
+          )}
+
+          {/* TAB 4: VENDORS (2 LAYERS: PROJECT -> PRJ_NAME -> VENDOR_DATA) */}
+          {activeTab === 'vendors' && (
+            <div className="space-y-4">
+              {/* Layer 1: Project Selection Header & Dropdown */}
+              <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-4 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <FolderGit2 className="w-5 h-5 text-[#355E58]" />
+                  <div>
+                    <h2 className="text-sm font-bold text-[#053229]">Select Project</h2>
+                    <p className="text-[11px] text-[#355E58]">
+                      Filter vendor directory by specific architectural commission
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <label className="text-[10px] font-mono font-bold text-[#355E58] uppercase">
+                    Active Project:
+                  </label>
+                  <select
+                    value={selectedProjectId}
+                    onChange={(e) => setSelectedProjectId(e.target.value)}
+                    className="px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none cursor-pointer"
+                  >
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.project_code} • {p.project_name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Layer 2: Vendor Data Table (Sr_no, Name, Category, Work, Contact) */}
+              <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-5 shadow-xs overflow-x-auto">
+                <div className="flex items-center justify-between border-b border-[#A78D78]/20 pb-3 mb-3">
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-xs font-bold bg-[#053229] text-[#E1D4C2] px-2 py-0.5 rounded">
+                      {activeSelectedProject?.project_code || 'PRJ'}
+                    </span>
+                    <h3 className="font-bold text-sm text-[#053229]">
+                      {activeSelectedProject?.project_name || 'Select a Project'}
+                    </h3>
+                  </div>
+                  <span className="text-xs font-mono text-[#355E58]">
+                    Total Vendors: {filteredProjectVendors.length}
+                  </span>
+                </div>
+
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#FAF8F5] border-b border-[#A78D78]/20 text-[#355E58] font-mono uppercase text-[10px]">
+                    <tr>
+                      <th className="py-3 px-3 w-16">Sr_no</th>
+                      <th className="py-3 px-3">Name</th>
+                      <th className="py-3 px-3">Category</th>
+                      <th className="py-3 px-3">Work</th>
+                      <th className="py-3 px-3 text-right">Contact</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#A78D78]/15">
+                    {filteredProjectVendors.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-12 text-center text-xs text-[#355E58]">
+                          No vendors assigned to this project yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredProjectVendors.map((vendor, index) => (
+                        <tr key={vendor.id || index} className="hover:bg-[#FAF8F5] transition-colors">
+                          <td className="py-3 px-3 font-mono font-bold text-[#053229]">
+                            {String(index + 1).padStart(2, '0')}
+                          </td>
+                          <td className="py-3 px-3 font-bold text-[#053229]">{vendor.name}</td>
+                          <td className="py-3 px-3">
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-[#053229]/10 text-[#053229]">
+                              {vendor.category}
+                            </span>
+                          </td>
+                          <td className="py-3 px-3 text-[#355E58] max-w-xs">{vendor.work}</td>
+                          <td className="py-3 px-3 text-right font-mono text-[11px] text-[#355E58]">
+                            {vendor.contact}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </>
@@ -696,7 +835,6 @@ export default function ProcurementMaster() {
           </div>
         </div>
       )}
-
     </div>
   );
 }
