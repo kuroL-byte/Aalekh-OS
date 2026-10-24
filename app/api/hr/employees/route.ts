@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
-import fs from 'fs';
-import path from 'path';
+import { readCloudJson, writeCloudJson } from '@/lib/cloudStorage';
 
 export interface EmployeeExtendedRecord {
   id: string;
@@ -44,32 +43,12 @@ export interface EmployeeExtendedRecord {
   created_at?: string;
 }
 
-const DATA_DIR = path.join(process.cwd(), 'data');
-const DATA_FILE = path.join(DATA_DIR, 'employee_records.json');
-
-export function ensureEmployeeDataFile() {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-  if (!fs.existsSync(DATA_FILE)) {
-    fs.writeFileSync(DATA_FILE, JSON.stringify({}, null, 2), 'utf8');
-  }
+export async function readAllEmployeeRecords(): Promise<Record<string, EmployeeExtendedRecord>> {
+  return readCloudJson<Record<string, EmployeeExtendedRecord>>('employee_records.json', {});
 }
 
-export function readAllEmployeeRecords(): Record<string, EmployeeExtendedRecord> {
-  ensureEmployeeDataFile();
-  try {
-    const raw = fs.readFileSync(DATA_FILE, 'utf8');
-    return JSON.parse(raw || '{}');
-  } catch (e) {
-    console.error('Error reading employee_records.json:', e);
-    return {};
-  }
-}
-
-export function writeAllEmployeeRecords(data: Record<string, EmployeeExtendedRecord>) {
-  ensureEmployeeDataFile();
-  fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2), 'utf8');
+export async function writeAllEmployeeRecords(data: Record<string, EmployeeExtendedRecord>): Promise<void> {
+  return writeCloudJson('employee_records.json', data);
 }
 
 export async function GET(req: NextRequest) {
@@ -93,7 +72,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ success: false, error: error.message }, { status: 400 });
     }
 
-    const extendedMap = readAllEmployeeRecords();
+    const extendedMap = await readAllEmployeeRecords();
 
     // 2. Merge Supabase live data with extended JSON records
     const mergedList: EmployeeExtendedRecord[] = (profiles || []).map((prof: any, index: number) => {
@@ -159,6 +138,25 @@ export async function PUT(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Employee ID is required' }, { status: 400 });
     }
 
+    // Protection check: Disallow modifying Root Super Admin
+    const { data: targetProf } = await supabaseAdmin
+      .from('user_profiles')
+      .select('department, email')
+      .eq('id', id)
+      .maybeSingle();
+
+    if (targetProf?.department === 'super_admin' || targetProf?.email === 'superadmin@archemist.com') {
+      if (body.is_active === false || (body.department && body.department !== 'super_admin')) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: 'Root Super Admin status and role are permanently protected and cannot be deactivated or modified.',
+          },
+          { status: 403 }
+        );
+      }
+    }
+
     // Update user_profiles in Supabase
     const { error: sbError } = await supabaseAdmin
       .from('user_profiles')
@@ -182,15 +180,15 @@ export async function PUT(req: NextRequest) {
       console.warn('Supabase profile update warning:', sbError.message);
     }
 
-    // Save extended attributes in employee_records.json
-    const all = readAllEmployeeRecords();
+    // Save extended attributes in cloud storage
+    const all = await readAllEmployeeRecords();
     const existing = all[id] || {};
     all[id] = {
       ...existing,
       ...body,
       id,
     };
-    writeAllEmployeeRecords(all);
+    await writeAllEmployeeRecords(all);
 
     return NextResponse.json({ success: true, employee: all[id] });
   } catch (err: unknown) {

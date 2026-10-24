@@ -7,7 +7,7 @@ export interface UserProfile {
   id: string;
   email: string;
   full_name: string;
-  department: 'ceo' | 'hr' | 'architecture' | 'site_engineering' | 'procurement' | string;
+  department: 'super_admin' | 'ceo' | 'hr' | 'architecture' | 'site_engineering' | 'procurement' | string;
   designation?: string;
   role_title?: string;
 }
@@ -24,6 +24,9 @@ interface AuthContextType {
 export function getDepartmentHome(dept?: string): string {
   const d = (dept || '').toLowerCase().trim();
   switch (d) {
+    case 'super_admin':
+    case 'superadmin':
+    case 'admin':
     case 'ceo':
       return '/dashboard';
     case 'hr':
@@ -59,6 +62,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
 
   const normalizeDept = (dept?: string): string => {
     const raw = (dept || '').toLowerCase().trim();
+    if (['super_admin', 'superadmin', 'admin'].includes(raw)) return 'super_admin';
     if (['civil', 'site'].includes(raw)) return 'site_engineering';
     if (['arch', 'design'].includes(raw)) return 'architecture';
     if (['procure'].includes(raw)) return 'procurement';
@@ -73,7 +77,10 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         .eq('id', userId)
         .maybeSingle();
 
-      const resolvedDept = normalizeDept(data?.department || metaDept);
+      const rawDept = userEmail.toLowerCase().trim() === 'superadmin@archemist.com'
+        ? 'super_admin'
+        : (data?.department || metaDept);
+      const resolvedDept = normalizeDept(rawDept);
 
       if (data && !error) {
         setUser({

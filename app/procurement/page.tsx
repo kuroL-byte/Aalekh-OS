@@ -123,15 +123,16 @@ export default function ProcurementMaster() {
         return;
       }
       const dept = (user.department || '').toLowerCase().trim();
-      if (dept !== 'procurement' && dept !== 'ceo') {
-        studioToast.error('Access Restricted', 'Procurement hub is restricted to Procurement & CEO.');
+      if (dept !== 'procurement' && dept !== 'ceo' && dept !== 'super_admin') {
+        studioToast.error('Access Restricted', 'Procurement hub is restricted to Procurement, CEO, and Super Admin.');
         router.replace(getDepartmentHome(dept));
       }
     }
   }, [user, authLoading, router]);
 
   useEffect(() => {
-    if (user && (user.department === 'procurement' || user.department === 'ceo')) {
+    const dept = (user?.department || '').toLowerCase().trim();
+    if (user && (dept === 'procurement' || dept === 'ceo' || dept === 'super_admin')) {
       loadProcurementData();
     }
   }, [user]);
@@ -281,7 +282,7 @@ export default function ProcurementMaster() {
   }
 
   const userDept = (user.department || '').toLowerCase().trim();
-  if (userDept !== 'procurement' && userDept !== 'ceo') {
+  if (userDept !== 'procurement' && userDept !== 'ceo' && userDept !== 'super_admin') {
     return null;
   }
 

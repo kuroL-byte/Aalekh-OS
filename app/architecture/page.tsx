@@ -111,15 +111,16 @@ export default function ArchitectureStudioMaster() {
         return;
       }
       const dept = (user.department || '').toLowerCase().trim();
-      if (dept !== 'architecture' && dept !== 'ceo') {
-        studioToast.error('Access Restricted', 'Architecture hub is restricted to Architects & CEO.');
+      if (dept !== 'architecture' && dept !== 'ceo' && dept !== 'super_admin') {
+        studioToast.error('Access Restricted', 'Architecture hub is restricted to Architects, CEO, and Super Admin.');
         router.replace(getDepartmentHome(dept));
       }
     }
   }, [user, authLoading, router]);
 
   useEffect(() => {
-    if (user && (user.department === 'architecture' || user.department === 'ceo')) {
+    const dept = (user?.department || '').toLowerCase().trim();
+    if (user && (dept === 'architecture' || dept === 'ceo' || dept === 'super_admin')) {
       loadAllStudioData();
     }
   }, [user]);
@@ -278,7 +279,7 @@ export default function ArchitectureStudioMaster() {
   }
 
   const userDept = (user.department || '').toLowerCase().trim();
-  if (userDept !== 'architecture' && userDept !== 'ceo') {
+  if (userDept !== 'architecture' && userDept !== 'ceo' && userDept !== 'super_admin') {
     return null;
   }
 
@@ -318,7 +319,7 @@ export default function ArchitectureStudioMaster() {
 
         <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
           {/* Department Leave Option (Architects) */}
-          {user.department !== 'ceo' && (
+          {userDept !== 'ceo' && userDept !== 'super_admin' && (
             <button
               onClick={() => setIsLeaveModalOpen(true)}
               className="px-3.5 py-2 bg-white border border-[#A78D78]/30 hover:bg-[#FAF8F5] text-[#053229] rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer"

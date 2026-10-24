@@ -293,7 +293,7 @@ export default function CEODashboardMaster() {
         return;
       }
       const dept = (user.department || '').toLowerCase().trim();
-      if (dept !== 'ceo') {
+      if (dept !== 'ceo' && dept !== 'super_admin') {
         studioToast.error('Access Restricted', 'CEO Executive Cockpit is restricted exclusively to executive leadership.');
         router.replace(getDepartmentHome(dept));
         return;
@@ -1991,8 +1991,9 @@ export default function CEODashboardMaster() {
     }
   };
 
-  // Render Guard: Block non-CEO departments from viewing the Executive Dashboard
-  if (user && (user.department || '').toLowerCase().trim() !== 'ceo') {
+  // Render Guard: Block unauthorized departments from viewing the Executive Dashboard
+  const activeDept = (user?.department || '').toLowerCase().trim();
+  if (user && activeDept !== 'ceo' && activeDept !== 'super_admin') {
     return (
       <div className="min-h-screen bg-[#FAF8F5] flex flex-col items-center justify-center p-6 text-center">
         <div className="w-16 h-16 rounded-3xl bg-[#053229] text-[#72B0AB] flex items-center justify-center font-bold text-2xl shadow-xl mb-4">

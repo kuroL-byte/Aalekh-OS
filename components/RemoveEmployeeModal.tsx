@@ -38,9 +38,15 @@ export default function RemoveEmployeeModal({
   const [removalMode, setRemovalMode] = useState<'permanent' | 'deactivate'>('permanent');
   const [reason, setReason] = useState('Employment tenure concluded');
 
+  const isSuperAdmin = (employee?.department || '').toLowerCase().trim() === 'super_admin' || employee?.email === 'superadmin@archemist.com';
+
   if (!isOpen || !employee) return null;
 
   const handleConfirmRemove = async () => {
+    if (isSuperAdmin) {
+      studioToast.error('Action Blocked', 'Root Super Admin account cannot be removed or offboarded.');
+      return;
+    }
     setSubmitting(true);
     try {
       const res = await fetch('/api/hr/delete-user', {
@@ -214,12 +220,24 @@ export default function RemoveEmployeeModal({
           </div>
 
           {/* Warning Banner */}
-          <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-red-900 flex items-start gap-2.5">
-            <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-            <span className="text-[11px] leading-relaxed">
-              <strong>Caution:</strong> This action cannot be automatically undone. All staff summary metrics, department counts, and live rosters will be updated immediately.
-            </span>
-          </div>
+          {isSuperAdmin ? (
+            <div className="p-3.5 bg-red-100 border border-red-300 rounded-2xl text-red-950 flex items-start gap-2.5">
+              <ShieldAlert className="w-5 h-5 text-red-700 shrink-0 mt-0.5" />
+              <div>
+                <strong className="block text-xs font-bold text-red-950">Protected Super Admin Account</strong>
+                <p className="text-[11px] text-red-900 mt-0.5">
+                  This account holds root architectural governance credentials and cannot be deleted, deactivated, or offboarded by any user.
+                </p>
+              </div>
+            </div>
+          ) : (
+            <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-red-900 flex items-start gap-2.5">
+              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+              <span className="text-[11px] leading-relaxed">
+                <strong>Caution:</strong> This action cannot be automatically undone. All staff summary metrics, department counts, and live rosters will be updated immediately.
+              </span>
+            </div>
+          )}
 
         </div>
 
@@ -236,8 +254,8 @@ export default function RemoveEmployeeModal({
           <button
             type="button"
             onClick={handleConfirmRemove}
-            disabled={submitting}
-            className="px-5 py-2 bg-red-600 hover:bg-red-700 active:scale-95 text-white rounded-xl text-xs font-bold transition-all shadow-md flex items-center gap-2 cursor-pointer disabled:opacity-50"
+            disabled={submitting || isSuperAdmin}
+            className="px-5 py-2 bg-red-600 hover:bg-red-700 active:scale-95 text-white rounded-xl text-xs font-bold transition-all shadow-md flex items-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
           >
             {submitting ? (
               <>
@@ -248,7 +266,11 @@ export default function RemoveEmployeeModal({
               <>
                 <Trash2 className="w-4 h-4 text-white" />
                 <span>
-                  {removalMode === 'permanent' ? 'Delete Employee Permanently' : 'Confirm Offboarding'}
+                  {isSuperAdmin
+                    ? 'Removal Prohibited'
+                    : removalMode === 'permanent'
+                    ? 'Delete Employee Permanently'
+                    : 'Confirm Offboarding'}
                 </span>
               </>
             )}

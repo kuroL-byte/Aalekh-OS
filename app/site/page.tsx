@@ -166,15 +166,16 @@ export default function CivilSiteMaster() {
         return;
       }
       const dept = (user.department || '').toLowerCase().trim();
-      if (dept !== 'site_engineering' && dept !== 'ceo') {
-        studioToast.error('Access Restricted', 'Civil & Site Operations is restricted to Site Engineers & CEO.');
+      if (dept !== 'site_engineering' && dept !== 'ceo' && dept !== 'super_admin') {
+        studioToast.error('Access Restricted', 'Civil & Site Operations is restricted to Site Engineers, CEO, and Super Admin.');
         router.replace(getDepartmentHome(dept));
       }
     }
   }, [user, authLoading, router]);
 
   useEffect(() => {
-    if (user && (user.department === 'site_engineering' || user.department === 'ceo')) {
+    const dept = (user?.department || '').toLowerCase().trim();
+    if (user && (dept === 'site_engineering' || dept === 'ceo' || dept === 'super_admin')) {
       loadSiteData();
     }
   }, [user]);
@@ -465,7 +466,7 @@ export default function CivilSiteMaster() {
   }
 
   const userDept = (user.department || '').toLowerCase().trim();
-  if (userDept !== 'site_engineering' && userDept !== 'ceo') {
+  if (userDept !== 'site_engineering' && userDept !== 'ceo' && userDept !== 'super_admin') {
     return null;
   }
 

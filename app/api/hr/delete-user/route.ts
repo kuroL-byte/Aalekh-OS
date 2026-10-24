@@ -22,9 +22,20 @@ export async function POST(req: NextRequest) {
     // Get current employee info for confirmation
     const { data: userProf } = await supabaseAdmin
       .from('user_profiles')
-      .select('id, full_name, email')
+      .select('id, full_name, email, department')
       .eq('id', id)
       .maybeSingle();
+
+    // Permanent protection for Root Super Admin
+    if (userProf?.department === 'super_admin' || userProf?.email === 'superadmin@archemist.com') {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'Root Super Admin account is permanently protected and cannot be deleted, deactivated, or offboarded.',
+        },
+        { status: 403 }
+      );
+    }
 
     const empName = userProf?.full_name || 'Staff Member';
 
@@ -39,8 +50,8 @@ export async function POST(req: NextRequest) {
         throw profError;
       }
 
-      // Update in employee_records.json
-      const all = readAllEmployeeRecords();
+      // Update in cloud employee records
+      const all = await readAllEmployeeRecords();
       if (all[id]) {
         all[id].is_active = false;
         all[id].employment_status = 'resigned';
@@ -48,7 +59,7 @@ export async function POST(req: NextRequest) {
           (all[id] as any).offboard_reason = reason;
           (all[id] as any).offboard_date = new Date().toISOString().split('T')[0];
         }
-        writeAllEmployeeRecords(all);
+        await writeAllEmployeeRecords(all);
       }
 
       return NextResponse.json({
@@ -79,11 +90,11 @@ export async function POST(req: NextRequest) {
       console.warn('Auth admin deleteUser warning:', authErr?.message);
     }
 
-    // 4. Remove from employee_records.json
-    const all = readAllEmployeeRecords();
+    // 4. Remove from cloud employee records
+    const all = await readAllEmployeeRecords();
     if (all[id]) {
       delete all[id];
-      writeAllEmployeeRecords(all);
+      await writeAllEmployeeRecords(all);
     }
 
     return NextResponse.json({

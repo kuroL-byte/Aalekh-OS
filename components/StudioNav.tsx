@@ -166,10 +166,11 @@ export default function StudioNav() {
   }
 
   const userDept = (user.department || '').toLowerCase().trim();
-  const isCEO = userDept === 'ceo';
+  const isSuperAdmin = userDept === 'super_admin';
+  const isCEO = userDept === 'ceo' || isSuperAdmin;
 
   const visibleNavItems = ALL_NAV_ITEMS.filter((item) => {
-    if (isCEO) return true;
+    if (isSuperAdmin || isCEO) return true;
     return item.deptKey === userDept;
   });
 
@@ -288,12 +289,20 @@ export default function StudioNav() {
                   {user.full_name}
                 </div>
                 <div className="text-[10px] font-mono uppercase tracking-wider text-[#BCDDDC]">
-                  {isCEO ? 'Executive CEO' : userDept.replace('_', ' ')}
+                  {isSuperAdmin ? (
+                    <span className="px-1.5 py-0.5 rounded-md bg-[#72B0AB]/20 text-[#72B0AB] border border-[#72B0AB]/40 font-bold">
+                      Root Super Admin
+                    </span>
+                  ) : isCEO ? (
+                    'Executive CEO'
+                  ) : (
+                    userDept.replace('_', ' ')
+                  )}
                 </div>
               </div>
 
-              <div className="w-8 h-8 rounded-full bg-[#A78D78] text-[#053229] font-black text-xs flex items-center justify-center border border-[#E1D4C2]/30 shadow-xs">
-                {user.full_name?.charAt(0)?.toUpperCase() || 'U'}
+              <div className={`w-8 h-8 rounded-full ${isSuperAdmin ? 'bg-[#72B0AB] text-[#053229]' : 'bg-[#A78D78] text-[#053229]'} font-black text-xs flex items-center justify-center border border-[#E1D4C2]/30 shadow-xs`}>
+                {isSuperAdmin ? 'SA' : (user.full_name?.charAt(0)?.toUpperCase() || 'U')}
               </div>
 
               <button
@@ -353,7 +362,7 @@ export default function StudioNav() {
               <div>
                 <div className="text-xs font-bold text-[#E1D4C2]">{user.full_name}</div>
                 <div className="text-[10px] font-mono text-[#BCDDDC] uppercase">
-                  {userDept.replace('_', ' ')}
+                  {isSuperAdmin ? 'Root Super Admin' : isCEO ? 'Executive CEO' : userDept.replace('_', ' ')}
                 </div>
               </div>
               <button

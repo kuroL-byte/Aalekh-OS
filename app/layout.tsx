@@ -5,6 +5,7 @@ import { AuthProvider } from '@/context/AuthContext';
 import StudioNav from '@/components/StudioNav';
 import RouteGuard from '@/components/RouteGuard';
 import { Toaster } from 'sonner';
+import { SpeedInsights } from '@vercel/speed-insights/next';
 
 const geistSans = Geist({
   variable: '--font-geist-sans',

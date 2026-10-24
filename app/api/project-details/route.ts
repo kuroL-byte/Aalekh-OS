@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import fs from 'fs';
-import path from 'path';
+import { readCloudJson, writeCloudJson } from '@/lib/cloudStorage';
 
 export interface ProjectExtendedDetails {
   id: string;
@@ -18,39 +17,21 @@ export interface ProjectExtendedDetails {
   updated_by?: string;
 }
 
-const DATA_DIR = path.join(process.cwd(), 'data');
-const DATA_FILE = path.join(DATA_DIR, 'project_details.json');
+const FILE_NAME = 'project_details.json';
 
-function ensureDataFile() {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-  if (!fs.existsSync(DATA_FILE)) {
-    fs.writeFileSync(DATA_FILE, JSON.stringify({}, null, 2), 'utf8');
-  }
+async function readAllDetails(): Promise<Record<string, ProjectExtendedDetails>> {
+  return readCloudJson<Record<string, ProjectExtendedDetails>>(FILE_NAME, {});
 }
 
-function readAllDetails(): Record<string, ProjectExtendedDetails> {
-  ensureDataFile();
-  try {
-    const raw = fs.readFileSync(DATA_FILE, 'utf8');
-    return JSON.parse(raw || '{}');
-  } catch (e) {
-    console.error('Error reading project_details.json:', e);
-    return {};
-  }
-}
-
-function writeAllDetails(data: Record<string, ProjectExtendedDetails>) {
-  ensureDataFile();
-  fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2), 'utf8');
+async function writeAllDetails(data: Record<string, ProjectExtendedDetails>): Promise<void> {
+  return writeCloudJson(FILE_NAME, data);
 }
 
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const projectId = searchParams.get('projectId');
-    const all = readAllDetails();
+    const all = await readAllDetails();
 
     if (projectId) {
       const details = all[projectId] || {
@@ -91,7 +72,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const all = readAllDetails();
+    const all = await readAllDetails();
     const existing = all[projectId] || { id: projectId };
 
     const updated: ProjectExtendedDetails = {
@@ -103,7 +84,7 @@ export async function POST(req: NextRequest) {
     };
 
     all[projectId] = updated;
-    writeAllDetails(all);
+    await writeAllDetails(all);
 
     return NextResponse.json({ success: true, details: updated });
   } catch (error: any) {

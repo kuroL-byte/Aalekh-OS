@@ -34,7 +34,9 @@ import {
   HardHat,
   Laptop,
   Phone,
-  Info
+  Info,
+  Shield,
+  Lock
 } from 'lucide-react';
 import LeaveDetailsModal, { LeaveRequestRecord } from '@/components/LeaveDetailsModal';
 import AddEmployeeModal from '@/components/AddEmployeeModal';
@@ -54,6 +56,7 @@ export interface StaffProfile extends EmployeeExtendedRecord {
 
 const formatDeptName = (dept: string) => {
   switch (dept) {
+    case 'super_admin': return 'Root Super Admin';
     case 'architecture': return 'Architecture';
     case 'site_engineering': return 'Civil & Site';
     case 'procurement': return 'Procurement';
@@ -66,6 +69,8 @@ const formatDeptName = (dept: string) => {
 
 const getDeptBadgeStyle = (dept: string) => {
   switch (dept) {
+    case 'super_admin':
+      return 'bg-[#72B0AB]/20 text-[#053229] border-[#72B0AB]/50 font-bold';
     case 'architecture':
       return 'bg-[#053229]/10 text-[#053229] border-[#053229]/25';
     case 'site_engineering':
@@ -85,6 +90,8 @@ const getDeptBadgeStyle = (dept: string) => {
 
 const getAvatarStyles = (dept: string) => {
   switch (dept) {
+    case 'super_admin':
+      return 'bg-[#72B0AB] text-[#053229] border-[#72B0AB] shadow-xs';
     case 'architecture':
       return 'bg-[#053229] text-[#E1D4C2] border-[#72B0AB]/30';
     case 'site_engineering':
@@ -216,7 +223,7 @@ export default function PeopleAndHRHub() {
 
 
 
-  // Strict Department Route Guard: Only CEO and HR are permitted
+  // Strict Department Route Guard: HR Governance restricted to HR, CEO, and Super Admin
   useEffect(() => {
     if (!authLoading) {
       if (!user) {
@@ -224,15 +231,16 @@ export default function PeopleAndHRHub() {
         return;
       }
       const dept = (user.department || '').toLowerCase().trim();
-      if (dept !== 'hr' && dept !== 'ceo') {
-        studioToast.error('Access Restricted', 'HR Governance is restricted to HR & CEO.');
+      if (dept !== 'hr' && dept !== 'ceo' && dept !== 'super_admin') {
+        studioToast.error('Access Restricted', 'HR Governance is restricted to HR, CEO, and Super Admin.');
         router.replace(getDepartmentHome(dept));
       }
     }
   }, [user, authLoading, router]);
 
   useEffect(() => {
-    if (user && (user.department === 'hr' || user.department === 'ceo')) {
+    const dept = (user?.department || '').toLowerCase().trim();
+    if (user && (dept === 'hr' || dept === 'ceo' || dept === 'super_admin')) {
       loadHRData();
 
       // Realtime subscription for instant leave request synchronization
@@ -343,6 +351,14 @@ export default function PeopleAndHRHub() {
 
   // --- STAFF EDIT HANDLERS ---
   const handleOpenEditStaff = (staff: StaffProfile) => {
+    const isTargetSuperAdmin = (staff.department || '').toLowerCase().trim() === 'super_admin' || staff.email === 'superadmin@archemist.com';
+    const isCurrentSuperAdmin = (user?.department || '').toLowerCase().trim() === 'super_admin';
+
+    if (isTargetSuperAdmin && !isCurrentSuperAdmin) {
+      studioToast.error('Protected Account', 'Root Super Admin profile is permanently protected from external modifications.');
+      return;
+    }
+
     setEditingStaff(staff);
     setStaffForm({
       designation: staff.designation || '',
@@ -362,9 +378,11 @@ export default function PeopleAndHRHub() {
     setStaffSaving(true);
 
     try {
-      const { error } = await supabase
-        .from('user_profiles')
-        .update({
+      const res = await fetch('/api/hr/employees', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...editingStaff,
           designation: staffForm.designation.trim() || null,
           role_title: staffForm.role_title.trim() || null,
           work_location: staffForm.work_location,
@@ -372,10 +390,13 @@ export default function PeopleAndHRHub() {
           coa_registration_number: staffForm.coa_registration_number.trim() || null,
           allocated_leaves_per_year: Number(staffForm.allocated_leaves_per_year),
           is_active: staffForm.is_active,
-        })
-        .eq('id', editingStaff.id);
+        }),
+      });
 
-      if (error) throw error;
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to update staff profile');
+      }
 
       studioToast.success('Staff Profile Updated', `Records updated for ${editingStaff.full_name}`);
       setIsEditStaffModalOpen(false);
@@ -545,7 +566,7 @@ export default function PeopleAndHRHub() {
   }
 
   const userDept = (user.department || '').toLowerCase().trim();
-  if (userDept !== 'hr' && userDept !== 'ceo') {
+  if (userDept !== 'hr' && userDept !== 'ceo' && userDept !== 'super_admin') {
     return null;
   }
 
@@ -630,7 +651,7 @@ export default function PeopleAndHRHub() {
                 People &amp; Culture Hub
               </span>
               <span className="text-xs text-[#355E58] font-mono">
-                {user.department === 'ceo' ? 'Executive Leadership View' : 'Studio HR Governance'}
+                {userDept === 'super_admin' ? 'Root Super Admin Oversight' : userDept === 'ceo' ? 'Executive Leadership View' : 'Studio HR Governance'}
               </span>
             </div>
             <h1 className="text-xl md:text-2xl font-black tracking-tight text-[#053229] mt-1">
@@ -1209,43 +1230,70 @@ export default function PeopleAndHRHub() {
 
                             {/* Actions */}
                             <td className="py-3.5 px-4 text-right align-middle">
-                              <div className="flex items-center justify-end gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setSelectedStaffForDossier(staff);
-                                    setIsDossierModalOpen(true);
-                                  }}
-                                  className="p-1.5 rounded-lg bg-[#FAF8F5] hover:bg-[#053229] hover:text-[#E1D4C2] text-[#355E58] border border-[#A78D78]/25 transition-all shadow-2xs cursor-pointer"
-                                  title="View Master Dossier (Aadhar, PAN, Bank, Addresses)"
-                                >
-                                  <FileText className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleOpenEditStaff(staff);
-                                  }}
-                                  className="p-1.5 rounded-lg bg-[#FAF8F5] hover:bg-[#355E58] hover:text-white text-[#355E58] border border-[#A78D78]/25 transition-all shadow-2xs cursor-pointer"
-                                  title="Edit Staff Profile"
-                                >
-                                  <Edit2 className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setSelectedStaffForRemoval(staff);
-                                    setIsRemoveModalOpen(true);
-                                  }}
-                                  className="p-1.5 rounded-lg bg-red-50 hover:bg-red-600 hover:text-white text-red-600 border border-red-200 transition-all shadow-2xs cursor-pointer"
-                                  title="Remove / Offboard Employee"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
+                              {(() => {
+                                const isTargetSuperAdmin = (staff.department || '').toLowerCase().trim() === 'super_admin' || staff.email === 'superadmin@archemist.com';
+                                const isCurrentSuperAdmin = (user?.department || '').toLowerCase().trim() === 'super_admin';
+
+                                return (
+                                  <div className="flex items-center justify-end gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setSelectedStaffForDossier(staff);
+                                        setIsDossierModalOpen(true);
+                                      }}
+                                      className="p-1.5 rounded-lg bg-[#FAF8F5] hover:bg-[#053229] hover:text-[#E1D4C2] text-[#355E58] border border-[#A78D78]/25 transition-all shadow-2xs cursor-pointer"
+                                      title="View Master Dossier (Aadhar, PAN, Bank, Addresses)"
+                                    >
+                                      <FileText className="w-3.5 h-3.5" />
+                                    </button>
+
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleOpenEditStaff(staff);
+                                      }}
+                                      className={`p-1.5 rounded-lg border transition-all shadow-2xs ${
+                                        isTargetSuperAdmin && !isCurrentSuperAdmin
+                                          ? 'bg-zinc-100 text-zinc-400 border-zinc-200 cursor-not-allowed opacity-60'
+                                          : 'bg-[#FAF8F5] hover:bg-[#355E58] hover:text-white text-[#355E58] border-[#A78D78]/25 cursor-pointer'
+                                      }`}
+                                      title={isTargetSuperAdmin && !isCurrentSuperAdmin ? 'Root Super Admin profile is locked from edits' : 'Edit Staff Profile'}
+                                    >
+                                      {isTargetSuperAdmin && !isCurrentSuperAdmin ? (
+                                        <Lock className="w-3.5 h-3.5" />
+                                      ) : (
+                                        <Edit2 className="w-3.5 h-3.5" />
+                                      )}
+                                    </button>
+
+                                    {isTargetSuperAdmin ? (
+                                      <span
+                                        className="px-2 py-1 rounded-lg bg-[#72B0AB]/15 text-[#053229] border border-[#72B0AB]/40 text-[10px] font-mono font-bold flex items-center gap-1 shadow-2xs select-none"
+                                        title="Root Super Admin account cannot be deleted or offboarded"
+                                      >
+                                        <Shield className="w-3 h-3 text-[#355E58]" />
+                                        <span>Protected</span>
+                                      </span>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setSelectedStaffForRemoval(staff);
+                                          setIsRemoveModalOpen(true);
+                                        }}
+                                        className="p-1.5 rounded-lg bg-red-50 hover:bg-red-600 hover:text-white text-red-600 border border-red-200 transition-all shadow-2xs cursor-pointer"
+                                        title="Remove / Offboard Employee"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    )}
+                                  </div>
+                                );
+                              })()}
                             </td>
                           </tr>
                         );
@@ -2057,6 +2105,10 @@ export default function PeopleAndHRHub() {
           setIsDossierModalOpen(false);
           const found = staffList.find((s) => s.id === emp.id);
           if (found) {
+            if ((found.department || '').toLowerCase().trim() === 'super_admin' || found.email === 'superadmin@archemist.com') {
+              studioToast.error('Protected Account', 'Root Super Admin is permanently protected and cannot be removed or offboarded.');
+              return;
+            }
             setSelectedStaffForRemoval(found);
             setIsRemoveModalOpen(true);
           }

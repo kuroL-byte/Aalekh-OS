@@ -106,8 +106,8 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: profileError.message }, { status: 400 });
     }
 
-    // 3. Persist all 30+ extended fields into data/employee_records.json
-    const all = readAllEmployeeRecords();
+    // 3. Persist all 30+ extended fields into cloud employee records
+    const all = await readAllEmployeeRecords();
     const existingCount = Object.keys(all).length;
     const computedEmpId = employee_id || `ARC-${String(existingCount + 1).padStart(3, '0')}`;
 
@@ -151,7 +151,7 @@ export async function POST(req: Request) {
       created_at: new Date().toISOString(),
     };
 
-    writeAllEmployeeRecords(all);
+    await writeAllEmployeeRecords(all);
 
     return NextResponse.json({
       success: true,
