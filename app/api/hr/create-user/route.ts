@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { readAllEmployeeRecords, writeAllEmployeeRecords } from '@/app/api/hr/employees/route';
+import { getDefaultDailyTasks, readAllDailyTasks, writeAllDailyTasks } from '@/app/api/tasks/daily/route';
 
 export async function POST(req: Request) {
   try {
@@ -55,7 +56,8 @@ export async function POST(req: Request) {
 
     const temporaryPassword = default_password || 'Archemist@123';
 
-    // 1. Create auth user in Supabase
+    // 1. Create auth user in Supabase (or link existing if email already registered)
+    let userId: string;
     const { data: authUser, error: authError } = await supabaseAdmin.auth.admin.createUser({
       email: email.toLowerCase().trim(),
       password: temporaryPassword,
@@ -72,10 +74,47 @@ export async function POST(req: Request) {
     });
 
     if (authError) {
-      return NextResponse.json({ error: authError.message }, { status: 400 });
-    }
+      const isAlreadyRegistered =
+        authError.message.toLowerCase().includes('already been registered') ||
+        authError.message.toLowerCase().includes('already registered') ||
+        authError.message.toLowerCase().includes('already in use');
 
-    const userId = authUser.user.id;
+      if (isAlreadyRegistered) {
+        // Fetch existing auth users to find the matching user ID
+        const { data: listData, error: listError } = await supabaseAdmin.auth.admin.listUsers();
+        if (listError) {
+          return NextResponse.json({ error: `User exists but lookup failed: ${listError.message}` }, { status: 400 });
+        }
+
+        const existingUser = listData?.users?.find(
+          (u) => u.email?.toLowerCase().trim() === email.toLowerCase().trim()
+        );
+
+        if (!existingUser) {
+          return NextResponse.json({ error: authError.message }, { status: 400 });
+        }
+
+        userId = existingUser.id;
+
+        // Update existing user credentials and metadata
+        await supabaseAdmin.auth.admin.updateUserById(userId, {
+          password: temporaryPassword,
+          user_metadata: {
+            full_name,
+            department,
+            designation,
+            role_title,
+            phone,
+            employment_type: employment_type || 'full_time',
+            work_location: work_location || 'studio',
+          },
+        });
+      } else {
+        return NextResponse.json({ error: authError.message }, { status: 400 });
+      }
+    } else {
+      userId = authUser.user.id;
+    }
 
     // 2. Upsert into user_profiles in Supabase
     const { error: profileError } = await supabaseAdmin
@@ -152,6 +191,17 @@ export async function POST(req: Request) {
     };
 
     await writeAllEmployeeRecords(all);
+
+    // Auto-provision initial daily tasks for new personnel
+    try {
+      const todayStr = new Date().toISOString().split('T')[0];
+      const allTasks = await readAllDailyTasks();
+      const defaultTasks = getDefaultDailyTasks(userId, department, todayStr);
+      allTasks[userId] = defaultTasks;
+      await writeAllDailyTasks(allTasks);
+    } catch (taskErr) {
+      console.warn('Daily tasks auto-provision warning for new employee:', taskErr);
+    }
 
     return NextResponse.json({
       success: true,

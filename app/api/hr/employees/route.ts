@@ -172,12 +172,30 @@ export async function PUT(req: NextRequest) {
         emergency_contact: body.emergency_contact || null,
         joining_date: body.joining_date || null,
         allocated_leaves_per_year: Number(body.allocated_leaves_per_year) || 18,
+        leaves_taken: body.leaves_taken !== undefined ? Number(body.leaves_taken) : undefined,
         is_active: body.is_active !== undefined ? body.is_active : true,
       })
       .eq('id', id);
 
     if (sbError) {
       console.warn('Supabase profile update warning:', sbError.message);
+    }
+
+    // Also update Supabase Auth user metadata so session reflects changes
+    try {
+      await supabaseAdmin.auth.admin.updateUserById(id, {
+        user_metadata: {
+          full_name: body.full_name,
+          department: body.department,
+          designation: body.designation || null,
+          role_title: body.role_title || null,
+          phone: body.phone || null,
+          employment_type: body.employment_type || 'full_time',
+          work_location: body.work_location || 'studio',
+        },
+      });
+    } catch (authSyncErr: any) {
+      console.warn('Auth user metadata sync warning:', authSyncErr?.message);
     }
 
     // Save extended attributes in cloud storage

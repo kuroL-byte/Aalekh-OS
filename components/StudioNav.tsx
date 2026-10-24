@@ -7,6 +7,8 @@ import { useAuth, getDepartmentHome } from '@/context/AuthContext';
 import { createClient } from '@/lib/supabaseClient';
 import { studioToast } from '@/lib/toast';
 import ApplyLeaveModal from '@/components/ApplyLeaveModal';
+import DailyTasksModal from '@/components/DailyTasksModal';
+import { DailyTask } from '@/app/api/tasks/daily/route';
 import EmployeeNotificationCenter, {
   EmployeeLeaveNotification,
 } from '@/components/EmployeeNotificationCenter';
@@ -22,6 +24,7 @@ import {
   CalendarDays,
   Bell,
   FileText,
+  ListTodo,
 } from 'lucide-react';
 
 interface NavItem {
@@ -47,6 +50,23 @@ export default function StudioNav() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isLeaveModalOpen, setIsLeaveModalOpen] = useState(false);
   const [leaveModalTab, setLeaveModalTab] = useState<'apply' | 'history'>('history');
+
+  // Daily Tasks State
+  const [isDailyTasksOpen, setIsDailyTasksOpen] = useState(false);
+  const [dailyTasks, setDailyTasks] = useState<DailyTask[]>([]);
+
+  const fetchDailyTasks = useCallback(async () => {
+    if (!user?.id) return;
+    try {
+      const res = await fetch(`/api/tasks/daily?userId=${user.id}&department=${user.department || 'general'}`);
+      const data = await res.json();
+      if (data.success && data.tasks) {
+        setDailyTasks(data.tasks);
+      }
+    } catch (err) {
+      console.warn('Failed to fetch daily tasks:', err);
+    }
+  }, [user?.id, user?.department]);
 
   // Employee Notification State
   const [notifications, setNotifications] = useState<EmployeeLeaveNotification[]>([]);
@@ -98,6 +118,7 @@ export default function StudioNav() {
   useEffect(() => {
     if (!user?.id) return;
     fetchUserNotifications();
+    fetchDailyTasks();
 
     const channel = supabase
       .channel(`employee_leaves_nav_${user.id}`)
@@ -283,6 +304,29 @@ export default function StudioNav() {
               </>
             )}
 
+            {/* Daily Tasks Button for every user & login */}
+            <button
+              id="studio-daily-tasks-button"
+              type="button"
+              onClick={() => setIsDailyTasksOpen(true)}
+              className="px-3 py-1.5 bg-[#355E58]/60 hover:bg-[#355E58] text-[#E1D4C2] border border-[#A78D78]/40 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer"
+              title="View and check off today's execution tasks"
+            >
+              <ListTodo className="w-3.5 h-3.5 text-[#72B0AB]" />
+              <span>Daily Tasks</span>
+              {dailyTasks.length > 0 && (
+                <span
+                  className={`px-1.5 py-0.2 rounded-full text-[9px] font-mono font-black ${
+                    dailyTasks.filter((t) => t.is_completed).length === dailyTasks.length
+                      ? 'bg-emerald-500 text-white'
+                      : 'bg-[#72B0AB]/30 text-[#BCDDDC]'
+                  }`}
+                >
+                  {dailyTasks.filter((t) => t.is_completed).length}/{dailyTasks.length}
+                </span>
+              )}
+            </button>
+
             <div className="flex items-center gap-2.5 pl-3 border-l border-[#A78D78]/30">
               <div className="text-right">
                 <div className="text-xs font-extrabold text-[#E1D4C2] truncate max-w-[140px]">
@@ -319,6 +363,20 @@ export default function StudioNav() {
 
           {/* Mobile Toggle */}
           <div className="flex md:hidden items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsDailyTasksOpen(true)}
+              className="relative p-2 rounded-xl bg-[#355E58] text-[#E1D4C2] text-xs font-bold flex items-center gap-1 cursor-pointer"
+              title="Daily Tasks"
+            >
+              <ListTodo className="w-4 h-4 text-[#72B0AB]" />
+              {dailyTasks.length > 0 && (
+                <span className="absolute -top-1 -right-1 px-1 py-0.2 rounded-full text-[8px] font-mono font-black bg-[#72B0AB] text-[#053229]">
+                  {dailyTasks.filter((t) => t.is_completed).length}/{dailyTasks.length}
+                </span>
+              )}
+            </button>
+
             {!isCEO && (
               <>
                 <button
@@ -374,32 +432,51 @@ export default function StudioNav() {
               </button>
             </div>
 
-            {!isCEO && (
-              <div className="grid grid-cols-2 gap-2 mb-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleOpenLedger();
-                    setMobileMenuOpen(false);
-                  }}
-                  className="p-2 rounded-xl bg-[#355E58]/50 border border-[#A78D78]/30 text-xs font-bold text-[#E1D4C2] flex items-center justify-center gap-1.5"
-                >
-                  <FileText className="w-3.5 h-3.5 text-[#72B0AB]" />
-                  <span>My Leave Ledger</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleOpenApply();
-                    setMobileMenuOpen(false);
-                  }}
-                  className="p-2 rounded-xl bg-[#72B0AB] text-[#053229] text-xs font-black flex items-center justify-center gap-1.5"
-                >
-                  <CalendarDays className="w-3.5 h-3.5" />
-                  <span>Apply Leave</span>
-                </button>
-              </div>
-            )}
+            <div className="grid grid-cols-2 gap-2 mb-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsDailyTasksOpen(true);
+                  setMobileMenuOpen(false);
+                }}
+                className="col-span-2 p-2 rounded-xl bg-[#355E58]/60 border border-[#A78D78]/30 text-xs font-bold text-[#E1D4C2] flex items-center justify-center gap-2"
+              >
+                <ListTodo className="w-4 h-4 text-[#72B0AB]" />
+                <span>My Daily Tasks &amp; Checklist</span>
+                {dailyTasks.length > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full text-[9px] font-mono bg-[#72B0AB] text-[#053229] font-bold">
+                    {dailyTasks.filter((t) => t.is_completed).length}/{dailyTasks.length}
+                  </span>
+                )}
+              </button>
+
+              {!isCEO && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleOpenLedger();
+                      setMobileMenuOpen(false);
+                    }}
+                    className="p-2 rounded-xl bg-[#355E58]/50 border border-[#A78D78]/30 text-xs font-bold text-[#E1D4C2] flex items-center justify-center gap-1.5"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-[#72B0AB]" />
+                    <span>My Leave Ledger</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleOpenApply();
+                      setMobileMenuOpen(false);
+                    }}
+                    className="p-2 rounded-xl bg-[#72B0AB] text-[#053229] text-xs font-black flex items-center justify-center gap-1.5"
+                  >
+                    <CalendarDays className="w-3.5 h-3.5" />
+                    <span>Apply Leave</span>
+                  </button>
+                </>
+              )}
+            </div>
 
             <nav className="space-y-1">
               {visibleNavItems.map((item) => {
@@ -434,6 +511,16 @@ export default function StudioNav() {
         onSubmitted={() => {
           fetchUserNotifications();
         }}
+      />
+
+      <DailyTasksModal
+        isOpen={isDailyTasksOpen}
+        onClose={() => setIsDailyTasksOpen(false)}
+        tasks={dailyTasks}
+        userName={user?.full_name || 'Staff Member'}
+        department={user?.department || 'studio'}
+        userId={user?.id || ''}
+        onTasksUpdated={fetchDailyTasks}
       />
     </>
   );

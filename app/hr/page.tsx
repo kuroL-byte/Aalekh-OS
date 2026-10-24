@@ -187,14 +187,43 @@ export default function PeopleAndHRHub() {
   const [isEditStaffModalOpen, setIsEditStaffModalOpen] = useState(false);
   const [editingStaff, setEditingStaff] = useState<StaffProfile | null>(null);
   const [staffSaving, setStaffSaving] = useState(false);
+  const [editStaffTab, setEditStaffTab] = useState<'identity' | 'role' | 'contact' | 'statutory' | 'leaves'>('identity');
   const [staffForm, setStaffForm] = useState({
+    full_name: '',
+    email: '',
+    personal_email: '',
+    phone: '',
+    department: 'architecture',
     designation: '',
     role_title: '',
     work_location: 'studio',
     employment_type: 'full_time',
+    employment_status: 'active',
     coa_registration_number: '',
+    joining_date: '',
+    contract_end_date: '',
+    date_of_birth: '',
+    blood_group: 'O+',
+    marital_status: 'single',
+    anniversary_date: '',
+    emergency_contact: '',
+    emergency_contact_name: '',
+    father_or_spouse_name: '',
+    current_address: '',
+    permanent_address: '',
+    aadhar_number: '',
+    pan_number: '',
+    bank_name: '',
+    bank_account_number: '',
+    bank_ifsc_code: '',
+    uan_pf_number: '',
     allocated_leaves_per_year: 18,
+    leaves_taken: 0,
     is_active: true,
+    can_approve_budget: false,
+    can_advance_stage: false,
+    can_release_gfc: false,
+    can_log_blocker: true,
   });
 
   // Schedule Review Modal (Task 6 Bridge)
@@ -360,14 +389,43 @@ export default function PeopleAndHRHub() {
     }
 
     setEditingStaff(staff);
+    setEditStaffTab('identity');
     setStaffForm({
+      full_name: staff.full_name || '',
+      email: staff.email || '',
+      personal_email: staff.personal_email || '',
+      phone: staff.phone || '',
+      department: staff.department || 'architecture',
       designation: staff.designation || '',
       role_title: staff.role_title || '',
       work_location: staff.work_location || 'studio',
       employment_type: staff.employment_type || 'full_time',
+      employment_status: staff.employment_status || (staff.is_active ? 'active' : 'resigned'),
       coa_registration_number: staff.coa_registration_number || '',
-      allocated_leaves_per_year: staff.allocated_leaves_per_year || 18,
-      is_active: staff.is_active,
+      joining_date: staff.joining_date || '',
+      contract_end_date: staff.contract_end_date || '',
+      date_of_birth: staff.date_of_birth || '',
+      blood_group: staff.blood_group || 'O+',
+      marital_status: staff.marital_status || 'single',
+      anniversary_date: staff.anniversary_date || '',
+      emergency_contact: staff.emergency_contact || '',
+      emergency_contact_name: staff.emergency_contact_name || '',
+      father_or_spouse_name: staff.father_or_spouse_name || '',
+      current_address: staff.current_address || '',
+      permanent_address: staff.permanent_address || '',
+      aadhar_number: staff.aadhar_number || '',
+      pan_number: staff.pan_number || '',
+      bank_name: staff.bank_name || '',
+      bank_account_number: staff.bank_account_number || '',
+      bank_ifsc_code: staff.bank_ifsc_code || '',
+      uan_pf_number: staff.uan_pf_number || '',
+      allocated_leaves_per_year: staff.allocated_leaves_per_year ?? 18,
+      leaves_taken: staff.leaves_taken ?? 0,
+      is_active: staff.is_active ?? true,
+      can_approve_budget: !!staff.can_approve_budget,
+      can_advance_stage: !!staff.can_advance_stage,
+      can_release_gfc: !!staff.can_release_gfc,
+      can_log_blocker: staff.can_log_blocker !== undefined ? staff.can_log_blocker : true,
     });
     setIsEditStaffModalOpen(true);
   };
@@ -375,6 +433,13 @@ export default function PeopleAndHRHub() {
   const handleSaveStaff = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingStaff) return;
+
+    if (!staffForm.full_name.trim()) {
+      studioToast.error('Name Required', 'Please enter employee full name.');
+      setEditStaffTab('identity');
+      return;
+    }
+
     setStaffSaving(true);
 
     try {
@@ -383,13 +448,13 @@ export default function PeopleAndHRHub() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...editingStaff,
+          ...staffForm,
+          full_name: staffForm.full_name.trim(),
           designation: staffForm.designation.trim() || null,
           role_title: staffForm.role_title.trim() || null,
-          work_location: staffForm.work_location,
-          employment_type: staffForm.employment_type,
           coa_registration_number: staffForm.coa_registration_number.trim() || null,
-          allocated_leaves_per_year: Number(staffForm.allocated_leaves_per_year),
-          is_active: staffForm.is_active,
+          allocated_leaves_per_year: Number(staffForm.allocated_leaves_per_year) || 18,
+          leaves_taken: Number(staffForm.leaves_taken) || 0,
         }),
       });
 
@@ -398,13 +463,64 @@ export default function PeopleAndHRHub() {
         throw new Error(data.error || 'Failed to update staff profile');
       }
 
-      studioToast.success('Staff Profile Updated', `Records updated for ${editingStaff.full_name}`);
+      studioToast.success('Staff Profile Updated', `Records updated for ${staffForm.full_name}`);
       setIsEditStaffModalOpen(false);
       loadHRData();
     } catch (err: unknown) {
       studioToast.error('Update Failed', err instanceof Error ? err.message : 'Database error');
     } finally {
       setStaffSaving(false);
+    }
+  };
+
+  // --- STAFF DELETE HANDLER ---
+  const handleDeleteStaff = async (staff: StaffProfile) => {
+    const staffId = staff.id;
+    const staffName = staff.full_name || 'Staff Member';
+
+    // Protection Guard: Prevent deletion if target profile has department === 'super_admin' or email === 'superadmin@archemist.com'
+    if (
+      (staff.department || '').toLowerCase().trim() === 'super_admin' ||
+      staff.email === 'superadmin@archemist.com'
+    ) {
+      studioToast.error('Action Forbidden', 'Super Admin account cannot be deleted.');
+      return;
+    }
+
+    try {
+      // Pre-cleanup: Delete associated leave requests first to clear foreign key blockers
+      await supabase.from('leave_requests').delete().eq('user_id', staffId);
+      await supabase.from('leave_requests').update({ reviewed_by: null }).eq('reviewed_by', staffId);
+      await supabase.from('projects').update({ project_manager_id: null }).eq('project_manager_id', staffId);
+      await supabase.from('projects').update({ site_lead_id: null }).eq('site_lead_id', staffId);
+      await supabase.from('snag_items').update({ logged_by: null }).eq('logged_by', staffId);
+
+      // Profile Deletion with Explicit Error Handling
+      const { error: profileError } = await supabase
+        .from('user_profiles')
+        .delete()
+        .eq('id', staffId);
+
+      if (profileError) {
+        throw new Error(profileError.message);
+      }
+
+      // Also clean up from cloud employee records & auth credentials in background
+      fetch('/api/hr/delete-user', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: staffId, mode: 'permanent' }),
+      }).catch((e) => console.warn('Background cleanup notice:', e));
+
+      // State Update & Confirmation (only after Supabase confirms deletion without errors)
+      setStaffList((prev) => prev.filter((s) => s.id !== staffId));
+      studioToast.success(
+        'Employee Record Removed',
+        `${staffName} has been permanently removed from the studio roster.`
+      );
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Database error';
+      studioToast.error('Delete Failed', msg);
     }
   };
 
@@ -1683,92 +1799,567 @@ export default function PeopleAndHRHub() {
 
       {/* EDIT STAFF MODAL */}
       {isEditStaffModalOpen && editingStaff && (
-        <div className="fixed inset-0 z-50 bg-[#053229]/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-[#A78D78]/30 rounded-3xl w-full max-w-lg p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-[#A78D78]/20 pb-3">
-              <div>
-                <span className="text-[10px] font-mono font-bold uppercase text-[#355E58]">Staff Record</span>
-                <h3 className="font-bold text-[#053229] text-base">{editingStaff.full_name}</h3>
+        <div className="fixed inset-0 z-50 bg-[#053229]/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
+          <div className="bg-white border border-[#A78D78]/30 rounded-3xl w-full max-w-3xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+            {/* Modal Header */}
+            <div className="px-6 py-4 bg-gradient-to-r from-[#053229] to-[#074337] text-[#E1D4C2] flex items-center justify-between shrink-0 border-b border-[#A78D78]/20">
+              <div className="flex items-center gap-3">
+                <div className="p-2 rounded-xl bg-[#72B0AB]/20 border border-[#72B0AB]/40 text-[#72B0AB]">
+                  <Edit2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="font-bold text-sm md:text-base text-[#E1D4C2]">
+                      Edit Personnel Profile &amp; Records
+                    </h3>
+                    <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-bold bg-[#72B0AB]/20 text-[#BCDDDC] border border-[#72B0AB]/30 uppercase">
+                      {editingStaff.employee_id || 'STAFF'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#A78D78]">
+                    Modify employee name, department, role, statutory details, banking, addresses &amp; permissions
+                  </p>
+                </div>
               </div>
-              <button onClick={() => setIsEditStaffModalOpen(false)} className="text-[#355E58] hover:text-[#053229]">
+              <button
+                type="button"
+                onClick={() => setIsEditStaffModalOpen(false)}
+                className="p-1.5 rounded-xl hover:bg-[#355E58]/50 text-[#E1D4C2] transition-colors cursor-pointer"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveStaff} className="space-y-3.5">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Designation</label>
-                  <input
-                    type="text"
-                    placeholder="Senior Project Architect"
-                    value={staffForm.designation}
-                    onChange={(e) => setStaffForm({ ...staffForm, designation: e.target.value })}
-                    className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Work Location</label>
-                  <select
-                    value={staffForm.work_location}
-                    onChange={(e) => setStaffForm({ ...staffForm, work_location: e.target.value })}
-                    className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none"
-                  >
-                    <option value="studio">Studio</option>
-                    <option value="site">On-Site</option>
-                    <option value="hybrid">Hybrid</option>
-                  </select>
-                </div>
-              </div>
+            {/* Navigation Tabs */}
+            <div className="flex items-center gap-1 px-4 py-2 bg-[#FAF8F5] border-b border-[#A78D78]/20 overflow-x-auto text-xs shrink-0 font-medium">
+              {[
+                { id: 'identity', label: '1. Personal & Identity' },
+                { id: 'role', label: '2. Role & Terms' },
+                { id: 'contact', label: '3. Contact & Address' },
+                { id: 'statutory', label: '4. Statutory & Bank' },
+                { id: 'leaves', label: '5. Leaves & Rights' },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setEditStaffTab(tab.id as any)}
+                  className={`px-3 py-1.5 rounded-xl font-bold whitespace-nowrap transition-all cursor-pointer ${
+                    editStaffTab === tab.id
+                      ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
+                      : 'text-[#355E58] hover:bg-[#053229]/10'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
 
-              <div>
-                <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Role / Focus Title</label>
-                <input
-                  type="text"
-                  placeholder="GFC Documentation & Design Concepts"
-                  value={staffForm.role_title}
-                  onChange={(e) => setStaffForm({ ...staffForm, role_title: e.target.value })}
-                  className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
-                />
-              </div>
+            {/* Modal Body Form */}
+            <form onSubmit={handleSaveStaff} className="flex-1 overflow-y-auto p-5 md:p-6 space-y-4 text-[#053229]">
+              {/* TAB 1: PERSONAL & IDENTITY */}
+              {editStaffTab === 'identity' && (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                        Full Legal Name <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={staffForm.full_name}
+                        onChange={(e) => setStaffForm({ ...staffForm, full_name: e.target.value })}
+                        placeholder="e.g. Ar. Rohit Sharma"
+                        className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none focus:border-[#053229]"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                        Father or Spouse Name
+                      </label>
+                      <input
+                        type="text"
+                        value={staffForm.father_or_spouse_name}
+                        onChange={(e) => setStaffForm({ ...staffForm, father_or_spouse_name: e.target.value })}
+                        placeholder="e.g. Ramesh Sharma"
+                        className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none focus:border-[#053229]"
+                      />
+                    </div>
+                  </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">COA Reg. No. (If Arch)</label>
-                  <input
-                    type="text"
-                    placeholder="CA/2021/44120"
-                    value={staffForm.coa_registration_number}
-                    onChange={(e) => setStaffForm({ ...staffForm, coa_registration_number: e.target.value })}
-                    className="w-full mt-1 px-3 py-2 font-mono border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
-                  />
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                        Corporate Email (Login)
+                      </label>
+                      <input
+                        type="email"
+                        disabled
+                        value={staffForm.email}
+                        className="w-full mt-1 px-3 py-2 border border-[#A78D78]/20 bg-zinc-100 rounded-xl text-xs font-mono font-medium text-zinc-500 cursor-not-allowed"
+                        title="Corporate email is mapped to Supabase auth credentials"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                        Personal Email
+                      </label>
+                      <input
+                        type="email"
+                        value={staffForm.personal_email}
+                        onChange={(e) => setStaffForm({ ...staffForm, personal_email: e.target.value })}
+                        placeholder="personal@gmail.com"
+                        className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none focus:border-[#053229]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                        Primary Mobile Phone Number
+                      </label>
+                      <input
+                        type="tel"
+                        value={staffForm.phone}
+                        onChange={(e) => setStaffForm({ ...staffForm, phone: e.target.value })}
+                        placeholder="+91 98765 43210"
+                        className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none focus:border-[#053229]"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                        Date of Birth
+                      </label>
+                      <input
+                        type="date"
+                        value={staffForm.date_of_birth}
+                        onChange={(e) => setStaffForm({ ...staffForm, date_of_birth: e.target.value })}
+                        className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] bg-white focus:outline-none focus:border-[#053229]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div>
+                      <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Blood Group</label>
+                      <select
+                        value={staffForm.blood_group}
+                        onChange={(e) => setStaffForm({ ...staffForm, blood_group: e.target.value })}
+                        className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none"
+                      >
+                        {['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'].map((bg) => (
+                          <option key={bg} value={bg}>{bg}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Marital Status</label>
+                      <select
+                        value={staffForm.marital_status}
+                        onChange={(e) => setStaffForm({ ...staffForm, marital_status: e.target.value })}
+                        className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none"
+                      >
+                        <option value="single">Single</option>
+                        <option value="married">Married</option>
+                        <option value="other">Other</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Anniversary Date</label>
+                      <input
+                        type="date"
+                        value={staffForm.anniversary_date}
+                        onChange={(e) => setStaffForm({ ...staffForm, anniversary_date: e.target.value })}
+                        className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] bg-white focus:outline-none"
+                      />
+                    </div>
+                  </div>
                 </div>
-                <div>
-                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Allocated Leaves / Year</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={staffForm.allocated_leaves_per_year}
-                    onChange={(e) => setStaffForm({ ...staffForm, allocated_leaves_per_year: Number(e.target.value) })}
-                    className="w-full mt-1 px-3 py-2 font-mono border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none"
-                  />
+              )}
+
+              {/* TAB 2: ROLE & TERMS */}
+              {editStaffTab === 'role' && (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                        Department Commission <span className="text-red-500">*</span>
+                      </label>
+                      <select
+                        value={staffForm.department}
+                        disabled={editingStaff.department === 'super_admin'}
+                        onChange={(e) => setStaffForm({ ...staffForm, department: e.target.value })}
+                        className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none disabled:bg-zinc-100"
+                      >
+                        <option value="architecture">Architecture</option>
+                        <option value="site_engineering">Civil &amp; Site</option>
+                        <option value="procurement">Procurement</option>
+                        <option value="hr">People &amp; HR</option>
+                        <option value="design">Interior Design</option>
+                        <option value="ceo">Executive CEO</option>
+                        {editingStaff.department === 'super_admin' && (
+                          <option value="super_admin">Root Super Admin</option>
+                        )}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                        Designation / Job Title <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={staffForm.designation}
+                        onChange={(e) => setStaffForm({ ...staffForm, designation: e.target.value })}
+                        placeholder="e.g. Senior Project Architect"
+                        className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none focus:border-[#053229]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                        Role / Focus Specialization
+                      </label>
+                      <input
+                        type="text"
+                        value={staffForm.role_title}
+                        onChange={(e) => setStaffForm({ ...staffForm, role_title: e.target.value })}
+                        placeholder="e.g. GFC Documentation &amp; Facade Detailing"
+                        className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                        COA Registration Number (If Architect)
+                      </label>
+                      <input
+                        type="text"
+                        value={staffForm.coa_registration_number}
+                        onChange={(e) => setStaffForm({ ...staffForm, coa_registration_number: e.target.value })}
+                        placeholder="CA/2022/12345"
+                        className="w-full mt-1 px-3 py-2 font-mono border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div>
+                      <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Employment Type</label>
+                      <select
+                        value={staffForm.employment_type}
+                        onChange={(e) => setStaffForm({ ...staffForm, employment_type: e.target.value })}
+                        className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none"
+                      >
+                        <option value="full_time">Full-Time</option>
+                        <option value="part_time">Part-Time</option>
+                        <option value="contract">Contractual</option>
+                        <option value="probation">Probationary</option>
+                        <option value="intern">Intern / Trainee</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Work Location</label>
+                      <select
+                        value={staffForm.work_location}
+                        onChange={(e) => setStaffForm({ ...staffForm, work_location: e.target.value })}
+                        className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none"
+                      >
+                        <option value="studio">Studio HQ</option>
+                        <option value="site">On-Site</option>
+                        <option value="hybrid">Hybrid</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Tenure Status</label>
+                      <select
+                        value={staffForm.employment_status}
+                        onChange={(e) => setStaffForm({ ...staffForm, employment_status: e.target.value })}
+                        className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none"
+                      >
+                        <option value="active">Active</option>
+                        <option value="probation">Probation</option>
+                        <option value="notice_period">Notice Period</option>
+                        <option value="on_leave">Extended Leave</option>
+                        <option value="resigned">Resigned / Relieved</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Joining Date</label>
+                      <input
+                        type="date"
+                        value={staffForm.joining_date}
+                        onChange={(e) => setStaffForm({ ...staffForm, joining_date: e.target.value })}
+                        className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] bg-white focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Contract End Date</label>
+                      <input
+                        type="date"
+                        value={staffForm.contract_end_date}
+                        onChange={(e) => setStaffForm({ ...staffForm, contract_end_date: e.target.value })}
+                        className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] bg-white focus:outline-none"
+                      />
+                    </div>
+                  </div>
                 </div>
-              </div>
+              )}
 
-              <div className="flex items-center gap-2 pt-1">
-                <input
-                  type="checkbox"
-                  id="isActiveToggle"
-                  checked={staffForm.is_active}
-                  onChange={(e) => setStaffForm({ ...staffForm, is_active: e.target.checked })}
-                  className="w-4 h-4 rounded text-[#053229] focus:ring-0 cursor-pointer"
-                />
-                <label htmlFor="isActiveToggle" className="text-xs font-bold text-[#053229] cursor-pointer">
-                  Active Staff Member
-                </label>
-              </div>
+              {/* TAB 3: CONTACT & ADDRESS */}
+              {editStaffTab === 'contact' && (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                        Emergency Contact Name &amp; Relation
+                      </label>
+                      <input
+                        type="text"
+                        value={staffForm.emergency_contact_name}
+                        onChange={(e) => setStaffForm({ ...staffForm, emergency_contact_name: e.target.value })}
+                        placeholder="e.g. Priya Sharma (Spouse)"
+                        className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
+                      />
+                    </div>
 
-              <div className="pt-3 flex items-center justify-end gap-2 border-t border-[#A78D78]/20">
+                    <div>
+                      <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                        Emergency Contact Phone Number
+                      </label>
+                      <input
+                        type="tel"
+                        value={staffForm.emergency_contact}
+                        onChange={(e) => setStaffForm({ ...staffForm, emergency_contact: e.target.value })}
+                        placeholder="+91 99887 76655"
+                        className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                      Current Residential Address
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={staffForm.current_address}
+                      onChange={(e) => setStaffForm({ ...staffForm, current_address: e.target.value })}
+                      placeholder="Flat 402, Green Meadows, Seawoods, Navi Mumbai"
+                      className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                      Permanent Residential Address
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={staffForm.permanent_address}
+                      onChange={(e) => setStaffForm({ ...staffForm, permanent_address: e.target.value })}
+                      placeholder="Permanent family address"
+                      className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 4: STATUTORY & BANK */}
+              {editStaffTab === 'statutory' && (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                        Aadhar Card Number
+                      </label>
+                      <input
+                        type="text"
+                        value={staffForm.aadhar_number}
+                        onChange={(e) => setStaffForm({ ...staffForm, aadhar_number: e.target.value })}
+                        placeholder="12-digit UIDAI number"
+                        className="w-full mt-1 px-3 py-2 font-mono border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                        Permanent Account Number (PAN)
+                      </label>
+                      <input
+                        type="text"
+                        value={staffForm.pan_number}
+                        onChange={(e) => setStaffForm({ ...staffForm, pan_number: e.target.value.toUpperCase() })}
+                        placeholder="ABCDE1234F"
+                        className="w-full mt-1 px-3 py-2 font-mono uppercase border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                        Bank Name
+                      </label>
+                      <input
+                        type="text"
+                        value={staffForm.bank_name}
+                        onChange={(e) => setStaffForm({ ...staffForm, bank_name: e.target.value })}
+                        placeholder="e.g. HDFC Bank, ICICI Bank"
+                        className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                        Bank Account Number
+                      </label>
+                      <input
+                        type="text"
+                        value={staffForm.bank_account_number}
+                        onChange={(e) => setStaffForm({ ...staffForm, bank_account_number: e.target.value })}
+                        placeholder="Salary account number"
+                        className="w-full mt-1 px-3 py-2 font-mono border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                        Bank IFSC Code
+                      </label>
+                      <input
+                        type="text"
+                        value={staffForm.bank_ifsc_code}
+                        onChange={(e) => setStaffForm({ ...staffForm, bank_ifsc_code: e.target.value.toUpperCase() })}
+                        placeholder="HDFC0001234"
+                        className="w-full mt-1 px-3 py-2 font-mono uppercase border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                        UAN / Provident Fund (PF) No.
+                      </label>
+                      <input
+                        type="text"
+                        value={staffForm.uan_pf_number}
+                        onChange={(e) => setStaffForm({ ...staffForm, uan_pf_number: e.target.value })}
+                        placeholder="100000000000"
+                        className="w-full mt-1 px-3 py-2 font-mono border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 5: LEAVES & RIGHTS */}
+              {editStaffTab === 'leaves' && (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                        Allocated Annual Leaves (Per Year)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={staffForm.allocated_leaves_per_year}
+                        onChange={(e) => setStaffForm({ ...staffForm, allocated_leaves_per_year: Number(e.target.value) })}
+                        className="w-full mt-1 px-3 py-2 font-mono border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                        Leaves Taken So Far
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={staffForm.leaves_taken}
+                        onChange={(e) => setStaffForm({ ...staffForm, leaves_taken: Number(e.target.value) })}
+                        className="w-full mt-1 px-3 py-2 font-mono border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="p-4 rounded-2xl bg-[#FAF8F5] border border-[#A78D78]/30 space-y-3">
+                    <span className="text-[11px] font-mono uppercase font-bold text-[#053229]">
+                      Studio Execution Permissions
+                    </span>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                      <label className="flex items-center gap-2 text-xs font-semibold text-[#053229] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={staffForm.can_approve_budget}
+                          onChange={(e) => setStaffForm({ ...staffForm, can_approve_budget: e.target.checked })}
+                          className="w-4 h-4 rounded text-[#053229] cursor-pointer"
+                        />
+                        <span>Can Approve Project Budgets</span>
+                      </label>
+
+                      <label className="flex items-center gap-2 text-xs font-semibold text-[#053229] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={staffForm.can_advance_stage}
+                          onChange={(e) => setStaffForm({ ...staffForm, can_advance_stage: e.target.checked })}
+                          className="w-4 h-4 rounded text-[#053229] cursor-pointer"
+                        />
+                        <span>Can Advance Project Stages</span>
+                      </label>
+
+                      <label className="flex items-center gap-2 text-xs font-semibold text-[#053229] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={staffForm.can_release_gfc}
+                          onChange={(e) => setStaffForm({ ...staffForm, can_release_gfc: e.target.checked })}
+                          className="w-4 h-4 rounded text-[#053229] cursor-pointer"
+                        />
+                        <span>Can Authorize GFC Drawings</span>
+                      </label>
+
+                      <label className="flex items-center gap-2 text-xs font-semibold text-[#053229] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={staffForm.can_log_blocker}
+                          onChange={(e) => setStaffForm({ ...staffForm, can_log_blocker: e.target.checked })}
+                          className="w-4 h-4 rounded text-[#053229] cursor-pointer"
+                        />
+                        <span>Can File Site Defect Snags</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 pt-1">
+                    <input
+                      type="checkbox"
+                      id="isActiveToggle"
+                      disabled={editingStaff.department === 'super_admin'}
+                      checked={staffForm.is_active}
+                      onChange={(e) => setStaffForm({ ...staffForm, is_active: e.target.checked })}
+                      className="w-4 h-4 rounded text-[#053229] focus:ring-0 cursor-pointer disabled:opacity-50"
+                    />
+                    <label htmlFor="isActiveToggle" className="text-xs font-bold text-[#053229] cursor-pointer">
+                      Active Staff Member in Studio Roster
+                    </label>
+                  </div>
+                </div>
+              )}
+
+              {/* Modal Footer Controls */}
+              <div className="pt-4 flex items-center justify-between border-t border-[#A78D78]/20 shrink-0">
                 <button
                   type="button"
                   onClick={() => setIsEditStaffModalOpen(false)}
@@ -1776,14 +2367,16 @@ export default function PeopleAndHRHub() {
                 >
                   Cancel
                 </button>
-                <button
-                  type="submit"
-                  disabled={staffSaving}
-                  className="px-5 py-2 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-md cursor-pointer disabled:opacity-50"
-                >
-                  {staffSaving && <Loader2 className="w-4 h-4 animate-spin text-[#72B0AB]" />}
-                  <span>Save Profile</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="submit"
+                    disabled={staffSaving}
+                    className="px-6 py-2.5 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-md cursor-pointer disabled:opacity-50"
+                  >
+                    {staffSaving && <Loader2 className="w-4 h-4 animate-spin text-[#72B0AB]" />}
+                    <span>Save All Changes</span>
+                  </button>
+                </div>
               </div>
             </form>
           </div>
