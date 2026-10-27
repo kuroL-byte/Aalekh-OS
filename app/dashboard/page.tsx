@@ -39,12 +39,21 @@ import {
   Columns3,
   Link2,
   ArrowUpDown,
-  Bell
+  Bell,
+  User,
+  Check
 } from 'lucide-react';
 import ProjectDetailsModal, { PipelineProjectData } from '@/components/ProjectDetailsModal';
 import CompanyProjectsModal from '@/components/CompanyProjectsModal';
 import ExecutiveNotificationCenter from '@/components/ExecutiveNotificationCenter';
 import LeaveDetailsModal, { LeaveRequestRecord } from '@/components/LeaveDetailsModal';
+
+export interface EmployeeOption {
+  id: string;
+  full_name: string;
+  department: string;
+  designation?: string;
+}
 
 interface PipelineProject {
   id: string;
@@ -216,7 +225,19 @@ export default function CEODashboardMaster() {
   const [selectedRowIndices, setSelectedRowIndices] = useState<number[]>([]);
   const [isMouseDown, setIsMouseDown] = useState(false);
 
+  // Dynamic Studio Employee Staff Directory Roster
+  const [employees, setEmployees] = useState<EmployeeOption[]>([]);
+  const [activeTeamPopoverRowId, setActiveTeamPopoverRowId] = useState<string | null>(null);
+  const [teamSearchTerm, setTeamSearchTerm] = useState('');
+  const teamPopoverRef = useRef<HTMLDivElement | null>(null);
 
+  const parseTeamMembers = (teamStr?: string): string[] => {
+    if (!teamStr) return [];
+    return teamStr
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+  };
 
   // Scroll-to-top Arrow
   const [showScrollTop, setShowScrollTop] = useState(false);
@@ -300,6 +321,7 @@ export default function CEODashboardMaster() {
       }
       fetchPipeline();
       fetchPendingLeaves();
+      fetchEmployees();
 
       // Realtime subscription for instant leave notifications on CEO dashboard
       const leavesChannel = supabase
@@ -313,8 +335,21 @@ export default function CEODashboardMaster() {
         )
         .subscribe();
 
+      // Realtime subscription for instant HR staff sync on CEO dashboard
+      const employeesChannel = supabase
+        .channel('ceo-dashboard-employees-realtime')
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'user_profiles' },
+          () => {
+            fetchEmployees();
+          }
+        )
+        .subscribe();
+
       return () => {
         supabase.removeChannel(leavesChannel);
+        supabase.removeChannel(employeesChannel);
       };
     }
   }, [user, authLoading, router]);
@@ -326,11 +361,12 @@ export default function CEODashboardMaster() {
         if (isAddModalOpen) setIsAddModalOpen(false);
         if (isColumnFilterOpen) setIsColumnFilterOpen(false);
         if (isAddColumnModalOpen) setIsAddColumnModalOpen(false);
+        if (activeTeamPopoverRowId) setActiveTeamPopoverRowId(null);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isAddModalOpen, isColumnFilterOpen, isAddColumnModalOpen]);
+  }, [isAddModalOpen, isColumnFilterOpen, isAddColumnModalOpen, activeTeamPopoverRowId]);
 
   // Hydrate local preferences for columns & custom fields on mount
   useEffect(() => {
@@ -382,6 +418,10 @@ export default function CEODashboardMaster() {
       }
       if (columnMenuRef.current && !columnMenuRef.current.contains(event.target as Node)) {
         setIsColumnFilterOpen(false);
+      }
+      if (teamPopoverRef.current && !teamPopoverRef.current.contains(event.target as Node)) {
+        setActiveTeamPopoverRowId(null);
+        setTeamSearchTerm('');
       }
     }
     document.addEventListener('mousedown', handleClickOutside);
@@ -510,6 +550,49 @@ export default function CEODashboardMaster() {
     }
   };
 
+  // Fetch dynamic active studio employees roster from HR module / user_profiles
+  async function fetchEmployees() {
+    try {
+      const res = await fetch('/api/hr/employees');
+      const json = await res.json();
+      if (json.success && Array.isArray(json.employees)) {
+        const activeEmps: EmployeeOption[] = json.employees
+          .filter((e: any) => e.is_active !== false && (e.full_name || '').trim())
+          .map((e: any) => ({
+            id: e.id,
+            full_name: (e.full_name || '').trim(),
+            department: e.department || 'architecture',
+            designation: e.designation || e.role_title || '',
+          }));
+        setEmployees(activeEmps);
+        return;
+      }
+    } catch (err) {
+      console.warn('Failed to fetch from /api/hr/employees, falling back to direct Supabase user_profiles:', err);
+    }
+
+    try {
+      const { data, error } = await supabase
+        .from('user_profiles')
+        .select('id, full_name, department, designation, is_active')
+        .order('full_name', { ascending: true });
+
+      if (!error && data) {
+        const activeEmps: EmployeeOption[] = data
+          .filter((e: any) => e.is_active !== false && (e.full_name || '').trim())
+          .map((e: any) => ({
+            id: e.id,
+            full_name: (e.full_name || '').trim(),
+            department: e.department || 'architecture',
+            designation: e.designation || '',
+          }));
+        setEmployees(activeEmps);
+      }
+    } catch (err) {
+      console.error('Failed to load user_profiles for team roster:', err);
+    }
+  }
+
   // Compute strictly visible columns in active display order
   const visibleColumns = useMemo(() => {
     return columns.filter((col) => visibleColumnIds.includes(col.id));
@@ -537,7 +620,25 @@ export default function CEODashboardMaster() {
           return false;
         }
 
-        if (colKey === 'company_name' || colKey === 'project_name' || colKey === 'referred_by') {
+        if (colKey === 'team_value') {
+          const rowMembers = parseTeamMembers(item.team);
+          const isBlank = rowMembers.length === 0;
+
+          if (validValues.includes('(Blanks)')) {
+            if (isBlank) continue;
+          } else if (isBlank) {
+            return false;
+          }
+
+          const match = validValues.some(
+            (term) =>
+              term !== '(Blanks)' &&
+              rowMembers.some(
+                (mem) => mem.toLowerCase().trim() === term.toLowerCase().trim()
+              )
+          );
+          if (!match) return false;
+        } else if (colKey === 'company_name' || colKey === 'project_name' || colKey === 'referred_by') {
           const match = validValues.some(
             (term) => term !== '(Blanks)' && itemVal.toLowerCase().includes(term.toLowerCase().trim())
           );
@@ -558,6 +659,35 @@ export default function CEODashboardMaster() {
     const candidateRows = getCandidateRowsForColumn(field);
     const counts: Record<string, number> = {};
     let blankCount = 0;
+
+    if (field === 'team_value') {
+      // Seed all active employees from live HR roster so every studio staff is filterable
+      employees.forEach((emp) => {
+        if (emp.full_name) {
+          counts[emp.full_name] = 0;
+        }
+      });
+
+      // Count candidate projects having each employee assigned
+      candidateRows.forEach((item) => {
+        const members = parseTeamMembers(item.team);
+        if (members.length === 0) {
+          blankCount++;
+        } else {
+          members.forEach((m) => {
+            counts[m] = (counts[m] || 0) + 1;
+          });
+        }
+      });
+
+      const values = Object.keys(counts).sort((a, b) => a.localeCompare(b));
+      if (blankCount > 0) {
+        values.push('(Blanks)');
+        counts['(Blanks)'] = blankCount;
+      }
+
+      return { values, counts };
+    }
 
     candidateRows.forEach((item) => {
       const raw = (item as any)[field] ?? customFieldValues[`${item.id}_${field}`];
@@ -604,8 +734,25 @@ export default function CEODashboardMaster() {
           return false;
         }
 
-        // For text search columns, match substring
-        if (colKey === 'company_name' || colKey === 'project_name' || colKey === 'referred_by') {
+        if (colKey === 'team_value') {
+          const rowMembers = parseTeamMembers(item.team);
+          const isBlankMembers = rowMembers.length === 0;
+
+          if (validValues.includes('(Blanks)')) {
+            if (isBlankMembers) continue;
+          } else if (isBlankMembers) {
+            return false;
+          }
+
+          const match = validValues.some(
+            (term) =>
+              term !== '(Blanks)' &&
+              rowMembers.some(
+                (mem) => mem.toLowerCase().trim() === term.toLowerCase().trim()
+              )
+          );
+          if (!match) return false;
+        } else if (colKey === 'company_name' || colKey === 'project_name' || colKey === 'referred_by') {
           const match = validValues.some(
             (term) => term !== '(Blanks)' && itemVal.toLowerCase().includes(term.toLowerCase().trim())
           );
@@ -620,7 +767,7 @@ export default function CEODashboardMaster() {
       }
       return true;
     });
-  }, [pipelineData, columnActiveFilters, customFieldValues]);
+  }, [pipelineData, columnActiveFilters, customFieldValues, employees]);
 
   // Ordinal Weight and Value Extractor for Hierarchical Sorting
   const getSortWeightOrValue = (columnId: string, val: any): number | string => {
@@ -1657,7 +1804,8 @@ export default function CEODashboardMaster() {
       case 'probability':
       case 'typology':
       case 'status':
-      case 'project_owner': {
+      case 'project_owner':
+      case 'team_value': {
         const { values: availableValues, counts: valueCounts } = getUniqueValuesForColumn(colDef.id);
         const labelMap: Record<string, string> = {
           priority: 'All Priority',
@@ -1665,6 +1813,7 @@ export default function CEODashboardMaster() {
           typology: 'All Typology',
           status: 'All Status',
           project_owner: 'All Owners',
+          team_value: 'All Team Members',
         };
 
         return (
@@ -1902,25 +2051,237 @@ export default function CEODashboardMaster() {
           </select>
         );
 
-      case 'team_value':
+      case 'team_value': {
+        const members = parseTeamMembers(row.team);
+        const isPopoverOpen = activeTeamPopoverRowId === row.id;
+        const headcount = row.team_value || members.length;
+
+        const filteredEmployees = employees.filter((emp) => {
+          const q = teamSearchTerm.toLowerCase().trim();
+          if (!q) return true;
+          return (
+            emp.full_name.toLowerCase().includes(q) ||
+            emp.department.toLowerCase().includes(q) ||
+            (emp.designation && emp.designation.toLowerCase().includes(q))
+          );
+        });
+
+        const handleToggleMember = (empName: string) => {
+          let updated: string[];
+          if (members.includes(empName)) {
+            updated = members.filter((m) => m !== empName);
+          } else {
+            updated = [...members, empName];
+          }
+          const formatted = updated.join(', ');
+          handleInlineUpdate(row.id, 'team', formatted);
+          handleInlineUpdate(row.id, 'team_value', updated.length);
+        };
+
+        const isNearBottom = rIdx >= sortedPipeline.length - 2 && sortedPipeline.length > 2;
+
         return (
-          <div className="flex items-center gap-1.5">
-            <span className="w-5 h-5 rounded-full bg-zinc-100 border border-zinc-200 font-mono text-[10px] font-bold flex items-center justify-center text-zinc-700">
-              {row.team_value || '—'}
-            </span>
-            <input
-              type="text"
-              defaultValue={row.team || ''}
-              placeholder="Team..."
-              onBlur={(e) => {
-                if (e.target.value !== (row.team || '')) {
-                  handleInlineUpdate(row.id, 'team', e.target.value);
+          <div className={`relative ${isPopoverOpen ? 'z-50' : ''}`}>
+            <div
+              onClick={(e) => {
+                e.stopPropagation();
+                if (canManageCRUD) {
+                  if (isPopoverOpen) {
+                    setActiveTeamPopoverRowId(null);
+                    setTeamSearchTerm('');
+                  } else {
+                    setActiveTeamPopoverRowId(row.id);
+                    setTeamSearchTerm('');
+                  }
                 }
               }}
-              className="w-full bg-transparent text-[11px] text-zinc-600 focus:outline-none focus:bg-amber-50/50 rounded px-1 py-0.5 border border-transparent hover:border-zinc-200 truncate placeholder:text-zinc-300"
-            />
+              className={`flex items-center gap-1.5 p-1 rounded-lg transition-all ${
+                canManageCRUD ? 'cursor-pointer hover:bg-amber-50/70' : 'cursor-default'
+              } ${isPopoverOpen ? 'bg-amber-50 ring-1 ring-[#053229]' : ''}`}
+              title={canManageCRUD ? 'Click to assign studio team members' : undefined}
+            >
+              <span
+                className={`w-5 h-5 shrink-0 rounded-full font-mono text-[10px] font-bold flex items-center justify-center transition-colors ${
+                  members.length > 0
+                    ? 'bg-[#053229] text-[#E1D4C2] shadow-2xs'
+                    : 'bg-zinc-100 border border-zinc-200 text-zinc-400'
+                }`}
+                title={`${headcount} allocated team members`}
+              >
+                {headcount || '0'}
+              </span>
+
+              <div className="flex items-center gap-1 flex-wrap min-w-0 max-w-[200px]">
+                {members.length === 0 ? (
+                  <span className="text-[11px] text-zinc-400 italic">
+                    {canManageCRUD ? '+ Assign team' : '—'}
+                  </span>
+                ) : (
+                  <>
+                    {members.slice(0, 2).map((mem) => (
+                      <span
+                        key={mem}
+                        className="inline-flex items-center gap-1 bg-[#FAF8F5] border border-[#A78D78]/30 text-[#053229] text-[10px] font-bold px-1.5 py-0.5 rounded-md truncate max-w-[85px]"
+                        title={mem}
+                      >
+                        <span className="truncate">{mem}</span>
+                      </span>
+                    ))}
+                    {members.length > 2 && (
+                      <span
+                        className="text-[9px] font-mono font-bold text-[#355E58] bg-[#053229]/5 border border-[#A78D78]/20 px-1 py-0.5 rounded"
+                        title={members.slice(2).join(', ')}
+                      >
+                        +{members.length - 2}
+                      </span>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* Team Assignment Popover */}
+            {isPopoverOpen && canManageCRUD && (
+              <div
+                ref={teamPopoverRef}
+                onClick={(e) => e.stopPropagation()}
+                className={`absolute left-0 ${
+                  isNearBottom ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
+                } w-72 bg-white border border-[#A78D78]/30 rounded-2xl shadow-2xl z-[100] p-3 text-xs text-zinc-900 select-none animate-in fade-in zoom-in-95 duration-100`}
+                style={{ minWidth: '280px' }}
+              >
+                {/* Header */}
+                <div className="flex items-center justify-between pb-2 border-b border-[#A78D78]/15">
+                  <div>
+                    <span className="text-[10px] uppercase font-mono font-bold tracking-wider text-[#355E58] block">
+                      Assign Team Members
+                    </span>
+                    <span className="text-[10px] font-mono text-zinc-500">
+                      {members.length} allocated &bull; Dynamic HR Staff
+                    </span>
+                  </div>
+                  {members.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleInlineUpdate(row.id, 'team', '');
+                        handleInlineUpdate(row.id, 'team_value', 0);
+                      }}
+                      className="text-[10px] font-bold text-red-600 hover:underline cursor-pointer"
+                    >
+                      Clear All
+                    </button>
+                  )}
+                </div>
+
+                {/* Currently Assigned Badges with Quick Remove */}
+                {members.length > 0 && (
+                  <div className="flex flex-wrap gap-1 my-2 max-h-20 overflow-y-auto p-1 bg-[#FAF8F5]/60 rounded-xl border border-[#A78D78]/15">
+                    {members.map((mem) => (
+                      <span
+                        key={mem}
+                        className="inline-flex items-center gap-1 bg-white border border-[#A78D78]/30 text-[#053229] text-[10px] font-bold px-2 py-0.5 rounded-full shadow-2xs"
+                      >
+                        <span className="truncate max-w-[100px]">{mem}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleMember(mem)}
+                          className="text-zinc-400 hover:text-red-600 transition-colors cursor-pointer"
+                          title={`Remove ${mem}`}
+                        >
+                          <X className="w-2.5 h-2.5" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {/* Search Input */}
+                <div className="relative my-2">
+                  <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    placeholder="Search studio employee..."
+                    value={teamSearchTerm}
+                    onChange={(e) => setTeamSearchTerm(e.target.value)}
+                    className="w-full pl-8 pr-2.5 py-1.5 bg-zinc-50 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:ring-1 focus:ring-[#053229]"
+                    autoFocus
+                  />
+                </div>
+
+                {/* Employee List */}
+                <div className="max-h-48 overflow-y-auto space-y-1 border border-zinc-100 rounded-xl p-1.5 bg-zinc-50/50">
+                  {employees.length === 0 ? (
+                    <div className="p-3 text-center text-xs text-zinc-400 font-mono">
+                      Loading studio employees...
+                    </div>
+                  ) : filteredEmployees.length === 0 ? (
+                    <div className="p-3 text-center text-xs text-zinc-400 font-mono">
+                      No matching employees found
+                    </div>
+                  ) : (
+                    filteredEmployees.map((emp) => {
+                      const isSelected = members.includes(emp.full_name);
+                      return (
+                        <div
+                          key={emp.id}
+                          onClick={() => handleToggleMember(emp.full_name)}
+                          className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg cursor-pointer transition-all ${
+                            isSelected
+                              ? 'bg-[#053229] text-[#E1D4C2]'
+                              : 'hover:bg-white text-zinc-800'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 truncate">
+                            <div
+                              className={`w-3.5 h-3.5 rounded flex items-center justify-center border transition-colors ${
+                                isSelected
+                                  ? 'bg-[#E1D4C2] border-[#E1D4C2] text-[#053229]'
+                                  : 'border-zinc-300 bg-white'
+                              }`}
+                            >
+                              {isSelected && <Check className="w-2.5 h-2.5" />}
+                            </div>
+                            <div className="truncate">
+                              <span className="font-bold text-xs truncate block">
+                                {emp.full_name}
+                              </span>
+                              <span
+                                className={`text-[9px] font-mono block uppercase ${
+                                  isSelected ? 'text-[#72B0AB]' : 'text-zinc-400'
+                                }`}
+                              >
+                                {emp.department} {emp.designation ? `• ${emp.designation}` : ''}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                {/* Popover Footer */}
+                <div className="pt-2 border-t border-[#A78D78]/15 mt-2 flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-mono text-zinc-400 truncate">
+                    Staff directory synced
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTeamPopoverRowId(null);
+                      setTeamSearchTerm('');
+                    }}
+                    className="px-3 py-1 bg-[#053229] text-[#E1D4C2] rounded-lg font-bold text-xs hover:bg-[#355E58] transition-colors cursor-pointer"
+                  >
+                    Done
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         );
+      }
 
       case 'sr_no':
         return (
@@ -2740,6 +3101,7 @@ export default function CEODashboardMaster() {
                   <>
                     {sortedPipeline.map((row, rIdx) => {
                       const isRowSelected = selectedRowIndices.includes(rIdx);
+                      const isPopoverRow = activeTeamPopoverRowId === row.id;
 
                       return (
                         <tr
@@ -2748,7 +3110,7 @@ export default function CEODashboardMaster() {
                             isRowSelected
                               ? 'bg-[#72B0AB]/15'
                               : 'hover:bg-[#FAF8F5]'
-                          }`}
+                          } ${isPopoverRow ? 'relative z-40' : ''}`}
                         >
                           {/* Numbered Row Index: Click selects row, Shift/Ctrl selects multiple rows */}
                           <td
@@ -2768,6 +3130,7 @@ export default function CEODashboardMaster() {
                           {visibleColumns.map((colDef, cIdx) => {
                             const isSelected = selectedCells[`${rIdx}-${cIdx}`];
                             const stickyStyle = getColumnStickyStyle(colDef.id);
+                            const isPopoverCell = colDef.id === 'team_value' && isPopoverRow;
 
                             // Opaque backgrounds so horizontally scrolled columns don't show underneath
                             let cellBg = 'bg-white group-hover:bg-[#FAF8F5]';
@@ -2805,17 +3168,22 @@ export default function CEODashboardMaster() {
                                     }
                                     : {}),
                                 }}
-                                className={`py-2 px-3 transition-all ${cellBg} ${stickyStyle.isSticky ? 'sticky z-15' : 'relative z-1'
-                                  } ${stickyStyle.isBorder
-                                    ? 'border-r-2 border-[#A78D78]/40 shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)]'
-                                    : ''
-                                  } ${isSelected ? 'ring-1 ring-inset ring-[#053229]' : ''
-                                  } ${colDef.align === 'center'
-                                    ? 'text-center'
-                                    : colDef.align === 'right'
-                                      ? 'text-right'
-                                      : 'text-left'
-                                  }`}
+                                className={`py-2 px-3 transition-all ${cellBg} ${
+                                  isPopoverCell
+                                    ? 'relative z-50'
+                                    : stickyStyle.isSticky
+                                      ? 'sticky z-15'
+                                      : 'relative z-1'
+                                } ${stickyStyle.isBorder
+                                  ? 'border-r-2 border-[#A78D78]/40 shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)]'
+                                  : ''
+                                } ${isSelected ? 'ring-1 ring-inset ring-[#053229]' : ''
+                                } ${colDef.align === 'center'
+                                  ? 'text-center'
+                                  : colDef.align === 'right'
+                                    ? 'text-right'
+                                    : 'text-left'
+                                }`}
                               >
                                 {renderCellContent(row, colDef.id, rIdx)}
                               </td>
@@ -3248,6 +3616,13 @@ export default function CEODashboardMaster() {
                       <option value="Sarang">Sarang</option>
                       <option value="Jayesh">Jayesh</option>
                       <option value="Anagh">Anagh</option>
+                      {employees
+                        .filter((emp) => !['Sarang', 'Jayesh', 'Anagh'].includes(emp.full_name))
+                        .map((emp) => (
+                          <option key={emp.id} value={emp.full_name}>
+                            {emp.full_name} ({emp.department})
+                          </option>
+                        ))}
                     </select>
                   </div>
 
@@ -3272,21 +3647,86 @@ export default function CEODashboardMaster() {
 
                   <div>
                     <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
-                      Team Composition
+                      + Add Studio Staff
                     </label>
-                    <input
-                      type="text"
-                      placeholder="e.g. 2 Arch, 1 Civil"
-                      value={newProjectForm.team}
-                      onChange={(e) =>
-                        setNewProjectForm({
-                          ...newProjectForm,
-                          team: e.target.value,
-                        })
-                      }
-                      className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 bg-white rounded-xl text-xs text-[#053229] focus:outline-none"
-                    />
+                    <select
+                      value=""
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (!val) return;
+                        const current = parseTeamMembers(newProjectForm.team);
+                        if (!current.includes(val)) {
+                          const updated = [...current, val];
+                          setNewProjectForm({
+                            ...newProjectForm,
+                            team: updated.join(', '),
+                            team_value: updated.length,
+                          });
+                        }
+                      }}
+                      className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 bg-white rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
+                    >
+                      <option value="">+ Select Employee...</option>
+                      {employees
+                        .filter((emp) => !parseTeamMembers(newProjectForm.team).includes(emp.full_name))
+                        .map((emp) => (
+                          <option key={emp.id} value={emp.full_name}>
+                            {emp.full_name} ({emp.department.toUpperCase()})
+                          </option>
+                        ))}
+                    </select>
                   </div>
+                </div>
+
+                {/* Selected Staff Badges */}
+                {parseTeamMembers(newProjectForm.team).length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    {parseTeamMembers(newProjectForm.team).map((member) => (
+                      <span
+                        key={member}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white text-[#053229] border border-[#A78D78]/30 text-xs font-bold shadow-2xs"
+                      >
+                        <User className="w-3 h-3 text-[#72B0AB]" />
+                        <span>{member}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const updated = parseTeamMembers(newProjectForm.team).filter((m) => m !== member);
+                            setNewProjectForm({
+                              ...newProjectForm,
+                              team: updated.join(', '),
+                              team_value: updated.length,
+                            });
+                          }}
+                          className="hover:text-red-600 transition-colors cursor-pointer ml-0.5"
+                          title={`Remove ${member}`}
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                <div>
+                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                    Team Composition (Raw / Comma-separated)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Sarang, Anagh, Jayesh"
+                    value={newProjectForm.team}
+                    onChange={(e) => {
+                      const updatedTeam = e.target.value;
+                      const count = parseTeamMembers(updatedTeam).length;
+                      setNewProjectForm({
+                        ...newProjectForm,
+                        team: updatedTeam,
+                        team_value: count || newProjectForm.team_value,
+                      });
+                    }}
+                    className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 bg-white rounded-xl text-xs text-[#053229] focus:outline-none"
+                  />
                 </div>
               </div>
 

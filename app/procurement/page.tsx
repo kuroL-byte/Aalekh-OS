@@ -23,13 +23,18 @@ import {
   ChevronRight,
   FolderGit2,
   UserCheck,
-  Trash2
+  Trash2,
+  StickyNote
 } from 'lucide-react';
+import ProjectNotesModal from '@/components/ProjectNotesModal';
 
 interface Project {
   id: string;
   project_code: string;
   project_name: string;
+  name?: string;
+  company_name?: string;
+  status?: string;
 }
 
 interface Contractor {
@@ -134,6 +139,15 @@ export default function ProcurementMaster() {
     target_project_ids: [] as string[],
   });
 
+  // Cross-departmental Project Notes Modal
+  const [notesModalOpen, setNotesModalOpen] = useState(false);
+  const [selectedNotesProject, setSelectedNotesProject] = useState<Project | null>(null);
+
+  const handleOpenNotes = (proj: Project) => {
+    setSelectedNotesProject(proj);
+    setNotesModalOpen(true);
+  };
+
   // Strict Department Route Guard: Only CEO and Procurement are permitted
   useEffect(() => {
     if (!authLoading) {
@@ -159,7 +173,10 @@ export default function ProcurementMaster() {
     setLoading(true);
 
     const [projectsRes, contractorsRes, deliveriesRes, specsRes, vendorsApiRes] = await Promise.all([
-      supabase.from('projects').select('id, project_code, project_name').order('created_at', { ascending: false }),
+      supabase
+        .from('projects')
+        .select('id, project_code, project_name, name, company_name, status')
+        .order('name', { ascending: true }),
       supabase.from('contractors').select('*').order('company_name', { ascending: true }),
       supabase
         .from('site_deliveries')
@@ -182,7 +199,14 @@ export default function ProcurementMaster() {
 
     const projectMap: Record<string, Project> = {};
     if (projectsRes.data) {
-      const pData = projectsRes.data as Project[];
+      const pData = (projectsRes.data as any[]).map((p) => ({
+        id: p.id,
+        project_code: p.project_code || (p.name ? p.name.substring(0, 4).toUpperCase() : 'PRJ'),
+        project_name: p.name || p.project_name || 'Untitled Commission',
+        name: p.name || p.project_name || 'Untitled Commission',
+        company_name: p.company_name || '',
+        status: p.status || 'Active',
+      })) as Project[];
       setProjects(pData);
       pData.forEach((p) => {
         projectMap[p.id] = p;
@@ -438,7 +462,7 @@ export default function ProcurementMaster() {
               onClick={() => {
                 setVendorForm((prev) => ({
                   ...prev,
-                  project_id: selectedProjectId || projects[0]?.id || '',
+                  project_id: selectedProjectId !== 'all' ? selectedProjectId : projects[0]?.id || '',
                 }));
                 setIsAddVendorModalOpen(true);
               }}
@@ -447,6 +471,20 @@ export default function ProcurementMaster() {
               <Plus className="w-4 h-4 text-[#72B0AB]" /> Add Vendor
             </button>
           )}
+
+          <button
+            onClick={() => {
+              const target = selectedProjectId !== 'all'
+                ? projects.find((p) => p.id === selectedProjectId) || projects[0]
+                : projects[0];
+              if (target) handleOpenNotes(target);
+            }}
+            className="px-4 py-2 bg-[#0284c7]/15 hover:bg-[#0284c7]/25 text-[#053229] border border-[#0284c7]/40 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-xs cursor-pointer"
+            title="Procurement Notes"
+          >
+            <StickyNote className="w-4 h-4 text-[#0284c7]" />
+            <span>Procurement Notes</span>
+          </button>
         </div>
       </div>
 
@@ -530,9 +568,23 @@ export default function ProcurementMaster() {
                       <tr key={del.id} className="hover:bg-[#FAF8F5] transition-colors">
                         <td className="py-3 px-3 font-mono font-bold text-[#053229]">{del.challan_number}</td>
                         <td className="py-3 px-3">
-                          <span className="font-mono text-[10px] font-bold text-[#355E58] bg-[#E1D4C2]/50 px-1.5 py-0.5 rounded">
-                            {del.project?.project_code}
-                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const target = projects.find((p) => p.id === del.project_id) || {
+                                id: del.project_id,
+                                project_code: del.project?.project_code || 'PRJ',
+                                project_name: del.project?.project_name || 'Commission',
+                                name: del.project?.project_name || 'Commission',
+                              };
+                              handleOpenNotes(target);
+                            }}
+                            className="font-mono text-[10px] font-bold text-[#355E58] bg-[#E1D4C2]/50 hover:bg-[#0284c7]/20 hover:text-[#0284c7] px-1.5 py-0.5 rounded flex items-center gap-1 transition-colors cursor-pointer"
+                            title="Open Project Notes"
+                          >
+                            <span>{del.project?.project_code || 'PRJ'}</span>
+                            <StickyNote className="w-2.5 h-2.5 text-[#0284c7]" />
+                          </button>
                         </td>
                         <td className="py-3 px-3 font-bold text-[#053229]">{del.supplier_name}</td>
                         <td className="py-3 px-3 text-[#355E58] max-w-xs">{del.material_description}</td>
@@ -668,6 +720,20 @@ export default function ProcurementMaster() {
 
                   <button
                     onClick={() => {
+                      const target = selectedProjectId !== 'all'
+                        ? projects.find((p) => p.id === selectedProjectId) || projects[0]
+                        : projects[0];
+                      if (target) handleOpenNotes(target);
+                    }}
+                    className="px-3 py-2 bg-[#0284c7]/10 hover:bg-[#0284c7]/20 text-[#0284c7] border border-[#0284c7]/30 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
+                    title="Procurement Notes"
+                  >
+                    <StickyNote className="w-3.5 h-3.5 text-[#0284c7]" />
+                    <span>Procurement Notes</span>
+                  </button>
+
+                  <button
+                    onClick={() => {
                       setVendorForm({
                         name: '',
                         category: 'Vendor',
@@ -738,10 +804,24 @@ export default function ProcurementMaster() {
                             )}
                           </td>
                           <td className="py-3 px-3">
-                            <span className="px-2 py-1 rounded-lg text-[10px] font-mono font-bold bg-[#053229]/10 text-[#053229] border border-[#053229]/20 inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const target = projects.find((p) => p.id === vendor.project_id) || {
+                                  id: vendor.project_id,
+                                  project_code: vendor.project_code || 'PRJ',
+                                  project_name: vendor.project_name || 'Commission',
+                                  name: vendor.project_name || 'Commission',
+                                };
+                                handleOpenNotes(target);
+                              }}
+                              className="px-2 py-1 rounded-lg text-[10px] font-mono font-bold bg-[#053229]/10 hover:bg-[#0284c7]/20 text-[#053229] hover:text-[#0284c7] border border-[#053229]/20 inline-flex items-center gap-1 transition-colors cursor-pointer"
+                              title="Open Project Notes"
+                            >
                               <span className="font-extrabold">{vendor.project_code || 'PRJ'}:</span>
                               <span className="truncate max-w-[120px]">{vendor.project_name || 'Commission'}</span>
-                            </span>
+                              <StickyNote className="w-2.5 h-2.5 text-[#0284c7] ml-0.5 shrink-0" />
+                            </button>
                           </td>
                           <td className="py-3 px-3">
                             <span
@@ -1304,6 +1384,14 @@ export default function ProcurementMaster() {
           </div>
         </div>
       )}
+
+      {/* Cross-Departmental Project Notes Modal */}
+      <ProjectNotesModal
+        isOpen={notesModalOpen}
+        onClose={() => setNotesModalOpen(false)}
+        project={selectedNotesProject}
+        currentDepartment="procurement"
+      />
     </div>
   );
 }

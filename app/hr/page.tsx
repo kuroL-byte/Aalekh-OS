@@ -42,6 +42,7 @@ import LeaveDetailsModal, { LeaveRequestRecord } from '@/components/LeaveDetails
 import AddEmployeeModal from '@/components/AddEmployeeModal';
 import EmployeeDossierModal from '@/components/EmployeeDossierModal';
 import RemoveEmployeeModal from '@/components/RemoveEmployeeModal';
+import MemberAttendanceCalendar from '@/components/MemberAttendanceCalendar';
 import { EmployeeExtendedRecord } from '@/app/api/hr/employees/route';
 
 export interface StaffProfile extends EmployeeExtendedRecord {
@@ -147,7 +148,7 @@ export default function PeopleAndHRHub() {
   const { user, loading: authLoading } = useAuth();
   const supabase = createClient();
 
-  const [activeTab, setActiveTab] = useState<'directory' | 'leaves' | 'meetings'>('directory');
+  const [activeTab, setActiveTab] = useState<'directory' | 'attendance' | 'meetings' | 'leaves'>('attendance');
   const [staffList, setStaffList] = useState<StaffProfile[]>([]);
   const [meetings, setMeetings] = useState<ExecutiveMeeting[]>([]);
   const [leaveRequests, setLeaveRequests] = useState<LeaveRequest[]>([]);
@@ -780,6 +781,15 @@ export default function PeopleAndHRHub() {
         </div>
 
         <div className="flex items-center gap-2.5 self-start md:self-auto">
+          {activeTab === 'attendance' && (
+            <button
+              onClick={() => setIsAddStaffModalOpen(true)}
+              className="px-4 py-2.5 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] border border-[#72B0AB]/30 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-sm hover:shadow cursor-pointer"
+            >
+              <UserPlus className="w-4 h-4 text-[#72B0AB]" /> Onboard Staff
+            </button>
+          )}
+
           {activeTab === 'directory' && (
             <button
               onClick={() => setIsAddStaffModalOpen(true)}
@@ -1035,10 +1045,22 @@ export default function PeopleAndHRHub() {
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-2 border-b border-[#A78D78]/30 pb-3">
+      <div className="flex items-center gap-2 border-b border-[#A78D78]/30 pb-3 overflow-x-auto">
+        <button
+          onClick={() => setActiveTab('attendance')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${
+            activeTab === 'attendance'
+              ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
+              : 'bg-white border border-[#A78D78]/30 text-[#355E58] hover:bg-[#FAF8F5]'
+          }`}
+        >
+          <Clock className="w-3.5 h-3.5 text-[#72B0AB]" />
+          <span>Member Attendance ({activePersonnelCount})</span>
+        </button>
+
         <button
           onClick={() => setActiveTab('directory')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${
             activeTab === 'directory'
               ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
               : 'bg-white border border-[#A78D78]/30 text-[#355E58] hover:bg-[#FAF8F5]'
@@ -1793,6 +1815,16 @@ export default function PeopleAndHRHub() {
                 </div>
               )}
             </div>
+          )}
+
+          {/* TAB 4: MEMBER ATTENDANCE */}
+          {activeTab === 'attendance' && (
+            <MemberAttendanceCalendar
+              staffList={staffList}
+              leaveRequests={leaveRequests as any}
+              currentDepartment={user?.department}
+              currentUserName={user?.full_name}
+            />
           )}
         </>
       )}

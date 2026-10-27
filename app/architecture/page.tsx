@@ -18,8 +18,10 @@ import {
   X,
   Loader2,
   CalendarDays,
-  Camera
+  Camera,
+  StickyNote
 } from 'lucide-react';
+import ProjectNotesModal from '@/components/ProjectNotesModal';
 
 interface Project {
   id: string;
@@ -27,6 +29,9 @@ interface Project {
   project_name: string;
   client_name: string;
   current_stage: string;
+  name?: string;
+  company_name?: string;
+  status?: string;
 }
 
 interface Drawing {
@@ -77,6 +82,13 @@ export default function ArchitectureStudioMaster() {
   const [loading, setLoading] = useState(true);
 
   const [isLeaveModalOpen, setIsLeaveModalOpen] = useState(false);
+  const [notesModalOpen, setNotesModalOpen] = useState(false);
+  const [selectedNotesProject, setSelectedNotesProject] = useState<Project | null>(null);
+
+  const handleOpenNotes = (proj: Project) => {
+    setSelectedNotesProject(proj);
+    setNotesModalOpen(true);
+  };
 
   // GFC Modal State
   const [isGfcModalOpen, setIsGfcModalOpen] = useState(false);
@@ -129,14 +141,23 @@ export default function ArchitectureStudioMaster() {
     setLoading(true);
 
     const [projectsRes, drawingsRes, conceptsRes, snagsRes] = await Promise.all([
-      supabase.from('projects').select('id, project_code, project_name, client_name, current_stage').order('created_at', { ascending: false }),
+      supabase
+        .from('projects')
+        .select('id, project_code, project_name, client_name, current_stage, name, company_name, status')
+        .order('name', { ascending: true }),
       supabase.from('architectural_drawings').select('*').order('created_at', { ascending: false }),
       supabase.from('design_concepts').select('*').order('created_at', { ascending: false }),
       supabase.from('snag_items').select('*').order('created_at', { ascending: false }),
     ]);
 
     if (projectsRes.data) {
-      const projData = projectsRes.data as Project[];
+      const projData = (projectsRes.data as any[]).map((p) => ({
+        ...p,
+        name: p.name || p.project_name || 'Commission',
+        project_name: p.name || p.project_name || 'Commission',
+        client_name: p.client_name || p.company_name || '',
+        company_name: p.company_name || p.client_name || '',
+      })) as Project[];
       setProjects(projData);
       if (projData.length > 0 && !gfcForm.project_id) {
         setGfcForm((prev) => ({ ...prev, project_id: projData[0].id }));
@@ -423,19 +444,84 @@ export default function ArchitectureStudioMaster() {
                     : 'bg-white border-[#A78D78]/30 hover:border-[#A78D78]'
                 }`}
               >
-                <div className="flex items-center gap-2">
-                  <span className="font-mono text-[10px] font-bold text-[#355E58] bg-[#E1D4C2]/50 px-1.5 py-0.5 rounded">
-                    {p.project_code}
-                  </span>
-                  <span className="font-bold text-[#053229] text-xs truncate">{p.project_name}</span>
+                <div className="flex items-center justify-between gap-1.5">
+                  <div className="flex items-center gap-2 truncate">
+                    <span className="font-mono text-[10px] font-bold text-[#355E58] bg-[#E1D4C2]/50 px-1.5 py-0.5 rounded shrink-0">
+                      {p.project_code || 'PRJ'}
+                    </span>
+                    <span className="font-bold text-[#053229] text-xs truncate">{p.project_name}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleOpenNotes(p);
+                    }}
+                    className="p-1 hover:bg-[#FAF8F5] text-zinc-400 hover:text-[#053229] rounded transition-colors cursor-pointer shrink-0"
+                    title={`Notes for ${p.project_name}`}
+                  >
+                    <StickyNote className="w-3.5 h-3.5" />
+                  </button>
                 </div>
-                <p className="text-[11px] text-[#355E58] mt-1 truncate">{p.client_name}</p>
+                <div className="flex items-center justify-between text-[11px] text-[#355E58] mt-1.5">
+                  <p className="truncate">{p.client_name || p.company_name}</p>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleOpenNotes(p);
+                    }}
+                    className="text-[10px] font-bold text-[#053229] hover:underline flex items-center gap-1 shrink-0 ml-1"
+                  >
+                    <StickyNote className="w-3 h-3 text-[#72B0AB]" /> Notes
+                  </button>
+                </div>
               </div>
             ))}
           </div>
 
           {/* Main Workspace */}
           <div className="lg:col-span-9 bg-white border border-[#A78D78]/25 rounded-2xl p-5 shadow-xs space-y-4">
+            
+            {/* Active Project Toolbar with Notes Trigger */}
+            <div className="flex items-center justify-between gap-3 pb-3 border-b border-[#A78D78]/15 flex-wrap">
+              <div>
+                <span className="text-[10px] font-mono uppercase font-bold text-zinc-400 block">
+                  Active Commission Scope
+                </span>
+                <span className="text-sm font-black text-[#053229]">
+                  {selectedProjectId === 'all'
+                    ? 'All Studio Projects (Multi-Project View)'
+                    : projects.find((p) => p.id === selectedProjectId)?.project_name || 'Selected Project'}
+                </span>
+              </div>
+
+              {selectedProjectId !== 'all' ? (
+                (() => {
+                  const activeProj = projects.find((p) => p.id === selectedProjectId);
+                  if (!activeProj) return null;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => handleOpenNotes(activeProj)}
+                      className="px-3.5 py-1.5 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors"
+                    >
+                      <StickyNote className="w-3.5 h-3.5 text-[#72B0AB]" />
+                      <span>Project Notes & Blockers</span>
+                    </button>
+                  );
+                })()
+              ) : projects.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => handleOpenNotes(projects[0])}
+                  className="px-3.5 py-1.5 bg-[#FAF8F5] hover:bg-zinc-100 text-[#053229] border border-[#A78D78]/30 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <StickyNote className="w-3.5 h-3.5 text-[#72B0AB]" />
+                  <span>Quick Notes</span>
+                </button>
+              ) : null}
+            </div>
             
             {/* GFC TAB */}
             {activeTab === 'gfc' && (
@@ -780,6 +866,17 @@ export default function ArchitectureStudioMaster() {
       <ApplyLeaveModal
         isOpen={isLeaveModalOpen}
         onClose={() => setIsLeaveModalOpen(false)}
+      />
+
+      {/* Cross-Departmental Real-time Project Notes Modal */}
+      <ProjectNotesModal
+        isOpen={notesModalOpen}
+        onClose={() => {
+          setNotesModalOpen(false);
+          setSelectedNotesProject(null);
+        }}
+        project={selectedNotesProject}
+        currentDepartment="architecture"
       />
 
     </div>

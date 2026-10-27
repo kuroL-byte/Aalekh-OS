@@ -19,13 +19,18 @@ import {
   FileSpreadsheet,
   MapPin,
   FileText,
-  ShieldAlert
+  ShieldAlert,
+  StickyNote
 } from 'lucide-react';
+import ProjectNotesModal from '@/components/ProjectNotesModal';
 
 interface Project {
   id: string;
   project_code: string;
   project_name: string;
+  name?: string;
+  company_name?: string;
+  status?: string;
 }
 
 interface DailyReport {
@@ -158,6 +163,15 @@ export default function CivilSiteMaster() {
     notes: '',
   });
 
+  // Cross-departmental Project Notes Modal
+  const [notesModalOpen, setNotesModalOpen] = useState(false);
+  const [selectedNotesProject, setSelectedNotesProject] = useState<Project | null>(null);
+
+  const handleOpenNotes = (proj: Project) => {
+    setSelectedNotesProject(proj);
+    setNotesModalOpen(true);
+  };
+
   // Strict Department Route Guard: Only CEO and Civil / Site Engineering are permitted
   useEffect(() => {
     if (!authLoading) {
@@ -184,7 +198,10 @@ export default function CivilSiteMaster() {
     setLoading(true);
 
     const [projectsRes, reportsRes, snagsRes, boqRes, surveysRes] = await Promise.all([
-      supabase.from('projects').select('id, project_code, project_name').order('created_at', { ascending: false }),
+      supabase
+        .from('projects')
+        .select('id, project_code, project_name, name, company_name, status')
+        .order('name', { ascending: true }),
       supabase
         .from('daily_site_reports')
         .select(`
@@ -221,7 +238,14 @@ export default function CivilSiteMaster() {
     ]);
 
     if (projectsRes.data) {
-      const projData = projectsRes.data as Project[];
+      const projData = (projectsRes.data as any[]).map((p) => ({
+        id: p.id,
+        project_code: p.project_code || (p.name ? p.name.substring(0, 4).toUpperCase() : 'PROJ'),
+        project_name: p.name || p.project_name || 'Untitled Project',
+        name: p.name || p.project_name || 'Untitled Project',
+        company_name: p.company_name || '',
+        status: p.status || 'Active',
+      })) as Project[];
       setProjects(projData);
       if (projData.length > 0) {
         setDsrForm((prev) => ({ ...prev, project_id: prev.project_id || projData[0].id }));
@@ -540,6 +564,20 @@ export default function CivilSiteMaster() {
               <Plus className="w-4 h-4 text-[#72B0AB]" /> Archive Site Survey
             </button>
           )}
+
+          <button
+            onClick={() => {
+              const target = selectedProjectId !== 'all'
+                ? projects.find((p) => p.id === selectedProjectId) || projects[0]
+                : projects[0];
+              if (target) handleOpenNotes(target);
+            }}
+            className="px-4 py-2 bg-[#B89D47]/15 hover:bg-[#B89D47]/25 text-[#053229] border border-[#B89D47]/40 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-xs cursor-pointer"
+            title="Site Notes & Blockers"
+          >
+            <StickyNote className="w-4 h-4 text-[#B89D47]" />
+            <span>Site Notes &amp; Blockers</span>
+          </button>
         </div>
       </div>
 
@@ -630,9 +668,23 @@ export default function CivilSiteMaster() {
                     : 'bg-white border-[#A78D78]/30 hover:border-[#A78D78]'
                 }`}
               >
-                <span className="font-mono text-[10px] font-bold text-[#355E58] bg-[#E1D4C2]/50 px-1.5 py-0.5 rounded">
-                  {p.project_code}
-                </span>
+                <div className="flex items-start justify-between gap-1">
+                  <span className="font-mono text-[10px] font-bold text-[#355E58] bg-[#E1D4C2]/50 px-1.5 py-0.5 rounded">
+                    {p.project_code}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleOpenNotes(p);
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold text-[#053229] bg-[#E1D4C2]/40 hover:bg-[#B89D47]/20 hover:text-[#053229] rounded border border-[#A78D78]/30 transition-colors"
+                    title="Site Notes & Blockers"
+                  >
+                    <StickyNote className="w-3 h-3 text-[#B89D47]" />
+                    <span>Notes</span>
+                  </button>
+                </div>
                 <div className="font-bold text-xs text-[#053229] mt-1 truncate">{p.project_name}</div>
               </div>
             ))}
@@ -1544,6 +1596,14 @@ export default function CivilSiteMaster() {
           </div>
         </div>
       )}
+
+      {/* Cross-Departmental Project Notes Modal */}
+      <ProjectNotesModal
+        isOpen={notesModalOpen}
+        onClose={() => setNotesModalOpen(false)}
+        project={selectedNotesProject}
+        currentDepartment="site_engineering"
+      />
 
     </div>
   );
