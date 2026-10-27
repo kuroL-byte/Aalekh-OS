@@ -4,11 +4,35 @@
     "user_id": "35d1b91a-cab6-4a8c-b745-17ae3340c8f3",
     "date": "2026-10-27",
     "status": "present",
-    "check_in": "11:50 AM",
+    "check_in": "02:39 PM",
     "check_out": "06:30 PM",
     "location": "Studio",
     "notes": "Late Remark: First login recorded after 10:15 AM",
-    "updated_at": "2026-10-27T06:20:19.359Z",
+    "updated_at": "2026-10-27T09:10:07.274Z",
+    "updated_by": "hr_manager"
+  },
+  "794f7040-c08d-4a7c-9796-e15163a1b2a5_2026-10-27": {
+    "id": "794f7040-c08d-4a7c-9796-e15163a1b2a5_2026-10-27",
+    "user_id": "794f7040-c08d-4a7c-9796-e15163a1b2a5",
+    "date": "2026-10-27",
+    "status": "present",
+    "check_in": "02:28 PM",
+    "check_out": "06:30 PM",
+    "location": "Studio",
+    "notes": "Late Remark: First login recorded after 10:15 AM",
+    "updated_at": "2026-10-27T08:58:16.750Z",
+    "updated_by": "hr_manager"
+  },
+  "e934f0db-7885-4952-ac55-99ee0d92d9e0_2026-10-27": {
+    "id": "e934f0db-7885-4952-ac55-99ee0d92d9e0_2026-10-27",
+    "user_id": "e934f0db-7885-4952-ac55-99ee0d92d9e0",
+    "date": "2026-10-27",
+    "status": "present",
+    "check_in": "02:34 PM",
+    "check_out": "06:30 PM",
+    "location": "Studio",
+    "notes": "Late Remark: First login recorded after 10:15 AM",
+    "updated_at": "2026-10-27T09:04:13.749Z",
     "updated_by": "hr_manager"
   }
 }
