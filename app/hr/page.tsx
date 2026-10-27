@@ -886,23 +886,43 @@ export default function PeopleAndHRHub() {
           </p>
         </div>
 
-        {/* Leaves & Scheduled Syncs */}
+        {/* Top KPI Card 4: MEMBER ATTENDANCE */}
         <div
-          onClick={() => setActiveTab('leaves')}
-          className="bg-white border border-[#A78D78]/25 rounded-2xl p-4 shadow-xs hover:border-[#FE9179]/50 transition-all cursor-pointer group"
+          onClick={() => setActiveTab('attendance')}
+          className={`border rounded-2xl p-4 shadow-xs transition-all cursor-pointer group ${
+            activeTab === 'attendance'
+              ? 'bg-[#053229] text-[#E1D4C2] border-[#72B0AB]/50 ring-2 ring-[#72B0AB]/30 shadow-md'
+              : 'bg-white border-[#A78D78]/25 hover:border-[#72B0AB]/50'
+          }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#FE9179]">
-              Leaves &amp; Governance
+            <span
+              className={`text-[10px] font-mono font-bold uppercase tracking-wider ${
+                activeTab === 'attendance' ? 'text-[#BCDDDC]' : 'text-[#355E58]'
+              }`}
+            >
+              MEMBER ATTENDANCE
             </span>
-            <CalendarDays className="w-4 h-4 text-[#FE9179] group-hover:scale-110 transition-transform" />
+            <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[9px] font-mono font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              Live Log
+            </span>
           </div>
-          <div className="text-2xl font-black text-[#053229] mt-1">
-            {pendingLeaves.length} <span className="text-xs font-bold text-[#FE9179]">Awaiting Signoff</span>
+          <div
+            className={`text-2xl font-black mt-1 ${
+              activeTab === 'attendance' ? 'text-[#E1D4C2]' : 'text-[#053229]'
+            }`}
+          >
+            {activePersonnelCount} <span className="text-xs font-bold text-emerald-400">Present Today</span>
           </div>
-          <p className="text-[11px] text-[#355E58] mt-0.5 font-mono">
-            {meetings.filter((m) => m.status === 'scheduled').length} syncs scheduled
-          </p>
+          <div
+            className={`text-[11px] mt-0.5 font-mono flex items-center justify-between ${
+              activeTab === 'attendance' ? 'text-[#BCDDDC]' : 'text-[#A78D78]'
+            }`}
+          >
+            <span>0 Absent</span>
+            <span className="font-semibold text-[#72B0AB]">Min Req: 25 Days</span>
+          </div>
         </div>
       </div>
 
@@ -1050,12 +1070,16 @@ export default function PeopleAndHRHub() {
           onClick={() => setActiveTab('attendance')}
           className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${
             activeTab === 'attendance'
-              ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
+              ? 'bg-[#053229] text-[#E1D4C2] shadow-xs ring-1 ring-[#72B0AB]/40'
               : 'bg-white border border-[#A78D78]/30 text-[#355E58] hover:bg-[#FAF8F5]'
           }`}
         >
-          <Clock className="w-3.5 h-3.5 text-[#72B0AB]" />
-          <span>Member Attendance ({activePersonnelCount})</span>
+          <CalendarDays className="w-3.5 h-3.5 text-[#72B0AB]" />
+          <span>Member Attendance {activeTab === 'attendance' ? '(Active)' : ''}</span>
+          <span className="ml-1 px-1.5 py-0.2 rounded-full text-[9px] font-mono font-bold bg-emerald-500/20 text-emerald-600 border border-emerald-500/30 flex items-center gap-1">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+            Live Log
+          </span>
         </button>
 
         <button

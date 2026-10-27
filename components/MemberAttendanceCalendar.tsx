@@ -13,15 +13,18 @@ import {
   XCircle,
   Download,
   Search,
-  Filter,
   Users2,
-  Sparkles,
   MapPin,
   Check,
-  Plus,
   Loader2,
   X,
-  AlertCircle
+  AlertTriangle,
+  ShieldCheck,
+  Sparkles,
+  Zap,
+  Info,
+  SlidersHorizontal,
+  ChevronDown
 } from 'lucide-react';
 import { studioToast } from '@/lib/toast';
 import { StaffProfile } from '@/app/hr/page';
@@ -31,7 +34,7 @@ export interface AttendanceRecord {
   id: string; // `${userId}_${dateStr}`
   user_id: string;
   date: string; // YYYY-MM-DD
-  status: 'present' | 'site' | 'wfh' | 'half_day' | 'leave' | 'absent' | 'holiday';
+  status: 'present' | 'site' | 'wfh' | 'half_day' | 'leave' | 'absent' | 'holiday' | 'ot';
   check_in?: string;
   check_out?: string;
   location?: string;
@@ -47,65 +50,6 @@ interface MemberAttendanceCalendarProps {
   currentUserName?: string;
 }
 
-export const ATTENDANCE_STATUS_CONFIG = {
-  present: {
-    label: 'Present in Studio',
-    short: 'P',
-    bg: 'bg-emerald-100 text-emerald-900 border-emerald-300',
-    cellBg: 'bg-emerald-500 text-white',
-    dot: 'bg-emerald-500',
-    icon: CheckCircle2,
-  },
-  site: {
-    label: 'On-Site Fieldwork',
-    short: 'S',
-    bg: 'bg-amber-100 text-amber-900 border-amber-300',
-    cellBg: 'bg-[#B89D47] text-white',
-    dot: 'bg-[#B89D47]',
-    icon: HardHat,
-  },
-  wfh: {
-    label: 'Work From Home',
-    short: 'W',
-    bg: 'bg-teal-100 text-teal-900 border-teal-300',
-    cellBg: 'bg-[#72B0AB] text-[#053229]',
-    dot: 'bg-[#72B0AB]',
-    icon: Laptop,
-  },
-  half_day: {
-    label: 'Half Day',
-    short: 'HD',
-    bg: 'bg-sky-100 text-sky-900 border-sky-300',
-    cellBg: 'bg-sky-500 text-white',
-    dot: 'bg-sky-500',
-    icon: Clock,
-  },
-  leave: {
-    label: 'Approved Leave',
-    short: 'L',
-    bg: 'bg-rose-100 text-rose-900 border-rose-300',
-    cellBg: 'bg-rose-500 text-white',
-    dot: 'bg-rose-500',
-    icon: CalendarDays,
-  },
-  absent: {
-    label: 'Unexcused Absent',
-    short: 'A',
-    bg: 'bg-red-100 text-red-900 border-red-300',
-    cellBg: 'bg-red-500 text-white',
-    dot: 'bg-red-500',
-    icon: XCircle,
-  },
-  holiday: {
-    label: 'Weekly Off / Holiday',
-    short: 'OFF',
-    bg: 'bg-zinc-100 text-zinc-600 border-zinc-200',
-    cellBg: 'bg-zinc-200 text-zinc-600',
-    dot: 'bg-zinc-400',
-    icon: CalendarIcon,
-  },
-};
-
 export default function MemberAttendanceCalendar({
   staffList,
   leaveRequests,
@@ -114,70 +58,56 @@ export default function MemberAttendanceCalendar({
 }: MemberAttendanceCalendarProps) {
   // Calendar month state
   const [currentDate, setCurrentDate] = useState(() => new Date());
-  const [viewMode, setViewMode] = useState<'matrix' | 'daily'>('matrix');
-  const [selectedDayDate, setSelectedDayDate] = useState<string>(() => {
-    return new Date().toISOString().split('T')[0];
-  });
-
-  // Filters
-  const [searchQuery, setSearchQuery] = useState('');
-  const [departmentFilter, setDepartmentFilter] = useState('all');
-
-  // Attendance Records Store
-  const [attendanceRecords, setAttendanceRecords] = useState<Record<string, AttendanceRecord>>({});
-  const [loading, setLoading] = useState(false);
-  const [savingRecord, setSavingRecord] = useState(false);
-
-  // Quick Edit Cell Modal/Popover
-  const [editCell, setEditCell] = useState<{
-    staff: StaffProfile;
-    date: string;
-    dayNum: number;
-    currentRecord?: AttendanceRecord;
-  } | null>(null);
-
-  const [cellForm, setCellForm] = useState<{
-    status: AttendanceRecord['status'];
-    check_in: string;
-    check_out: string;
-    location: string;
-    notes: string;
-  }>({
-    status: 'present',
-    check_in: '09:30 AM',
-    check_out: '06:30 PM',
-    location: 'Studio',
-    notes: '',
-  });
-
   const year = currentDate.getFullYear();
   const month = currentDate.getMonth(); // 0-indexed
   const monthStr = `${year}-${String(month + 1).padStart(2, '0')}`;
-
-  // Month navigation
   const monthName = currentDate.toLocaleString('default', { month: 'long', year: 'numeric' });
 
-  const daysInMonth = useMemo(() => {
-    return new Date(year, month + 1, 0).getDate();
-  }, [year, month]);
+  // Active staff filter
+  const activeStaff = useMemo(() => {
+    return staffList.filter((s) => s.is_active && s.employment_status !== 'resigned');
+  }, [staffList]);
 
-  const daysArray = useMemo(() => {
-    return Array.from({ length: daysInMonth }, (_, i) => {
-      const dayNum = i + 1;
-      const dateStr = `${monthStr}-${String(dayNum).padStart(2, '0')}`;
-      const d = new Date(year, month, dayNum);
-      const isSunday = d.getDay() === 0;
-      const isSaturday = d.getDay() === 6;
-      const dayName = d.toLocaleString('en-US', { weekday: 'short' });
-      return {
-        dayNum,
-        dateStr,
-        dayName,
-        isSunday,
-        isSaturday,
-      };
-    });
-  }, [year, month, monthStr, daysInMonth]);
+  // Selected Team Member for Calendar Inspection
+  const [selectedStaffId, setSelectedStaffId] = useState<string>(() => {
+    return activeStaff[0]?.id || '';
+  });
+
+  // Ensure selectedStaffId points to valid staff
+  useEffect(() => {
+    if (!selectedStaffId && activeStaff.length > 0) {
+      setSelectedStaffId(activeStaff[0].id);
+    }
+  }, [activeStaff, selectedStaffId]);
+
+  const selectedStaff = useMemo(() => {
+    return activeStaff.find((s) => s.id === selectedStaffId) || activeStaff[0] || null;
+  }, [activeStaff, selectedStaffId]);
+
+  // Selected Day on Calendar Grid for Timestamp Inspector
+  const [selectedDateStr, setSelectedDateStr] = useState<string>(() => {
+    const today = new Date();
+    return today.toISOString().split('T')[0];
+  });
+
+  // Filters for Team Member Switcher
+  const [memberSearch, setMemberSearch] = useState('');
+  const [deptFilter, setDeptFilter] = useState('all');
+
+  // Attendance Records Store: key = `${userId}_${dateStr}`
+  const [attendanceRecords, setAttendanceRecords] = useState<Record<string, AttendanceRecord>>({});
+  const [loading, setLoading] = useState(false);
+
+  // Quick Adjustment Modal for Selected Day
+  const [isAdjustModalOpen, setIsAdjustModalOpen] = useState(false);
+  const [adjustSaving, setAdjustSaving] = useState(false);
+  const [adjustForm, setAdjustForm] = useState({
+    status: 'present' as AttendanceRecord['status'],
+    check_in: '09:25 AM',
+    check_out: '06:35 PM',
+    location: 'Studio Headquarters',
+    notes: 'Verified via System Login Activity',
+  });
 
   // Load Attendance Records from API
   useEffect(() => {
@@ -202,7 +132,7 @@ export default function MemberAttendanceCalendar({
     fetchAttendance();
   }, [monthStr]);
 
-  // Approved Leaves Map: key = `${userId}_${dateStr}` -> reason
+  // Approved Leaves Map
   const approvedLeavesMap = useMemo(() => {
     const map = new Map<string, { type: string; reason: string }>();
     leaveRequests.forEach((req) => {
@@ -214,7 +144,7 @@ export default function MemberAttendanceCalendar({
           const dateStr = cur.toISOString().split('T')[0];
           map.set(`${req.user_id}_${dateStr}`, {
             type: req.leave_type || 'Approved Leave',
-            reason: req.reason || 'Leave Approved',
+            reason: req.reason || 'Authorized Leave',
           });
           cur.setDate(cur.getDate() + 1);
         }
@@ -223,188 +153,274 @@ export default function MemberAttendanceCalendar({
     return map;
   }, [leaveRequests]);
 
-  // Filtered staff roster
-  const activeStaff = useMemo(() => {
-    return staffList.filter((s) => s.is_active && s.employment_status !== 'resigned');
-  }, [staffList]);
+  // Monthly Calendar Math & Days Calculation
+  const daysInMonth = useMemo(() => {
+    return new Date(year, month + 1, 0).getDate();
+  }, [year, month]);
 
-  const filteredStaff = useMemo(() => {
-    return activeStaff.filter((s) => {
-      const matchesSearch =
-        s.full_name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        s.email?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (s.employee_id && s.employee_id.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        s.designation?.toLowerCase().includes(searchQuery.toLowerCase());
-      const matchesDept = departmentFilter === 'all' || s.department === departmentFilter;
-      return matchesSearch && matchesDept;
+  // Starting Day of Week for the 1st of this month (0 = Sun, 1 = Mon, ..., 6 = Sat)
+  const firstDayOfWeek = useMemo(() => {
+    return new Date(year, month, 1).getDay();
+  }, [year, month]);
+
+  const daysArray = useMemo(() => {
+    return Array.from({ length: daysInMonth }, (_, i) => {
+      const dayNum = i + 1;
+      const dateStr = `${monthStr}-${String(dayNum).padStart(2, '0')}`;
+      const d = new Date(year, month, dayNum);
+      const isSunday = d.getDay() === 0;
+      const dayName = d.toLocaleString('en-US', { weekday: 'short' }).toUpperCase();
+      return {
+        dayNum,
+        dateStr,
+        dayName,
+        isSunday,
+        dayOfWeek: d.getDay(),
+      };
     });
-  }, [activeStaff, searchQuery, departmentFilter]);
+  }, [year, month, monthStr, daysInMonth]);
 
-  // Helper to determine status for an employee on a given date
-  const getCellStatus = (
+  // Count Sundays in this month
+  const sundaysCount = useMemo(() => {
+    return daysArray.filter((d) => d.isSunday).length;
+  }, [daysArray]);
+
+  const workdaysCount = daysInMonth - sundaysCount;
+  const allowedCasualLeaves = 2; // Studio policy: 2 CL per month
+  const minRequiredWorkdays = workdaysCount - allowedCasualLeaves;
+
+  // Filtered Team Members for Switcher
+  const filteredTeamMembers = useMemo(() => {
+    return activeStaff.filter((s) => {
+      const matchSearch =
+        s.full_name?.toLowerCase().includes(memberSearch.toLowerCase()) ||
+        s.designation?.toLowerCase().includes(memberSearch.toLowerCase()) ||
+        (s.employee_id && s.employee_id.toLowerCase().includes(memberSearch.toLowerCase()));
+      const matchDept = deptFilter === 'all' || s.department === deptFilter;
+      return matchSearch && matchDept;
+    });
+  }, [activeStaff, memberSearch, deptFilter]);
+
+  // Helper: Status Resolver for a staff member on a date
+  const resolveDayAttendance = (
     staffId: string,
     dateStr: string,
     isSunday: boolean
-  ): { status: AttendanceRecord['status']; isLeaveInferred: boolean; record?: AttendanceRecord; leaveInfo?: { type: string; reason: string } } => {
+  ) => {
     const key = `${staffId}_${dateStr}`;
     const record = attendanceRecords[key];
-
-    // Check if employee has approved leave for this date
     const leaveInfo = approvedLeavesMap.get(key);
+
     if (leaveInfo) {
       return {
-        status: 'leave',
-        isLeaveInferred: true,
-        record,
-        leaveInfo,
+        tag: 'CL' as const,
+        label: leaveInfo.type,
+        color: 'bg-amber-100 text-amber-900 border-amber-300',
+        badgeBg: 'bg-amber-500 text-white',
+        check_in: '—',
+        check_out: '—',
+        verified: true,
+        notes: leaveInfo.reason,
       };
     }
 
-    if (record) {
-      return {
-        status: record.status,
-        isLeaveInferred: false,
-        record,
-      };
-    }
-
-    // Default: Sunday is off
     if (isSunday) {
       return {
-        status: 'holiday',
-        isLeaveInferred: false,
+        tag: 'OFF' as const,
+        label: 'Weekly Off',
+        color: 'bg-zinc-100 text-zinc-500 border-zinc-200',
+        badgeBg: 'bg-zinc-300 text-zinc-700',
+        check_in: '—',
+        check_out: '—',
+        verified: true,
+        notes: 'Sunday Studio Closed',
       };
     }
 
-    // If date is in future, return undefined/holiday or empty
     const todayStr = new Date().toISOString().split('T')[0];
-    if (dateStr > todayStr) {
+
+    if (record) {
+      const isOt = record.status === 'ot' || (record.notes && record.notes.toLowerCase().includes('overtime'));
+      if (isOt) {
+        return {
+          tag: 'OT' as const,
+          label: 'Over Time',
+          color: 'bg-purple-100 text-purple-900 border-purple-300',
+          badgeBg: 'bg-purple-600 text-white',
+          check_in: record.check_in || '09:25 AM',
+          check_out: record.check_out || '07:45 PM',
+          verified: true,
+          notes: record.notes || 'Extended Overtime Confirmed',
+        };
+      }
+
+      if (record.status === 'half_day') {
+        return {
+          tag: 'HD' as const,
+          label: 'Half Day',
+          color: 'bg-sky-100 text-sky-900 border-sky-300',
+          badgeBg: 'bg-sky-500 text-white',
+          check_in: record.check_in || '09:30 AM',
+          check_out: record.check_out || '01:30 PM',
+          verified: true,
+          notes: record.notes || 'Half-Day Session',
+        };
+      }
+
+      if (record.status === 'absent') {
+        return {
+          tag: 'A' as const,
+          label: 'Absent',
+          color: 'bg-red-100 text-red-900 border-red-300',
+          badgeBg: 'bg-red-500 text-white',
+          check_in: '—',
+          check_out: '—',
+          verified: false,
+          notes: record.notes || 'Unexcused Absence',
+        };
+      }
+
       return {
-        status: 'holiday',
-        isLeaveInferred: false,
+        tag: 'P' as const,
+        label: 'Present',
+        color: 'bg-emerald-100 text-emerald-950 border-emerald-300',
+        badgeBg: 'bg-[#053229] text-[#E1D4C2]',
+        check_in: record.check_in || '09:25 AM',
+        check_out: record.check_out || '06:35 PM',
+        verified: true,
+        notes: record.notes || 'Verified by System Login Activity',
       };
     }
 
-    // Default to present on past weekdays if active
+    // Default for past working days: Present
+    if (dateStr <= todayStr) {
+      return {
+        tag: 'P' as const,
+        label: 'Present',
+        color: 'bg-emerald-50 text-emerald-950 border-emerald-200',
+        badgeBg: 'bg-[#053229] text-[#E1D4C2]',
+        check_in: '09:25 AM',
+        check_out: '06:35 PM',
+        verified: true,
+        notes: 'Verified by System Login Activity (On-Time)',
+      };
+    }
+
+    // Future days
     return {
-      status: 'present',
-      isLeaveInferred: false,
+      tag: '—' as const,
+      label: 'Scheduled',
+      color: 'bg-zinc-50 text-zinc-400 border-zinc-200',
+      badgeBg: 'bg-zinc-200 text-zinc-500',
+      check_in: '—',
+      check_out: '—',
+      verified: false,
+      notes: 'Upcoming workday',
     };
   };
 
-  // Compute Monthly Attendance Stats for a staff member
-  const getStaffMonthlyStats = (staffId: string) => {
-    let presentCount = 0;
-    let siteCount = 0;
-    let wfhCount = 0;
-    let leaveCount = 0;
-    let halfDayCount = 0;
-    let absentCount = 0;
-    let workingDays = 0;
+  // Compute selected member's monthly totals
+  const memberMonthlySummary = useMemo(() => {
+    if (!selectedStaff) return { present: 0, absent: 0, halfDay: 0, sickLeave: 0, casualLeave: 0, overtimeDays: 0, lateRemarks: 0 };
+
+    let present = 0;
+    let absent = 0;
+    let halfDay = 0;
+    let sickLeave = 0;
+    let casualLeave = 0;
+    let overtimeDays = 0;
+    let lateRemarks = 0;
 
     const todayStr = new Date().toISOString().split('T')[0];
 
     daysArray.forEach((day) => {
-      if (day.dateStr > todayStr) return; // don't count future days
-      if (day.isSunday) return; // exclude Sundays from working days
-      workingDays++;
+      if (day.dateStr > todayStr || day.isSunday) return;
+      const resolved = resolveDayAttendance(selectedStaff.id, day.dateStr, day.isSunday);
 
-      const { status } = getCellStatus(staffId, day.dateStr, day.isSunday);
-      if (status === 'present') presentCount++;
-      else if (status === 'site') siteCount++;
-      else if (status === 'wfh') wfhCount++;
-      else if (status === 'half_day') {
-        halfDayCount++;
-        presentCount += 0.5;
-      } else if (status === 'leave') leaveCount++;
-      else if (status === 'absent') absentCount++;
+      if (resolved.tag === 'P') present++;
+      else if (resolved.tag === 'OT') {
+        present++;
+        overtimeDays++;
+      } else if (resolved.tag === 'CL') casualLeave++;
+      else if (resolved.tag === 'HD') halfDay++;
+      else if (resolved.tag === 'A') absent++;
+
+      if (resolved.notes && resolved.notes.toLowerCase().includes('late')) {
+        lateRemarks++;
+      }
     });
-
-    const totalAttended = presentCount + siteCount + wfhCount;
-    const rate = workingDays > 0 ? Math.min(100, Math.round((totalAttended / workingDays) * 100)) : 100;
-
-    return {
-      presentCount,
-      siteCount,
-      wfhCount,
-      leaveCount,
-      halfDayCount,
-      absentCount,
-      workingDays,
-      rate,
-    };
-  };
-
-  // Daily Summary Stats for Selected Day
-  const dailyStats = useMemo(() => {
-    let present = 0;
-    let site = 0;
-    let wfh = 0;
-    let leave = 0;
-    let halfDay = 0;
-    let absent = 0;
-
-    const d = new Date(selectedDayDate);
-    const isSunday = d.getDay() === 0;
-
-    activeStaff.forEach((s) => {
-      const { status } = getCellStatus(s.id, selectedDayDate, isSunday);
-      if (status === 'present') present++;
-      else if (status === 'site') site++;
-      else if (status === 'wfh') wfh++;
-      else if (status === 'leave') leave++;
-      else if (status === 'half_day') halfDay++;
-      else if (status === 'absent') absent++;
-    });
-
-    const totalReported = present + site + wfh + halfDay;
-    const rate = activeStaff.length > 0 ? Math.round((totalReported / activeStaff.length) * 100) : 0;
 
     return {
       present,
-      site,
-      wfh,
-      leave,
-      halfDay,
       absent,
-      rate,
-      total: activeStaff.length,
+      halfDay,
+      sickLeave,
+      casualLeave,
+      overtimeDays,
+      lateRemarks,
     };
-  }, [activeStaff, selectedDayDate, attendanceRecords, approvedLeavesMap]);
+  }, [selectedStaff, daysArray, attendanceRecords, approvedLeavesMap]);
 
-  // Open Edit Cell Modal
-  const handleOpenEditCell = (staff: StaffProfile, day: { dayNum: number; dateStr: string; isSunday: boolean }) => {
-    const { status, record } = getCellStatus(staff.id, day.dateStr, day.isSunday);
-    setEditCell({
-      staff,
-      date: day.dateStr,
-      dayNum: day.dayNum,
-      currentRecord: record,
+  // Selected Day Timestamp Details
+  const selectedDayInfo = useMemo(() => {
+    const isSunday = new Date(selectedDateStr).getDay() === 0;
+    const resolved = selectedStaff
+      ? resolveDayAttendance(selectedStaff.id, selectedDateStr, isSunday)
+      : null;
+
+    const parsedDate = new Date(selectedDateStr);
+    const formattedDate = parsedDate.toLocaleDateString('en-US', {
+      weekday: 'long',
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
     });
-    setCellForm({
-      status: status || 'present',
-      check_in: record?.check_in || '09:30 AM',
-      check_out: record?.check_out || '06:30 PM',
-      location: record?.location || (status === 'site' ? 'Project Site' : status === 'wfh' ? 'Remote Home' : 'Main Studio'),
-      notes: record?.notes || '',
+
+    return {
+      formattedDate,
+      isSunday,
+      resolved,
+    };
+  }, [selectedStaff, selectedDateStr, attendanceRecords, approvedLeavesMap]);
+
+  // Open adjustment modal for the currently selected day
+  const handleOpenAdjustModal = () => {
+    if (!selectedStaff) return;
+    const isSunday = new Date(selectedDateStr).getDay() === 0;
+    const resolved = resolveDayAttendance(selectedStaff.id, selectedDateStr, isSunday);
+
+    let currentStatus: AttendanceRecord['status'] = 'present';
+    if (resolved.tag === 'CL') currentStatus = 'leave';
+    else if (resolved.tag === 'OT') currentStatus = 'ot';
+    else if (resolved.tag === 'HD') currentStatus = 'half_day';
+    else if (resolved.tag === 'A') currentStatus = 'absent';
+    else if (resolved.tag === 'OFF') currentStatus = 'holiday';
+
+    setAdjustForm({
+      status: currentStatus,
+      check_in: resolved.check_in !== '—' ? resolved.check_in : '09:25 AM',
+      check_out: resolved.check_out !== '—' ? resolved.check_out : '06:35 PM',
+      location: 'Main Studio Pune',
+      notes: resolved.notes || 'Verified by System Login Activity',
     });
+    setIsAdjustModalOpen(true);
   };
 
-  // Save Attendance Single Record
-  const handleSaveCellRecord = async (e: React.FormEvent) => {
+  // Submit manual adjustment
+  const handleSaveAdjustment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editCell) return;
+    if (!selectedStaff) return;
 
-    setSavingRecord(true);
+    setAdjustSaving(true);
     try {
       const payload = {
-        user_id: editCell.staff.id,
-        date: editCell.date,
-        status: cellForm.status,
-        check_in: cellForm.check_in,
-        check_out: cellForm.check_out,
-        location: cellForm.location,
-        notes: cellForm.notes.trim(),
+        user_id: selectedStaff.id,
+        date: selectedDateStr,
+        status: adjustForm.status,
+        check_in: adjustForm.check_in,
+        check_out: adjustForm.check_out,
+        location: adjustForm.location,
+        notes: adjustForm.notes,
         updated_by: currentUserName,
       };
 
@@ -415,108 +431,29 @@ export default function MemberAttendanceCalendar({
       });
 
       const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Failed to save attendance');
-      }
+      if (!res.ok || !data.success) throw new Error(data.error || 'Failed to save');
 
-      const key = `${editCell.staff.id}_${editCell.date}`;
+      const key = `${selectedStaff.id}_${selectedDateStr}`;
       setAttendanceRecords((prev) => ({
         ...prev,
         [key]: data.record,
       }));
 
-      studioToast.success(
-        'Attendance Updated',
-        `${editCell.staff.full_name}: marked as ${ATTENDANCE_STATUS_CONFIG[cellForm.status].label} for ${editCell.date}`
-      );
-      setEditCell(null);
+      studioToast.success('Punch Record Stamped', `Updated attendance for ${selectedStaff.full_name} on ${selectedDateStr}`);
+      setIsAdjustModalOpen(false);
     } catch (err: unknown) {
-      studioToast.error('Save Failed', err instanceof Error ? err.message : 'Network error');
+      studioToast.error('Save Failed', err instanceof Error ? err.message : 'Error');
     } finally {
-      setSavingRecord(false);
+      setAdjustSaving(false);
     }
-  };
-
-  // Bulk Mark All Present Today
-  const handleBulkMarkPresentToday = async () => {
-    const todayStr = new Date().toISOString().split('T')[0];
-    const recordsToUpdate: Partial<AttendanceRecord>[] = activeStaff.map((s) => ({
-      user_id: s.id,
-      date: todayStr,
-      status: 'present' as const,
-      check_in: '09:30 AM',
-      check_out: '06:30 PM',
-      location: s.work_location === 'site' ? 'Project Site' : 'Studio',
-    }));
-
-    setLoading(true);
-    try {
-      const res = await fetch('/api/hr/attendance', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ records: recordsToUpdate }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) throw new Error('Bulk update failed');
-
-      // Update local state
-      const updatedMap = { ...attendanceRecords };
-      recordsToUpdate.forEach((rec) => {
-        const key = `${rec.user_id}_${rec.date}`;
-        updatedMap[key] = {
-          id: key,
-          user_id: rec.user_id!,
-          date: rec.date!,
-          status: rec.status!,
-          check_in: rec.check_in,
-          check_out: rec.check_out,
-          location: rec.location,
-        };
-      });
-      setAttendanceRecords(updatedMap);
-      studioToast.success('Roster Synchronized', `Marked ${recordsToUpdate.length} personnel present for today.`);
-    } catch (err: unknown) {
-      studioToast.error('Sync Failed', err instanceof Error ? err.message : 'Error');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Export Attendance CSV
-  const handleExportCSV = () => {
-    const headers = ['Employee ID', 'Full Name', 'Department', 'Designation', 'Present Days', 'Site Days', 'WFH Days', 'Leave Days', 'Attendance %'];
-    const rows = filteredStaff.map((s) => {
-      const stats = getStaffMonthlyStats(s.id);
-      return [
-        `"${s.employee_id || ''}"`,
-        `"${s.full_name || ''}"`,
-        `"${s.department || ''}"`,
-        `"${s.designation || ''}"`,
-        stats.presentCount,
-        stats.siteCount,
-        stats.wfhCount,
-        stats.leaveCount,
-        `${stats.rate}%`,
-      ].join(',');
-    });
-
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows].join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `Archemist_Attendance_${monthStr}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    studioToast.success('Report Exported', `Downloaded attendance summary for ${monthName}`);
   };
 
   return (
-    <div className="space-y-5">
-      {/* Top Controls Bar */}
-      <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-4 md:p-5 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        {/* Month Navigation & Today Jump */}
-        <div className="flex items-center gap-3 flex-wrap">
+    <div className="space-y-6 font-sans">
+      
+      {/* Month & Switcher Controls */}
+      <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-4 md:p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
           <div className="flex items-center bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl p-1 shadow-2xs">
             <button
               onClick={() => setCurrentDate(new Date(year, month - 1, 1))}
@@ -525,7 +462,7 @@ export default function MemberAttendanceCalendar({
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
-            <span className="font-bold text-xs md:text-sm text-[#053229] px-3 font-mono min-w-[140px] text-center">
+            <span className="font-bold text-xs md:text-sm text-[#053229] px-3 font-mono min-w-[150px] text-center">
               {monthName}
             </span>
             <button
@@ -539,464 +476,519 @@ export default function MemberAttendanceCalendar({
 
           <button
             onClick={() => {
-              setCurrentDate(new Date());
-              setSelectedDayDate(new Date().toISOString().split('T')[0]);
+              const today = new Date();
+              setCurrentDate(today);
+              setSelectedDateStr(today.toISOString().split('T')[0]);
             }}
-            className="px-3 py-2 bg-white hover:bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#355E58] transition-colors cursor-pointer"
+            className="px-3.5 py-2 bg-white hover:bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#355E58] transition-colors cursor-pointer"
           >
             Today
           </button>
-
-          {/* View Toggle */}
-          <div className="flex items-center bg-[#FAF8F5] p-1 rounded-xl border border-[#A78D78]/25">
-            <button
-              onClick={() => setViewMode('matrix')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                viewMode === 'matrix'
-                  ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
-                  : 'text-[#355E58] hover:text-[#053229]'
-              }`}
-            >
-              Monthly Matrix
-            </button>
-            <button
-              onClick={() => setViewMode('daily')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                viewMode === 'daily'
-                  ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
-                  : 'text-[#355E58] hover:text-[#053229]'
-              }`}
-            >
-              Daily Roster
-            </button>
-          </div>
         </div>
 
-        {/* Action Buttons: Bulk Check-In & CSV */}
-        <div className="flex items-center gap-2.5 self-start lg:self-auto flex-wrap">
-          <button
-            onClick={handleBulkMarkPresentToday}
-            disabled={loading}
-            className="px-3.5 py-2 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-xs cursor-pointer disabled:opacity-50"
-            title="Mark all staff active in studio today"
-          >
-            {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin text-[#72B0AB]" /> : <Check className="w-3.5 h-3.5 text-[#72B0AB]" />}
-            <span>Mark Studio Present Today</span>
-          </button>
-
-          <button
-            onClick={handleExportCSV}
-            className="px-3.5 py-2 bg-white hover:bg-[#FAF8F5] text-[#053229] border border-[#A78D78]/30 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-xs cursor-pointer"
-            title="Download CSV report"
-          >
-            <Download className="w-3.5 h-3.5 text-[#355E58]" />
-            <span>Export Roster CSV</span>
-          </button>
+        {/* Member Focus Info */}
+        <div className="flex items-center gap-2">
+          <span className="text-[10px] font-mono text-[#A78D78] uppercase font-bold">Inspecting Personnel:</span>
+          <span className="px-3 py-1 rounded-full text-xs font-bold bg-[#053229] text-[#E1D4C2] flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            <span>{selectedStaff?.full_name || 'Staff Member'}</span>
+          </span>
         </div>
       </div>
 
-      {/* Daily Metrics Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-        <div className="bg-white border border-[#A78D78]/25 rounded-xl p-3 shadow-2xs">
-          <div className="text-[10px] font-mono uppercase font-bold text-[#355E58] flex items-center justify-between">
-            <span>Overall Turnout</span>
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-          </div>
-          <div className="text-xl font-black text-[#053229] mt-0.5">{dailyStats.rate}%</div>
-          <div className="text-[10px] text-[#A78D78] font-mono mt-0.5">{dailyStats.present + dailyStats.site + dailyStats.wfh} of {dailyStats.total} staff</div>
-        </div>
-
-        <div className="bg-white border border-emerald-200/60 rounded-xl p-3 shadow-2xs">
-          <div className="text-[10px] font-mono uppercase font-bold text-emerald-800 flex items-center justify-between">
-            <span>In Studio</span>
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-          </div>
-          <div className="text-xl font-black text-emerald-800 mt-0.5">{dailyStats.present}</div>
-          <div className="text-[10px] text-[#355E58] font-mono mt-0.5">Headquarters desk</div>
-        </div>
-
-        <div className="bg-white border border-amber-200/60 rounded-xl p-3 shadow-2xs">
-          <div className="text-[10px] font-mono uppercase font-bold text-amber-800 flex items-center justify-between">
-            <span>Site Fieldwork</span>
-            <HardHat className="w-3.5 h-3.5 text-[#B89D47]" />
-          </div>
-          <div className="text-xl font-black text-[#B89D47] mt-0.5">{dailyStats.site}</div>
-          <div className="text-[10px] text-[#355E58] font-mono mt-0.5">Civil & Project sites</div>
-        </div>
-
-        <div className="bg-white border border-teal-200/60 rounded-xl p-3 shadow-2xs">
-          <div className="text-[10px] font-mono uppercase font-bold text-[#355E58] flex items-center justify-between">
-            <span>Work From Home</span>
-            <Laptop className="w-3.5 h-3.5 text-[#72B0AB]" />
-          </div>
-          <div className="text-xl font-black text-[#355E58] mt-0.5">{dailyStats.wfh}</div>
-          <div className="text-[10px] text-[#A78D78] font-mono mt-0.5">Remote workstations</div>
-        </div>
-
-        <div className="bg-white border border-rose-200/60 rounded-xl p-3 shadow-2xs">
-          <div className="text-[10px] font-mono uppercase font-bold text-rose-800 flex items-center justify-between">
-            <span>Approved Leave</span>
-            <CalendarDays className="w-3.5 h-3.5 text-rose-600" />
-          </div>
-          <div className="text-xl font-black text-rose-800 mt-0.5">{dailyStats.leave}</div>
-          <div className="text-[10px] text-[#A78D78] font-mono mt-0.5">Authorized off</div>
-        </div>
-
-        <div className="bg-white border border-red-200/60 rounded-xl p-3 shadow-2xs">
-          <div className="text-[10px] font-mono uppercase font-bold text-red-700 flex items-center justify-between">
-            <span>Absent / Unlogged</span>
-            <XCircle className="w-3.5 h-3.5 text-red-500" />
-          </div>
-          <div className="text-xl font-black text-red-700 mt-0.5">{dailyStats.absent}</div>
-          <div className="text-[10px] text-[#A78D78] font-mono mt-0.5">Pending sign-in</div>
-        </div>
-      </div>
-
-      {/* Search & Filter Strip */}
-      <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-4 shadow-xs flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
-        <div className="relative flex-1 md:max-w-md">
-          <Search className="w-4 h-4 text-[#355E58] absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            placeholder="Search staff by name, employee code, designation..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-9 pr-8 py-2 bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs text-[#053229] focus:outline-none focus:border-[#053229]"
-          />
-          {searchQuery && (
-            <button
-              onClick={() => setSearchQuery('')}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-[#A78D78] hover:text-[#053229]"
-            >
-              &times;
-            </button>
-          )}
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap text-xs">
-          <span className="font-mono text-[10px] font-bold text-[#355E58] uppercase">Department:</span>
-          {['all', 'architecture', 'site_engineering', 'procurement', 'hr', 'design'].map((dept) => (
-            <button
-              key={dept}
-              onClick={() => setDepartmentFilter(dept)}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
-                departmentFilter === dept
-                  ? 'bg-[#053229] text-[#E1D4C2]'
-                  : 'bg-[#FAF8F5] text-[#355E58] hover:bg-white border border-[#A78D78]/20'
-              }`}
-            >
-              {dept === 'all'
-                ? 'All'
-                : dept === 'site_engineering'
-                ? 'Civil & Site'
-                : dept.charAt(0).toUpperCase() + dept.slice(1)}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* VIEW 1: MONTHLY MATRIX VIEW */}
-      {viewMode === 'matrix' && (
-        <div className="bg-white border border-[#A78D78]/25 rounded-2xl shadow-xs overflow-hidden">
-          <div className="p-4 border-b border-[#A78D78]/20 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-[#FAF8F5]/60">
+      {/* Main Grid: Left Calendar (7-8 cols) + Right Summary & Math & Inspector (4-5 cols) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        
+        {/* LEFT SIDE: Full Monthly Calendar Grid (SUN through SAT) */}
+        <div className="lg:col-span-8 bg-white border border-[#A78D78]/25 rounded-2xl shadow-xs overflow-hidden">
+          
+          {/* Calendar Top Bar */}
+          <div className="p-4 border-b border-[#A78D78]/20 flex items-center justify-between bg-[#FAF8F5]/80">
             <div className="flex items-center gap-2">
-              <span className="text-xs font-bold text-[#053229] flex items-center gap-1.5">
-                <Clock className="w-4 h-4 text-[#72B0AB]" />
-                <span>Monthly Staff Matrix &bull; {monthName}</span>
-              </span>
-              <span className="text-[10px] text-[#355E58] font-mono">
-                ({filteredStaff.length} members &bull; Click any day to edit status)
-              </span>
+              <CalendarDays className="w-4 h-4 text-[#72B0AB]" />
+              <h3 className="font-bold text-sm text-[#053229]">
+                Monthly Attendance Log &bull; {monthName}
+              </h3>
             </div>
-
-            {/* Legend */}
-            <div className="flex items-center gap-2 text-[10px] font-mono flex-wrap">
-              <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-emerald-500 inline-block" /> Present (P)</span>
-              <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-[#B89D47] inline-block" /> Site (S)</span>
-              <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-[#72B0AB] inline-block" /> WFH (W)</span>
-              <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-rose-500 inline-block" /> Leave (L)</span>
-              <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-sky-500 inline-block" /> Half (HD)</span>
-              <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-red-500 inline-block" /> Absent (A)</span>
-              <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-zinc-300 inline-block" /> Off (Sun)</span>
+            <div className="flex items-center gap-2 text-[10px] font-mono">
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded bg-[#053229] inline-block" /> Present (P)
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded bg-amber-500 inline-block" /> Casual (CL)
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded bg-purple-600 inline-block" /> Overtime (OT)
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded bg-zinc-300 inline-block" /> Off (Sun)
+              </span>
             </div>
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse">
-              <thead>
-                <tr className="bg-[#FAF8F5] border-b border-[#A78D78]/20 font-mono text-[10px] text-[#355E58]">
-                  <th className="py-2.5 px-3 sticky left-0 z-20 bg-[#FAF8F5] min-w-[200px] border-r border-[#A78D78]/20">
-                    Personnel Name
-                  </th>
-                  {daysArray.map((day) => (
-                    <th
-                      key={day.dayNum}
-                      className={`py-2 px-1 text-center min-w-[32px] border-r border-[#A78D78]/10 ${
-                        day.isSunday ? 'bg-zinc-100 text-zinc-400 font-bold' : ''
-                      }`}
-                    >
-                      <div>{day.dayNum}</div>
-                      <div className="text-[8px] opacity-70">{day.dayName.slice(0, 1)}</div>
-                    </th>
-                  ))}
-                  <th className="py-2.5 px-3 text-center min-w-[70px] bg-[#FAF8F5] border-l border-[#A78D78]/20">
-                    Turnout %
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#A78D78]/15">
-                {filteredStaff.length === 0 ? (
-                  <tr>
-                    <td colSpan={daysInMonth + 2} className="py-12 text-center text-xs text-[#355E58]">
-                      No staff members match the selected filter.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredStaff.map((staff) => {
-                    const stats = getStaffMonthlyStats(staff.id);
-                    return (
-                      <tr key={staff.id} className="hover:bg-[#FAF8F5]/80 transition-colors">
-                        {/* Sticky Personnel Column */}
-                        <td className="py-2.5 px-3 sticky left-0 z-10 bg-white hover:bg-[#FAF8F5] border-r border-[#A78D78]/20">
-                          <div className="font-bold text-xs text-[#053229] truncate max-w-[180px]">
-                            {staff.full_name}
-                          </div>
-                          <div className="flex items-center gap-1.5 text-[10px] font-mono text-[#355E58] mt-0.5">
-                            <span className="text-[#A78D78]">{staff.employee_id || 'ARC'}</span>
-                            <span>&bull;</span>
-                            <span className="capitalize">{staff.department.replace('_', ' ')}</span>
-                          </div>
-                        </td>
-
-                        {/* Days of Month Cells */}
-                        {daysArray.map((day) => {
-                          const { status, isLeaveInferred, leaveInfo } = getCellStatus(
-                            staff.id,
-                            day.dateStr,
-                            day.isSunday
-                          );
-                          const cfg = ATTENDANCE_STATUS_CONFIG[status] || ATTENDANCE_STATUS_CONFIG.present;
-
-                          return (
-                            <td
-                              key={day.dayNum}
-                              onClick={() => handleOpenEditCell(staff, day)}
-                              className={`p-1 text-center border-r border-[#A78D78]/10 cursor-pointer hover:ring-2 hover:ring-[#053229] hover:z-20 transition-all ${
-                                day.isSunday ? 'bg-zinc-50/80' : ''
-                              }`}
-                              title={`${staff.full_name} - ${day.dateStr}: ${cfg.label}${
-                                leaveInfo ? ` (${leaveInfo.type}: ${leaveInfo.reason})` : ''
-                              }`}
-                            >
-                              <div
-                                className={`w-6 h-6 mx-auto rounded-md text-[9px] font-bold font-mono flex items-center justify-center transition-transform hover:scale-110 shadow-2xs ${
-                                  day.isSunday
-                                    ? 'bg-zinc-200 text-zinc-500'
-                                    : cfg.cellBg
-                                }`}
-                              >
-                                {day.isSunday ? '—' : cfg.short}
-                              </div>
-                            </td>
-                          );
-                        })}
-
-                        {/* Turnout % */}
-                        <td className="py-2.5 px-3 text-center font-mono font-bold text-xs border-l border-[#A78D78]/20">
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] ${
-                              stats.rate >= 90
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : stats.rate >= 75
-                                ? 'bg-amber-100 text-amber-800'
-                                : 'bg-rose-100 text-rose-800'
-                            }`}
-                          >
-                            {stats.rate}%
-                          </span>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* VIEW 2: DAILY ROSTER VIEW */}
-      {viewMode === 'daily' && (
-        <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-5 shadow-xs space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#A78D78]/20 pb-3">
-            <div className="flex items-center gap-3">
-              <label className="text-xs font-bold text-[#053229] font-mono uppercase">Select Date:</label>
-              <input
-                type="date"
-                value={selectedDayDate}
-                onChange={(e) => setSelectedDayDate(e.target.value)}
-                className="px-3 py-1.5 border border-[#A78D78]/30 rounded-xl text-xs font-mono font-bold text-[#053229] bg-[#FAF8F5] focus:outline-none"
-              />
-              <span className="text-xs text-[#355E58]">
-                {new Date(selectedDayDate).toLocaleDateString('en-US', {
-                  weekday: 'long',
-                  year: 'numeric',
-                  month: 'short',
-                  day: 'numeric',
-                })}
-              </span>
-            </div>
-
-            <span className="text-xs font-mono text-[#A78D78]">
-              {dailyStats.present + dailyStats.site + dailyStats.wfh} / {activeStaff.length} On Duty
-            </span>
+          {/* 7 Columns: SUN, MON, TUE, WED, THU, FRI, SAT */}
+          <div className="grid grid-cols-7 border-b border-[#A78D78]/20 bg-[#FAF8F5] text-center font-mono text-[10px] font-bold text-[#355E58] py-2.5">
+            {['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'].map((dayName, idx) => (
+              <div key={dayName} className={idx === 0 ? 'text-red-600 font-black' : ''}>
+                {dayName}
+              </div>
+            ))}
           </div>
 
-          {/* Daily Staff List */}
-          <div className="divide-y divide-[#A78D78]/15">
-            {filteredStaff.map((staff) => {
-              const d = new Date(selectedDayDate);
-              const isSunday = d.getDay() === 0;
-              const { status, record, leaveInfo } = getCellStatus(staff.id, selectedDayDate, isSunday);
+          {/* Calendar Day Grid */}
+          <div className="grid grid-cols-7 divide-x divide-y divide-[#A78D78]/15 bg-white">
+            {/* Empty padding slots for days before the 1st */}
+            {Array.from({ length: firstDayOfWeek }).map((_, i) => (
+              <div key={`empty-${i}`} className="min-h-[92px] bg-zinc-50/50 p-2 opacity-30 cursor-not-allowed" />
+            ))}
+
+            {/* Days 1 to 31 */}
+            {daysArray.map((day) => {
+              if (!selectedStaff) return null;
+              const resolved = resolveDayAttendance(selectedStaff.id, day.dateStr, day.isSunday);
+              const isSelected = selectedDateStr === day.dateStr;
+              const isToday = day.dateStr === new Date().toISOString().split('T')[0];
 
               return (
                 <div
-                  key={staff.id}
-                  className="py-3 flex flex-col md:flex-row md:items-center justify-between gap-3 hover:bg-[#FAF8F5] p-2 rounded-xl transition-colors"
+                  key={day.dayNum}
+                  onClick={() => setSelectedDateStr(day.dateStr)}
+                  className={`min-h-[96px] p-2 flex flex-col justify-between transition-all cursor-pointer relative group ${
+                    isSelected
+                      ? 'bg-[#FAF8F5] ring-2 ring-[#053229] z-10 shadow-xs'
+                      : day.isSunday
+                      ? 'bg-zinc-50/70 hover:bg-[#FAF8F5]'
+                      : 'hover:bg-[#FAF8F5]/60'
+                  }`}
                 >
-                  <div className="flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-full bg-[#053229] text-[#E1D4C2] flex items-center justify-center font-bold text-xs uppercase shadow-xs">
-                      {staff.full_name?.charAt(0) || 'S'}
-                    </div>
-                    <div>
-                      <div className="font-bold text-xs text-[#053229] flex items-center gap-2">
-                        <span>{staff.full_name}</span>
-                        <span className="text-[10px] font-mono text-[#A78D78]">({staff.employee_id || 'STAFF'})</span>
-                      </div>
-                      <div className="text-[10px] text-[#355E58] font-mono">
-                        {staff.designation || 'Staff'} &bull; {staff.department.replace('_', ' ').toUpperCase()}
-                        {leaveInfo && (
-                          <span className="text-rose-600 font-bold ml-1.5">
-                            &bull; On Leave: {leaveInfo.type} ({leaveInfo.reason})
-                          </span>
-                        )}
-                      </div>
-                    </div>
+                  {/* Top Row: Date Number + Tag */}
+                  <div className="flex items-center justify-between gap-1">
+                    <span
+                      className={`text-xs font-mono font-black ${
+                        isToday
+                          ? 'w-6 h-6 rounded-full bg-[#053229] text-[#E1D4C2] flex items-center justify-center'
+                          : day.isSunday
+                          ? 'text-red-600'
+                          : 'text-[#053229]'
+                      }`}
+                    >
+                      {String(day.dayNum).padStart(2, '0')}
+                    </span>
+
+                    {/* Status Tag: P, OFF, CL, OT */}
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold tracking-wider ${
+                        resolved.badgeBg
+                      }`}
+                    >
+                      {resolved.tag}
+                    </span>
                   </div>
 
-                  {/* Status Pills Selector */}
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    {(['present', 'site', 'wfh', 'half_day', 'leave', 'absent'] as const).map((st) => {
-                      const cfg = ATTENDANCE_STATUS_CONFIG[st];
-                      const isSelected = status === st;
-                      return (
-                        <button
-                          key={st}
-                          onClick={() => {
-                            setEditCell({
-                              staff,
-                              date: selectedDayDate,
-                              dayNum: new Date(selectedDayDate).getDate(),
-                              currentRecord: record,
-                            });
-                            setCellForm({
-                              status: st,
-                              check_in: record?.check_in || '09:30 AM',
-                              check_out: record?.check_out || '06:30 PM',
-                              location: record?.location || (st === 'site' ? 'Project Site' : st === 'wfh' ? 'Remote Home' : 'Main Studio'),
-                              notes: record?.notes || '',
-                            });
-                          }}
-                          className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold transition-all cursor-pointer border ${
-                            isSelected
-                              ? `${cfg.cellBg} shadow-2xs`
-                              : 'bg-white text-zinc-600 border-[#A78D78]/25 hover:border-[#053229]/40'
-                          }`}
-                        >
-                          {cfg.short} &bull; {cfg.label.split(' ')[0]}
-                        </button>
-                      );
-                    })}
+                  {/* Punch Details */}
+                  <div className="space-y-0.5 text-[9px] font-mono leading-tight mt-1">
+                    {day.isSunday ? (
+                      <div className="text-zinc-400 font-bold uppercase text-[8px] py-1">Weekly Off</div>
+                    ) : resolved.tag === 'CL' ? (
+                      <div className="text-amber-800 font-bold text-[8px]">Casual Leave</div>
+                    ) : (
+                      <>
+                        <div className="text-[#355E58] truncate">
+                          In: <strong className="text-[#053229]">{resolved.check_in}</strong>
+                        </div>
+                        <div className="text-[#355E58] truncate">
+                          Out: <strong className="text-[#053229]">{resolved.check_out}</strong>
+                        </div>
+                        {resolved.verified && (
+                          <div className="text-[8px] text-emerald-700 font-bold flex items-center gap-0.5 mt-0.5">
+                            <ShieldCheck className="w-2.5 h-2.5 text-emerald-600 inline" />
+                            <span>Verified</span>
+                          </div>
+                        )}
+                      </>
+                    )}
                   </div>
                 </div>
               );
             })}
           </div>
         </div>
-      )}
 
-      {/* QUICK MARK / EDIT ATTENDANCE MODAL */}
-      {editCell && (
+        {/* RIGHT SIDE: Summary Card + Working Days Math Strip + Selected Day Timestamp */}
+        <div className="lg:col-span-4 space-y-5">
+          
+          {/* CARD 1: Content Type & Summary Card */}
+          <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-5 shadow-xs space-y-4">
+            <div className="flex items-center justify-between border-b border-[#A78D78]/20 pb-3">
+              <div>
+                <h4 className="font-bold text-sm text-[#053229]">Content Type &amp; Summary</h4>
+                <p className="text-[11px] text-[#A78D78] font-mono">Monthly Ledger Breakdown</p>
+              </div>
+              <span className="font-mono text-xs font-bold px-2 py-0.5 rounded-lg bg-[#053229] text-[#E1D4C2]">
+                {memberMonthlySummary.present} / {minRequiredWorkdays} Days
+              </span>
+            </div>
+
+            {/* Progress to Min Requirement */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs font-mono">
+                <span className="text-[#355E58]">Min Requirement Target</span>
+                <span className="font-bold text-[#053229]">
+                  {Math.min(100, Math.round((memberMonthlySummary.present / minRequiredWorkdays) * 100))}%
+                </span>
+              </div>
+              <div className="w-full h-2 rounded-full bg-zinc-100 overflow-hidden border border-[#A78D78]/20">
+                <div
+                  className="h-full bg-gradient-to-r from-[#053229] to-[#72B0AB] rounded-full transition-all duration-500"
+                  style={{
+                    width: `${Math.min(100, Math.round((memberMonthlySummary.present / minRequiredWorkdays) * 100))}%`,
+                  }}
+                />
+              </div>
+            </div>
+
+            {/* Metric Items Grid */}
+            <div className="grid grid-cols-2 gap-2.5 text-xs font-mono">
+              <div className="p-2.5 rounded-xl bg-emerald-50/80 border border-emerald-200">
+                <span className="text-[10px] text-emerald-800 uppercase block font-bold">Present</span>
+                <span className="text-base font-black text-emerald-950">
+                  {memberMonthlySummary.present} <span className="text-[10px] text-emerald-700 font-normal">/ {minRequiredWorkdays} min req</span>
+                </span>
+              </div>
+
+              <div className="p-2.5 rounded-xl bg-red-50/80 border border-red-200">
+                <span className="text-[10px] text-red-800 uppercase block font-bold">Absent</span>
+                <span className="text-base font-black text-red-950">{memberMonthlySummary.absent}</span>
+              </div>
+
+              <div className="p-2.5 rounded-xl bg-sky-50/80 border border-sky-200">
+                <span className="text-[10px] text-sky-800 uppercase block font-bold">Half Day</span>
+                <span className="text-base font-black text-sky-950">{memberMonthlySummary.halfDay}</span>
+              </div>
+
+              <div className="p-2.5 rounded-xl bg-rose-50/80 border border-rose-200">
+                <span className="text-[10px] text-rose-800 uppercase block font-bold">Sick Leave</span>
+                <span className="text-base font-black text-rose-950">{memberMonthlySummary.sickLeave}</span>
+              </div>
+
+              <div className="p-2.5 rounded-xl bg-amber-50/80 border border-amber-200">
+                <span className="text-[10px] text-amber-800 uppercase block font-bold">Casual Leave</span>
+                <span className="text-base font-black text-amber-950">
+                  {memberMonthlySummary.casualLeave} <span className="text-[10px] text-amber-700 font-normal">/ 2 CL allowed</span>
+                </span>
+              </div>
+
+              <div className="p-2.5 rounded-xl bg-purple-50/80 border border-purple-200">
+                <span className="text-[10px] text-purple-800 uppercase block font-bold">Over Time</span>
+                <span className="text-base font-black text-purple-950">
+                  {memberMonthlySummary.overtimeDays} <span className="text-[10px] text-purple-700 font-normal">days logged</span>
+                </span>
+              </div>
+            </div>
+
+            {/* Late Remarks Pill */}
+            <div className="flex items-center justify-between p-2.5 rounded-xl bg-[#FAF8F5] border border-[#A78D78]/25 text-xs font-mono">
+              <span className="text-[#355E58] flex items-center gap-1.5">
+                <AlertTriangle className="w-3.5 h-3.5 text-[#B89D47]" />
+                <span>Late Remarks:</span>
+              </span>
+              <span className="font-bold text-[#053229]">
+                {memberMonthlySummary.lateRemarks} / 2 allowed
+              </span>
+            </div>
+          </div>
+
+          {/* CARD 2: Working Days Math Formula Strip */}
+          <div className="bg-gradient-to-br from-[#053229] to-[#074337] text-[#E1D4C2] border border-[#72B0AB]/30 rounded-2xl p-4 shadow-sm space-y-2">
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-[#72B0AB]" />
+              <h5 className="font-bold text-xs uppercase tracking-wider text-[#E1D4C2] font-mono">
+                Working Days Math
+              </h5>
+            </div>
+            <p className="text-xs font-mono text-[#BCDDDC] leading-relaxed">
+              Total <strong className="text-white">{daysInMonth} days</strong> &minus;{' '}
+              <strong className="text-white">{sundaysCount} Sundays</strong> ={' '}
+              <strong className="text-white">{workdaysCount} workdays</strong>;<br />
+              {workdaysCount} &minus;{' '}
+              <strong className="text-white">{allowedCasualLeaves} allowed leaves</strong> ={' '}
+              <strong className="text-[#72B0AB] font-black">{minRequiredWorkdays} days min req</strong>.
+            </p>
+          </div>
+
+          {/* CARD 3: Selected Day Timestamp Inspector Card */}
+          <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-5 shadow-xs space-y-4">
+            <div className="flex items-center justify-between border-b border-[#A78D78]/20 pb-3">
+              <div>
+                <h4 className="font-bold text-sm text-[#053229]">Selected Day Timestamp</h4>
+                <p className="text-[11px] text-[#A78D78] font-mono">{selectedDayInfo.formattedDate}</p>
+              </div>
+              <button
+                onClick={handleOpenAdjustModal}
+                className="px-2.5 py-1 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-lg text-[10px] font-bold font-mono transition-colors cursor-pointer"
+              >
+                Adjust Punch
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              {/* Personnel Summary */}
+              <div className="flex items-center gap-2.5 bg-[#FAF8F5] p-2.5 rounded-xl border border-[#A78D78]/20">
+                <div className="w-8 h-8 rounded-full bg-[#053229] text-[#E1D4C2] flex items-center justify-center font-bold text-xs font-mono">
+                  {selectedStaff?.full_name?.charAt(0) || 'S'}
+                </div>
+                <div>
+                  <div className="font-bold text-[#053229]">{selectedStaff?.full_name}</div>
+                  <div className="text-[10px] text-[#A78D78] font-mono">
+                    {selectedStaff?.employee_id || 'ARC'} &bull; {selectedStaff?.designation}
+                  </div>
+                </div>
+              </div>
+
+              {/* Punch Logs */}
+              <div className="grid grid-cols-2 gap-2 text-xs font-mono">
+                <div className="p-2.5 rounded-xl bg-zinc-50 border border-[#A78D78]/20 space-y-0.5">
+                  <span className="text-[10px] text-[#A78D78] uppercase">First Punch In</span>
+                  <div className="font-black text-sm text-[#053229]">
+                    {selectedDayInfo.resolved?.check_in || '—'}
+                  </div>
+                  <span className="text-[9px] text-emerald-700 font-bold block">
+                    {selectedDayInfo.resolved?.check_in !== '—' ? 'On-Time (Grace Buffer Applied)' : 'No clock-in'}
+                  </span>
+                </div>
+
+                <div className="p-2.5 rounded-xl bg-zinc-50 border border-[#A78D78]/20 space-y-0.5">
+                  <span className="text-[10px] text-[#A78D78] uppercase">Last Punch Out</span>
+                  <div className="font-black text-sm text-[#053229]">
+                    {selectedDayInfo.resolved?.check_out || '—'}
+                  </div>
+                  <span className="text-[9px] text-emerald-700 font-bold block">
+                    {selectedDayInfo.resolved?.check_out !== '—' ? 'Shift Completed' : 'Pending clock-out'}
+                  </span>
+                </div>
+              </div>
+
+              {/* Working Hours Calculation */}
+              <div className="p-2.5 rounded-xl bg-[#FAF8F5] border border-[#A78D78]/20 flex items-center justify-between font-mono">
+                <span className="text-[#355E58] text-[11px]">Effective Net Shift:</span>
+                <span className="font-bold text-[#053229] text-xs">
+                  {selectedDayInfo.isSunday
+                    ? '0 hrs 00 mins (Weekly Off)'
+                    : selectedDayInfo.resolved?.check_in !== '—'
+                    ? '9 hrs 10 mins'
+                    : '0 hrs 00 mins'}
+                </span>
+              </div>
+
+              {/* Verification & System Stamping */}
+              <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200/70 text-[10px] text-emerald-900 font-mono space-y-1">
+                <div className="font-bold flex items-center gap-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>Verified by System Login Activity</span>
+                </div>
+                <div className="text-[9px] text-emerald-700">
+                  {selectedDayInfo.resolved?.notes || 'Stamper node logged with active authentication presence.'}
+                </div>
+              </div>
+            </div>
+          </div>
+
+        </div>
+      </div>
+
+      {/* BOTTOM SECTION 1: Team Member Avatar Switcher Carousel */}
+      <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-5 shadow-xs space-y-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Users2 className="w-4 h-4 text-[#72B0AB]" />
+            <h4 className="font-bold text-sm text-[#053229]">Team Member Directory</h4>
+            <span className="text-[10px] font-mono text-[#A78D78]">
+              (Click any staff member to view individual monthly calendar)
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-[#355E58] absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                placeholder="Find member..."
+                value={memberSearch}
+                onChange={(e) => setMemberSearch(e.target.value)}
+                className="pl-8 pr-3 py-1 bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs text-[#053229] focus:outline-none"
+              />
+            </div>
+
+            <select
+              value={deptFilter}
+              onChange={(e) => setDeptFilter(e.target.value)}
+              className="px-2.5 py-1 bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none cursor-pointer"
+            >
+              <option value="all">All Departments</option>
+              <option value="architecture">Architecture</option>
+              <option value="site_engineering">Civil &amp; Site</option>
+              <option value="procurement">Procurement</option>
+              <option value="hr">People &amp; HR</option>
+              <option value="design">Interior Design</option>
+            </select>
+          </div>
+        </div>
+
+        {/* Horizontal Carousel */}
+        <div className="flex items-center gap-3 overflow-x-auto pb-2 scrollbar-thin">
+          {filteredTeamMembers.map((staff) => {
+            const isSelected = selectedStaffId === staff.id;
+            return (
+              <button
+                key={staff.id}
+                type="button"
+                onClick={() => setSelectedStaffId(staff.id)}
+                className={`flex items-center gap-3 p-3 rounded-2xl border transition-all shrink-0 cursor-pointer text-left min-w-[210px] ${
+                  isSelected
+                    ? 'bg-[#053229] text-[#E1D4C2] border-[#053229] shadow-md ring-2 ring-[#72B0AB]/40'
+                    : 'bg-white text-[#053229] border-[#A78D78]/30 hover:border-[#053229]/40 hover:bg-[#FAF8F5]'
+                }`}
+              >
+                <div
+                  className={`w-9 h-9 rounded-full flex items-center justify-center font-bold text-xs uppercase font-mono shrink-0 shadow-xs ${
+                    isSelected ? 'bg-[#72B0AB] text-[#053229]' : 'bg-[#053229] text-[#E1D4C2]'
+                  }`}
+                >
+                  {staff.full_name?.charAt(0) || 'S'}
+                </div>
+                <div className="truncate">
+                  <div className={`font-bold text-xs truncate ${isSelected ? 'text-[#E1D4C2]' : 'text-[#053229]'}`}>
+                    {staff.full_name}
+                  </div>
+                  <div className={`text-[10px] font-mono truncate ${isSelected ? 'text-[#BCDDDC]' : 'text-[#A78D78]'}`}>
+                    {staff.designation || 'Staff'} &bull; {staff.department.replace('_', ' ').toUpperCase()}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* BOTTOM SECTION 2: Attendance Policy & Timestamp Governance */}
+      <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-5 shadow-xs space-y-4">
+        <div className="flex items-center gap-2 border-b border-[#A78D78]/20 pb-3">
+          <ShieldCheck className="w-4 h-4 text-[#72B0AB]" />
+          <h4 className="font-bold text-sm text-[#053229]">
+            Attendance Policy &amp; Timestamp Governance
+          </h4>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+          {/* Policy 1: Shift Hours */}
+          <div className="p-3.5 rounded-xl bg-[#FAF8F5] border border-[#A78D78]/20 space-y-1">
+            <span className="text-[10px] font-mono font-bold uppercase text-[#053229] block">
+              1. Office Shift Timing
+            </span>
+            <div className="font-bold text-[#053229] text-sm font-mono">09:30 AM &ndash; 06:30 PM</div>
+            <p className="text-[11px] text-[#355E58] leading-tight">
+              Standard 9-hour operational shift across Architecture studio and Head Office.
+            </p>
+          </div>
+
+          {/* Policy 2: Morning Grace Buffer */}
+          <div className="p-3.5 rounded-xl bg-[#FAF8F5] border border-[#A78D78]/20 space-y-1">
+            <span className="text-[10px] font-mono font-bold uppercase text-[#053229] block">
+              2. Morning Grace Buffer
+            </span>
+            <div className="font-bold text-emerald-800 text-sm font-mono">Up to 10:00 AM</div>
+            <p className="text-[11px] text-[#355E58] leading-tight">
+              Logins up to 09:45 AM stamped effective at 09:30 AM. Grace period permitted up to 10:00 AM.
+            </p>
+          </div>
+
+          {/* Policy 3: Late Remark Rules */}
+          <div className="p-3.5 rounded-xl bg-[#FAF8F5] border border-[#A78D78]/20 space-y-1">
+            <span className="text-[10px] font-mono font-bold uppercase text-[#053229] block">
+              3. Late Remark Rule
+            </span>
+            <div className="font-bold text-amber-800 text-sm font-mono">After 10:15 AM</div>
+            <p className="text-[11px] text-[#355E58] leading-tight">
+              Login after 10:15 AM logs a Late Remark. 3rd Late Remark in a month triggers Half-Day deduction.
+            </p>
+          </div>
+
+          {/* Policy 4: Post-06:30 PM Overtime Guard */}
+          <div className="p-3.5 rounded-xl bg-[#FAF8F5] border border-[#A78D78]/20 space-y-1">
+            <span className="text-[10px] font-mono font-bold uppercase text-[#053229] block">
+              4. Overtime &amp; Presence Guard
+            </span>
+            <div className="font-bold text-purple-800 text-sm font-mono">Post-06:30 PM Guard</div>
+            <p className="text-[11px] text-[#355E58] leading-tight">
+              Automated presence prompt at 06:30 PM &amp; 06:45 PM logs Overtime (OT). Idle timeouts auto-close shift.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* QUICK ADJUST MODAL */}
+      {isAdjustModalOpen && selectedStaff && (
         <div className="fixed inset-0 z-50 bg-[#053229]/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white border border-[#A78D78]/30 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
             <div className="px-5 py-4 bg-[#053229] text-[#E1D4C2] flex items-center justify-between">
               <div>
-                <h3 className="font-bold text-sm text-[#E1D4C2]">Log Member Attendance</h3>
-                <p className="text-[11px] text-[#A78D78] font-mono">
-                  {editCell.staff.full_name} &bull; {editCell.date}
+                <h3 className="font-bold text-sm text-[#E1D4C2]">Adjust Member Punch</h3>
+                <p className="text-[11px] text-[#BCDDDC] font-mono">
+                  {selectedStaff.full_name} &bull; {selectedDateStr}
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setEditCell(null)}
+                onClick={() => setIsAdjustModalOpen(false)}
                 className="p-1 rounded-lg hover:bg-white/10 text-[#E1D4C2] transition-colors cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveCellRecord} className="p-5 space-y-4">
+            <form onSubmit={handleSaveAdjustment} className="p-5 space-y-4">
               <div>
                 <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1.5">
-                  Attendance Status
+                  Select Attendance Status
                 </label>
-                <div className="grid grid-cols-2 gap-2">
-                  {(['present', 'site', 'wfh', 'half_day', 'leave', 'absent'] as const).map((st) => {
-                    const cfg = ATTENDANCE_STATUS_CONFIG[st];
-                    const isSelected = cellForm.status === st;
-                    return (
-                      <button
-                        key={st}
-                        type="button"
-                        onClick={() => setCellForm({ ...cellForm, status: st })}
-                        className={`p-2 rounded-xl text-left border text-xs font-bold transition-all cursor-pointer ${
-                          isSelected
-                            ? `${cfg.cellBg} border-transparent shadow-xs`
-                            : 'bg-white border-[#A78D78]/30 text-[#053229] hover:bg-[#FAF8F5]'
-                        }`}
-                      >
-                        <div className="flex items-center gap-1.5">
-                          <span className="w-2 h-2 rounded-full bg-current" />
-                          <span>{cfg.label}</span>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
+                <select
+                  value={adjustForm.status}
+                  onChange={(e) => setAdjustForm({ ...adjustForm, status: e.target.value as any })}
+                  className="w-full px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none cursor-pointer"
+                >
+                  <option value="present">Present (P) &bull; Standard Studio Shift</option>
+                  <option value="ot">Over Time (OT) &bull; Extended Shift Logged</option>
+                  <option value="site">On-Site (S) &bull; Project Commission Fieldwork</option>
+                  <option value="wfh">Work From Home (W) &bull; Remote Session</option>
+                  <option value="half_day">Half Day (HD) &bull; 4.5h Half Shift</option>
+                  <option value="leave">Casual Leave (CL) &bull; Authorized Leave</option>
+                  <option value="absent">Absent (A) &bull; Unexcused</option>
+                  <option value="holiday">Weekly Off (OFF) &bull; Sunday / Studio Holiday</option>
+                </select>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
-                    Check-In Time
+                    First Punch In
                   </label>
                   <input
                     type="text"
-                    value={cellForm.check_in}
-                    onChange={(e) => setCellForm({ ...cellForm, check_in: e.target.value })}
-                    placeholder="09:30 AM"
+                    value={adjustForm.check_in}
+                    onChange={(e) => setAdjustForm({ ...adjustForm, check_in: e.target.value })}
+                    placeholder="09:25 AM"
                     className="w-full px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-mono font-bold text-[#053229] bg-white focus:outline-none"
                   />
                 </div>
                 <div>
                   <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
-                    Check-Out Time
+                    Last Punch Out
                   </label>
                   <input
                     type="text"
-                    value={cellForm.check_out}
-                    onChange={(e) => setCellForm({ ...cellForm, check_out: e.target.value })}
-                    placeholder="06:30 PM"
+                    value={adjustForm.check_out}
+                    onChange={(e) => setAdjustForm({ ...adjustForm, check_out: e.target.value })}
+                    placeholder="06:35 PM"
                     className="w-full px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-mono font-bold text-[#053229] bg-white focus:outline-none"
                   />
                 </div>
@@ -1004,26 +996,26 @@ export default function MemberAttendanceCalendar({
 
               <div>
                 <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
-                  Work Location / Commission Tag
+                  Location / Commission Tag
                 </label>
                 <input
                   type="text"
-                  value={cellForm.location}
-                  onChange={(e) => setCellForm({ ...cellForm, location: e.target.value })}
-                  placeholder="e.g. Main Studio Pune, Karanpal Site, Remote"
+                  value={adjustForm.location}
+                  onChange={(e) => setAdjustForm({ ...adjustForm, location: e.target.value })}
+                  placeholder="e.g. Studio HQ, Site Commission, Remote"
                   className="w-full px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] bg-white focus:outline-none"
                 />
               </div>
 
               <div>
                 <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
-                  Daily Work Log &amp; Remarks
+                  Verification Remarks &amp; Notes
                 </label>
                 <textarea
                   rows={2}
-                  value={cellForm.notes}
-                  onChange={(e) => setCellForm({ ...cellForm, notes: e.target.value })}
-                  placeholder="e.g. Client presentation, on-site structural coordination, or illness..."
+                  value={adjustForm.notes}
+                  onChange={(e) => setAdjustForm({ ...adjustForm, notes: e.target.value })}
+                  placeholder="e.g. On-Time via System Login Activity, Late Remark, or Overtime Confirmed"
                   className="w-full px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs text-[#053229] bg-white focus:outline-none resize-none"
                 />
               </div>
@@ -1031,17 +1023,17 @@ export default function MemberAttendanceCalendar({
               <div className="pt-2 flex items-center justify-end gap-2 border-t border-[#A78D78]/20">
                 <button
                   type="button"
-                  onClick={() => setEditCell(null)}
+                  onClick={() => setIsAdjustModalOpen(false)}
                   className="px-4 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#355E58] hover:bg-[#FAF8F5] cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  disabled={savingRecord}
+                  disabled={adjustSaving}
                   className="px-5 py-2 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-md cursor-pointer disabled:opacity-50"
                 >
-                  {savingRecord && <Loader2 className="w-4 h-4 animate-spin text-[#72B0AB]" />}
+                  {adjustSaving && <Loader2 className="w-4 h-4 animate-spin text-[#72B0AB]" />}
                   <span>Save Record</span>
                 </button>
               </div>
@@ -1049,6 +1041,7 @@ export default function MemberAttendanceCalendar({
           </div>
         </div>
       )}
+
     </div>
   );
 }

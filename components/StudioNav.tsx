@@ -8,6 +8,7 @@ import { createClient } from '@/lib/supabaseClient';
 import { studioToast } from '@/lib/toast';
 import ApplyLeaveModal from '@/components/ApplyLeaveModal';
 import DailyTasksModal from '@/components/DailyTasksModal';
+import PresenceGuardModal from '@/components/PresenceGuardModal';
 import { DailyTask } from '@/app/api/tasks/daily/route';
 import EmployeeNotificationCenter, {
   EmployeeLeaveNotification,
@@ -522,6 +523,8 @@ export default function StudioNav() {
         userId={user?.id || ''}
         onTasksUpdated={fetchDailyTasks}
       />
+
+      <PresenceGuardModal />
     </>
   );
 }

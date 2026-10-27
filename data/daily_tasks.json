@@ -371,6 +371,46 @@
   ],
   "e8e445e4-2f62-4ff5-9f39-f14713e797f0": [
     {
+      "id": "task_e8e445e4-2f62-4ff5-9f39-f14713e797f0_2026-10-27_1",
+      "user_id": "e8e445e4-2f62-4ff5-9f39-f14713e797f0",
+      "task_text": "Review latest drawing revisions (GFC / IFC) & redlines",
+      "category": "drawing",
+      "priority": "high",
+      "date_assigned": "2026-10-27",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_e8e445e4-2f62-4ff5-9f39-f14713e797f0_2026-10-27_2",
+      "user_id": "e8e445e4-2f62-4ff5-9f39-f14713e797f0",
+      "task_text": "Coordinate with site engineers on active RFIs & technical markups",
+      "category": "site",
+      "priority": "high",
+      "date_assigned": "2026-10-27",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_e8e445e4-2f62-4ff5-9f39-f14713e797f0_2026-10-27_3",
+      "user_id": "e8e445e4-2f62-4ff5-9f39-f14713e797f0",
+      "task_text": "Update active project design logs & milestone progress notes",
+      "category": "review",
+      "priority": "normal",
+      "date_assigned": "2026-10-27",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_e8e445e4-2f62-4ff5-9f39-f14713e797f0_2026-10-27_4",
+      "user_id": "e8e445e4-2f62-4ff5-9f39-f14713e797f0",
+      "task_text": "File daily studio timesheet & work log for active commissions",
+      "category": "general",
+      "priority": "normal",
+      "date_assigned": "2026-10-27",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
       "id": "task_e8e445e4-2f62-4ff5-9f39-f14713e797f0_2026-10-26_1",
       "user_id": "e8e445e4-2f62-4ff5-9f39-f14713e797f0",
       "task_text": "Review latest drawing revisions (GFC / IFC) & redlines",
@@ -763,6 +803,132 @@
       "category": "general",
       "priority": "normal",
       "date_assigned": "2026-10-24",
+      "is_completed": false,
+      "created_by": "system"
+    }
+  ],
+  "275fcc90-ca08-4366-968f-f0c1dfdd3422": [
+    {
+      "id": "task_275fcc90-ca08-4366-968f-f0c1dfdd3422_2026-10-27_1",
+      "user_id": "275fcc90-ca08-4366-968f-f0c1dfdd3422",
+      "task_text": "Review latest drawing revisions (GFC / IFC) & redlines",
+      "category": "drawing",
+      "priority": "high",
+      "date_assigned": "2026-10-27",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_275fcc90-ca08-4366-968f-f0c1dfdd3422_2026-10-27_2",
+      "user_id": "275fcc90-ca08-4366-968f-f0c1dfdd3422",
+      "task_text": "Coordinate with site engineers on active RFIs & technical markups",
+      "category": "site",
+      "priority": "high",
+      "date_assigned": "2026-10-27",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_275fcc90-ca08-4366-968f-f0c1dfdd3422_2026-10-27_3",
+      "user_id": "275fcc90-ca08-4366-968f-f0c1dfdd3422",
+      "task_text": "Update active project design logs & milestone progress notes",
+      "category": "review",
+      "priority": "normal",
+      "date_assigned": "2026-10-27",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_275fcc90-ca08-4366-968f-f0c1dfdd3422_2026-10-27_4",
+      "user_id": "275fcc90-ca08-4366-968f-f0c1dfdd3422",
+      "task_text": "File daily studio timesheet & work log for active commissions",
+      "category": "general",
+      "priority": "normal",
+      "date_assigned": "2026-10-27",
+      "is_completed": false,
+      "created_by": "system"
+    }
+  ],
+  "21ebad23-6d3b-46c5-8dc2-735f88b2ca94": [
+    {
+      "id": "task_21ebad23-6d3b-46c5-8dc2-735f88b2ca94_2026-10-27_1",
+      "user_id": "21ebad23-6d3b-46c5-8dc2-735f88b2ca94",
+      "task_text": "Review latest drawing revisions (GFC / IFC) & redlines",
+      "category": "drawing",
+      "priority": "high",
+      "date_assigned": "2026-10-27",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_21ebad23-6d3b-46c5-8dc2-735f88b2ca94_2026-10-27_2",
+      "user_id": "21ebad23-6d3b-46c5-8dc2-735f88b2ca94",
+      "task_text": "Coordinate with site engineers on active RFIs & technical markups",
+      "category": "site",
+      "priority": "high",
+      "date_assigned": "2026-10-27",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_21ebad23-6d3b-46c5-8dc2-735f88b2ca94_2026-10-27_3",
+      "user_id": "21ebad23-6d3b-46c5-8dc2-735f88b2ca94",
+      "task_text": "Update active project design logs & milestone progress notes",
+      "category": "review",
+      "priority": "normal",
+      "date_assigned": "2026-10-27",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_21ebad23-6d3b-46c5-8dc2-735f88b2ca94_2026-10-27_4",
+      "user_id": "21ebad23-6d3b-46c5-8dc2-735f88b2ca94",
+      "task_text": "File daily studio timesheet & work log for active commissions",
+      "category": "general",
+      "priority": "normal",
+      "date_assigned": "2026-10-27",
+      "is_completed": false,
+      "created_by": "system"
+    }
+  ],
+  "e934f0db-7885-4952-ac55-99ee0d92d9e0": [
+    {
+      "id": "task_e934f0db-7885-4952-ac55-99ee0d92d9e0_2026-10-27_1",
+      "user_id": "e934f0db-7885-4952-ac55-99ee0d92d9e0",
+      "task_text": "Review and process pending employee leave applications",
+      "category": "compliance",
+      "priority": "high",
+      "date_assigned": "2026-10-27",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_e934f0db-7885-4952-ac55-99ee0d92d9e0_2026-10-27_2",
+      "user_id": "e934f0db-7885-4952-ac55-99ee0d92d9e0",
+      "task_text": "Audit studio staff attendance & onboarding documentation pipeline",
+      "category": "compliance",
+      "priority": "high",
+      "date_assigned": "2026-10-27",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_e934f0db-7885-4952-ac55-99ee0d92d9e0_2026-10-27_3",
+      "user_id": "e934f0db-7885-4952-ac55-99ee0d92d9e0",
+      "task_text": "Check statutory records (Aadhar, PAN, PF) for all team members",
+      "category": "compliance",
+      "priority": "normal",
+      "date_assigned": "2026-10-27",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_e934f0db-7885-4952-ac55-99ee0d92d9e0_2026-10-27_4",
+      "user_id": "e934f0db-7885-4952-ac55-99ee0d92d9e0",
+      "task_text": "Coordinate scheduled appraisals & studio personnel check-ins",
+      "category": "general",
+      "priority": "normal",
+      "date_assigned": "2026-10-27",
       "is_completed": false,
       "created_by": "system"
     }

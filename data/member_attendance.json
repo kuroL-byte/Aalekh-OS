@@ -1,1 +1,14 @@
-{}
+{
+  "35d1b91a-cab6-4a8c-b745-17ae3340c8f3_2026-10-27": {
+    "id": "35d1b91a-cab6-4a8c-b745-17ae3340c8f3_2026-10-27",
+    "user_id": "35d1b91a-cab6-4a8c-b745-17ae3340c8f3",
+    "date": "2026-10-27",
+    "status": "present",
+    "check_in": "11:50 AM",
+    "check_out": "06:30 PM",
+    "location": "Studio",
+    "notes": "Late Remark: First login recorded after 10:15 AM",
+    "updated_at": "2026-10-27T06:20:19.359Z",
+    "updated_by": "hr_manager"
+  }
+}
