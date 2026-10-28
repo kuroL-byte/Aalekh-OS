@@ -1,8 +1,36 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #E1D4C2;
+  --foreground: #053229;
+  --studio-primary: #053229;
+  --studio-accent: #72B0AB;
+  --studio-surface: #FAF8F5;
+  --studio-card: #ffffff;
+  --studio-border: rgba(167, 141, 120, 0.35);
+}
+
+html[data-theme="dark"],
+html.dark {
+  --background: #091311;
+  --foreground: #E1D4C2;
+  --studio-primary: #053229;
+  --studio-accent: #72B0AB;
+  --studio-surface: #101c19;
+  --studio-card: #152420;
+  --studio-border: rgba(114, 176, 171, 0.25);
+  color-scheme: dark;
+}
+
+/* Studio Color Accent Tokens */
+html[data-accent="emerald"] {
+  --studio-accent: #10b981;
+}
+html[data-accent="bronze"] {
+  --studio-accent: #d97706;
+}
+html[data-accent="slate"] {
+  --studio-accent: #64748b;
 }
 
 @theme inline {
@@ -12,15 +40,9 @@
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
-
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-sans), system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  transition: background-color 0.25s ease, color 0.25s ease;
 }

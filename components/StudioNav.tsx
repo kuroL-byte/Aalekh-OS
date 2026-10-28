@@ -9,6 +9,9 @@ import { studioToast } from '@/lib/toast';
 import ApplyLeaveModal from '@/components/ApplyLeaveModal';
 import DailyTasksModal from '@/components/DailyTasksModal';
 import PresenceGuardModal from '@/components/PresenceGuardModal';
+import ThemeSettingsModal from '@/components/ThemeSettingsModal';
+import AboutSystemModal from '@/components/AboutSystemModal';
+import { useTheme } from '@/context/ThemeContext';
 import { DailyTask } from '@/app/api/tasks/daily/route';
 import EmployeeNotificationCenter, {
   EmployeeLeaveNotification,
@@ -26,6 +29,10 @@ import {
   Bell,
   FileText,
   ListTodo,
+  Palette,
+  ShieldCheck,
+  ChevronDown,
+  User,
 } from 'lucide-react';
 
 interface NavItem {
@@ -46,11 +53,24 @@ const ALL_NAV_ITEMS: NavItem[] = [
 export default function StudioNav() {
   const pathname = usePathname();
   const { user, loading, signOut } = useAuth();
+  const { openSettings, openAbout, themeMode, colorTheme } = useTheme();
   const supabase = createClient();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isLeaveModalOpen, setIsLeaveModalOpen] = useState(false);
   const [leaveModalTab, setLeaveModalTab] = useState<'apply' | 'history'>('history');
+  const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
+  const profileMenuRef = React.useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (profileMenuRef.current && !profileMenuRef.current.contains(e.target as Node)) {
+        setIsProfileMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   // Daily Tasks State
   const [isDailyTasksOpen, setIsDailyTasksOpen] = useState(false);
@@ -328,37 +348,178 @@ export default function StudioNav() {
               )}
             </button>
 
-            <div className="flex items-center gap-2.5 pl-3 border-l border-[#A78D78]/30">
-              <div className="text-right">
-                <div className="text-xs font-extrabold text-[#E1D4C2] truncate max-w-[140px]">
-                  {user.full_name}
-                </div>
-                <div className="text-[10px] font-mono uppercase tracking-wider text-[#BCDDDC]">
-                  {isSuperAdmin ? (
-                    <span className="px-1.5 py-0.5 rounded-md bg-[#72B0AB]/20 text-[#72B0AB] border border-[#72B0AB]/40 font-bold">
-                      Root Super Admin
-                    </span>
-                  ) : isCEO ? (
-                    'Executive CEO'
-                  ) : (
-                    userDept.replace('_', ' ')
-                  )}
-                </div>
-              </div>
-
-              <div className={`w-8 h-8 rounded-full ${isSuperAdmin ? 'bg-[#72B0AB] text-[#053229]' : 'bg-[#A78D78] text-[#053229]'} font-black text-xs flex items-center justify-center border border-[#E1D4C2]/30 shadow-xs`}>
-                {isSuperAdmin ? 'SA' : (user.full_name?.charAt(0)?.toUpperCase() || 'U')}
-              </div>
-
+            {/* User Profile Dropdown Menu Trigger */}
+            <div className="relative pl-3 border-l border-[#A78D78]/30" ref={profileMenuRef}>
               <button
+                id="studio-user-profile-button"
                 type="button"
-                onClick={() => signOut()}
-                className="px-2.5 py-1.5 rounded-xl text-xs font-bold text-[#E1D4C2]/80 hover:text-[#FE9179] hover:bg-[#355E58]/50 transition-all flex items-center gap-1.5 ml-1 border border-transparent hover:border-[#FE9179]/30 cursor-pointer"
-                title="Sign out"
+                onClick={() => setIsProfileMenuOpen(!isProfileMenuOpen)}
+                className="flex items-center gap-2.5 p-1 rounded-2xl hover:bg-[#355E58]/50 transition-all border border-transparent hover:border-[#A78D78]/30 cursor-pointer group"
+                aria-expanded={isProfileMenuOpen}
+                aria-haspopup="true"
+                title="Account, Profile & Appearance Settings"
               >
-                <LogOut className="w-3.5 h-3.5" />
-                <span>Sign Out</span>
+                <div className="text-right hidden sm:block">
+                  <div className="text-xs font-extrabold text-[#E1D4C2] truncate max-w-[140px] group-hover:text-white transition-colors">
+                    {user.full_name}
+                  </div>
+                  <div className="text-[10px] font-mono uppercase tracking-wider text-[#BCDDDC]">
+                    {isSuperAdmin ? (
+                      <span className="px-1.5 py-0.2 rounded-md bg-[#72B0AB]/20 text-[#72B0AB] border border-[#72B0AB]/40 font-bold">
+                        Super Admin
+                      </span>
+                    ) : isCEO ? (
+                      'Executive CEO'
+                    ) : (
+                      userDept.replace('_', ' ')
+                    )}
+                  </div>
+                </div>
+
+                {/* Avatar with Status Pulse */}
+                <div className="relative">
+                  <div className={`w-8 h-8 rounded-full ${isSuperAdmin ? 'bg-[#72B0AB] text-[#053229]' : 'bg-[#A78D78] text-[#053229]'} font-black text-xs flex items-center justify-center border border-[#E1D4C2]/30 shadow-xs group-hover:scale-105 transition-transform`}>
+                    {isSuperAdmin ? 'SA' : (user.full_name?.charAt(0)?.toUpperCase() || 'U')}
+                  </div>
+                  <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-[#053229]" />
+                </div>
+
+                <ChevronDown className={`w-3.5 h-3.5 text-[#BCDDDC] transition-transform duration-200 ${isProfileMenuOpen ? 'rotate-180 text-white' : ''}`} />
               </button>
+
+              {/* User Profile Dropdown Menu */}
+              {isProfileMenuOpen && (
+                <div className="absolute right-0 mt-2 w-72 rounded-2xl bg-[#053229] border border-[#72B0AB]/30 shadow-2xl overflow-hidden z-[100] animate-in fade-in zoom-in-95 duration-150">
+                  {/* Dropdown User Info Header */}
+                  <div className="p-4 bg-[#091513] border-b border-[#72B0AB]/20">
+                    <div className="flex items-center gap-3">
+                      <div className={`w-10 h-10 rounded-xl ${isSuperAdmin ? 'bg-[#72B0AB] text-[#053229]' : 'bg-[#A78D78] text-[#053229]'} font-black text-sm flex items-center justify-center border border-[#E1D4C2]/30 shrink-0 shadow-inner`}>
+                        {isSuperAdmin ? 'SA' : (user.full_name?.charAt(0)?.toUpperCase() || 'U')}
+                      </div>
+                      <div className="overflow-hidden">
+                        <div className="text-xs font-black text-[#E1D4C2] truncate">
+                          {user.full_name}
+                        </div>
+                        <div className="text-[10px] text-[#BCDDDC] font-mono truncate">
+                          {user.email || 'employee@archemist.in'}
+                        </div>
+                        <div className="mt-1 flex items-center gap-1.5">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                          <span className="text-[9px] font-mono text-emerald-300 font-bold uppercase tracking-wider">
+                            Active Pulse &bull; {isSuperAdmin ? 'Root Admin' : isCEO ? 'Executive CEO' : userDept.replace('_', ' ')}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Menu Options Group 1: Appearance & Diagnostics */}
+                  <div className="p-2 space-y-1">
+                    <button
+                      id="profile-dropdown-settings-button"
+                      type="button"
+                      onClick={() => {
+                        setIsProfileMenuOpen(false);
+                        openSettings();
+                      }}
+                      className="w-full px-3 py-2 rounded-xl text-xs font-bold text-[#E1D4C2] hover:bg-[#355E58]/60 transition-all flex items-center justify-between group cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <div className="p-1.5 rounded-lg bg-[#72B0AB]/20 text-[#72B0AB] group-hover:scale-105 transition-transform">
+                          <Palette className="w-3.5 h-3.5" />
+                        </div>
+                        <span>Settings &amp; Appearance</span>
+                      </div>
+                      <span className="text-[9px] font-mono px-2 py-0.5 rounded-md bg-[#355E58] text-[#BCDDDC] border border-[#72B0AB]/20 capitalize">
+                        {themeMode} &bull; {colorTheme}
+                      </span>
+                    </button>
+
+                    <button
+                      id="profile-dropdown-about-button"
+                      type="button"
+                      onClick={() => {
+                        setIsProfileMenuOpen(false);
+                        openAbout();
+                      }}
+                      className="w-full px-3 py-2 rounded-xl text-xs font-bold text-[#E1D4C2] hover:bg-[#355E58]/60 transition-all flex items-center justify-between group cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <div className="p-1.5 rounded-lg bg-[#72B0AB]/20 text-[#72B0AB] group-hover:scale-105 transition-transform">
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                        </div>
+                        <span>About System</span>
+                      </div>
+                      <span className="text-[9px] font-mono text-[#BCDDDC]">v2.4.0</span>
+                    </button>
+                  </div>
+
+                  {/* Divider */}
+                  <div className="border-t border-[#72B0AB]/15 mx-2 my-1" />
+
+                  {/* Menu Options Group 2: Employee Fast Links */}
+                  <div className="p-2 space-y-1">
+                    {!isCEO && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsProfileMenuOpen(false);
+                          handleOpenLedger();
+                        }}
+                        className="w-full px-3 py-2 rounded-xl text-xs font-bold text-[#E1D4C2] hover:bg-[#355E58]/60 transition-all flex items-center justify-between group cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <div className="p-1.5 rounded-lg bg-[#72B0AB]/20 text-[#72B0AB] group-hover:scale-105 transition-transform">
+                            <FileText className="w-3.5 h-3.5" />
+                          </div>
+                          <span>My Leave Ledger</span>
+                        </div>
+                        <span className="text-[9px] font-mono text-[#BCDDDC]">Records</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsProfileMenuOpen(false);
+                        setIsDailyTasksOpen(true);
+                      }}
+                      className="w-full px-3 py-2 rounded-xl text-xs font-bold text-[#E1D4C2] hover:bg-[#355E58]/60 transition-all flex items-center justify-between group cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <div className="p-1.5 rounded-lg bg-[#72B0AB]/20 text-[#72B0AB] group-hover:scale-105 transition-transform">
+                          <ListTodo className="w-3.5 h-3.5" />
+                        </div>
+                        <span>Daily Tasks Checklist</span>
+                      </div>
+                      {dailyTasks.length > 0 && (
+                        <span className="text-[9px] font-mono px-1.5 py-0.2 rounded-md bg-[#72B0AB]/20 text-[#72B0AB] font-bold">
+                          {dailyTasks.filter((t) => t.is_completed).length}/{dailyTasks.length}
+                        </span>
+                      )}
+                    </button>
+                  </div>
+
+                  {/* Divider */}
+                  <div className="border-t border-[#72B0AB]/15 mx-2 my-1" />
+
+                  {/* Sign Out */}
+                  <div className="p-2">
+                    <button
+                      id="profile-dropdown-signout-button"
+                      type="button"
+                      onClick={() => {
+                        setIsProfileMenuOpen(false);
+                        signOut();
+                      }}
+                      className="w-full px-3 py-2 rounded-xl text-xs font-bold text-[#FE9179] hover:bg-[#FE9179]/15 border border-transparent hover:border-[#FE9179]/30 transition-all flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      <span>Sign Out of Studio OS</span>
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
@@ -501,6 +662,33 @@ export default function StudioNav() {
                 );
               })}
             </nav>
+
+            {/* Mobile Drawer Settings & About Actions */}
+            <div className="pt-2 border-t border-[#A78D78]/20 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  openSettings();
+                }}
+                className="p-2 rounded-xl bg-[#355E58]/40 border border-[#A78D78]/30 text-xs font-bold text-[#E1D4C2] flex items-center justify-center gap-2 hover:bg-[#355E58] transition-colors"
+              >
+                <Palette className="w-3.5 h-3.5 text-[#72B0AB]" />
+                <span>Appearance</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  openAbout();
+                }}
+                className="p-2 rounded-xl bg-[#355E58]/40 border border-[#A78D78]/30 text-xs font-bold text-[#E1D4C2] flex items-center justify-center gap-2 hover:bg-[#355E58] transition-colors"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-[#72B0AB]" />
+                <span>About System</span>
+              </button>
+            </div>
           </div>
         )}
       </header>
@@ -525,6 +713,8 @@ export default function StudioNav() {
       />
 
       <PresenceGuardModal />
+      <ThemeSettingsModal />
+      <AboutSystemModal />
     </>
   );
 }

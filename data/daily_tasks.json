@@ -1,6 +1,46 @@
 {
   "35d1b91a-cab6-4a8c-b745-17ae3340c8f3": [
     {
+      "id": "task_35d1b91a-cab6-4a8c-b745-17ae3340c8f3_2026-10-28_1",
+      "user_id": "35d1b91a-cab6-4a8c-b745-17ae3340c8f3",
+      "task_text": "Review one-click approvals in Executive Decision Center (Leaves, POs, Snags)",
+      "category": "review",
+      "priority": "urgent",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_35d1b91a-cab6-4a8c-b745-17ae3340c8f3_2026-10-28_2",
+      "user_id": "35d1b91a-cab6-4a8c-b745-17ae3340c8f3",
+      "task_text": "Inspect budget utilization & project milestone health across studio",
+      "category": "review",
+      "priority": "high",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_35d1b91a-cab6-4a8c-b745-17ae3340c8f3_2026-10-28_3",
+      "user_id": "35d1b91a-cab6-4a8c-b745-17ae3340c8f3",
+      "task_text": "Audit critical site defect snags & contractor escalations",
+      "category": "site",
+      "priority": "high",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_35d1b91a-cab6-4a8c-b745-17ae3340c8f3_2026-10-28_4",
+      "user_id": "35d1b91a-cab6-4a8c-b745-17ae3340c8f3",
+      "task_text": "Review master staff roster, department bandwidth & operational pulse",
+      "category": "compliance",
+      "priority": "normal",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
       "id": "task_35d1b91a-cab6-4a8c-b745-17ae3340c8f3_2026-10-27_1",
       "user_id": "35d1b91a-cab6-4a8c-b745-17ae3340c8f3",
       "task_text": "Review one-click approvals in Executive Decision Center (Leaves, POs, Snags)",
@@ -207,14 +247,76 @@
   ],
   "79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9": [
     {
+      "id": "task_79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9_2026-10-28_1",
+      "user_id": "79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9",
+      "task_text": "Review and process pending employee leave applications",
+      "category": "compliance",
+      "priority": "high",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9_2026-10-28_2",
+      "user_id": "79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9",
+      "task_text": "Audit studio staff attendance & onboarding documentation pipeline",
+      "category": "compliance",
+      "priority": "high",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9_2026-10-28_3",
+      "user_id": "79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9",
+      "task_text": "Check statutory records (Aadhar, PAN, PF) for all team members",
+      "category": "compliance",
+      "priority": "normal",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9_2026-10-28_4",
+      "user_id": "79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9",
+      "task_text": "Coordinate scheduled appraisals & studio personnel check-ins",
+      "category": "general",
+      "priority": "normal",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9_1793103926959",
+      "user_id": "79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9",
+      "task_text": "setup LinkedIN and Insta",
+      "category": "general",
+      "priority": "normal",
+      "date_assigned": "2026-10-27",
+      "is_completed": false,
+      "created_by": "user"
+    },
+    {
+      "id": "task_79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9_1793103903305",
+      "user_id": "79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9",
+      "task_text": "Job posting",
+      "category": "general",
+      "priority": "normal",
+      "date_assigned": "2026-10-27",
+      "is_completed": true,
+      "created_by": "user",
+      "completed_at": "2026-10-27T12:25:09.450Z"
+    },
+    {
       "id": "task_79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9_1793077548013",
       "user_id": "79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9",
       "task_text": "Call Jayesh sir for any upcoming meetings schedules",
       "category": "general",
       "priority": "normal",
       "date_assigned": "2026-10-27",
-      "is_completed": false,
-      "created_by": "user"
+      "is_completed": true,
+      "created_by": "user",
+      "completed_at": "2026-10-27T12:24:26.752Z"
     },
     {
       "id": "task_79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9_1793077515275",
@@ -223,8 +325,9 @@
       "category": "general",
       "priority": "normal",
       "date_assigned": "2026-10-27",
-      "is_completed": false,
-      "created_by": "user"
+      "is_completed": true,
+      "created_by": "user",
+      "completed_at": "2026-10-27T12:24:38.322Z"
     },
     {
       "id": "task_79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9_1793077476981",
@@ -243,8 +346,9 @@
       "category": "general",
       "priority": "normal",
       "date_assigned": "2026-10-27",
-      "is_completed": false,
-      "created_by": "user"
+      "is_completed": true,
+      "created_by": "user",
+      "completed_at": "2026-10-27T12:24:46.822Z"
     },
     {
       "id": "task_79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9_2026-10-26_1",
@@ -371,14 +475,37 @@
   ],
   "e8e445e4-2f62-4ff5-9f39-f14713e797f0": [
     {
+      "id": "task_e8e445e4-2f62-4ff5-9f39-f14713e797f0_1793105949988",
+      "user_id": "e8e445e4-2f62-4ff5-9f39-f14713e797f0",
+      "task_text": "Croda Chemicals- Admin Building 3rd floor discussed  with Pranil. there has been some issues with 2nd floor plan and 3rd floor plan. we need exact drawing from client side.",
+      "category": "general",
+      "priority": "normal",
+      "date_assigned": "2026-10-27",
+      "is_completed": true,
+      "created_by": "user",
+      "completed_at": "2026-10-27T12:59:16.506Z"
+    },
+    {
+      "id": "task_e8e445e4-2f62-4ff5-9f39-f14713e797f0_1793105739506",
+      "user_id": "e8e445e4-2f62-4ff5-9f39-f14713e797f0",
+      "task_text": "sudhagad Guest House design - finished plan changes which we have to send it to structural engineer and mailed it from mayur's mail id.",
+      "category": "general",
+      "priority": "normal",
+      "date_assigned": "2026-10-27",
+      "is_completed": true,
+      "created_by": "user",
+      "completed_at": "2026-10-27T12:59:18.088Z"
+    },
+    {
       "id": "task_e8e445e4-2f62-4ff5-9f39-f14713e797f0_2026-10-27_1",
       "user_id": "e8e445e4-2f62-4ff5-9f39-f14713e797f0",
       "task_text": "Review latest drawing revisions (GFC / IFC) & redlines",
       "category": "drawing",
       "priority": "high",
       "date_assigned": "2026-10-27",
-      "is_completed": false,
-      "created_by": "system"
+      "is_completed": true,
+      "created_by": "system",
+      "completed_at": "2026-10-27T12:46:15.406Z"
     },
     {
       "id": "task_e8e445e4-2f62-4ff5-9f39-f14713e797f0_2026-10-27_2",
@@ -387,8 +514,9 @@
       "category": "site",
       "priority": "high",
       "date_assigned": "2026-10-27",
-      "is_completed": false,
-      "created_by": "system"
+      "is_completed": true,
+      "created_by": "system",
+      "completed_at": "2026-10-27T12:46:17.499Z"
     },
     {
       "id": "task_e8e445e4-2f62-4ff5-9f39-f14713e797f0_2026-10-27_3",
@@ -397,8 +525,9 @@
       "category": "review",
       "priority": "normal",
       "date_assigned": "2026-10-27",
-      "is_completed": false,
-      "created_by": "system"
+      "is_completed": true,
+      "created_by": "system",
+      "completed_at": "2026-10-27T12:46:18.410Z"
     },
     {
       "id": "task_e8e445e4-2f62-4ff5-9f39-f14713e797f0_2026-10-27_4",
@@ -407,8 +536,9 @@
       "category": "general",
       "priority": "normal",
       "date_assigned": "2026-10-27",
-      "is_completed": false,
-      "created_by": "system"
+      "is_completed": true,
+      "created_by": "system",
+      "completed_at": "2026-10-27T12:46:19.507Z"
     },
     {
       "id": "task_e8e445e4-2f62-4ff5-9f39-f14713e797f0_2026-10-26_1",
@@ -492,6 +622,49 @@
     }
   ],
   "794f7040-c08d-4a7c-9796-e15163a1b2a5": [
+    {
+      "id": "task_794f7040-c08d-4a7c-9796-e15163a1b2a5_1793095148683",
+      "user_id": "794f7040-c08d-4a7c-9796-e15163a1b2a5",
+      "task_text": "Working on Tally 26-27",
+      "category": "general",
+      "priority": "urgent",
+      "date_assigned": "2026-10-27",
+      "is_completed": false,
+      "created_by": "user"
+    },
+    {
+      "id": "task_794f7040-c08d-4a7c-9796-e15163a1b2a5_1793091732850",
+      "user_id": "794f7040-c08d-4a7c-9796-e15163a1b2a5",
+      "task_text": "PNB Bank- Visit PNB Bank for OD Loan Meeting with Office Staff for process",
+      "category": "general",
+      "priority": "high",
+      "date_assigned": "2026-10-27",
+      "is_completed": true,
+      "created_by": "user",
+      "completed_at": "2026-10-27T09:02:16.609Z"
+    },
+    {
+      "id": "task_794f7040-c08d-4a7c-9796-e15163a1b2a5_1793091641308",
+      "user_id": "794f7040-c08d-4a7c-9796-e15163a1b2a5",
+      "task_text": "Prepare Sale Data for Oct-26 Ruff",
+      "category": "general",
+      "priority": "normal",
+      "date_assigned": "2026-10-27",
+      "is_completed": true,
+      "created_by": "user",
+      "completed_at": "2026-10-27T09:00:50.283Z"
+    },
+    {
+      "id": "task_794f7040-c08d-4a7c-9796-e15163a1b2a5_1793091557386",
+      "user_id": "794f7040-c08d-4a7c-9796-e15163a1b2a5",
+      "task_text": "Axis Bank Work- Visit Jayesh sir home for Vrushali mam Sign",
+      "category": "general",
+      "priority": "normal",
+      "date_assigned": "2026-10-27",
+      "is_completed": true,
+      "created_by": "user",
+      "completed_at": "2026-10-27T09:00:57.222Z"
+    },
     {
       "id": "task_794f7040-c08d-4a7c-9796-e15163a1b2a5_2026-10-24_1",
       "user_id": "794f7040-c08d-4a7c-9796-e15163a1b2a5",
@@ -619,6 +792,46 @@
   ],
   "a6adfca3-ea99-4a3b-9d4e-696fdcd8aa7e": [
     {
+      "id": "task_a6adfca3-ea99-4a3b-9d4e-696fdcd8aa7e_2026-10-28_1",
+      "user_id": "a6adfca3-ea99-4a3b-9d4e-696fdcd8aa7e",
+      "task_text": "Review latest drawing revisions (GFC / IFC) & redlines",
+      "category": "drawing",
+      "priority": "high",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_a6adfca3-ea99-4a3b-9d4e-696fdcd8aa7e_2026-10-28_2",
+      "user_id": "a6adfca3-ea99-4a3b-9d4e-696fdcd8aa7e",
+      "task_text": "Coordinate with site engineers on active RFIs & technical markups",
+      "category": "site",
+      "priority": "high",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_a6adfca3-ea99-4a3b-9d4e-696fdcd8aa7e_2026-10-28_3",
+      "user_id": "a6adfca3-ea99-4a3b-9d4e-696fdcd8aa7e",
+      "task_text": "Update active project design logs & milestone progress notes",
+      "category": "review",
+      "priority": "normal",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_a6adfca3-ea99-4a3b-9d4e-696fdcd8aa7e_2026-10-28_4",
+      "user_id": "a6adfca3-ea99-4a3b-9d4e-696fdcd8aa7e",
+      "task_text": "File daily studio timesheet & work log for active commissions",
+      "category": "general",
+      "priority": "normal",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
       "id": "task_a6adfca3-ea99-4a3b-9d4e-696fdcd8aa7e_2026-10-24_1",
       "user_id": "a6adfca3-ea99-4a3b-9d4e-696fdcd8aa7e",
       "task_text": "Review latest drawing revisions (GFC / IFC) & redlines",
@@ -702,6 +915,46 @@
     }
   ],
   "7f4a08c4-2944-4974-aaf8-c2012a594994": [
+    {
+      "id": "task_7f4a08c4-2944-4974-aaf8-c2012a594994_2026-10-28_1",
+      "user_id": "7f4a08c4-2944-4974-aaf8-c2012a594994",
+      "task_text": "Review latest drawing revisions (GFC / IFC) & redlines",
+      "category": "drawing",
+      "priority": "high",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_7f4a08c4-2944-4974-aaf8-c2012a594994_2026-10-28_2",
+      "user_id": "7f4a08c4-2944-4974-aaf8-c2012a594994",
+      "task_text": "Coordinate with site engineers on active RFIs & technical markups",
+      "category": "site",
+      "priority": "high",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_7f4a08c4-2944-4974-aaf8-c2012a594994_2026-10-28_3",
+      "user_id": "7f4a08c4-2944-4974-aaf8-c2012a594994",
+      "task_text": "Update active project design logs & milestone progress notes",
+      "category": "review",
+      "priority": "normal",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_7f4a08c4-2944-4974-aaf8-c2012a594994_2026-10-28_4",
+      "user_id": "7f4a08c4-2944-4974-aaf8-c2012a594994",
+      "task_text": "File daily studio timesheet & work log for active commissions",
+      "category": "general",
+      "priority": "normal",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
     {
       "id": "task_7f4a08c4-2944-4974-aaf8-c2012a594994_1793078864167",
       "user_id": "7f4a08c4-2944-4974-aaf8-c2012a594994",
