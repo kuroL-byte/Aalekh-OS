@@ -739,6 +739,46 @@
   ],
   "794f7040-c08d-4a7c-9796-e15163a1b2a5": [
     {
+      "id": "task_794f7040-c08d-4a7c-9796-e15163a1b2a5_2026-10-28_1",
+      "user_id": "794f7040-c08d-4a7c-9796-e15163a1b2a5",
+      "task_text": "Review latest drawing revisions (GFC / IFC) & redlines",
+      "category": "drawing",
+      "priority": "high",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_794f7040-c08d-4a7c-9796-e15163a1b2a5_2026-10-28_2",
+      "user_id": "794f7040-c08d-4a7c-9796-e15163a1b2a5",
+      "task_text": "Coordinate with site engineers on active RFIs & technical markups",
+      "category": "site",
+      "priority": "high",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_794f7040-c08d-4a7c-9796-e15163a1b2a5_2026-10-28_3",
+      "user_id": "794f7040-c08d-4a7c-9796-e15163a1b2a5",
+      "task_text": "Update active project design logs & milestone progress notes",
+      "category": "review",
+      "priority": "normal",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_794f7040-c08d-4a7c-9796-e15163a1b2a5_2026-10-28_4",
+      "user_id": "794f7040-c08d-4a7c-9796-e15163a1b2a5",
+      "task_text": "File daily studio timesheet & work log for active commissions",
+      "category": "general",
+      "priority": "normal",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
       "id": "task_794f7040-c08d-4a7c-9796-e15163a1b2a5_1793095148683",
       "user_id": "794f7040-c08d-4a7c-9796-e15163a1b2a5",
       "task_text": "Working on Tally 26-27",
@@ -1378,6 +1418,48 @@
       "category": "general",
       "priority": "normal",
       "date_assigned": "2026-10-27",
+      "is_completed": false,
+      "created_by": "system"
+    }
+  ],
+  "ca9f9a2d-96a2-40ac-8298-5bcaedb6ad40": [
+    {
+      "id": "task_ca9f9a2d-96a2-40ac-8298-5bcaedb6ad40_2026-10-28_1",
+      "user_id": "ca9f9a2d-96a2-40ac-8298-5bcaedb6ad40",
+      "task_text": "Reconcile vendor invoices against purchase orders & inward challans",
+      "category": "compliance",
+      "priority": "urgent",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_ca9f9a2d-96a2-40ac-8298-5bcaedb6ad40_2026-10-28_2",
+      "user_id": "ca9f9a2d-96a2-40ac-8298-5bcaedb6ad40",
+      "task_text": "Audit petty cash requests & daily expense vouchers for studio and sites",
+      "category": "compliance",
+      "priority": "high",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_ca9f9a2d-96a2-40ac-8298-5bcaedb6ad40_2026-10-28_3",
+      "user_id": "ca9f9a2d-96a2-40ac-8298-5bcaedb6ad40",
+      "task_text": "Update client billing milestones and track pending stage payments",
+      "category": "review",
+      "priority": "high",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_ca9f9a2d-96a2-40ac-8298-5bcaedb6ad40_2026-10-28_4",
+      "user_id": "ca9f9a2d-96a2-40ac-8298-5bcaedb6ad40",
+      "task_text": "Review tax compliance, GST filings & monthly budget allocations",
+      "category": "general",
+      "priority": "normal",
+      "date_assigned": "2026-10-28",
       "is_completed": false,
       "created_by": "system"
     }

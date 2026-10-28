@@ -88,11 +88,11 @@
     "user_id": "35d1b91a-cab6-4a8c-b745-17ae3340c8f3",
     "date": "2026-10-28",
     "status": "present",
-    "check_in": "01:00 PM",
+    "check_in": "02:44 PM",
     "check_out": "06:30 PM",
     "location": "Studio",
     "notes": "Late Remark: First login recorded after 10:15 AM",
-    "updated_at": "2026-10-28T07:30:15.528Z",
+    "updated_at": "2026-10-28T09:14:27.332Z",
     "updated_by": "hr_manager"
   },
   "a6adfca3-ea99-4a3b-9d4e-696fdcd8aa7e_2026-10-28": {
@@ -100,11 +100,11 @@
     "user_id": "a6adfca3-ea99-4a3b-9d4e-696fdcd8aa7e",
     "date": "2026-10-28",
     "status": "present",
-    "check_in": "10:16 AM",
+    "check_in": "02:14 PM",
     "check_out": "06:30 PM",
     "location": "Studio",
     "notes": "Late Remark: First login recorded after 10:15 AM",
-    "updated_at": "2026-10-28T04:46:13.027Z",
+    "updated_at": "2026-10-28T08:44:12.586Z",
     "updated_by": "hr_manager"
   },
   "7f4a08c4-2944-4974-aaf8-c2012a594994_2026-10-28": {
@@ -124,11 +124,11 @@
     "user_id": "79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9",
     "date": "2026-10-28",
     "status": "present",
-    "check_in": "11:49 AM",
+    "check_in": "02:37 PM",
     "check_out": "06:30 PM",
     "location": "Studio",
     "notes": "Late Remark: First login recorded after 10:15 AM",
-    "updated_at": "2026-10-28T06:19:43.120Z",
+    "updated_at": "2026-10-28T09:07:30.901Z",
     "updated_by": "hr_manager"
   },
   "e8e445e4-2f62-4ff5-9f39-f14713e797f0_2026-10-28": {
@@ -190,5 +190,17 @@
     "notes": "Verified by System Login Activity (On-Time)",
     "updated_at": "2026-10-28T06:35:59.817Z",
     "updated_by": "Gauri Potekar"
+  },
+  "794f7040-c08d-4a7c-9796-e15163a1b2a5_2026-10-28": {
+    "id": "794f7040-c08d-4a7c-9796-e15163a1b2a5_2026-10-28",
+    "user_id": "794f7040-c08d-4a7c-9796-e15163a1b2a5",
+    "date": "2026-10-28",
+    "status": "present",
+    "check_in": "02:43 PM",
+    "check_out": "06:30 PM",
+    "location": "Studio",
+    "notes": "Late Remark: First login recorded after 10:15 AM",
+    "updated_at": "2026-10-28T09:13:25.875Z",
+    "updated_by": "hr_manager"
   }
 }
