@@ -24,6 +24,7 @@ export default function ThemeSettingsModal() {
     colorTheme,
     setThemeMode,
     setColorTheme,
+    previewTheme,
     isSettingsModalOpen,
     closeSettings,
   } = useTheme();
@@ -45,6 +46,16 @@ export default function ThemeSettingsModal() {
 
   const currentThemeConfig = COLOR_THEMES_CONFIG[selectedColor];
 
+  const handleSelectMode = (mode: ThemeMode) => {
+    setSelectedMode(mode);
+    previewTheme(mode, selectedColor);
+  };
+
+  const handleSelectColor = (color: ColorTheme) => {
+    setSelectedColor(color);
+    previewTheme(selectedMode, color);
+  };
+
   const handleApplyAndSave = async () => {
     setSaving(true);
     try {
@@ -63,9 +74,15 @@ export default function ThemeSettingsModal() {
     }
   };
 
+  const handleCancel = () => {
+    previewTheme(themeMode, colorTheme);
+    closeSettings();
+  };
+
   const handleResetDefaults = () => {
     setSelectedMode('light');
     setSelectedColor('classic');
+    previewTheme('light', 'classic');
   };
 
   return (
@@ -92,7 +109,7 @@ export default function ThemeSettingsModal() {
           </div>
           <button
             type="button"
-            onClick={closeSettings}
+            onClick={handleCancel}
             className="p-1.5 rounded-xl hover:bg-white/10 text-[#E1D4C2] transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -118,7 +135,7 @@ export default function ThemeSettingsModal() {
               {/* Light Mode Card */}
               <button
                 type="button"
-                onClick={() => setSelectedMode('light')}
+                onClick={() => handleSelectMode('light')}
                 className={`p-4 rounded-2xl border text-left transition-all cursor-pointer flex items-start gap-3.5 relative ${
                   selectedMode === 'light'
                     ? 'bg-[#FAF8F5] border-[#053229] shadow-md ring-2 ring-[#053229]'
@@ -146,7 +163,7 @@ export default function ThemeSettingsModal() {
               {/* Dark Mode Card */}
               <button
                 type="button"
-                onClick={() => setSelectedMode('dark')}
+                onClick={() => handleSelectMode('dark')}
                 className={`p-4 rounded-2xl border text-left transition-all cursor-pointer flex items-start gap-3.5 relative ${
                   selectedMode === 'dark'
                     ? 'bg-[#0f1715] border-[#72B0AB] shadow-md ring-2 ring-[#72B0AB] text-[#E1D4C2]'
@@ -194,7 +211,7 @@ export default function ThemeSettingsModal() {
                   <button
                     key={themeKey}
                     type="button"
-                    onClick={() => setSelectedColor(themeKey)}
+                    onClick={() => handleSelectColor(themeKey)}
                     className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer relative flex flex-col justify-between gap-2.5 ${
                       isSelected
                         ? 'bg-[#FAF8F5] dark:bg-[#152320] border-[#053229] dark:border-[#72B0AB] ring-2 ring-[#053229] dark:ring-[#72B0AB] shadow-sm'
@@ -333,7 +350,7 @@ export default function ThemeSettingsModal() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={closeSettings}
+              onClick={handleCancel}
               className="px-4 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#355E58] dark:text-[#BCDDDC] hover:bg-white dark:hover:bg-black/20 transition-all cursor-pointer"
             >
               Cancel

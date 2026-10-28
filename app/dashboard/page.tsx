@@ -41,7 +41,9 @@ import {
   ArrowUpDown,
   Bell,
   User,
-  Check
+  Check,
+  Wallet,
+  Landmark,
 } from 'lucide-react';
 import ProjectDetailsModal, { PipelineProjectData } from '@/components/ProjectDetailsModal';
 import CompanyProjectsModal from '@/components/CompanyProjectsModal';
@@ -2459,6 +2461,24 @@ export default function CEODashboardMaster() {
                   >
                     <Users2 className="w-4 h-4 text-[#FE9179]" />
                     <span>People & HR Governance</span>
+                  </Link>
+
+                  <Link
+                    href="/admin"
+                    onClick={() => setIsStudioMenuOpen(false)}
+                    className="w-full px-3 py-2 rounded-xl text-xs font-semibold hover:bg-[#355E58]/50 text-[#E1D4C2]/80 hover:text-[#E1D4C2] flex items-center gap-2.5 transition-all"
+                  >
+                    <Wallet className="w-4 h-4 text-[#72B0AB]" />
+                    <span>Office Admin &amp; Petty Cash</span>
+                  </Link>
+
+                  <Link
+                    href="/finance"
+                    onClick={() => setIsStudioMenuOpen(false)}
+                    className="w-full px-3 py-2 rounded-xl text-xs font-semibold hover:bg-[#355E58]/50 text-[#E1D4C2]/80 hover:text-[#E1D4C2] flex items-center gap-2.5 transition-all"
+                  >
+                    <Landmark className="w-4 h-4 text-[#BCDDDC]" />
+                    <span>Finance &amp; Treasury</span>
                   </Link>
                 </div>
 

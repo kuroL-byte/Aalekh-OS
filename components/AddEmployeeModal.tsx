@@ -422,6 +422,8 @@ export default function AddEmployeeModal({
                     <option value="procurement">Procurement &amp; Trades</option>
                     <option value="hr">People &amp; HR Governance</option>
                     <option value="design">Interior &amp; Spatial Design</option>
+                    <option value="finance">Finance &amp; Accounts</option>
+                    <option value="admin">Office Administration</option>
                     <option value="ceo">Executive Leadership</option>
                   </select>
                 </div>

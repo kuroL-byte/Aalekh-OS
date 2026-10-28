@@ -11,6 +11,7 @@ import DailyTasksModal from '@/components/DailyTasksModal';
 import PresenceGuardModal from '@/components/PresenceGuardModal';
 import ThemeSettingsModal from '@/components/ThemeSettingsModal';
 import AboutSystemModal from '@/components/AboutSystemModal';
+import SecuritySettingsModal from '@/components/SecuritySettingsModal';
 import { useTheme } from '@/context/ThemeContext';
 import { DailyTask } from '@/app/api/tasks/daily/route';
 import EmployeeNotificationCenter, {
@@ -33,6 +34,9 @@ import {
   ShieldCheck,
   ChevronDown,
   User,
+  Wallet,
+  Landmark,
+  Lock,
 } from 'lucide-react';
 
 interface NavItem {
@@ -48,6 +52,8 @@ const ALL_NAV_ITEMS: NavItem[] = [
   { name: 'Civil & Site', href: '/site', icon: HardHat, deptKey: 'site_engineering' },
   { name: 'Procurement', href: '/procurement', icon: Truck, deptKey: 'procurement' },
   { name: 'People & HR', href: '/hr', icon: Users2, deptKey: 'hr' },
+  { name: 'Admin / Ops', href: '/admin', icon: Wallet, deptKey: 'admin' },
+  { name: 'Finance Hub', href: '/finance', icon: Landmark, deptKey: 'finance' },
 ];
 
 export default function StudioNav() {
@@ -60,6 +66,7 @@ export default function StudioNav() {
   const [isLeaveModalOpen, setIsLeaveModalOpen] = useState(false);
   const [leaveModalTab, setLeaveModalTab] = useState<'apply' | 'history'>('history');
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
+  const [isSecurityModalOpen, setIsSecurityModalOpen] = useState(false);
   const profileMenuRef = React.useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -213,7 +220,9 @@ export default function StudioNav() {
 
   const visibleNavItems = ALL_NAV_ITEMS.filter((item) => {
     if (isSuperAdmin || isCEO) return true;
-    return item.deptKey === userDept;
+    if (item.deptKey === userDept) return true;
+    if (userDept === 'hr' && item.deptKey === 'admin') return true;
+    return false;
   });
 
   const defaultLanding = getDepartmentHome(userDept);
@@ -432,6 +441,26 @@ export default function StudioNav() {
                       </div>
                       <span className="text-[9px] font-mono px-2 py-0.5 rounded-md bg-[#355E58] text-[#BCDDDC] border border-[#72B0AB]/20 capitalize">
                         {themeMode} &bull; {colorTheme}
+                      </span>
+                    </button>
+
+                    <button
+                      id="profile-dropdown-security-button"
+                      type="button"
+                      onClick={() => {
+                        setIsProfileMenuOpen(false);
+                        setIsSecurityModalOpen(true);
+                      }}
+                      className="w-full px-3 py-2 rounded-xl text-xs font-bold text-[#E1D4C2] hover:bg-[#355E58]/60 transition-all flex items-center justify-between group cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <div className="p-1.5 rounded-lg bg-[#72B0AB]/20 text-[#72B0AB] group-hover:scale-105 transition-transform">
+                          <Lock className="w-3.5 h-3.5" />
+                        </div>
+                        <span>Security &amp; Privacy</span>
+                      </div>
+                      <span className="text-[9px] font-mono px-2 py-0.5 rounded-md bg-[#355E58] text-[#BCDDDC] border border-[#72B0AB]/20">
+                        Password &bull; 2FA
                       </span>
                     </button>
 
@@ -664,17 +693,29 @@ export default function StudioNav() {
             </nav>
 
             {/* Mobile Drawer Settings & About Actions */}
-            <div className="pt-2 border-t border-[#A78D78]/20 grid grid-cols-2 gap-2">
+            <div className="pt-2 border-t border-[#A78D78]/20 grid grid-cols-3 gap-2">
               <button
                 type="button"
                 onClick={() => {
                   setMobileMenuOpen(false);
                   openSettings();
                 }}
-                className="p-2 rounded-xl bg-[#355E58]/40 border border-[#A78D78]/30 text-xs font-bold text-[#E1D4C2] flex items-center justify-center gap-2 hover:bg-[#355E58] transition-colors"
+                className="p-2 rounded-xl bg-[#355E58]/40 border border-[#A78D78]/30 text-xs font-bold text-[#E1D4C2] flex items-center justify-center gap-1.5 hover:bg-[#355E58] transition-colors"
               >
                 <Palette className="w-3.5 h-3.5 text-[#72B0AB]" />
-                <span>Appearance</span>
+                <span>Theme</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setIsSecurityModalOpen(true);
+                }}
+                className="p-2 rounded-xl bg-[#355E58]/40 border border-[#A78D78]/30 text-xs font-bold text-[#E1D4C2] flex items-center justify-center gap-1.5 hover:bg-[#355E58] transition-colors"
+              >
+                <Lock className="w-3.5 h-3.5 text-[#72B0AB]" />
+                <span>Security</span>
               </button>
 
               <button
@@ -683,10 +724,10 @@ export default function StudioNav() {
                   setMobileMenuOpen(false);
                   openAbout();
                 }}
-                className="p-2 rounded-xl bg-[#355E58]/40 border border-[#A78D78]/30 text-xs font-bold text-[#E1D4C2] flex items-center justify-center gap-2 hover:bg-[#355E58] transition-colors"
+                className="p-2 rounded-xl bg-[#355E58]/40 border border-[#A78D78]/30 text-xs font-bold text-[#E1D4C2] flex items-center justify-center gap-1.5 hover:bg-[#355E58] transition-colors"
               >
                 <ShieldCheck className="w-3.5 h-3.5 text-[#72B0AB]" />
-                <span>About System</span>
+                <span>About</span>
               </button>
             </div>
           </div>
@@ -715,6 +756,10 @@ export default function StudioNav() {
       <PresenceGuardModal />
       <ThemeSettingsModal />
       <AboutSystemModal />
+      <SecuritySettingsModal
+        isOpen={isSecurityModalOpen}
+        onClose={() => setIsSecurityModalOpen(false)}
+      />
     </>
   );
 }

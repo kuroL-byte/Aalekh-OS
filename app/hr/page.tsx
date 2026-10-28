@@ -63,6 +63,8 @@ const formatDeptName = (dept: string) => {
     case 'procurement': return 'Procurement';
     case 'hr': return 'People & HR';
     case 'design': return 'Interior Design';
+    case 'finance': return 'Finance & Accounts';
+    case 'admin': return 'Office Admin';
     case 'ceo': return 'Executive CEO';
     default: return dept ? dept.replace('_', ' ').toUpperCase() : 'General';
   }
@@ -82,6 +84,10 @@ const getDeptBadgeStyle = (dept: string) => {
       return 'bg-purple-50 text-purple-800 border-purple-200';
     case 'design':
       return 'bg-[#A78D78]/15 text-[#6D5340] border-[#A78D78]/30';
+    case 'finance':
+      return 'bg-cyan-50 text-cyan-800 border-cyan-200';
+    case 'admin':
+      return 'bg-amber-50 text-amber-800 border-amber-200';
     case 'ceo':
       return 'bg-[#053229] text-[#E1D4C2] border-[#72B0AB]/40 shadow-2xs';
     default:
@@ -103,6 +109,10 @@ const getAvatarStyles = (dept: string) => {
       return 'bg-purple-800 text-purple-100 border-purple-600/30';
     case 'design':
       return 'bg-[#6D5340] text-[#E1D4C2] border-[#A78D78]/30';
+    case 'finance':
+      return 'bg-cyan-900 text-cyan-100 border-cyan-600/30';
+    case 'admin':
+      return 'bg-amber-900 text-amber-100 border-amber-600/30';
     case 'ceo':
       return 'bg-[#053229] text-[#E1D4C2] border-[#E1D4C2]/40 ring-1 ring-[#A78D78]/50';
     default:
@@ -715,6 +725,8 @@ export default function PeopleAndHRHub() {
   const hrDeptCount = staffList.filter((s) => s.department === 'hr').length;
   const designDeptCount = staffList.filter((s) => s.department === 'design').length;
   const ceoDeptCount = staffList.filter((s) => s.department === 'ceo').length;
+  const financeDeptCount = staffList.filter((s) => s.department === 'finance').length;
+  const adminDeptCount = staffList.filter((s) => s.department === 'admin').length;
 
   const filteredStaff = staffList.filter((s) => {
     const matchesSearch =
@@ -1162,6 +1174,8 @@ export default function PeopleAndHRHub() {
                     <option value="procurement">Procurement ({procureDeptCount})</option>
                     <option value="hr">People &amp; HR ({hrDeptCount})</option>
                     <option value="design">Interior Design ({designDeptCount})</option>
+                    <option value="finance">Finance &amp; Accounts ({financeDeptCount})</option>
+                    <option value="admin">Office Admin ({adminDeptCount})</option>
                     <option value="ceo">Executive CEO ({ceoDeptCount})</option>
                   </select>
 
@@ -2053,6 +2067,8 @@ export default function PeopleAndHRHub() {
                         <option value="procurement">Procurement</option>
                         <option value="hr">People &amp; HR</option>
                         <option value="design">Interior Design</option>
+                        <option value="finance">Finance &amp; Accounts</option>
+                        <option value="admin">Office Administration</option>
                         <option value="ceo">Executive CEO</option>
                         {editingStaff.department === 'super_admin' && (
                           <option value="super_admin">Root Super Admin</option>

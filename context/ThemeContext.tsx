@@ -13,6 +13,7 @@ interface ThemeContextType {
   colorTheme: ColorTheme;
   setThemeMode: (mode: ThemeMode) => Promise<void>;
   setColorTheme: (theme: ColorTheme) => Promise<void>;
+  previewTheme: (mode: ThemeMode, color: ColorTheme) => void;
   isSettingsModalOpen: boolean;
   openSettings: () => void;
   closeSettings: () => void;
@@ -26,6 +27,7 @@ const ThemeContext = createContext<ThemeContextType>({
   colorTheme: 'classic',
   setThemeMode: async () => {},
   setColorTheme: async () => {},
+  previewTheme: () => {},
   isSettingsModalOpen: false,
   openSettings: () => {},
   closeSettings: () => {},
@@ -236,6 +238,7 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
         colorTheme,
         setThemeMode,
         setColorTheme,
+        previewTheme: applyThemeToDom,
         isSettingsModalOpen,
         openSettings,
         closeSettings,

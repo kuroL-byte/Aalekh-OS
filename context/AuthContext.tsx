@@ -26,9 +26,14 @@ export function getDepartmentHome(dept?: string): string {
   switch (d) {
     case 'super_admin':
     case 'superadmin':
-    case 'admin':
     case 'ceo':
       return '/dashboard';
+    case 'admin':
+    case 'office_admin':
+      return '/admin';
+    case 'finance':
+    case 'accounts':
+      return '/finance';
     case 'hr':
       return '/hr';
     case 'architecture':
@@ -62,7 +67,11 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
 
   const normalizeDept = (dept?: string): string => {
     const raw = (dept || '').toLowerCase().trim();
-    if (['super_admin', 'superadmin', 'admin'].includes(raw)) return 'super_admin';
+    if (['super_admin', 'superadmin'].includes(raw)) return 'super_admin';
+    if (['ceo', 'executive'].includes(raw)) return 'ceo';
+    if (['admin', 'office_admin'].includes(raw)) return 'admin';
+    if (['finance', 'accounts'].includes(raw)) return 'finance';
+    if (['hr', 'human_resources'].includes(raw)) return 'hr';
     if (['civil', 'site'].includes(raw)) return 'site_engineering';
     if (['arch', 'design'].includes(raw)) return 'architecture';
     if (['procure'].includes(raw)) return 'procurement';

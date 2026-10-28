@@ -84,6 +84,24 @@ export function getDefaultDailyTasks(userId: string, department: string, dateStr
       ];
       break;
 
+    case 'finance':
+      templates = [
+        { text: 'Reconcile vendor invoices against purchase orders & inward challans', category: 'compliance', priority: 'urgent' },
+        { text: 'Audit petty cash requests & daily expense vouchers for studio and sites', category: 'compliance', priority: 'high' },
+        { text: 'Update client billing milestones and track pending stage payments', category: 'review', priority: 'high' },
+        { text: 'Review tax compliance, GST filings & monthly budget allocations', category: 'general', priority: 'normal' },
+      ];
+      break;
+
+    case 'admin':
+      templates = [
+        { text: 'Audit studio inventory, stationery & site safety supplies', category: 'general', priority: 'high' },
+        { text: 'Process daily petty cash vouchers & coordinate utility disbursements', category: 'compliance', priority: 'high' },
+        { text: 'Review studio facility maintenance, vendor contracts & cleanliness checklists', category: 'general', priority: 'normal' },
+        { text: 'Coordinate logistical support for site visits & material dispatch', category: 'site', priority: 'normal' },
+      ];
+      break;
+
     default:
       templates = [
         { text: 'Review daily studio announcements & active project notifications', category: 'general', priority: 'high' },

@@ -18,7 +18,9 @@ import {
   Compass,
   HardHat,
   Truck,
-  Users2
+  Users2,
+  Wallet,
+  Landmark,
 } from 'lucide-react';
 
 export default function AboutSystemModal() {
@@ -201,6 +203,22 @@ Timestamp: ${new Date().toISOString()}
                   <span>People &amp; HR Governance</span>
                 </span>
                 <span className="text-[10px] font-mono text-[#A78D78]">Staff Dossiers &bull; Attendance Matrix</span>
+              </div>
+
+              <div className="p-2.5 flex items-center justify-between">
+                <span className="font-bold text-[#053229] dark:text-[#E1D4C2] flex items-center gap-2">
+                  <Wallet className="w-3.5 h-3.5 text-[#72B0AB]" />
+                  <span>Office Admin &amp; Petty Cash</span>
+                </span>
+                <span className="text-[10px] font-mono text-[#A78D78]">Admin &rarr; HR &rarr; CEO Dual Approval</span>
+              </div>
+
+              <div className="p-2.5 flex items-center justify-between">
+                <span className="font-bold text-[#053229] dark:text-[#E1D4C2] flex items-center gap-2">
+                  <Landmark className="w-3.5 h-3.5 text-[#BCDDDC]" />
+                  <span>Finance &amp; Commercial Hub</span>
+                </span>
+                <span className="text-[10px] font-mono text-[#A78D78]">Milestones &bull; Challans &bull; Payroll</span>
               </div>
             </div>
           </div>

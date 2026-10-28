@@ -7,8 +7,9 @@
       "category": "review",
       "priority": "urgent",
       "date_assigned": "2026-10-28",
-      "is_completed": false,
-      "created_by": "system"
+      "is_completed": true,
+      "created_by": "system",
+      "completed_at": "2026-10-28T08:03:59.178Z"
     },
     {
       "id": "task_35d1b91a-cab6-4a8c-b745-17ae3340c8f3_2026-10-28_2",
@@ -205,6 +206,46 @@
   ],
   "92cf907a-c972-44a6-989f-fa00b338ee81": [
     {
+      "id": "task_92cf907a-c972-44a6-989f-fa00b338ee81_2026-10-28_1",
+      "user_id": "92cf907a-c972-44a6-989f-fa00b338ee81",
+      "task_text": "Review one-click approvals in Executive Decision Center (Leaves, POs, Snags)",
+      "category": "review",
+      "priority": "urgent",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_92cf907a-c972-44a6-989f-fa00b338ee81_2026-10-28_2",
+      "user_id": "92cf907a-c972-44a6-989f-fa00b338ee81",
+      "task_text": "Inspect budget utilization & project milestone health across studio",
+      "category": "review",
+      "priority": "high",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_92cf907a-c972-44a6-989f-fa00b338ee81_2026-10-28_3",
+      "user_id": "92cf907a-c972-44a6-989f-fa00b338ee81",
+      "task_text": "Audit critical site defect snags & contractor escalations",
+      "category": "site",
+      "priority": "high",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_92cf907a-c972-44a6-989f-fa00b338ee81_2026-10-28_4",
+      "user_id": "92cf907a-c972-44a6-989f-fa00b338ee81",
+      "task_text": "Review master staff roster, department bandwidth & operational pulse",
+      "category": "compliance",
+      "priority": "normal",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
       "id": "task_92cf907a-c972-44a6-989f-fa00b338ee81_2026-10-24_1",
       "user_id": "92cf907a-c972-44a6-989f-fa00b338ee81",
       "task_text": "Review one-click approvals in Executive Decision Center (Leaves, POs, Snags)",
@@ -247,14 +288,46 @@
   ],
   "79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9": [
     {
+      "id": "task_79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9_1793164457364",
+      "user_id": "79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9",
+      "task_text": "Call Supriya for Assistance",
+      "category": "general",
+      "priority": "normal",
+      "date_assigned": "2026-10-28",
+      "is_completed": true,
+      "created_by": "user",
+      "completed_at": "2026-10-28T07:27:26.953Z"
+    },
+    {
+      "id": "task_79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9_1793164391872",
+      "user_id": "79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9",
+      "task_text": "Screening for available cv",
+      "category": "general",
+      "priority": "normal",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "user"
+    },
+    {
+      "id": "task_79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9_1793164356632",
+      "user_id": "79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9",
+      "task_text": "Reviews of personal employees",
+      "category": "general",
+      "priority": "normal",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "user"
+    },
+    {
       "id": "task_79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9_2026-10-28_1",
       "user_id": "79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9",
       "task_text": "Review and process pending employee leave applications",
       "category": "compliance",
       "priority": "high",
       "date_assigned": "2026-10-28",
-      "is_completed": false,
-      "created_by": "system"
+      "is_completed": true,
+      "created_by": "system",
+      "completed_at": "2026-10-28T05:16:11.933Z"
     },
     {
       "id": "task_79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9_2026-10-28_2",
@@ -263,8 +336,9 @@
       "category": "compliance",
       "priority": "high",
       "date_assigned": "2026-10-28",
-      "is_completed": false,
-      "created_by": "system"
+      "is_completed": true,
+      "created_by": "system",
+      "completed_at": "2026-10-28T05:16:18.402Z"
     },
     {
       "id": "task_79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9_2026-10-28_3",
@@ -273,8 +347,9 @@
       "category": "compliance",
       "priority": "normal",
       "date_assigned": "2026-10-28",
-      "is_completed": false,
-      "created_by": "system"
+      "is_completed": true,
+      "created_by": "system",
+      "completed_at": "2026-10-28T05:16:24.031Z"
     },
     {
       "id": "task_79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9_2026-10-28_4",
@@ -283,8 +358,9 @@
       "category": "general",
       "priority": "normal",
       "date_assigned": "2026-10-28",
-      "is_completed": false,
-      "created_by": "system"
+      "is_completed": true,
+      "created_by": "system",
+      "completed_at": "2026-10-28T05:16:21.536Z"
     },
     {
       "id": "task_79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9_1793103926959",
@@ -474,6 +550,46 @@
     }
   ],
   "e8e445e4-2f62-4ff5-9f39-f14713e797f0": [
+    {
+      "id": "task_e8e445e4-2f62-4ff5-9f39-f14713e797f0_2026-10-28_1",
+      "user_id": "e8e445e4-2f62-4ff5-9f39-f14713e797f0",
+      "task_text": "Review latest drawing revisions (GFC / IFC) & redlines",
+      "category": "drawing",
+      "priority": "high",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_e8e445e4-2f62-4ff5-9f39-f14713e797f0_2026-10-28_2",
+      "user_id": "e8e445e4-2f62-4ff5-9f39-f14713e797f0",
+      "task_text": "Coordinate with site engineers on active RFIs & technical markups",
+      "category": "site",
+      "priority": "high",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_e8e445e4-2f62-4ff5-9f39-f14713e797f0_2026-10-28_3",
+      "user_id": "e8e445e4-2f62-4ff5-9f39-f14713e797f0",
+      "task_text": "Update active project design logs & milestone progress notes",
+      "category": "review",
+      "priority": "normal",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_e8e445e4-2f62-4ff5-9f39-f14713e797f0_2026-10-28_4",
+      "user_id": "e8e445e4-2f62-4ff5-9f39-f14713e797f0",
+      "task_text": "File daily studio timesheet & work log for active commissions",
+      "category": "general",
+      "priority": "normal",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
     {
       "id": "task_e8e445e4-2f62-4ff5-9f39-f14713e797f0_1793105949988",
       "user_id": "e8e445e4-2f62-4ff5-9f39-f14713e797f0",
@@ -874,6 +990,46 @@
   ],
   "040b46a4-bd40-487a-b766-4e99e77c24fb": [
     {
+      "id": "task_040b46a4-bd40-487a-b766-4e99e77c24fb_2026-10-28_1",
+      "user_id": "040b46a4-bd40-487a-b766-4e99e77c24fb",
+      "task_text": "Review latest drawing revisions (GFC / IFC) & redlines",
+      "category": "drawing",
+      "priority": "high",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_040b46a4-bd40-487a-b766-4e99e77c24fb_2026-10-28_2",
+      "user_id": "040b46a4-bd40-487a-b766-4e99e77c24fb",
+      "task_text": "Coordinate with site engineers on active RFIs & technical markups",
+      "category": "site",
+      "priority": "high",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_040b46a4-bd40-487a-b766-4e99e77c24fb_2026-10-28_3",
+      "user_id": "040b46a4-bd40-487a-b766-4e99e77c24fb",
+      "task_text": "Update active project design logs & milestone progress notes",
+      "category": "review",
+      "priority": "normal",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_040b46a4-bd40-487a-b766-4e99e77c24fb_2026-10-28_4",
+      "user_id": "040b46a4-bd40-487a-b766-4e99e77c24fb",
+      "task_text": "File daily studio timesheet & work log for active commissions",
+      "category": "general",
+      "priority": "normal",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
       "id": "task_040b46a4-bd40-487a-b766-4e99e77c24fb_2026-10-24_1",
       "user_id": "040b46a4-bd40-487a-b766-4e99e77c24fb",
       "task_text": "Review latest drawing revisions (GFC / IFC) & redlines",
@@ -1061,6 +1217,46 @@
     }
   ],
   "275fcc90-ca08-4366-968f-f0c1dfdd3422": [
+    {
+      "id": "task_275fcc90-ca08-4366-968f-f0c1dfdd3422_2026-10-28_1",
+      "user_id": "275fcc90-ca08-4366-968f-f0c1dfdd3422",
+      "task_text": "Review latest drawing revisions (GFC / IFC) & redlines",
+      "category": "drawing",
+      "priority": "high",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_275fcc90-ca08-4366-968f-f0c1dfdd3422_2026-10-28_2",
+      "user_id": "275fcc90-ca08-4366-968f-f0c1dfdd3422",
+      "task_text": "Coordinate with site engineers on active RFIs & technical markups",
+      "category": "site",
+      "priority": "high",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_275fcc90-ca08-4366-968f-f0c1dfdd3422_2026-10-28_3",
+      "user_id": "275fcc90-ca08-4366-968f-f0c1dfdd3422",
+      "task_text": "Update active project design logs & milestone progress notes",
+      "category": "review",
+      "priority": "normal",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
+    {
+      "id": "task_275fcc90-ca08-4366-968f-f0c1dfdd3422_2026-10-28_4",
+      "user_id": "275fcc90-ca08-4366-968f-f0c1dfdd3422",
+      "task_text": "File daily studio timesheet & work log for active commissions",
+      "category": "general",
+      "priority": "normal",
+      "date_assigned": "2026-10-28",
+      "is_completed": false,
+      "created_by": "system"
+    },
     {
       "id": "task_275fcc90-ca08-4366-968f-f0c1dfdd3422_2026-10-27_1",
       "user_id": "275fcc90-ca08-4366-968f-f0c1dfdd3422",
