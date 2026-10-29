@@ -86,15 +86,27 @@ export default function StudioNav() {
   const fetchDailyTasks = useCallback(async () => {
     if (!user?.id) return;
     try {
-      const res = await fetch(`/api/tasks/daily?userId=${user.id}&department=${user.department || 'general'}`);
-      const data = await res.json();
-      if (data.success && data.tasks) {
-        setDailyTasks(data.tasks);
+      const todayStr = new Intl.DateTimeFormat('en-CA').format(new Date());
+      const { data, error } = await supabase
+        .from('daily_tasks')
+        .select('*')
+        .eq('user_id', user.id)
+        .eq('task_date', todayStr)
+        .order('created_at', { ascending: true });
+
+      if (!error && data) {
+        setDailyTasks(data as any);
+      } else {
+        const res = await fetch(`/api/tasks/daily?userId=${user.id}&date=${todayStr}`);
+        const apiData = await res.json();
+        if (apiData.success && apiData.tasks) {
+          setDailyTasks(apiData.tasks);
+        }
       }
     } catch (err) {
       console.warn('Failed to fetch daily tasks:', err);
     }
-  }, [user?.id, user?.department]);
+  }, [user?.id, supabase]);
 
   // Employee Notification State
   const [notifications, setNotifications] = useState<EmployeeLeaveNotification[]>([]);

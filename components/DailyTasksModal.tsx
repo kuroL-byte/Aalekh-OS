@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { createClient } from '@/lib/supabaseClient';
 import { studioToast } from '@/lib/toast';
 import { DailyTask } from '@/app/api/tasks/daily/route';
 import {
@@ -44,20 +45,20 @@ const parseLocalDateKey = (str: string): Date => {
 export default function DailyTasksModal({
   isOpen,
   onClose,
-  tasks: initialTasks = [],
   userName,
   department,
   userId,
   onTasksUpdated,
 }: DailyTasksModalProps) {
+  const supabase = createClient();
   const todayKey = toLocalDateKey(new Date());
+
   const [selectedDate, setSelectedDate] = useState<string>(todayKey);
   const [currentTasks, setCurrentTasks] = useState<DailyTask[]>([]);
   const [loadingTasks, setLoadingTasks] = useState(false);
   const [filter, setFilter] = useState<'all' | 'pending' | 'completed'>('all');
   const [newTaskText, setNewTaskText] = useState('');
-  const [newPriority, setNewPriority] = useState<DailyTask['priority']>('normal');
-  const [newCategory] = useState<DailyTask['category']>('general');
+  const [newPriority, setNewPriority] = useState<'Normal' | 'High' | 'Urgent'>('Normal');
   const [addingTask, setAddingTask] = useState(false);
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
 
@@ -66,38 +67,47 @@ export default function DailyTasksModal({
   const [calendarMonth, setCalendarMonth] = useState<Date>(() => new Date());
   const calendarRef = useRef<HTMLDivElement>(null);
 
-  // Fetch tasks for the selected date
+  // 1. Fetch Tasks from public.daily_tasks in Supabase
   const fetchTasksForDate = useCallback(
     async (dateKey: string) => {
       if (!userId) return;
       setLoadingTasks(true);
       try {
-        const res = await fetch(`/api/tasks/daily?userId=${userId}&date=${dateKey}`);
-        const data = await res.json();
-        if (data.success && Array.isArray(data.tasks)) {
-          setCurrentTasks(data.tasks);
-        } else {
+        const { data, error } = await supabase
+          .from('daily_tasks')
+          .select('*')
+          .eq('user_id', userId)
+          .eq('task_date', dateKey)
+          .order('created_at', { ascending: true });
+
+        if (error) {
+          console.warn('Error fetching daily tasks from Supabase:', error);
           setCurrentTasks([]);
+        } else {
+          const mappedTasks: DailyTask[] = (data || []).map((t: any) => ({
+            ...t,
+            title: t.title || t.task_text || '',
+            priority: t.priority || 'Normal',
+            task_date: t.task_date || t.date_assigned || dateKey,
+          }));
+          setCurrentTasks(mappedTasks);
         }
       } catch (err) {
-        console.warn('Failed to fetch tasks for date:', err);
+        console.warn('Unexpected error querying daily_tasks:', err);
+        setCurrentTasks([]);
       } finally {
         setLoadingTasks(false);
       }
     },
-    [userId]
+    [userId, supabase]
   );
 
-  // When modal opens or userId changes, load tasks for the active date
+  // Load tasks on open or date change
   useEffect(() => {
     if (isOpen) {
-      if (selectedDate === todayKey && initialTasks.length > 0) {
-        setCurrentTasks(initialTasks.filter((t) => t.created_by !== 'system'));
-      } else {
-        fetchTasksForDate(selectedDate);
-      }
+      fetchTasksForDate(selectedDate);
     }
-  }, [isOpen, selectedDate, userId, fetchTasksForDate, initialTasks, todayKey]);
+  }, [isOpen, selectedDate, userId, fetchTasksForDate]);
 
   // Click-outside listener for the interactive mini-calendar popup
   useEffect(() => {
@@ -112,7 +122,7 @@ export default function DailyTasksModal({
     return () => document.removeEventListener('mousedown', handleOutsideClick);
   }, [isCalendarOpen]);
 
-  // Escape key closes calendar popup
+  // Escape key closes calendar popup or modal
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -147,35 +157,32 @@ export default function DailyTasksModal({
     fetchTasksForDate(dateKey);
   };
 
+  // 2. Toggle Task in Supabase
   const handleToggleTask = async (task: DailyTask) => {
     setActionLoadingId(task.id);
     const nextStatus = !task.is_completed;
 
     try {
-      const res = await fetch('/api/tasks/daily', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          userId,
-          taskId: task.id,
+      const { error } = await supabase
+        .from('daily_tasks')
+        .update({
           is_completed: nextStatus,
-        }),
-      });
+          completed_at: nextStatus ? new Date().toISOString() : null,
+        })
+        .eq('id', task.id);
 
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Failed to update task');
+      if (error) {
+        throw new Error(error.message);
       }
 
       if (nextStatus) {
         if (completedTasks + 1 === totalTasks) {
           studioToast.success('Daily Goals Achieved! 🎉', 'All scheduled tasks for this date have been completed.');
         } else {
-          studioToast.success('Task Completed', task.task_text);
+          studioToast.success('Task Completed', task.title || task.task_text || 'Task');
         }
       }
 
-      // Refresh current date view and notify parent if today
       fetchTasksForDate(selectedDate);
       if (selectedDate === todayKey && onTasksUpdated) {
         onTasksUpdated();
@@ -187,27 +194,29 @@ export default function DailyTasksModal({
     }
   };
 
+  // 3. Add Custom Task to Supabase
   const handleAddTask = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newTaskText.trim()) return;
+    if (!newTaskText.trim() || !userId) return;
 
     setAddingTask(true);
     try {
-      const res = await fetch('/api/tasks/daily', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          userId,
-          task_text: newTaskText.trim(),
-          category: newCategory,
-          priority: newPriority,
-          date: selectedDate,
-        }),
-      });
+      const { error } = await supabase
+        .from('daily_tasks')
+        .insert([
+          {
+            user_id: userId,
+            task_date: selectedDate,
+            title: newTaskText.trim(),
+            priority: newPriority,
+            is_completed: false,
+          },
+        ])
+        .select()
+        .single();
 
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Failed to add task');
+      if (error) {
+        throw new Error(error.message);
       }
 
       studioToast.success('Daily Task Added', newTaskText.trim());
@@ -223,15 +232,17 @@ export default function DailyTasksModal({
     }
   };
 
+  // 4. Delete Task from Supabase
   const handleDeleteTask = async (taskId: string) => {
     setActionLoadingId(taskId);
     try {
-      const res = await fetch(`/api/tasks/daily?userId=${userId}&taskId=${taskId}`, {
-        method: 'DELETE',
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Failed to delete task');
+      const { error } = await supabase
+        .from('daily_tasks')
+        .delete()
+        .eq('id', taskId);
+
+      if (error) {
+        throw new Error(error.message);
       }
 
       studioToast.info('Task Removed', 'Daily task item was cleared.');
@@ -246,8 +257,8 @@ export default function DailyTasksModal({
     }
   };
 
-  const getPriorityStyle = (priority: DailyTask['priority']) => {
-    switch (priority) {
+  const getPriorityStyle = (priority: DailyTask['priority'] | string) => {
+    switch ((priority || '').toLowerCase()) {
       case 'urgent':
         return 'bg-red-50 text-red-700 border-red-200';
       case 'high':
@@ -602,7 +613,7 @@ export default function DailyTasksModal({
                           : 'text-[#053229]'
                       }`}
                     >
-                      {task.task_text}
+                      {task.title || task.task_text}
                     </p>
 
                     <div className="flex items-center gap-1.5 flex-wrap">
@@ -658,12 +669,12 @@ export default function DailyTasksModal({
 
             <select
               value={newPriority}
-              onChange={(e) => setNewPriority(e.target.value as DailyTask['priority'])}
+              onChange={(e) => setNewPriority(e.target.value as 'Normal' | 'High' | 'Urgent')}
               className="px-2.5 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none cursor-pointer"
             >
-              <option value="normal">Normal</option>
-              <option value="high">High</option>
-              <option value="urgent">Urgent</option>
+              <option value="Normal">Normal</option>
+              <option value="High">High</option>
+              <option value="Urgent">Urgent</option>
             </select>
 
             <button

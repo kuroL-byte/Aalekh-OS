@@ -1,31 +1,33 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { readCloudJson, writeCloudJson } from '@/lib/cloudStorage';
+import { createClient } from '@supabase/supabase-js';
 
 export interface DailyTask {
   id: string;
   user_id: string;
-  task_text: string;
-  category: 'review' | 'site' | 'drawing' | 'compliance' | 'procurement' | 'general';
-  priority: 'urgent' | 'high' | 'normal';
-  date_assigned: string; // YYYY-MM-DD
+  task_date: string; // YYYY-MM-DD
+  title: string;
+  priority: 'Normal' | 'High' | 'Urgent' | string;
   is_completed: boolean;
-  completed_at?: string;
-  created_by: 'system' | 'user' | 'hr';
+  completed_at?: string | null;
+  created_at?: string;
+  // Compatibility aliases
+  task_text?: string;
+  date_assigned?: string;
+  category?: string;
+  created_by?: string;
 }
 
-const STORAGE_KEY = 'daily_tasks.json';
+const getSupabaseAdmin = () => {
+  return createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.SUPABASE_SERVICE_ROLE_KEY!,
+    {
+      auth: { autoRefreshToken: false, persistSession: false },
+    }
+  );
+};
 
-export async function readAllDailyTasks(): Promise<Record<string, DailyTask[]>> {
-  return readCloudJson<Record<string, DailyTask[]>>(STORAGE_KEY, {});
-}
-
-export async function writeAllDailyTasks(data: Record<string, DailyTask[]>): Promise<void> {
-  return writeCloudJson(STORAGE_KEY, data);
-}
-
-export function getDefaultDailyTasks(userId: string, department: string, dateStr: string): DailyTask[] {
-  // Hardcoded system tasks completely removed as per specification.
-  // The task list starts completely empty for any new day or user.
+export function getDefaultDailyTasks(): DailyTask[] {
   return [];
 }
 
@@ -39,11 +41,30 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'User ID is required' }, { status: 400 });
     }
 
-    const allData = await readAllDailyTasks();
-    const userTasks = allData[userId] || [];
+    const supabase = getSupabaseAdmin();
+    const { data, error } = await supabase
+      .from('daily_tasks')
+      .select('*')
+      .eq('user_id', userId)
+      .eq('task_date', date)
+      .order('created_at', { ascending: true });
 
-    // Filter tasks for the requested date and exclude any legacy system tasks
-    const activeTasks = userTasks.filter((t) => t.date_assigned === date && t.created_by !== 'system');
+    if (error) {
+      console.warn('Supabase daily_tasks fetch warning:', error);
+      return NextResponse.json({
+        success: true,
+        tasks: [],
+        date,
+        totalCount: 0,
+        completedCount: 0,
+      });
+    }
+
+    const activeTasks: DailyTask[] = (data || []).map((t: any) => ({
+      ...t,
+      task_text: t.title || t.task_text,
+      date_assigned: t.task_date || t.date_assigned,
+    }));
 
     const completedCount = activeTasks.filter((t) => t.is_completed).length;
 
@@ -63,31 +84,48 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { userId, task_text, category = 'general', priority = 'normal', date } = body;
+    const { userId, title, task_text, priority = 'Normal', date, task_date } = body;
+    const finalTitle = (title || task_text || '').trim();
 
-    if (!userId || !task_text?.trim()) {
+    if (!userId || !finalTitle) {
       return NextResponse.json({ success: false, error: 'User ID and task description are required' }, { status: 400 });
     }
 
-    const todayStr = date || new Date().toISOString().split('T')[0];
-    const allData = await readAllDailyTasks();
-    const userTasks = allData[userId] || [];
+    const targetDate = task_date || date || new Date().toISOString().split('T')[0];
+    const supabase = getSupabaseAdmin();
 
-    const newTask: DailyTask = {
-      id: `task_${userId}_${Date.now()}`,
-      user_id: userId,
-      task_text: task_text.trim(),
-      category: category as DailyTask['category'],
-      priority: priority as DailyTask['priority'],
-      date_assigned: todayStr,
-      is_completed: false,
-      created_by: 'user',
+    const formattedPriority =
+      priority?.toLowerCase() === 'urgent'
+        ? 'Urgent'
+        : priority?.toLowerCase() === 'high'
+        ? 'High'
+        : 'Normal';
+
+    const { data, error } = await supabase
+      .from('daily_tasks')
+      .insert([
+        {
+          user_id: userId,
+          task_date: targetDate,
+          title: finalTitle,
+          priority: formattedPriority,
+          is_completed: false,
+        },
+      ])
+      .select()
+      .single();
+
+    if (error) {
+      throw new Error(error.message);
+    }
+
+    const mappedTask: DailyTask = {
+      ...data,
+      task_text: data.title,
+      date_assigned: data.task_date,
     };
 
-    allData[userId] = [newTask, ...userTasks];
-    await writeAllDailyTasks(allData);
-
-    return NextResponse.json({ success: true, task: newTask });
+    return NextResponse.json({ success: true, task: mappedTask });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Failed to create task';
     return NextResponse.json({ success: false, error: msg }, { status: 500 });
@@ -97,37 +135,42 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   try {
     const body = await req.json();
-    const { userId, taskId, is_completed, task_text } = body;
+    const { taskId, is_completed, title, task_text } = body;
 
-    if (!userId || !taskId) {
-      return NextResponse.json({ success: false, error: 'User ID and Task ID are required' }, { status: 400 });
+    if (!taskId) {
+      return NextResponse.json({ success: false, error: 'Task ID is required' }, { status: 400 });
     }
 
-    const allData = await readAllDailyTasks();
-    const userTasks = allData[userId] || [];
+    const supabase = getSupabaseAdmin();
+    const updates: Record<string, any> = {};
 
-    let updatedTask: DailyTask | null = null;
-    const nextTasks = userTasks.map((t) => {
-      if (t.id === taskId) {
-        updatedTask = {
-          ...t,
-          is_completed: is_completed !== undefined ? is_completed : t.is_completed,
-          completed_at: is_completed ? new Date().toISOString() : undefined,
-          task_text: task_text !== undefined ? task_text.trim() : t.task_text,
-        };
-        return updatedTask;
-      }
-      return t;
-    });
-
-    if (!updatedTask) {
-      return NextResponse.json({ success: false, error: 'Task not found' }, { status: 404 });
+    if (is_completed !== undefined) {
+      updates.is_completed = is_completed;
+      updates.completed_at = is_completed ? new Date().toISOString() : null;
     }
 
-    allData[userId] = nextTasks;
-    await writeAllDailyTasks(allData);
+    if (title || task_text) {
+      updates.title = (title || task_text).trim();
+    }
 
-    return NextResponse.json({ success: true, task: updatedTask });
+    const { data, error } = await supabase
+      .from('daily_tasks')
+      .update(updates)
+      .eq('id', taskId)
+      .select()
+      .single();
+
+    if (error) {
+      throw new Error(error.message);
+    }
+
+    const mappedTask: DailyTask = {
+      ...data,
+      task_text: data.title,
+      date_assigned: data.task_date,
+    };
+
+    return NextResponse.json({ success: true, task: mappedTask });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Failed to update task';
     return NextResponse.json({ success: false, error: msg }, { status: 500 });
@@ -137,18 +180,18 @@ export async function PATCH(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
-    const userId = searchParams.get('userId');
     const taskId = searchParams.get('taskId');
 
-    if (!userId || !taskId) {
-      return NextResponse.json({ success: false, error: 'User ID and Task ID are required' }, { status: 400 });
+    if (!taskId) {
+      return NextResponse.json({ success: false, error: 'Task ID is required' }, { status: 400 });
     }
 
-    const allData = await readAllDailyTasks();
-    const userTasks = allData[userId] || [];
+    const supabase = getSupabaseAdmin();
+    const { error } = await supabase.from('daily_tasks').delete().eq('id', taskId);
 
-    allData[userId] = userTasks.filter((t) => t.id !== taskId);
-    await writeAllDailyTasks(allData);
+    if (error) {
+      throw new Error(error.message);
+    }
 
     return NextResponse.json({ success: true, message: 'Task deleted successfully' });
   } catch (err: unknown) {

@@ -31,8 +31,10 @@ import {
   Store,
   Layers,
   Check,
-  X
+  X,
+  ListTodo
 } from 'lucide-react';
+import DailyTasksModal from '@/components/DailyTasksModal';
 
 export type FundCategory = 'Petty Cash' | 'Daily Needs' | 'Office Supplies' | 'Maintenance' | 'Emergency';
 export type FundStatus = 'PENDING_HR' | 'PENDING_CEO' | 'APPROVED' | 'REJECTED';
@@ -190,6 +192,7 @@ export default function AdminDepartmentPage() {
   const [isRaiseModalOpen, setIsRaiseModalOpen] = useState(false);
   const [isLogSpendModalOpen, setIsLogSpendModalOpen] = useState(false);
   const [selectedRequestForDetail, setSelectedRequestForDetail] = useState<FundRequestItem | null>(null);
+  const [isDailyTasksOpen, setIsDailyTasksOpen] = useState(false);
 
   // New Request Form
   const [newTitle, setNewTitle] = useState('');
@@ -715,6 +718,16 @@ export default function AdminDepartmentPage() {
 
           {/* Action Buttons */}
           <div className="flex items-center gap-2.5 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setIsDailyTasksOpen(true)}
+              className="px-3.5 py-2 rounded-xl bg-[#355E58] hover:bg-[#487a72] text-[#E1D4C2] border border-[#A78D78]/40 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-xs"
+              title="Daily tasks and execution checklist"
+            >
+              <ListTodo className="w-3.5 h-3.5 text-[#72B0AB]" />
+              <span>Daily Tasks</span>
+            </button>
+
             <button
               type="button"
               onClick={handleExportSpendCsv}
@@ -1623,6 +1636,13 @@ export default function AdminDepartmentPage() {
         </div>
       )}
 
+      <DailyTasksModal
+        isOpen={isDailyTasksOpen}
+        onClose={() => setIsDailyTasksOpen(false)}
+        userName={user?.full_name || 'Admin Officer'}
+        department="admin"
+        userId={user?.id || ''}
+      />
     </div>
   );
 }

@@ -36,8 +36,10 @@ import {
   Phone,
   Info,
   Shield,
-  Lock
+  Lock,
+  ListTodo
 } from 'lucide-react';
+import DailyTasksModal from '@/components/DailyTasksModal';
 import LeaveDetailsModal, { LeaveRequestRecord } from '@/components/LeaveDetailsModal';
 import AddEmployeeModal from '@/components/AddEmployeeModal';
 import EmployeeDossierModal from '@/components/EmployeeDossierModal';
@@ -193,6 +195,7 @@ export default function PeopleAndHRHub() {
 
   // Add New Staff Modal
   const [isAddStaffModalOpen, setIsAddStaffModalOpen] = useState(false);
+  const [isDailyTasksOpen, setIsDailyTasksOpen] = useState(false);
 
   // Staff Edit Modal
   const [isEditStaffModalOpen, setIsEditStaffModalOpen] = useState(false);
@@ -792,7 +795,17 @@ export default function PeopleAndHRHub() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 self-start md:self-auto">
+        <div className="flex items-center gap-2.5 self-start md:self-auto flex-wrap">
+          <button
+            type="button"
+            onClick={() => setIsDailyTasksOpen(true)}
+            className="px-3.5 py-2.5 bg-white hover:bg-[#FAF8F5] text-[#053229] border border-[#A78D78]/30 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
+            title="Daily tasks and execution checklist"
+          >
+            <ListTodo className="w-4 h-4 text-[#72B0AB]" />
+            <span>Daily Tasks</span>
+          </button>
+
           {activeTab === 'attendance' && (
             <button
               onClick={() => setIsAddStaffModalOpen(true)}
@@ -2795,6 +2808,13 @@ export default function PeopleAndHRHub() {
         }}
       />
 
+      <DailyTasksModal
+        isOpen={isDailyTasksOpen}
+        onClose={() => setIsDailyTasksOpen(false)}
+        userName={user?.full_name || 'HR Lead'}
+        department="hr"
+        userId={user?.id || ''}
+      />
     </div>
   );
 }

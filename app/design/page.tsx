@@ -17,8 +17,10 @@ import {
   GitPullRequest,
   Building,
   CheckCircle2,
-  LayoutDashboard
+  LayoutDashboard,
+  ListTodo
 } from 'lucide-react';
+import DailyTasksModal from '@/components/DailyTasksModal';
 
 interface Project {
   id: string;
@@ -49,6 +51,7 @@ export default function ArchitectureDashboard() {
   const [selectedProjectId, setSelectedProjectId] = useState<string>('all');
   const [activeMenuId, setActiveMenuId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [isDailyTasksOpen, setIsDailyTasksOpen] = useState(false);
 
   const menuRef = useRef<HTMLDivElement | null>(null);
 
@@ -113,11 +116,23 @@ export default function ArchitectureDashboard() {
           </div>
         </div>
 
-        {user?.department !== 'ceo' && (
-          <button className="px-4 py-2 bg-zinc-900 hover:bg-black text-white rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-xs self-start md:self-auto">
-            <Upload className="w-4 h-4 text-emerald-400" /> Issue GFC Drawing
+        <div className="flex items-center gap-2 self-start md:self-auto flex-wrap">
+          <button
+            type="button"
+            onClick={() => setIsDailyTasksOpen(true)}
+            className="px-3.5 py-2 bg-white hover:bg-zinc-50 text-zinc-900 border border-zinc-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
+            title="Daily tasks and execution checklist"
+          >
+            <ListTodo className="w-3.5 h-3.5 text-emerald-600" />
+            <span>Daily Tasks</span>
           </button>
-        )}
+
+          {user?.department !== 'ceo' && (
+            <button className="px-4 py-2 bg-zinc-900 hover:bg-black text-white rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-xs">
+              <Upload className="w-4 h-4 text-emerald-400" /> Issue GFC Drawing
+            </button>
+          )}
+        </div>
       </div>
 
       {loading ? (
@@ -296,6 +311,13 @@ export default function ArchitectureDashboard() {
 
         </div>
       )}
+      <DailyTasksModal
+        isOpen={isDailyTasksOpen}
+        onClose={() => setIsDailyTasksOpen(false)}
+        userName={user?.full_name || 'Design Lead'}
+        department="design"
+        userId={user?.id || ''}
+      />
     </div>
   );
 }

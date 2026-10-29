@@ -111,12 +111,12 @@
     "id": "7f4a08c4-2944-4974-aaf8-c2012a594994_2026-10-28",
     "user_id": "7f4a08c4-2944-4974-aaf8-c2012a594994",
     "date": "2026-10-28",
-    "status": "present",
+    "status": "site",
     "check_in": "10:17 AM",
-    "check_out": "06:30 PM",
+    "check_out": "06:49 PM",
     "location": "Studio",
-    "notes": "Late Remark: First login recorded after 10:15 AM",
-    "updated_at": "2026-10-28T04:47:04.271Z",
+    "notes": "Overtime Presence Verified via Shift Heartbeat at 06:49 PM",
+    "updated_at": "2026-10-28T13:19:04.399Z",
     "updated_by": "hr_manager"
   },
   "79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9_2026-10-28": {
@@ -135,12 +135,12 @@
     "id": "e8e445e4-2f62-4ff5-9f39-f14713e797f0_2026-10-28",
     "user_id": "e8e445e4-2f62-4ff5-9f39-f14713e797f0",
     "date": "2026-10-28",
-    "status": "present",
+    "status": "site",
     "check_in": "10:24 AM",
-    "check_out": "06:30 PM",
+    "check_out": "06:37 PM",
     "location": "Studio",
-    "notes": "Late Remark: First login recorded after 10:15 AM",
-    "updated_at": "2026-10-28T04:54:20.008Z",
+    "notes": "Overtime Presence Verified via Shift Heartbeat at 06:37 PM",
+    "updated_at": "2026-10-28T13:07:18.915Z",
     "updated_by": "hr_manager"
   },
   "275fcc90-ca08-4366-968f-f0c1dfdd3422_2026-10-28": {
@@ -172,11 +172,11 @@
     "user_id": "92cf907a-c972-44a6-989f-fa00b338ee81",
     "date": "2026-10-28",
     "status": "present",
-    "check_in": "03:00 PM",
+    "check_in": "05:48 PM",
     "check_out": "06:30 PM",
     "location": "Studio",
     "notes": "Late Remark: First login recorded after 10:15 AM",
-    "updated_at": "2026-10-28T09:30:33.368Z",
+    "updated_at": "2026-10-28T12:18:17.151Z",
     "updated_by": "hr_manager"
   },
   "79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9_2026-10-02": {
@@ -225,6 +225,54 @@
     "location": "Studio",
     "notes": "Late Remark: First login recorded after 10:15 AM",
     "updated_at": "2026-10-28T09:55:10.954Z",
+    "updated_by": "hr_manager"
+  },
+  "e8e445e4-2f62-4ff5-9f39-f14713e797f0_2026-10-29": {
+    "id": "e8e445e4-2f62-4ff5-9f39-f14713e797f0_2026-10-29",
+    "user_id": "e8e445e4-2f62-4ff5-9f39-f14713e797f0",
+    "date": "2026-10-29",
+    "status": "present",
+    "check_in": "10:15 AM",
+    "check_out": "06:30 PM",
+    "location": "Studio",
+    "notes": "Grace Period: Logged in between 09:45 AM and 10:15 AM",
+    "updated_at": "2026-10-29T04:45:08.589Z",
+    "updated_by": "hr_manager"
+  },
+  "275fcc90-ca08-4366-968f-f0c1dfdd3422_2026-10-29": {
+    "id": "275fcc90-ca08-4366-968f-f0c1dfdd3422_2026-10-29",
+    "user_id": "275fcc90-ca08-4366-968f-f0c1dfdd3422",
+    "date": "2026-10-29",
+    "status": "present",
+    "check_in": "10:49 AM",
+    "check_out": "06:30 PM",
+    "location": "Studio",
+    "notes": "Late Remark: First login recorded after 10:15 AM",
+    "updated_at": "2026-10-29T05:19:07.497Z",
+    "updated_by": "hr_manager"
+  },
+  "92cf907a-c972-44a6-989f-fa00b338ee81_2026-10-29": {
+    "id": "92cf907a-c972-44a6-989f-fa00b338ee81_2026-10-29",
+    "user_id": "92cf907a-c972-44a6-989f-fa00b338ee81",
+    "date": "2026-10-29",
+    "status": "site",
+    "check_in": "11:00 AM",
+    "check_out": "11:01 AM",
+    "location": "Studio",
+    "notes": "Overtime Presence Verified via Shift Heartbeat at 11:01 AM",
+    "updated_at": "2026-10-29T05:31:28.459Z",
+    "updated_by": "hr_manager"
+  },
+  "35d1b91a-cab6-4a8c-b745-17ae3340c8f3_2026-10-29": {
+    "id": "35d1b91a-cab6-4a8c-b745-17ae3340c8f3_2026-10-29",
+    "user_id": "35d1b91a-cab6-4a8c-b745-17ae3340c8f3",
+    "date": "2026-10-29",
+    "status": "present",
+    "check_in": "11:02 AM",
+    "check_out": "06:30 PM",
+    "location": "Studio",
+    "notes": "Late Remark: First login recorded after 10:15 AM",
+    "updated_at": "2026-10-29T05:32:20.180Z",
     "updated_by": "hr_manager"
   }
 }

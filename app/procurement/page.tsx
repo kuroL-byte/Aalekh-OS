@@ -24,9 +24,11 @@ import {
   FolderGit2,
   UserCheck,
   Trash2,
-  StickyNote
+  StickyNote,
+  ListTodo
 } from 'lucide-react';
 import ProjectNotesModal from '@/components/ProjectNotesModal';
+import DailyTasksModal from '@/components/DailyTasksModal';
 
 interface Project {
   id: string;
@@ -98,6 +100,7 @@ export default function ProcurementMaster() {
   const [projectVendors, setProjectVendors] = useState<ProjectVendorItem[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string>('all');
   const [loading, setLoading] = useState(true);
+  const [isDailyTasksOpen, setIsDailyTasksOpen] = useState(false);
 
   // Delivery Modal
   const [isDeliveryModalOpen, setIsDeliveryModalOpen] = useState(false);
@@ -437,7 +440,17 @@ export default function ProcurementMaster() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 self-start md:self-auto">
+        <div className="flex items-center gap-2 self-start md:self-auto flex-wrap">
+          <button
+            type="button"
+            onClick={() => setIsDailyTasksOpen(true)}
+            className="px-3.5 py-2 bg-white hover:bg-[#FAF8F5] text-[#053229] border border-[#A78D78]/30 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer"
+            title="Daily tasks and execution checklist"
+          >
+            <ListTodo className="w-3.5 h-3.5 text-[#72B0AB]" />
+            <span>Daily Tasks</span>
+          </button>
+
           {activeTab === 'deliveries' && (
             <button
               onClick={() => setIsDeliveryModalOpen(true)}
@@ -1391,6 +1404,13 @@ export default function ProcurementMaster() {
         onClose={() => setNotesModalOpen(false)}
         project={selectedNotesProject}
         currentDepartment="procurement"
+      />
+      <DailyTasksModal
+        isOpen={isDailyTasksOpen}
+        onClose={() => setIsDailyTasksOpen(false)}
+        userName={user?.full_name || 'Procurement Lead'}
+        department="procurement"
+        userId={user?.id || ''}
       />
     </div>
   );

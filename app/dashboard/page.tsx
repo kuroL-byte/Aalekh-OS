@@ -44,7 +44,9 @@ import {
   Check,
   Wallet,
   Landmark,
+  ListTodo,
 } from 'lucide-react';
+import DailyTasksModal from '@/components/DailyTasksModal';
 import ProjectDetailsModal, { PipelineProjectData } from '@/components/ProjectDetailsModal';
 import CompanyProjectsModal from '@/components/CompanyProjectsModal';
 import ExecutiveNotificationCenter from '@/components/ExecutiveNotificationCenter';
@@ -246,6 +248,7 @@ export default function CEODashboardMaster() {
 
   // Add Commission Modal
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [isDailyTasksOpen, setIsDailyTasksOpen] = useState(false);
   const [addingProject, setAddingProject] = useState(false);
   const [newProjectForm, setNewProjectForm] = useState({
     company_name: '',
@@ -2511,6 +2514,17 @@ export default function CEODashboardMaster() {
 
         {/* Global Action Controls */}
         <div className="flex flex-wrap items-center gap-2">
+          {/* Daily Tasks Button */}
+          <button
+            type="button"
+            onClick={() => setIsDailyTasksOpen(true)}
+            className="px-3.5 py-1.5 rounded-xl border border-[#A78D78]/30 bg-white hover:bg-[#FAF8F5] text-[#053229] text-xs font-bold transition-all flex items-center gap-2 cursor-pointer shadow-2xs"
+            title="Daily tasks and execution checklist"
+          >
+            <ListTodo className="w-3.5 h-3.5 text-[#72B0AB]" />
+            <span>Daily Tasks</span>
+          </button>
+
           {/* Executive Notifications Bell & Popover Center */}
           <div className="relative">
             <button
@@ -3980,6 +3994,13 @@ export default function CEODashboardMaster() {
         }}
       />
 
+      <DailyTasksModal
+        isOpen={isDailyTasksOpen}
+        onClose={() => setIsDailyTasksOpen(false)}
+        userName={user?.full_name || 'Chief Executive'}
+        department={user?.department || 'executive'}
+        userId={user?.id || ''}
+      />
     </div>
   );
 }

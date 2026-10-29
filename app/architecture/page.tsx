@@ -19,9 +19,11 @@ import {
   Loader2,
   CalendarDays,
   Camera,
-  StickyNote
+  StickyNote,
+  ListTodo
 } from 'lucide-react';
 import ProjectNotesModal from '@/components/ProjectNotesModal';
+import DailyTasksModal from '@/components/DailyTasksModal';
 
 interface Project {
   id: string;
@@ -82,6 +84,7 @@ export default function ArchitectureStudioMaster() {
   const [loading, setLoading] = useState(true);
 
   const [isLeaveModalOpen, setIsLeaveModalOpen] = useState(false);
+  const [isDailyTasksOpen, setIsDailyTasksOpen] = useState(false);
   const [notesModalOpen, setNotesModalOpen] = useState(false);
   const [selectedNotesProject, setSelectedNotesProject] = useState<Project | null>(null);
 
@@ -339,6 +342,17 @@ export default function ArchitectureStudioMaster() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
+          {/* Daily Tasks Option */}
+          <button
+            type="button"
+            onClick={() => setIsDailyTasksOpen(true)}
+            className="px-3.5 py-2 bg-white border border-[#A78D78]/30 hover:bg-[#FAF8F5] text-[#053229] rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer"
+            title="Daily tasks and execution checklist"
+          >
+            <ListTodo className="w-3.5 h-3.5 text-[#72B0AB]" />
+            <span>Daily Tasks</span>
+          </button>
+
           {/* Department Leave Option (Architects) */}
           {userDept !== 'ceo' && userDept !== 'super_admin' && (
             <button
@@ -879,6 +893,13 @@ export default function ArchitectureStudioMaster() {
         currentDepartment="architecture"
       />
 
+      <DailyTasksModal
+        isOpen={isDailyTasksOpen}
+        onClose={() => setIsDailyTasksOpen(false)}
+        userName={user?.full_name || 'Architect'}
+        department="architecture"
+        userId={user?.id || ''}
+      />
     </div>
   );
 }
