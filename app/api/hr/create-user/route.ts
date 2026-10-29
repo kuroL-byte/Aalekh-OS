@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { readAllEmployeeRecords, writeAllEmployeeRecords } from '@/app/api/hr/employees/route';
-import { getDefaultDailyTasks, readAllDailyTasks, writeAllDailyTasks } from '@/app/api/tasks/daily/route';
 
 export async function POST(req: Request) {
   try {
@@ -191,17 +190,6 @@ export async function POST(req: Request) {
     };
 
     await writeAllEmployeeRecords(all);
-
-    // Auto-provision initial daily tasks for new personnel
-    try {
-      const todayStr = new Date().toISOString().split('T')[0];
-      const allTasks = await readAllDailyTasks();
-      const defaultTasks = getDefaultDailyTasks(userId, department, todayStr);
-      allTasks[userId] = defaultTasks;
-      await writeAllDailyTasks(allTasks);
-    } catch (taskErr) {
-      console.warn('Daily tasks auto-provision warning for new employee:', taskErr);
-    }
 
     return NextResponse.json({
       success: true,

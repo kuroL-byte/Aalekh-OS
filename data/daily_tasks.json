@@ -1463,5 +1463,98 @@
       "is_completed": false,
       "created_by": "system"
     }
+  ],
+  "7707440f-cf03-4b29-a528-2ad61838eec5": [
+    {
+      "id": "task_7707440f-cf03-4b29-a528-2ad61838eec5_1793179621492",
+      "user_id": "7707440f-cf03-4b29-a528-2ad61838eec5",
+      "task_text": "26-10-26 5. Working on Tally Data 26-27",
+      "category": "general",
+      "priority": "urgent",
+      "date_assigned": "2026-10-28",
+      "is_completed": true,
+      "created_by": "user",
+      "completed_at": "2026-10-28T09:27:11.754Z"
+    },
+    {
+      "id": "task_7707440f-cf03-4b29-a528-2ad61838eec5_1793179586140",
+      "user_id": "7707440f-cf03-4b29-a528-2ad61838eec5",
+      "task_text": "26-10-2026 -  4.GSTR 1 Work Ruff Working Oct-26",
+      "category": "general",
+      "priority": "urgent",
+      "date_assigned": "2026-10-28",
+      "is_completed": true,
+      "created_by": "user",
+      "completed_at": "2026-10-28T09:26:32.637Z"
+    },
+    {
+      "id": "task_7707440f-cf03-4b29-a528-2ad61838eec5_1793179502777",
+      "user_id": "7707440f-cf03-4b29-a528-2ad61838eec5",
+      "task_text": "26-10-2026 - 2. PNB and Axis Bank Visit",
+      "category": "general",
+      "priority": "urgent",
+      "date_assigned": "2026-10-28",
+      "is_completed": true,
+      "created_by": "user",
+      "completed_at": "2026-10-28T09:26:31.325Z"
+    },
+    {
+      "id": "task_7707440f-cf03-4b29-a528-2ad61838eec5_2026-10-28_1",
+      "user_id": "7707440f-cf03-4b29-a528-2ad61838eec5",
+      "task_text": "Reconcile vendor invoices against purchase orders & inward challans",
+      "category": "compliance",
+      "priority": "urgent",
+      "date_assigned": "2026-10-28",
+      "is_completed": true,
+      "created_by": "system",
+      "completed_at": "2026-10-28T09:22:13.515Z"
+    },
+    {
+      "id": "task_7707440f-cf03-4b29-a528-2ad61838eec5_2026-10-28_2",
+      "user_id": "7707440f-cf03-4b29-a528-2ad61838eec5",
+      "task_text": "Audit petty cash requests & daily expense vouchers for studio and sites",
+      "category": "compliance",
+      "priority": "high",
+      "date_assigned": "2026-10-28",
+      "is_completed": true,
+      "created_by": "system",
+      "completed_at": "2026-10-28T09:21:42.690Z"
+    },
+    {
+      "id": "task_7707440f-cf03-4b29-a528-2ad61838eec5_2026-10-28_3",
+      "user_id": "7707440f-cf03-4b29-a528-2ad61838eec5",
+      "task_text": "Update client billing milestones and track pending stage payments",
+      "category": "review",
+      "priority": "high",
+      "date_assigned": "2026-10-28",
+      "is_completed": true,
+      "created_by": "system",
+      "completed_at": "2026-10-28T09:21:44.326Z"
+    },
+    {
+      "id": "task_7707440f-cf03-4b29-a528-2ad61838eec5_2026-10-28_4",
+      "user_id": "7707440f-cf03-4b29-a528-2ad61838eec5",
+      "task_text": "Review tax compliance, GST filings & monthly budget allocations",
+      "category": "general",
+      "priority": "normal",
+      "date_assigned": "2026-10-28",
+      "is_completed": true,
+      "created_by": "system",
+      "completed_at": "2026-10-28T09:21:44.995Z"
+    }
+  ],
+  "test_user_verification_1793181217516": [],
+  "069cf2df-5fce-4d2c-b83e-9c46e06b840b": [
+    {
+      "id": "task_069cf2df-5fce-4d2c-b83e-9c46e06b840b_1793181413500",
+      "user_id": "069cf2df-5fce-4d2c-b83e-9c46e06b840b",
+      "task_text": "Approve petty cash vouchers for Pune Villa site",
+      "category": "general",
+      "priority": "high",
+      "date_assigned": "2026-10-29",
+      "is_completed": true,
+      "created_by": "user",
+      "completed_at": "2026-10-28T09:57:06.226Z"
+    }
   ]
 }

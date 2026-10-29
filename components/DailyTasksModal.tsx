@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { studioToast } from '@/lib/toast';
 import { DailyTask } from '@/app/api/tasks/daily/route';
 import {
@@ -12,50 +12,140 @@ import {
   ListTodo,
   Sparkles,
   Calendar,
-  AlertCircle,
-  Clock,
-  Check,
-  RefreshCw,
-  Loader2
+  Loader2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  RefreshCw
 } from 'lucide-react';
 
 interface DailyTasksModalProps {
   isOpen: boolean;
   onClose: () => void;
-  tasks: DailyTask[];
+  tasks?: DailyTask[];
   userName: string;
   department: string;
   userId: string;
-  onTasksUpdated: () => void;
+  onTasksUpdated?: () => void;
 }
+
+const toLocalDateKey = (d: Date): string => {
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+const parseLocalDateKey = (str: string): Date => {
+  const [y, m, d] = str.split('-').map(Number);
+  return new Date(y, m - 1, d);
+};
 
 export default function DailyTasksModal({
   isOpen,
   onClose,
-  tasks,
+  tasks: initialTasks = [],
   userName,
   department,
   userId,
   onTasksUpdated,
 }: DailyTasksModalProps) {
+  const todayKey = toLocalDateKey(new Date());
+  const [selectedDate, setSelectedDate] = useState<string>(todayKey);
+  const [currentTasks, setCurrentTasks] = useState<DailyTask[]>([]);
+  const [loadingTasks, setLoadingTasks] = useState(false);
   const [filter, setFilter] = useState<'all' | 'pending' | 'completed'>('all');
   const [newTaskText, setNewTaskText] = useState('');
   const [newPriority, setNewPriority] = useState<DailyTask['priority']>('normal');
-  const [newCategory, setNewCategory] = useState<DailyTask['category']>('general');
+  const [newCategory] = useState<DailyTask['category']>('general');
   const [addingTask, setAddingTask] = useState(false);
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
 
+  // Calendar Widget state
+  const [isCalendarOpen, setIsCalendarOpen] = useState(false);
+  const [calendarMonth, setCalendarMonth] = useState<Date>(() => new Date());
+  const calendarRef = useRef<HTMLDivElement>(null);
+
+  // Fetch tasks for the selected date
+  const fetchTasksForDate = useCallback(
+    async (dateKey: string) => {
+      if (!userId) return;
+      setLoadingTasks(true);
+      try {
+        const res = await fetch(`/api/tasks/daily?userId=${userId}&date=${dateKey}`);
+        const data = await res.json();
+        if (data.success && Array.isArray(data.tasks)) {
+          setCurrentTasks(data.tasks);
+        } else {
+          setCurrentTasks([]);
+        }
+      } catch (err) {
+        console.warn('Failed to fetch tasks for date:', err);
+      } finally {
+        setLoadingTasks(false);
+      }
+    },
+    [userId]
+  );
+
+  // When modal opens or userId changes, load tasks for the active date
+  useEffect(() => {
+    if (isOpen) {
+      if (selectedDate === todayKey && initialTasks.length > 0) {
+        setCurrentTasks(initialTasks.filter((t) => t.created_by !== 'system'));
+      } else {
+        fetchTasksForDate(selectedDate);
+      }
+    }
+  }, [isOpen, selectedDate, userId, fetchTasksForDate, initialTasks, todayKey]);
+
+  // Click-outside listener for the interactive mini-calendar popup
+  useEffect(() => {
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (calendarRef.current && !calendarRef.current.contains(e.target as Node)) {
+        setIsCalendarOpen(false);
+      }
+    };
+    if (isCalendarOpen) {
+      document.addEventListener('mousedown', handleOutsideClick);
+    }
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, [isCalendarOpen]);
+
+  // Escape key closes calendar popup
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (isCalendarOpen) {
+          setIsCalendarOpen(false);
+        } else if (isOpen) {
+          onClose();
+        }
+      }
+    };
+    if (isOpen) {
+      window.addEventListener('keydown', handleKeyDown);
+    }
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, isCalendarOpen, onClose]);
+
   if (!isOpen) return null;
 
-  const totalTasks = tasks.length;
-  const completedTasks = tasks.filter((t) => t.is_completed).length;
+  const totalTasks = currentTasks.length;
+  const completedTasks = currentTasks.filter((t) => t.is_completed).length;
   const progressPercent = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
 
-  const filteredTasks = tasks.filter((t) => {
+  const filteredTasks = currentTasks.filter((t) => {
     if (filter === 'pending') return !t.is_completed;
     if (filter === 'completed') return t.is_completed;
     return true;
   });
+
+  const handleSelectDate = (dateKey: string) => {
+    setSelectedDate(dateKey);
+    setIsCalendarOpen(false);
+    fetchTasksForDate(dateKey);
+  };
 
   const handleToggleTask = async (task: DailyTask) => {
     setActionLoadingId(task.id);
@@ -79,13 +169,17 @@ export default function DailyTasksModal({
 
       if (nextStatus) {
         if (completedTasks + 1 === totalTasks) {
-          studioToast.success('Daily Goals Achieved! 🎉', 'All scheduled tasks for today have been completed.');
+          studioToast.success('Daily Goals Achieved! 🎉', 'All scheduled tasks for this date have been completed.');
         } else {
           studioToast.success('Task Completed', task.task_text);
         }
       }
 
-      onTasksUpdated();
+      // Refresh current date view and notify parent if today
+      fetchTasksForDate(selectedDate);
+      if (selectedDate === todayKey && onTasksUpdated) {
+        onTasksUpdated();
+      }
     } catch (err: unknown) {
       studioToast.error('Action Failed', err instanceof Error ? err.message : 'Could not update task');
     } finally {
@@ -107,6 +201,7 @@ export default function DailyTasksModal({
           task_text: newTaskText.trim(),
           category: newCategory,
           priority: newPriority,
+          date: selectedDate,
         }),
       });
 
@@ -117,7 +212,10 @@ export default function DailyTasksModal({
 
       studioToast.success('Daily Task Added', newTaskText.trim());
       setNewTaskText('');
-      onTasksUpdated();
+      fetchTasksForDate(selectedDate);
+      if (selectedDate === todayKey && onTasksUpdated) {
+        onTasksUpdated();
+      }
     } catch (err: unknown) {
       studioToast.error('Failed to Add Task', err instanceof Error ? err.message : 'Database error');
     } finally {
@@ -137,7 +235,10 @@ export default function DailyTasksModal({
       }
 
       studioToast.info('Task Removed', 'Daily task item was cleared.');
-      onTasksUpdated();
+      fetchTasksForDate(selectedDate);
+      if (selectedDate === todayKey && onTasksUpdated) {
+        onTasksUpdated();
+      }
     } catch (err: unknown) {
       studioToast.error('Delete Failed', err instanceof Error ? err.message : 'Error deleting task');
     } finally {
@@ -156,12 +257,63 @@ export default function DailyTasksModal({
     }
   };
 
-  const todayDisplay = new Intl.DateTimeFormat('en-US', {
+  // Build calendar days for the interactive mini-calendar
+  const generateCalendarDays = () => {
+    const year = calendarMonth.getFullYear();
+    const month = calendarMonth.getMonth();
+
+    const firstDayOfWeek = new Date(year, month, 1).getDay(); // 0 is Sunday
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const daysInPrevMonth = new Date(year, month, 0).getDate();
+
+    const days: { dateKey: string; dayNumber: number; isCurrentMonth: boolean }[] = [];
+
+    // Leading days from previous month
+    for (let i = firstDayOfWeek - 1; i >= 0; i--) {
+      const d = daysInPrevMonth - i;
+      const prevDate = new Date(year, month - 1, d);
+      days.push({
+        dateKey: toLocalDateKey(prevDate),
+        dayNumber: d,
+        isCurrentMonth: false,
+      });
+    }
+
+    // Days in current month
+    for (let d = 1; d <= daysInMonth; d++) {
+      const currentDate = new Date(year, month, d);
+      days.push({
+        dateKey: toLocalDateKey(currentDate),
+        dayNumber: d,
+        isCurrentMonth: true,
+      });
+    }
+
+    // Trailing days to fill standard 35 or 42 grid slots
+    const totalSlots = days.length <= 35 ? 35 : 42;
+    const remaining = totalSlots - days.length;
+    for (let d = 1; d <= remaining; d++) {
+      const nextDate = new Date(year, month + 1, d);
+      days.push({
+        dateKey: toLocalDateKey(nextDate),
+        dayNumber: d,
+        isCurrentMonth: false,
+      });
+    }
+
+    return days;
+  };
+
+  const calendarDays = generateCalendarDays();
+
+  const formattedSelectedDate = new Intl.DateTimeFormat('en-US', {
     weekday: 'long',
     month: 'short',
     day: 'numeric',
     year: 'numeric',
-  }).format(new Date());
+  }).format(parseLocalDateKey(selectedDate));
+
+  const isSelectedDateToday = selectedDate === todayKey;
 
   return (
     <div className="fixed inset-0 z-[120] bg-[#053229]/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 animate-in fade-in duration-150">
@@ -179,11 +331,137 @@ export default function DailyTasksModal({
                   {department.replace('_', ' ')}
                 </span>
               </div>
-              <div className="flex items-center gap-2 text-[11px] text-[#A78D78] mt-0.5">
-                <Calendar className="w-3.5 h-3.5 text-[#72B0AB]" />
-                <span>{todayDisplay}</span>
+
+              {/* Interactive Calendar Subtitle Widget - Strict Position Preserved */}
+              <div className="flex items-center gap-2 text-[11px] text-[#A78D78] mt-1 relative" ref={calendarRef}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCalendarMonth(parseLocalDateKey(selectedDate));
+                    setIsCalendarOpen(!isCalendarOpen);
+                  }}
+                  className="flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-[#355E58]/50 hover:bg-[#355E58] text-[#E1D4C2] border border-[#72B0AB]/30 hover:border-[#72B0AB] transition-all cursor-pointer group shadow-2xs"
+                  title="Click to select another date from calendar"
+                >
+                  <Calendar className="w-3.5 h-3.5 text-[#72B0AB] group-hover:scale-110 transition-transform" />
+                  <span className="font-semibold underline decoration-dotted decoration-[#72B0AB]/60 underline-offset-2">
+                    {formattedSelectedDate}
+                  </span>
+                  <ChevronDown
+                    className={`w-3 h-3 text-[#72B0AB] transition-transform duration-200 ${
+                      isCalendarOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                {!isSelectedDateToday && (
+                  <button
+                    type="button"
+                    onClick={() => handleSelectDate(todayKey)}
+                    className="px-1.5 py-0.5 rounded-md bg-[#72B0AB]/20 hover:bg-[#72B0AB]/40 text-[#BCDDDC] text-[9px] font-mono font-bold transition-colors cursor-pointer"
+                    title="Return to today"
+                  >
+                    Jump to Today
+                  </button>
+                )}
+
                 <span>•</span>
-                <span>{userName}</span>
+                <span className="font-medium text-[#E1D4C2]/85">{userName}</span>
+
+                {/* Mini-Calendar Popover */}
+                {isCalendarOpen && (
+                  <div className="absolute top-full left-0 mt-2 z-50 bg-[#053229] border border-[#A78D78]/40 rounded-2xl p-3.5 shadow-2xl w-72 text-[#E1D4C2] animate-in fade-in zoom-in-95 duration-150">
+                    {/* Month Nav Header */}
+                    <div className="flex items-center justify-between mb-2.5 pb-2 border-b border-[#A78D78]/25">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCalendarMonth(new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() - 1, 1))
+                        }
+                        className="p-1 rounded-lg hover:bg-[#355E58] text-[#E1D4C2] transition-colors cursor-pointer"
+                        title="Previous Month"
+                      >
+                        <ChevronLeft className="w-4 h-4 text-[#72B0AB]" />
+                      </button>
+                      <span className="font-bold text-xs text-[#E1D4C2]">
+                        {calendarMonth.toLocaleString('en-US', { month: 'long', year: 'numeric' })}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCalendarMonth(new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, 1))
+                        }
+                        className="p-1 rounded-lg hover:bg-[#355E58] text-[#E1D4C2] transition-colors cursor-pointer"
+                        title="Next Month"
+                      >
+                        <ChevronRight className="w-4 h-4 text-[#72B0AB]" />
+                      </button>
+                    </div>
+
+                    {/* Day of Week Labels */}
+                    <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-[#A78D78] mb-1">
+                      <span>Su</span>
+                      <span>Mo</span>
+                      <span>Tu</span>
+                      <span>We</span>
+                      <span>Th</span>
+                      <span>Fr</span>
+                      <span>Sa</span>
+                    </div>
+
+                    {/* Calendar Days */}
+                    <div className="grid grid-cols-7 gap-1">
+                      {calendarDays.map((item, idx) => {
+                        const isSelected = item.dateKey === selectedDate;
+                        const isToday = item.dateKey === todayKey;
+                        return (
+                          <button
+                            key={idx}
+                            type="button"
+                            disabled={!item.isCurrentMonth}
+                            onClick={() => {
+                              if (item.isCurrentMonth) {
+                                handleSelectDate(item.dateKey);
+                              }
+                            }}
+                            className={`h-7 rounded-lg flex items-center justify-center font-mono text-[11px] transition-all cursor-pointer ${
+                              !item.isCurrentMonth
+                                ? 'text-[#A78D78]/25 cursor-default'
+                                : isSelected
+                                ? 'bg-[#72B0AB] text-[#053229] font-black shadow-xs scale-105'
+                                : isToday
+                                ? 'bg-[#355E58] text-[#E1D4C2] font-bold border border-[#72B0AB]/60'
+                                : 'hover:bg-[#355E58]/60 text-[#E1D4C2]'
+                            }`}
+                          >
+                            {item.dayNumber}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Footer Quick Action */}
+                    <div className="mt-3 pt-2 border-t border-[#A78D78]/20 flex items-center justify-between text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleSelectDate(todayKey);
+                          setCalendarMonth(new Date());
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-[#355E58] hover:bg-[#72B0AB] hover:text-[#053229] text-[#72B0AB] font-bold text-[10px] transition-all cursor-pointer"
+                      >
+                        Today
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsCalendarOpen(false)}
+                        className="text-[10px] text-[#A78D78] hover:text-[#E1D4C2] cursor-pointer"
+                      >
+                        Close
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -201,7 +479,9 @@ export default function DailyTasksModal({
         <div className="px-6 py-4 bg-[#FAF8F5] border-b border-[#A78D78]/20 shrink-0">
           <div className="flex items-center justify-between text-xs mb-2">
             <div className="flex items-center gap-2">
-              <span className="font-bold text-[#053229]">Today&apos;s Goal Progress:</span>
+              <span className="font-bold text-[#053229]">
+                {isSelectedDateToday ? "Today's" : "Day's"} Goal Progress:
+              </span>
               <span className="font-mono text-[11px] font-bold text-[#355E58]">
                 {completedTasks} of {totalTasks} Completed
               </span>
@@ -220,7 +500,7 @@ export default function DailyTasksModal({
           {progressPercent === 100 && totalTasks > 0 && (
             <div className="mt-2.5 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-2 animate-in fade-in">
               <Sparkles className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>Outstanding! All daily studio tasks for today are checked off.</span>
+              <span>Outstanding! All tasks for this date are checked off.</span>
             </div>
           )}
         </div>
@@ -236,7 +516,7 @@ export default function DailyTasksModal({
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setFilter(tab.id as any)}
+                onClick={() => setFilter(tab.id as 'all' | 'pending' | 'completed')}
                 className={`px-3 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                   filter === tab.id
                     ? 'bg-[#053229] text-[#E1D4C2] shadow-2xs'
@@ -250,26 +530,43 @@ export default function DailyTasksModal({
 
           <button
             type="button"
-            onClick={onTasksUpdated}
-            className="text-[11px] font-bold text-[#355E58] hover:text-[#053229] flex items-center gap-1 cursor-pointer"
-            title="Reload today's tasks"
+            onClick={() => fetchTasksForDate(selectedDate)}
+            disabled={loadingTasks}
+            className="text-[11px] font-bold text-[#355E58] hover:text-[#053229] flex items-center gap-1 cursor-pointer disabled:opacity-50"
+            title="Reload tasks for this date"
           >
-            <RefreshCw className="w-3 h-3" /> Refresh
+            <RefreshCw className={`w-3 h-3 ${loadingTasks ? 'animate-spin' : ''}`} /> Refresh
           </button>
         </div>
 
         {/* Task List Body */}
         <div className="flex-1 overflow-y-auto p-6 space-y-2.5">
-          {filteredTasks.length === 0 ? (
-            <div className="text-center py-10 space-y-2">
+          {loadingTasks ? (
+            <div className="text-center py-12 space-y-2">
+              <Loader2 className="w-6 h-6 animate-spin text-[#72B0AB] mx-auto" />
+              <p className="text-xs font-bold text-[#355E58]">Loading tasks for {formattedSelectedDate}...</p>
+            </div>
+          ) : filteredTasks.length === 0 ? (
+            <div className="text-center py-12 space-y-2.5">
               <div className="w-12 h-12 rounded-2xl bg-[#FAF8F5] border border-[#A78D78]/25 text-[#355E58] flex items-center justify-center mx-auto">
                 <CheckCircle2 className="w-6 h-6 text-[#72B0AB]" />
               </div>
-              <p className="text-xs font-bold text-[#053229]">
-                {filter === 'completed'
-                  ? 'No completed tasks yet. Check off items as you finish them!'
-                  : 'No tasks found in this view.'}
-              </p>
+              {totalTasks === 0 ? (
+                <>
+                  <p className="text-xs font-bold text-[#053229]">
+                    No tasks scheduled for {isSelectedDateToday ? 'today' : 'this date'}.
+                  </p>
+                  <p className="text-[11px] text-[#A78D78]">
+                    Add your custom task below to begin your execution checklist!
+                  </p>
+                </>
+              ) : (
+                <p className="text-xs font-bold text-[#053229]">
+                  {filter === 'completed'
+                    ? 'No completed tasks yet. Check off items as you finish them!'
+                    : 'All tasks for this view are completed!'}
+                </p>
+              )}
             </div>
           ) : (
             filteredTasks.map((task) => (
@@ -297,7 +594,7 @@ export default function DailyTasksModal({
                     )}
                   </button>
 
-                  <div className="space-y-1">
+                  <div className="space-y-1 flex-1">
                     <p
                       className={`text-xs font-bold transition-all ${
                         task.is_completed
@@ -316,9 +613,6 @@ export default function DailyTasksModal({
                       >
                         {task.priority}
                       </span>
-                      <span className="px-2 py-0.2 rounded-md text-[9px] font-mono uppercase bg-zinc-100 text-zinc-700 border border-zinc-200">
-                        {task.category}
-                      </span>
                       {task.is_completed && task.completed_at && (
                         <span className="text-[10px] text-emerald-700 font-mono">
                           Done at {new Date(task.completed_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
@@ -328,17 +622,16 @@ export default function DailyTasksModal({
                   </div>
                 </div>
 
-                {task.created_by === 'user' && (
-                  <button
-                    type="button"
-                    disabled={actionLoadingId === task.id}
-                    onClick={() => handleDeleteTask(task.id)}
-                    className="text-[#A78D78] hover:text-red-600 p-1 rounded-lg transition-colors cursor-pointer"
-                    title="Remove custom task"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                )}
+                {/* Functional Delete button on every task row */}
+                <button
+                  type="button"
+                  disabled={actionLoadingId === task.id}
+                  onClick={() => handleDeleteTask(task.id)}
+                  className="text-[#A78D78] hover:text-red-600 hover:bg-red-50 p-1.5 rounded-lg transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+                  title="Delete task"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
               </div>
             ))
           )}
@@ -350,7 +643,14 @@ export default function DailyTasksModal({
             <input
               type="text"
               required
-              placeholder="Add your own custom task for today..."
+              placeholder={
+                isSelectedDateToday
+                  ? 'Add your own custom task for today...'
+                  : `Add your custom task for ${parseLocalDateKey(selectedDate).toLocaleDateString('en-US', {
+                      month: 'short',
+                      day: 'numeric',
+                    })}...`
+              }
               value={newTaskText}
               onChange={(e) => setNewTaskText(e.target.value)}
               className="flex-1 px-3.5 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] bg-white focus:outline-none focus:border-[#053229]"
@@ -358,7 +658,7 @@ export default function DailyTasksModal({
 
             <select
               value={newPriority}
-              onChange={(e) => setNewPriority(e.target.value as any)}
+              onChange={(e) => setNewPriority(e.target.value as DailyTask['priority'])}
               className="px-2.5 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none cursor-pointer"
             >
               <option value="normal">Normal</option>
@@ -372,7 +672,7 @@ export default function DailyTasksModal({
               className="px-4 py-2 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs cursor-pointer disabled:opacity-50 shrink-0"
             >
               {addingTask ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5 text-[#72B0AB]" />}
-              <span>Add</span>
+              <span>+ Add</span>
             </button>
           </div>
         </form>

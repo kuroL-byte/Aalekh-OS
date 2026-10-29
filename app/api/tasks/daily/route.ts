@@ -24,111 +24,15 @@ export async function writeAllDailyTasks(data: Record<string, DailyTask[]>): Pro
 }
 
 export function getDefaultDailyTasks(userId: string, department: string, dateStr: string): DailyTask[] {
-  const dept = (department || '').toLowerCase().trim();
-
-  let templates: { text: string; category: DailyTask['category']; priority: DailyTask['priority'] }[] = [];
-
-  switch (dept) {
-    case 'architecture':
-      templates = [
-        { text: 'Review latest drawing revisions (GFC / IFC) & redlines', category: 'drawing', priority: 'high' },
-        { text: 'Coordinate with site engineers on active RFIs & technical markups', category: 'site', priority: 'high' },
-        { text: 'Update active project design logs & milestone progress notes', category: 'review', priority: 'normal' },
-        { text: 'File daily studio timesheet & work log for active commissions', category: 'general', priority: 'normal' },
-      ];
-      break;
-
-    case 'site_engineering':
-      templates = [
-        { text: 'File Daily Site Report (DSR) with labour & machinery headcount', category: 'site', priority: 'urgent' },
-        { text: 'Verify material inward challans & delivery logistics on site', category: 'site', priority: 'high' },
-        { text: 'Conduct daily site safety inspection & defect snag walkthrough', category: 'site', priority: 'high' },
-        { text: 'Review contractor progress against weekly execution milestones', category: 'review', priority: 'normal' },
-      ];
-      break;
-
-    case 'procurement':
-      templates = [
-        { text: 'Check pending material delivery challans & inward logs', category: 'procurement', priority: 'urgent' },
-        { text: 'Review open purchase orders & compare vendor trade quotations', category: 'procurement', priority: 'high' },
-        { text: 'Follow up on trade sample approvals with architectural design team', category: 'review', priority: 'normal' },
-        { text: 'Update vendor directory & project commission allocations', category: 'procurement', priority: 'normal' },
-      ];
-      break;
-
-    case 'hr':
-      templates = [
-        { text: 'Review and process pending employee leave applications', category: 'compliance', priority: 'high' },
-        { text: 'Audit studio staff attendance & onboarding documentation pipeline', category: 'compliance', priority: 'high' },
-        { text: 'Check statutory records (Aadhar, PAN, PF) for all team members', category: 'compliance', priority: 'normal' },
-        { text: 'Coordinate scheduled appraisals & studio personnel check-ins', category: 'general', priority: 'normal' },
-      ];
-      break;
-
-    case 'super_admin':
-    case 'ceo':
-      templates = [
-        { text: 'Review one-click approvals in Executive Decision Center (Leaves, POs, Snags)', category: 'review', priority: 'urgent' },
-        { text: 'Inspect budget utilization & project milestone health across studio', category: 'review', priority: 'high' },
-        { text: 'Audit critical site defect snags & contractor escalations', category: 'site', priority: 'high' },
-        { text: 'Review master staff roster, department bandwidth & operational pulse', category: 'compliance', priority: 'normal' },
-      ];
-      break;
-
-    case 'design':
-      templates = [
-        { text: 'Review interior material finishes, moodboards & client palette selection', category: 'drawing', priority: 'high' },
-        { text: 'Coordinate Joinery & millwork details with fabrication team', category: 'site', priority: 'high' },
-        { text: 'Inspect mockups and sample swatches on active site commissions', category: 'site', priority: 'normal' },
-        { text: 'Update interior drawing packages & milestone documentation', category: 'drawing', priority: 'normal' },
-      ];
-      break;
-
-    case 'finance':
-      templates = [
-        { text: 'Reconcile vendor invoices against purchase orders & inward challans', category: 'compliance', priority: 'urgent' },
-        { text: 'Audit petty cash requests & daily expense vouchers for studio and sites', category: 'compliance', priority: 'high' },
-        { text: 'Update client billing milestones and track pending stage payments', category: 'review', priority: 'high' },
-        { text: 'Review tax compliance, GST filings & monthly budget allocations', category: 'general', priority: 'normal' },
-      ];
-      break;
-
-    case 'admin':
-      templates = [
-        { text: 'Audit studio inventory, stationery & site safety supplies', category: 'general', priority: 'high' },
-        { text: 'Process daily petty cash vouchers & coordinate utility disbursements', category: 'compliance', priority: 'high' },
-        { text: 'Review studio facility maintenance, vendor contracts & cleanliness checklists', category: 'general', priority: 'normal' },
-        { text: 'Coordinate logistical support for site visits & material dispatch', category: 'site', priority: 'normal' },
-      ];
-      break;
-
-    default:
-      templates = [
-        { text: 'Review daily studio announcements & active project notifications', category: 'general', priority: 'high' },
-        { text: 'Update task progress and logs for assigned project commissions', category: 'review', priority: 'normal' },
-        { text: 'Review and resolve assigned defect snags or operational blockers', category: 'site', priority: 'normal' },
-        { text: 'File end-of-day task summary & timesheet entry', category: 'general', priority: 'normal' },
-      ];
-      break;
-  }
-
-  return templates.map((t, idx) => ({
-    id: `task_${userId}_${dateStr}_${idx + 1}`,
-    user_id: userId,
-    task_text: t.text,
-    category: t.category,
-    priority: t.priority,
-    date_assigned: dateStr,
-    is_completed: false,
-    created_by: 'system',
-  }));
+  // Hardcoded system tasks completely removed as per specification.
+  // The task list starts completely empty for any new day or user.
+  return [];
 }
 
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const userId = searchParams.get('userId');
-    const department = searchParams.get('department') || 'general';
     const date = searchParams.get('date') || new Date().toISOString().split('T')[0];
 
     if (!userId) {
@@ -136,27 +40,18 @@ export async function GET(req: NextRequest) {
     }
 
     const allData = await readAllDailyTasks();
-    let userTasks = allData[userId] || [];
+    const userTasks = allData[userId] || [];
 
-    // Filter tasks for today's date
-    let todayTasks = userTasks.filter((t) => t.date_assigned === date);
+    // Filter tasks for the requested date and exclude any legacy system tasks
+    const activeTasks = userTasks.filter((t) => t.date_assigned === date && t.created_by !== 'system');
 
-    // If no tasks exist for this user for today, auto-provision default daily tasks!
-    if (todayTasks.length === 0) {
-      const defaultTasks = getDefaultDailyTasks(userId, department, date);
-      userTasks = [...todayTasks, ...defaultTasks, ...userTasks.filter((t) => t.date_assigned !== date)];
-      allData[userId] = userTasks;
-      await writeAllDailyTasks(allData);
-      todayTasks = defaultTasks;
-    }
-
-    const completedCount = todayTasks.filter((t) => t.is_completed).length;
+    const completedCount = activeTasks.filter((t) => t.is_completed).length;
 
     return NextResponse.json({
       success: true,
-      tasks: todayTasks,
+      tasks: activeTasks,
       date,
-      totalCount: todayTasks.length,
+      totalCount: activeTasks.length,
       completedCount,
     });
   } catch (err: unknown) {
