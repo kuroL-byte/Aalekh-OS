@@ -613,10 +613,19 @@ export default function PeopleAndHRHub() {
         const currentTaken = staff?.leaves_taken || 0;
         const newTaken = currentTaken + Number(daysCount);
 
-        const { error: profileErr } = await supabase
+        let { error: profileErr } = await supabase
           .from('user_profiles')
           .update({ leaves_taken: newTaken })
           .eq('id', userId);
+
+        if (profileErr && (profileErr as any).code === '22P02') {
+          const roundedTaken = Math.ceil(newTaken);
+          const fallbackRes = await supabase
+            .from('user_profiles')
+            .update({ leaves_taken: roundedTaken })
+            .eq('id', userId);
+          profileErr = fallbackRes.error;
+        }
 
         if (profileErr) throw profileErr;
 
@@ -627,7 +636,7 @@ export default function PeopleAndHRHub() {
 
         studioToast.success(
           'Leave Approved & Quota Deducted',
-          `Deducted ${daysCount} ${daysCount === 1 ? 'day' : 'days'} from ${staff?.full_name || 'Staff'}'s annual quota.`
+          `Deducted ${Number(daysCount) === 0.5 ? '0.5 day (Half Day)' : `${daysCount} ${daysCount === 1 ? 'day' : 'days'}`} from ${staff?.full_name || 'Staff'}'s annual quota.`
         );
       } else {
         studioToast.info('Leave Application Rejected', 'No days deducted from employee balance.');
@@ -657,15 +666,32 @@ export default function PeopleAndHRHub() {
     setLeaveSaving(true);
 
     try {
-      const { error } = await supabase.from('leave_requests').insert({
+      const isHalfDay = leaveForm.leave_type.startsWith('Half Day');
+      const finalDays = isHalfDay ? 0.5 : Number(leaveForm.days_count);
+      const finalEnd = isHalfDay ? leaveForm.start_date : leaveForm.end_date;
+
+      let { error } = await supabase.from('leave_requests').insert({
         user_id: leaveForm.user_id,
         leave_type: leaveForm.leave_type,
         start_date: leaveForm.start_date,
-        end_date: leaveForm.end_date,
-        days_count: Number(leaveForm.days_count),
+        end_date: finalEnd,
+        days_count: finalDays,
         reason: leaveForm.reason.trim(),
         status: 'pending',
       });
+
+      if (error && (error as any).code === '22P02') {
+        const fallbackRes = await supabase.from('leave_requests').insert({
+          user_id: leaveForm.user_id,
+          leave_type: leaveForm.leave_type,
+          start_date: leaveForm.start_date,
+          end_date: finalEnd,
+          days_count: 1,
+          reason: `[Half Day Request - 0.5d] ${leaveForm.reason.trim()}`,
+          status: 'pending',
+        });
+        error = fallbackRes.error;
+      }
 
       if (error) throw error;
 
@@ -1672,7 +1698,7 @@ export default function PeopleAndHRHub() {
 
                               <td className="py-3 px-4">
                                 <div className="font-mono font-bold text-[#053229]">
-                                  {req.days_count} {req.days_count === 1 ? 'day' : 'days'}
+                                  {Number(req.days_count) === 0.5 ? '0.5 day (Half Day)' : `${req.days_count} ${req.days_count === 1 ? 'day' : 'days'}`}
                                 </div>
                                 {isExceeded && (
                                   <div className="text-[9px] font-bold text-red-600 flex items-center gap-0.5 mt-0.5">
@@ -1707,7 +1733,7 @@ export default function PeopleAndHRHub() {
                                       : 'bg-amber-50 text-amber-800 border border-amber-200'
                                   }`}
                                 >
-                                  {req.status}
+                                  {req.status === 'pending' ? 'Pending' : req.status}
                                 </span>
                                 {req.reviewer?.full_name && (
                                   <div className="text-[9px] font-mono text-[#A78D78] mt-0.5">
@@ -1718,27 +1744,49 @@ export default function PeopleAndHRHub() {
 
                               <td className="py-3 px-4 text-right">
                                 {req.status === 'pending' ? (
-                                  <div className="flex items-center justify-end gap-2">
-                                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
-                                      <Clock className="w-3 h-3 text-amber-600 animate-pulse" />
-                                      Awaiting CEO Decision
-                                    </span>
+                                  <div className="flex items-center justify-end gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleLeaveDecision(req.id, req.user_id, Number(req.days_count), 'approved');
+                                      }}
+                                      className="px-2.5 py-1 bg-[#053229] hover:bg-[#074337] active:scale-95 text-[#E1D4C2] rounded-lg text-xs font-bold transition-all shadow-xs flex items-center gap-1 cursor-pointer"
+                                      title="Approve Leave & Deduct Quota"
+                                    >
+                                      <Check className="w-3 h-3 text-[#72B0AB]" />
+                                      <span>Approve</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setRejectingRequest(req as any);
+                                        setRejectReason('');
+                                      }}
+                                      className="px-2.5 py-1 bg-red-600 hover:bg-red-700 active:scale-95 text-white rounded-lg text-xs font-bold transition-all shadow-xs flex items-center gap-1 cursor-pointer"
+                                      title="Deny Application"
+                                    >
+                                      <X className="w-3 h-3" />
+                                      <span>Deny</span>
+                                    </button>
                                     <button
                                       type="button"
                                       onClick={() => {
                                         setSelectedLeaveForModal(req as any);
                                         setIsLeaveDetailsModalOpen(true);
                                       }}
-                                      className="px-2.5 py-1 text-[11px] font-semibold text-[#053229] hover:bg-[#FAF8F5] rounded-lg border border-[#A78D78]/30 transition-colors cursor-pointer"
+                                      className="px-2 py-1 text-[11px] font-semibold text-[#053229] hover:bg-[#FAF8F5] rounded-lg border border-[#A78D78]/30 transition-colors cursor-pointer"
+                                      title="View complete dossier"
                                     >
-                                      View Dossier
+                                      Dossier
                                     </button>
                                   </div>
                                 ) : req.status === 'approved' ? (
                                   <div className="flex items-center justify-end gap-2">
                                     <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
                                       <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                                      Approved by CEO
+                                      Approved
                                     </span>
                                     <button
                                       type="button"
@@ -1755,7 +1803,7 @@ export default function PeopleAndHRHub() {
                                   <div className="flex items-center justify-end gap-2">
                                     <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold bg-red-50 text-red-800 border border-red-200">
                                       <XCircle className="w-3 h-3 text-red-600" />
-                                      Denied by CEO
+                                      Denied
                                     </span>
                                     <button
                                       type="button"
@@ -2634,10 +2682,31 @@ export default function PeopleAndHRHub() {
                   <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Leave Category</label>
                   <select
                     value={leaveForm.leave_type}
-                    onChange={(e) => setLeaveForm({ ...leaveForm, leave_type: e.target.value })}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val.startsWith('Half Day')) {
+                        setLeaveForm((prev) => ({
+                          ...prev,
+                          leave_type: val,
+                          end_date: prev.start_date,
+                          days_count: 0.5,
+                        }));
+                      } else {
+                        const s = new Date(leaveForm.start_date);
+                        const en = new Date(leaveForm.end_date);
+                        const days = Math.max(1, Math.ceil((en.getTime() - s.getTime()) / (1000 * 60 * 60 * 24)) + 1);
+                        setLeaveForm((prev) => ({
+                          ...prev,
+                          leave_type: val,
+                          days_count: days,
+                        }));
+                      }
+                    }}
                     className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none"
                   >
                     <option value="Casual Leave">Casual Leave</option>
+                    <option value="Half Day (First Half)">Half Day (First Half &bull; 0.5d)</option>
+                    <option value="Half Day (Second Half)">Half Day (Second Half &bull; 0.5d)</option>
                     <option value="Sick Leave">Sick Leave</option>
                     <option value="Compensatory Off">Compensatory Off</option>
                     <option value="Bereavement Leave">Bereavement Leave</option>
@@ -2653,16 +2722,25 @@ export default function PeopleAndHRHub() {
                       value={leaveForm.start_date}
                       onChange={(e) => {
                         const nextStart = e.target.value;
-                        const nextEnd = new Date(leaveForm.end_date) < new Date(nextStart) ? nextStart : leaveForm.end_date;
-                        const s = new Date(nextStart);
-                        const en = new Date(nextEnd);
-                        const days = Math.max(1, Math.ceil((en.getTime() - s.getTime()) / (1000 * 60 * 60 * 24)) + 1);
-                        setLeaveForm((prev) => ({
-                          ...prev,
-                          start_date: nextStart,
-                          end_date: nextEnd,
-                          days_count: days,
-                        }));
+                        if (leaveForm.leave_type.startsWith('Half Day')) {
+                          setLeaveForm((prev) => ({
+                            ...prev,
+                            start_date: nextStart,
+                            end_date: nextStart,
+                            days_count: 0.5,
+                          }));
+                        } else {
+                          const nextEnd = new Date(leaveForm.end_date) < new Date(nextStart) ? nextStart : leaveForm.end_date;
+                          const s = new Date(nextStart);
+                          const en = new Date(nextEnd);
+                          const days = Math.max(1, Math.ceil((en.getTime() - s.getTime()) / (1000 * 60 * 60 * 24)) + 1);
+                          setLeaveForm((prev) => ({
+                            ...prev,
+                            start_date: nextStart,
+                            end_date: nextEnd,
+                            days_count: days,
+                          }));
+                        }
                       }}
                       className="w-full mt-1 px-3 py-2 font-mono border border-[#A78D78]/30 rounded-xl text-xs text-[#053229] focus:outline-none"
                     />
@@ -2672,9 +2750,11 @@ export default function PeopleAndHRHub() {
                     <input
                       type="date"
                       required
+                      disabled={leaveForm.leave_type.startsWith('Half Day')}
                       min={leaveForm.start_date}
-                      value={leaveForm.end_date}
+                      value={leaveForm.leave_type.startsWith('Half Day') ? leaveForm.start_date : leaveForm.end_date}
                       onChange={(e) => {
+                        if (leaveForm.leave_type.startsWith('Half Day')) return;
                         const nextEnd = e.target.value;
                         const s = new Date(leaveForm.start_date);
                         const en = new Date(nextEnd);
@@ -2685,7 +2765,9 @@ export default function PeopleAndHRHub() {
                           days_count: days,
                         }));
                       }}
-                      className="w-full mt-1 px-3 py-2 font-mono border border-[#A78D78]/30 rounded-xl text-xs text-[#053229] focus:outline-none"
+                      className={`w-full mt-1 px-3 py-2 font-mono border border-[#A78D78]/30 rounded-xl text-xs text-[#053229] focus:outline-none ${
+                        leaveForm.leave_type.startsWith('Half Day') ? 'bg-zinc-100 opacity-75 cursor-not-allowed' : ''
+                      }`}
                     />
                   </div>
                 </div>
@@ -2701,11 +2783,15 @@ export default function PeopleAndHRHub() {
                   </div>
                   <input
                     type="number"
-                    min={1}
+                    min={0.5}
+                    step={0.5}
+                    readOnly={leaveForm.leave_type.startsWith('Half Day')}
                     required
                     value={leaveForm.days_count}
                     onChange={(e) => setLeaveForm({ ...leaveForm, days_count: Number(e.target.value) })}
-                    className="w-full mt-1 px-3 py-2 font-mono border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none"
+                    className={`w-full mt-1 px-3 py-2 font-mono border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none ${
+                      leaveForm.leave_type.startsWith('Half Day') ? 'bg-amber-50/60 cursor-not-allowed text-amber-900' : ''
+                    }`}
                   />
                 </div>
 

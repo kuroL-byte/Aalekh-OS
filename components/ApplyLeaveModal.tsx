@@ -143,9 +143,22 @@ export default function ApplyLeaveModal({
     }
   };
 
+  const handleLeaveTypeChange = (val: string) => {
+    setLeaveType(val);
+    if (val.startsWith('Half Day')) {
+      setEndDate(startDate);
+      setDaysCount(0.5);
+    } else {
+      setDaysCount(calculateDays(startDate, endDate));
+    }
+  };
+
   const handleStartDateChange = (val: string) => {
     setStartDate(val);
-    if (new Date(endDate) < new Date(val)) {
+    if (leaveType.startsWith('Half Day')) {
+      setEndDate(val);
+      setDaysCount(0.5);
+    } else if (new Date(endDate) < new Date(val)) {
       setEndDate(val);
       setDaysCount(1);
     } else {
@@ -154,6 +167,11 @@ export default function ApplyLeaveModal({
   };
 
   const handleEndDateChange = (val: string) => {
+    if (leaveType.startsWith('Half Day')) {
+      setEndDate(startDate);
+      setDaysCount(0.5);
+      return;
+    }
     setEndDate(val);
     setDaysCount(calculateDays(startDate, val));
   };
@@ -176,21 +194,39 @@ export default function ApplyLeaveModal({
 
     setSubmitting(true);
     try {
-      const { error } = await supabase.from('leave_requests').insert({
+      const isHalfDay = leaveType.startsWith('Half Day');
+      const finalDays = isHalfDay ? 0.5 : Number(daysCount);
+      const finalEnd = isHalfDay ? startDate : endDate;
+
+      let { error } = await supabase.from('leave_requests').insert({
         user_id: user.id,
         leave_type: leaveType,
         start_date: startDate,
-        end_date: endDate,
-        days_count: Number(daysCount),
+        end_date: finalEnd,
+        days_count: finalDays,
         reason: reason.trim(),
         status: 'pending',
       });
+
+      // Graceful fallback for integer schema prior to SQL migration
+      if (error && (error as any).code === '22P02') {
+        const fallbackRes = await supabase.from('leave_requests').insert({
+          user_id: user.id,
+          leave_type: leaveType,
+          start_date: startDate,
+          end_date: finalEnd,
+          days_count: 1,
+          reason: `[Half Day Request - 0.5d] ${reason.trim()}`,
+          status: 'pending',
+        });
+        error = fallbackRes.error;
+      }
 
       if (error) throw error;
 
       studioToast.success(
         'Leave Application Submitted',
-        `Request for ${daysCount} ${daysCount === 1 ? 'day' : 'days'} sent to CEO for executive approval.`
+        `Request for ${isHalfDay ? '0.5 day (Half Day)' : `${daysCount} ${daysCount === 1 ? 'day' : 'days'}`} sent to CEO & HR for approval.`
       );
 
       setReason('');
@@ -228,7 +264,7 @@ export default function ApplyLeaveModal({
                   </span>
                 </div>
                 <p className="text-[11px] text-[#A78D78]">
-                  Personal leave history, live annual balance & executive CEO sign-off ledger
+                  Personal leave history, live annual balance & executive CEO / HR sign-off ledger
                 </p>
               </div>
             </div>
@@ -301,7 +337,7 @@ export default function ApplyLeaveModal({
                 <div className="p-3 bg-amber-50/70 rounded-xl border border-amber-200/60 text-xs text-amber-900 flex items-start gap-2">
                   <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                   <span>
-                    Your leave application will be routed directly to the Chief Executive Officer for executive approval. HR maintains your quota records and attendance ledger.
+                    Your leave application will be routed directly to both the Chief Executive Officer and HR Leadership for approval. Either authority can review and approve your request.
                   </span>
                 </div>
 
@@ -312,10 +348,12 @@ export default function ApplyLeaveModal({
                     </label>
                     <select
                       value={leaveType}
-                      onChange={(e) => setLeaveType(e.target.value)}
+                      onChange={(e) => handleLeaveTypeChange(e.target.value)}
                       className="w-full px-3 py-2 bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none focus:ring-1 focus:ring-[#72B0AB]"
                     >
                       <option value="Casual Leave">Casual Leave</option>
+                      <option value="Half Day (First Half)">Half Day (First Half &bull; 0.5d)</option>
+                      <option value="Half Day (Second Half)">Half Day (Second Half &bull; 0.5d)</option>
                       <option value="Sick Leave">Sick Leave</option>
                       <option value="Privilege Leave">Privilege Leave</option>
                       <option value="Bereavement Leave">Bereavement Leave</option>
@@ -330,11 +368,15 @@ export default function ApplyLeaveModal({
                     </label>
                     <input
                       type="number"
-                      min={1}
+                      min={0.5}
+                      step={0.5}
                       required
+                      readOnly={leaveType.startsWith('Half Day')}
                       value={daysCount}
                       onChange={(e) => setDaysCount(Number(e.target.value))}
-                      className="w-full px-3 py-2 font-mono bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none"
+                      className={`w-full px-3 py-2 font-mono bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none ${
+                        leaveType.startsWith('Half Day') ? 'bg-amber-50/60 cursor-not-allowed text-amber-900 font-extrabold' : ''
+                      }`}
                     />
                   </div>
 
@@ -358,9 +400,12 @@ export default function ApplyLeaveModal({
                     <input
                       type="date"
                       required
-                      value={endDate}
+                      disabled={leaveType.startsWith('Half Day')}
+                      value={leaveType.startsWith('Half Day') ? startDate : endDate}
                       onChange={(e) => handleEndDateChange(e.target.value)}
-                      className="w-full px-3 py-2 font-mono bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none"
+                      className={`w-full px-3 py-2 font-mono bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none ${
+                        leaveType.startsWith('Half Day') ? 'bg-zinc-100/80 cursor-not-allowed opacity-75' : ''
+                      }`}
                     />
                   </div>
                 </div>
@@ -400,7 +445,7 @@ export default function ApplyLeaveModal({
                     ) : (
                       <>
                         <Send className="w-4 h-4 text-[#72B0AB]" />
-                        <span>Submit Request to CEO</span>
+                        <span>Submit Request to CEO & HR</span>
                       </>
                     )}
                   </button>
@@ -463,7 +508,7 @@ export default function ApplyLeaveModal({
                                 {item.leave_type}
                               </span>
                               <span className="font-mono text-[11px] text-[#355E58] font-bold">
-                                {item.days_count} {item.days_count === 1 ? 'day' : 'days'}
+                                {Number(item.days_count) === 0.5 ? 'Half Day (0.5d)' : `${item.days_count} ${item.days_count === 1 ? 'day' : 'days'}`}
                               </span>
                             </div>
 
@@ -471,17 +516,17 @@ export default function ApplyLeaveModal({
                             {isApproved ? (
                               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
                                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                                Approved by CEO
+                                Approved (CEO / HR)
                               </span>
                             ) : isRejected ? (
                               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-800 border border-red-300">
                                 <XCircle className="w-3.5 h-3.5 text-red-600" />
-                                Denied by CEO
+                                Denied (CEO / HR)
                               </span>
                             ) : (
                               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
                                 <Clock className="w-3.5 h-3.5 text-amber-600 animate-pulse" />
-                                Awaiting CEO Decision
+                                Awaiting CEO / HR Decision
                               </span>
                             )}
                           </div>

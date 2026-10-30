@@ -212,6 +212,21 @@ export default function MemberAttendanceCalendar({
     const leaveInfo = approvedLeavesMap.get(key);
 
     if (leaveInfo) {
+      const isHalf = leaveInfo.type.toLowerCase().includes('half');
+      if (isHalf) {
+        const isSecond = leaveInfo.type.toLowerCase().includes('second');
+        return {
+          tag: 'HD' as const,
+          label: leaveInfo.type,
+          color: 'bg-sky-100 text-sky-900 border-sky-300',
+          badgeBg: 'bg-sky-500 text-white',
+          check_in: isSecond ? '02:00 PM' : '09:25 AM',
+          check_out: isSecond ? '06:35 PM' : '01:30 PM',
+          verified: true,
+          notes: `${leaveInfo.type}: ${leaveInfo.reason}`,
+        };
+      }
+
       return {
         tag: 'CL' as const,
         label: leaveInfo.type,

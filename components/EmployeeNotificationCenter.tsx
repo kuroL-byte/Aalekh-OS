@@ -90,7 +90,7 @@ export default function EmployeeNotificationCenter({
               Leave & Governance Notices
             </h4>
             <span className="text-[10px] font-mono text-[#BCDDDC]">
-              Executive CEO Decisions
+              Executive CEO & HR Decisions
             </span>
           </div>
         </div>
@@ -164,9 +164,9 @@ export default function EmployeeNotificationCenter({
                     <div className="flex items-center justify-between gap-1">
                       <span className="font-bold text-xs text-[#E1D4C2]">
                         {isApproved
-                          ? 'Leave Approved by CEO'
+                          ? 'Leave Approved (CEO / HR)'
                           : isRejected
-                          ? 'Leave Denied by CEO'
+                          ? 'Leave Denied (CEO / HR)'
                           : 'Leave Application Submitted'}
                       </span>
                       {!notif.isRead && (
@@ -176,16 +176,24 @@ export default function EmployeeNotificationCenter({
 
                     <p className="text-[11px] text-[#E1D4C2]/80 mt-0.5 leading-snug">
                       {isApproved
-                        ? `Your ${notif.leave_type} for ${notif.days_count} ${
-                            notif.days_count === 1 ? 'day' : 'days'
+                        ? `Your ${notif.leave_type} for ${
+                            Number(notif.days_count) === 0.5
+                              ? '0.5 day (Half Day)'
+                              : `${notif.days_count} ${Number(notif.days_count) === 1 ? 'day' : 'days'}`
                           } (${notif.start_date} to ${notif.end_date}) was approved. Quota recorded.`
                         : isRejected
-                        ? `Your ${notif.leave_type} request for ${notif.days_count} days was denied by CEO.`
-                        : `Your ${notif.leave_type} request is with CEO for executive approval.`}
+                        ? `Your ${notif.leave_type} request for ${
+                            Number(notif.days_count) === 0.5
+                              ? '0.5 day (Half Day)'
+                              : `${notif.days_count} days`
+                          } was denied.`
+                        : `Your ${notif.leave_type} request is with CEO & HR for executive approval.`}
                     </p>
 
                     <div className="flex items-center justify-between mt-2 pt-1.5 border-t border-[#A78D78]/20 text-[9px] font-mono text-[#BCDDDC]">
-                      <span>{notif.days_count} days &bull; {notif.leave_type}</span>
+                      <span>
+                        {Number(notif.days_count) === 0.5 ? '0.5 day (Half Day)' : `${notif.days_count} days`} &bull; {notif.leave_type}
+                      </span>
                       <span className="text-[#A78D78]">
                         {new Date(notif.created_at).toLocaleDateString([], {
                           month: 'short',

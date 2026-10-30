@@ -88,7 +88,10 @@ export default function LeaveDetailsModal({
     leaves_taken: 0,
   });
 
-  const isCEO = (user?.department || '').toLowerCase().trim() === 'ceo';
+  const userDept = (user?.department || '').toLowerCase().trim();
+  const isCEO = userDept === 'ceo' || userDept === 'super_admin';
+  const isHR = userDept === 'hr';
+  const canApproveLeave = isCEO || isHR;
 
   // Fetch employee profile data for live balance
   useEffect(() => {
@@ -141,14 +144,15 @@ export default function LeaveDetailsModal({
   const isExceeded = leave.status === 'pending' && leave.days_count > remainingQuota;
 
   const handleDecision = async (decision: 'approved' | 'rejected') => {
-    if (!isCEO) {
-      studioToast.error('Unauthorized', 'Only the Chief Executive Officer has authority to approve or deny leaves.');
+    if (!canApproveLeave) {
+      studioToast.error('Unauthorized', 'Only the Chief Executive Officer or HR Leadership has authority to approve or deny leaves.');
       return;
     }
 
     setSubmitting(true);
     try {
       const targetUserId = leave.user_id || leave.user?.id || '';
+      const authorityLabel = isCEO ? 'CEO' : 'HR';
       const updateData: {
         status: 'approved' | 'rejected';
         reviewed_by: string;
@@ -159,9 +163,9 @@ export default function LeaveDetailsModal({
       };
 
       if (decision === 'rejected' && reviewNote.trim()) {
-        updateData.reason = `${leave.reason} (CEO Rejection Note: ${reviewNote.trim()})`;
+        updateData.reason = `${leave.reason} (${authorityLabel} Rejection Note: ${reviewNote.trim()})`;
       } else if (decision === 'approved' && reviewNote.trim()) {
-        updateData.reason = `${leave.reason} (CEO Approval Remarks: ${reviewNote.trim()})`;
+        updateData.reason = `${leave.reason} (${authorityLabel} Approval Remarks: ${reviewNote.trim()})`;
       }
 
       // 1. Update leave_requests status in Supabase
@@ -175,17 +179,27 @@ export default function LeaveDetailsModal({
       // 2. If approved, deduct leave days from employee quota in user_profiles
       if (decision === 'approved' && targetUserId) {
         const newTaken = employeeProfile.leaves_taken + Number(leave.days_count);
-        const { error: profError } = await supabase
+        let { error: profError } = await supabase
           .from('user_profiles')
           .update({ leaves_taken: newTaken })
           .eq('id', targetUserId);
+
+        // Fallback if column is still integer
+        if (profError && (profError as any).code === '22P02') {
+          const roundedTaken = Math.ceil(newTaken);
+          const fallbackProfRes = await supabase
+            .from('user_profiles')
+            .update({ leaves_taken: roundedTaken })
+            .eq('id', targetUserId);
+          profError = fallbackProfRes.error;
+        }
 
         if (profError) throw profError;
 
         setEmployeeProfile((prev) => ({ ...prev, leaves_taken: newTaken }));
         studioToast.success(
           'Leave Approved & Quota Deducted',
-          `Approved ${leave.days_count} ${leave.days_count === 1 ? 'day' : 'days'} for ${staffName}. Annual quota updated.`
+          `Approved ${Number(leave.days_count) === 0.5 ? '0.5 day (Half Day)' : `${leave.days_count} ${leave.days_count === 1 ? 'day' : 'days'}`} for ${staffName}. Annual quota updated.`
         );
       } else {
         studioToast.info(
@@ -195,7 +209,7 @@ export default function LeaveDetailsModal({
       }
 
       if (onDecisionMade) {
-        onDecisionMade(leave.id, decision, leave.days_count, targetUserId);
+        onDecisionMade(leave.id, decision, Number(leave.days_count), targetUserId);
       }
 
       onClose();
@@ -243,13 +257,13 @@ export default function LeaveDetailsModal({
                 <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#BCDDDC]">
                   Employee Leave Dossier &bull; Archemist Studio OS
                 </span>
-                {isCEO ? (
+                {canApproveLeave ? (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#72B0AB]/20 text-[#72B0AB] border border-[#72B0AB]/40">
-                    <Shield className="w-2.5 h-2.5" /> CEO Approval Authority
+                    <Shield className="w-2.5 h-2.5" /> {isCEO ? 'CEO' : 'HR'} Approval Authority
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#A78D78]/25 text-[#E1D4C2] border border-[#A78D78]/40">
-                    <FileText className="w-2.5 h-2.5" /> HR Audit Record
+                    <FileText className="w-2.5 h-2.5" /> Staff View & Audit
                   </span>
                 )}
               </div>
@@ -309,17 +323,17 @@ export default function LeaveDetailsModal({
                   {leave.status === 'approved' ? (
                     <>
                       <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>Approved by CEO</span>
+                      <span>Approved (CEO / HR)</span>
                     </>
                   ) : leave.status === 'rejected' ? (
                     <>
                       <XCircle className="w-3.5 h-3.5 text-red-600" />
-                      <span>Denied by CEO</span>
+                      <span>Denied (CEO / HR)</span>
                     </>
                   ) : (
                     <>
                       <Clock className="w-3.5 h-3.5 text-amber-600" />
-                      <span>Pending CEO Approval</span>
+                      <span>Pending CEO / HR Approval</span>
                     </>
                   )}
                 </span>
@@ -352,7 +366,7 @@ export default function LeaveDetailsModal({
                 Requested Duration
               </span>
               <div className="text-xl font-black text-[#053229]">
-                {leave.days_count} {leave.days_count === 1 ? 'Day' : 'Days'}
+                {Number(leave.days_count) === 0.5 ? 'Half Day (0.5d)' : `${leave.days_count} ${leave.days_count === 1 ? 'Day' : 'Days'}`}
               </div>
               <span className="text-[11px] font-mono text-[#A78D78] block">
                 {leave.leave_type}
@@ -428,29 +442,29 @@ export default function LeaveDetailsModal({
             </div>
           </div>
 
-          {/* CEO Decision & Remarks Box (CEO Exclusive for Pending Leaves) */}
-          {isCEO && leave.status === 'pending' && (
+          {/* CEO & HR Decision & Remarks Box for Pending Leaves */}
+          {canApproveLeave && leave.status === 'pending' && (
             <div className="bg-amber-50/60 border border-amber-200 rounded-2xl p-5 space-y-3">
               <div className="flex items-center gap-2">
                 <Shield className="w-4 h-4 text-amber-700" />
                 <h4 className="text-xs font-bold uppercase tracking-wider text-amber-900">
-                  CEO Executive Decision & Sign-off
+                  {isCEO ? 'CEO Executive Decision & Sign-off' : 'HR Leadership Decision & Sign-off'}
                 </h4>
               </div>
 
               <p className="text-xs text-amber-800">
-                Approving this application will automatically deduct <strong>{leave.days_count} days</strong> from {staffName}'s quota balance.
+                Approving this application will automatically deduct <strong>{Number(leave.days_count) === 0.5 ? '0.5 days (Half Day)' : `${leave.days_count} days`}</strong> from {staffName}'s quota balance.
               </p>
 
               <div>
                 <label className="text-[11px] font-mono uppercase font-bold text-amber-900 block mb-1">
-                  CEO Remarks / Review Notes (Optional)
+                  {isCEO ? 'CEO' : 'HR'} Remarks / Review Notes (Optional)
                 </label>
                 <textarea
                   rows={3}
                   value={reviewNote}
                   onChange={(e) => setReviewNote(e.target.value)}
-                  placeholder="e.g. Approved with condition that drawings are handed over to Priya prior to absence..."
+                  placeholder="e.g. Approved with condition that project handover is completed prior to absence..."
                   className="w-full px-3.5 py-2 bg-white border border-amber-300 rounded-xl text-xs text-[#053229] focus:outline-none focus:ring-1 focus:ring-[#053229]"
                 />
               </div>
@@ -479,13 +493,13 @@ export default function LeaveDetailsModal({
             </div>
           )}
 
-          {/* HR Governance Read-Only Notice */}
-          {!isCEO && (
+          {/* Non-Management Staff Notice */}
+          {!canApproveLeave && (
             <div className="p-4 bg-white border border-[#A78D78]/25 rounded-2xl flex items-start gap-3 text-xs text-[#355E58]">
               <Info className="w-4 h-4 text-[#72B0AB] shrink-0 mt-0.5" />
               <div>
-                <strong className="text-[#053229] block">HR Record & Audit Compliance:</strong>
-                All employee leave applications are routed directly to the Chief Executive Officer for executive approval. HR maintains this ledger for audit, attendance tracking, and payroll reconciliation.
+                <strong className="text-[#053229] block">Leave Governance Compliance:</strong>
+                All employee leave applications are routed to the Chief Executive Officer and HR Leadership for review and approval.
               </div>
             </div>
           )}

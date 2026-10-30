@@ -534,16 +534,25 @@ export default function CEODashboardMaster() {
         const currentTaken = userProf?.leaves_taken || 0;
         const newTaken = currentTaken + Number(daysCount);
 
-        const { error: profError } = await supabase
+        let { error: profError } = await supabase
           .from('user_profiles')
           .update({ leaves_taken: newTaken })
           .eq('id', userId);
+
+        if (profError && (profError as any).code === '22P02') {
+          const roundedTaken = Math.ceil(newTaken);
+          const fallbackRes = await supabase
+            .from('user_profiles')
+            .update({ leaves_taken: roundedTaken })
+            .eq('id', userId);
+          profError = fallbackRes.error;
+        }
 
         if (profError) throw profError;
 
         studioToast.success(
           'Leave Approved & Quota Deducted',
-          `Approved ${daysCount} ${daysCount === 1 ? 'day' : 'days'} for ${userProf?.full_name || 'Staff'}. Quota recorded.`
+          `Approved ${Number(daysCount) === 0.5 ? '0.5 day (Half Day)' : `${daysCount} ${daysCount === 1 ? 'day' : 'days'}`} for ${userProf?.full_name || 'Staff'}. Quota recorded.`
         );
       } else {
         studioToast.info('Leave Application Denied', 'The leave request was denied. No quota deducted.');

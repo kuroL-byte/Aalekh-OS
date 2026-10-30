@@ -86,7 +86,7 @@ export default function ExecutiveNotificationCenter({
               )}
             </div>
             <p className="text-[10px] text-[#BCDDDC] font-mono">
-              Staff Leave Approvals Requiring CEO Sign-off
+              Staff Leave Approvals Requiring CEO / HR Sign-off
             </p>
           </div>
         </div>
@@ -109,7 +109,7 @@ export default function ExecutiveNotificationCenter({
             </div>
             <h4 className="text-xs font-bold text-[#053229]">All Leaves Reviewed</h4>
             <p className="text-[11px] text-[#355E58] max-w-xs mx-auto leading-relaxed">
-              There are no pending employee leave applications awaiting CEO decision. Studio operations are fully staffed.
+              There are no pending employee leave applications awaiting decision. Studio operations are fully staffed.
             </p>
           </div>
         ) : (
@@ -149,7 +149,7 @@ export default function ExecutiveNotificationCenter({
                   </div>
 
                   <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 shrink-0 uppercase tracking-wider font-mono">
-                    {req.days_count} {req.days_count === 1 ? 'day' : 'days'}
+                    {Number(req.days_count) === 0.5 ? '0.5d (Half Day)' : `${req.days_count} ${req.days_count === 1 ? 'day' : 'days'}`}
                   </span>
                 </div>
 
