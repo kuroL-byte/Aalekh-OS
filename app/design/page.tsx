@@ -46,6 +46,11 @@ export default function ArchitectureDashboard() {
   const { user } = useAuth();
   const supabase = createClient();
 
+  // Redirect to full Architecture command studio
+  useEffect(() => {
+    router.replace('/architecture');
+  }, [router]);
+
   const [projects, setProjects] = useState<Project[]>([]);
   const [drawings, setDrawings] = useState<Drawing[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string>('all');

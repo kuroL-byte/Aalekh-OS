@@ -148,9 +148,9 @@ export default function ArchitectureStudioMaster() {
         .from('projects')
         .select('id, project_code, project_name, client_name, current_stage, name, company_name, status')
         .order('name', { ascending: true }),
-      supabase.from('architectural_drawings').select('*').order('created_at', { ascending: false }),
-      supabase.from('design_concepts').select('*').order('created_at', { ascending: false }),
-      supabase.from('snag_items').select('*').order('created_at', { ascending: false }),
+      supabase.from('architectural_drawings').select('*').order('created_at', { ascending: false }).limit(2000),
+      supabase.from('design_concepts').select('*').order('created_at', { ascending: false }).limit(2000),
+      supabase.from('snag_items').select('*').order('created_at', { ascending: false }).limit(2000),
     ]);
 
     if (projectsRes.data) {
@@ -184,24 +184,79 @@ export default function ArchitectureStudioMaster() {
       const sanitized = gfcFile.name.replace(/[^a-zA-Z0-9.-]/g, '_');
       const filePath = `${gfcForm.project_id}/${Date.now()}_${sanitized}`;
 
-      const { error: storageErr } = await supabase.storage.from('gfc-drawings').upload(filePath, gfcFile);
+      const { error: storageErr } = await supabase.storage.from('gfc-drawings').upload(filePath, gfcFile, {
+        cacheControl: '3600',
+        upsert: true,
+      });
       if (storageErr) throw storageErr;
 
       const { data: pubData } = supabase.storage.from('gfc-drawings').getPublicUrl(filePath);
 
-      const { error: insertErr } = await supabase.from('architectural_drawings').insert({
-        project_id: gfcForm.project_id,
-        drawing_code: gfcForm.drawing_code.trim(),
-        drawing_title: gfcForm.drawing_title.trim(),
-        drawing_type: gfcForm.drawing_type,
-        version: gfcForm.version.trim(),
-        status: gfcForm.status,
-        file_url: pubData.publicUrl,
-      });
+      const { data: insertedDwg, error: insertErr } = await supabase
+        .from('architectural_drawings')
+        .insert({
+          project_id: gfcForm.project_id,
+          drawing_code: gfcForm.drawing_code.trim(),
+          drawing_title: gfcForm.drawing_title.trim(),
+          drawing_type: gfcForm.drawing_type,
+          version: gfcForm.version.trim(),
+          status: gfcForm.status,
+          file_url: pubData.publicUrl,
+          uploaded_by: user?.id || null,
+        })
+        .select()
+        .single();
 
       if (insertErr) throw insertErr;
 
-      studioToast.success('Sheet Released', `Issued ${gfcForm.drawing_code} to site register.`);
+      // Optimistic update of local drawings list
+      if (insertedDwg) {
+        setDrawings((prev) => [insertedDwg as Drawing, ...prev]);
+      }
+
+      // Automatically sync upload event to cross-department Project Notes
+      try {
+        const noteContent = `📐 [GFC Drawing Issued] ${gfcForm.drawing_code.trim()}: "${gfcForm.drawing_title.trim()}" (Rev: ${gfcForm.version.trim()}, Type: ${gfcForm.drawing_type}). Sheet released to site register. File: ${pubData.publicUrl}`;
+        await supabase.from('project_notes').insert({
+          project_id: gfcForm.project_id,
+          user_id: user?.id || null,
+          author_name: user?.full_name || 'Architect',
+          department: 'architecture',
+          note_type: 'general',
+          content: noteContent,
+        });
+      } catch (noteErr) {
+        console.warn('Auto project_notes log warning:', noteErr);
+      }
+
+      // Sync event to extended project details API
+      try {
+        const extRes = await fetch(`/api/project-details?projectId=${encodeURIComponent(gfcForm.project_id)}`);
+        const extJson = await extRes.json();
+        if (extJson.success && extJson.details) {
+          const prevNotes = extJson.details.notes || '';
+          const timeStr = new Date().toLocaleString('en-IN');
+          const appendedNotes = prevNotes
+            ? `${prevNotes}\n\n[${timeStr} - Architecture Desk] Released GFC Drawing: ${gfcForm.drawing_code.trim()} - "${gfcForm.drawing_title.trim()}" (${gfcForm.version.trim()})`
+            : `[${timeStr} - Architecture Desk] Released GFC Drawing: ${gfcForm.drawing_code.trim()} - "${gfcForm.drawing_title.trim()}" (${gfcForm.version.trim()})`;
+
+          await fetch('/api/project-details', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              projectId: gfcForm.project_id,
+              updatedBy: user?.full_name || 'Architect',
+              details: {
+                notes: appendedNotes,
+              },
+            }),
+          });
+        }
+      } catch (extErr) {
+        console.warn('Sync to project-details warning:', extErr);
+      }
+
+      studioToast.success('Sheet Released', `Issued ${gfcForm.drawing_code} & updated Project Notes.`);
       setIsGfcModalOpen(false);
       setGfcFile(null);
       loadAllStudioData();
@@ -223,24 +278,78 @@ export default function ArchitectureStudioMaster() {
       const sanitized = conceptFile.name.replace(/[^a-zA-Z0-9.-]/g, '_');
       const filePath = `concepts/${conceptForm.project_id}/${Date.now()}_${sanitized}`;
 
-      const { error: storageErr } = await supabase.storage.from('design-renders').upload(filePath, conceptFile);
+      const { error: storageErr } = await supabase.storage.from('design-renders').upload(filePath, conceptFile, {
+        cacheControl: '3600',
+        upsert: true,
+      });
       if (storageErr) throw storageErr;
 
       const { data: pubData } = supabase.storage.from('design-renders').getPublicUrl(filePath);
 
-      const { error: insertErr } = await supabase.from('design_concepts').insert({
-        project_id: conceptForm.project_id,
-        concept_title: conceptForm.concept_title.trim(),
-        narrative_description: conceptForm.narrative_description.trim() || null,
-        board_url: pubData.publicUrl,
-        revision_round: Number(conceptForm.revision_round),
-        status: conceptForm.status,
-        uploaded_by: user?.id,
-      });
+      const { data: insertedConcept, error: insertErr } = await supabase
+        .from('design_concepts')
+        .insert({
+          project_id: conceptForm.project_id,
+          concept_title: conceptForm.concept_title.trim(),
+          narrative_description: conceptForm.narrative_description.trim() || null,
+          board_url: pubData.publicUrl,
+          revision_round: Number(conceptForm.revision_round),
+          status: conceptForm.status,
+          uploaded_by: user?.id || null,
+        })
+        .select()
+        .single();
 
       if (insertErr) throw insertErr;
 
-      studioToast.success('Concept Saved', `Moodboard added for client review.`);
+      // Optimistic state update
+      if (insertedConcept) {
+        setConcepts((prev) => [insertedConcept as ConceptBoard, ...prev]);
+      }
+
+      // Automatically sync upload event to cross-department Project Notes
+      try {
+        const noteContent = `🎨 [Concept Board Uploaded] "${conceptForm.concept_title.trim()}" (Rev: ${conceptForm.revision_round}). ${conceptForm.narrative_description.trim() ? `Narrative: ${conceptForm.narrative_description.trim()} | ` : ''}Board Artwork: ${pubData.publicUrl}`;
+        await supabase.from('project_notes').insert({
+          project_id: conceptForm.project_id,
+          user_id: user?.id || null,
+          author_name: user?.full_name || 'Architect',
+          department: 'architecture',
+          note_type: 'general',
+          content: noteContent,
+        });
+      } catch (noteErr) {
+        console.warn('Auto project_notes log warning:', noteErr);
+      }
+
+      // Sync event to extended project details API
+      try {
+        const extRes = await fetch(`/api/project-details?projectId=${encodeURIComponent(conceptForm.project_id)}`);
+        const extJson = await extRes.json();
+        if (extJson.success && extJson.details) {
+          const prevNotes = extJson.details.notes || '';
+          const timeStr = new Date().toLocaleString('en-IN');
+          const appendedNotes = prevNotes
+            ? `${prevNotes}\n\n[${timeStr} - Architecture Desk] Uploaded Concept Board: "${conceptForm.concept_title.trim()}" (Rev ${conceptForm.revision_round})`
+            : `[${timeStr} - Architecture Desk] Uploaded Concept Board: "${conceptForm.concept_title.trim()}" (Rev ${conceptForm.revision_round})`;
+
+          await fetch('/api/project-details', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              projectId: conceptForm.project_id,
+              updatedBy: user?.full_name || 'Architect',
+              details: {
+                notes: appendedNotes,
+              },
+            }),
+          });
+        }
+      } catch (extErr) {
+        console.warn('Sync to project-details warning:', extErr);
+      }
+
+      studioToast.success('Concept Saved', `Moodboard added & updated Project Notes.`);
       setIsConceptModalOpen(false);
       setConceptFile(null);
       loadAllStudioData();
@@ -365,7 +474,12 @@ export default function ArchitectureStudioMaster() {
 
           {activeTab === 'gfc' && (
             <button
-              onClick={() => setIsGfcModalOpen(true)}
+              onClick={() => {
+                if (selectedProjectId !== 'all') {
+                  setGfcForm((prev) => ({ ...prev, project_id: selectedProjectId }));
+                }
+                setIsGfcModalOpen(true);
+              }}
               className="px-4 py-2 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-xs cursor-pointer"
             >
               <Upload className="w-4 h-4 text-[#72B0AB]" /> Issue GFC Sheet
@@ -374,7 +488,12 @@ export default function ArchitectureStudioMaster() {
 
           {activeTab === 'concepts' && (
             <button
-              onClick={() => setIsConceptModalOpen(true)}
+              onClick={() => {
+                if (selectedProjectId !== 'all') {
+                  setConceptForm((prev) => ({ ...prev, project_id: selectedProjectId }));
+                }
+                setIsConceptModalOpen(true);
+              }}
               className="px-4 py-2 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-xs cursor-pointer"
             >
               <Sparkles className="w-4 h-4 text-[#72B0AB]" /> Upload Concept Board
@@ -451,7 +570,11 @@ export default function ArchitectureStudioMaster() {
             {projects.map((p) => (
               <div
                 key={p.id}
-                onClick={() => setSelectedProjectId(p.id)}
+                onClick={() => {
+                  setSelectedProjectId(p.id);
+                  setGfcForm((prev) => ({ ...prev, project_id: p.id }));
+                  setConceptForm((prev) => ({ ...prev, project_id: p.id }));
+                }}
                 className={`p-3 rounded-xl border cursor-pointer transition-all ${
                   selectedProjectId === p.id
                     ? 'bg-white border-[#053229] shadow-sm ring-1 ring-[#053229]'
