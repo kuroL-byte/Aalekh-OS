@@ -357,7 +357,10 @@ export default function MemberAttendanceCalendar({
         present++;
         overtimeDays++;
       } else if (resolved.tag === 'CL') casualLeave++;
-      else if (resolved.tag === 'HD') halfDay++;
+      else if (resolved.tag === 'HD') {
+        halfDay++;
+        present += 0.5;
+      }
       else if (resolved.tag === 'A') absent++;
 
       if (resolved.notes && resolved.notes.toLowerCase().includes('late')) {
@@ -530,6 +533,9 @@ export default function MemberAttendanceCalendar({
                 <span className="w-2.5 h-2.5 rounded bg-[#053229] inline-block" /> Present (P)
               </span>
               <span className="inline-flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded bg-sky-500 inline-block" /> Half Day (HD)
+              </span>
+              <span className="inline-flex items-center gap-1">
                 <span className="w-2.5 h-2.5 rounded bg-amber-500 inline-block" /> Casual (CL)
               </span>
               <span className="inline-flex items-center gap-1">
@@ -606,6 +612,8 @@ export default function MemberAttendanceCalendar({
                       <div className="text-zinc-400 font-bold uppercase text-[8px] py-1">Weekly Off</div>
                     ) : resolved.tag === 'CL' ? (
                       <div className="text-amber-800 font-bold text-[8px]">Casual Leave</div>
+                    ) : resolved.tag === 'HD' ? (
+                      <div className="text-sky-800 font-bold text-[8px] truncate">{resolved.label}</div>
                     ) : (
                       <>
                         <div className="text-[#355E58] truncate">
