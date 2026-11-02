@@ -5,7 +5,7 @@ export interface AttendanceRecord {
   id: string; // `${userId}_${dateStr}`
   user_id: string;
   date: string; // YYYY-MM-DD
-  status: 'present' | 'site' | 'wfh' | 'half_day' | 'leave' | 'absent' | 'holiday';
+  status: 'present' | 'site' | 'wfh' | 'half_day' | 'leave' | 'absent' | 'holiday' | 'ot';
   check_in?: string;
   check_out?: string;
   location?: string;

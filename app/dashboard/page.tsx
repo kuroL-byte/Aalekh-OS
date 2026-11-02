@@ -3995,6 +3995,7 @@ export default function CEODashboardMaster() {
         onClose={() => {
           setIsLeaveDetailsModalOpen(false);
           setSelectedLeaveForModal(null);
+          fetchPendingLeaves();
         }}
         onDecisionMade={() => {
           setIsLeaveDetailsModalOpen(false);

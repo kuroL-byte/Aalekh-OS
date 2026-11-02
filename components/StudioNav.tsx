@@ -8,7 +8,6 @@ import { createClient } from '@/lib/supabaseClient';
 import { studioToast } from '@/lib/toast';
 import ApplyLeaveModal from '@/components/ApplyLeaveModal';
 import DailyTasksModal from '@/components/DailyTasksModal';
-import PresenceGuardModal from '@/components/PresenceGuardModal';
 import ThemeSettingsModal from '@/components/ThemeSettingsModal';
 import AboutSystemModal from '@/components/AboutSystemModal';
 import SecuritySettingsModal from '@/components/SecuritySettingsModal';
@@ -68,6 +67,23 @@ export default function StudioNav() {
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
   const [isSecurityModalOpen, setIsSecurityModalOpen] = useState(false);
   const profileMenuRef = React.useRef<HTMLDivElement>(null);
+  const [isOvertimeActive, setIsOvertimeActive] = useState(false);
+
+  useEffect(() => {
+    const checkOtStatus = () => {
+      if (typeof window !== 'undefined') {
+        const otData = sessionStorage.getItem('archemist_active_overtime');
+        setIsOvertimeActive(!!otData);
+      }
+    };
+    checkOtStatus();
+    window.addEventListener('archemist_overtime_status_changed', checkOtStatus);
+    const interval = setInterval(checkOtStatus, 30000);
+    return () => {
+      window.removeEventListener('archemist_overtime_status_changed', checkOtStatus);
+      clearInterval(interval);
+    };
+  }, []);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -287,6 +303,12 @@ export default function StudioNav() {
 
           {/* Profile & Controls */}
           <div className="hidden md:flex items-center gap-2.5">
+            {isOvertimeActive && (
+              <div className="flex items-center gap-1.5 px-3 py-1 rounded-xl bg-purple-900/60 border border-purple-400/40 text-purple-200 text-xs font-mono font-bold shadow-xs">
+                <span className="w-2 h-2 rounded-full bg-purple-400 animate-ping inline-block" />
+                <span>OT Active</span>
+              </div>
+            )}
             {!isCEO && (
               <>
                 {/* Employee Leave Notification Center */}
@@ -765,7 +787,6 @@ export default function StudioNav() {
         onTasksUpdated={fetchDailyTasks}
       />
 
-      <PresenceGuardModal />
       <ThemeSettingsModal />
       <AboutSystemModal />
       <SecuritySettingsModal

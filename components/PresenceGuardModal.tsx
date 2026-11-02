@@ -4,16 +4,25 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { createClient } from '@/lib/supabaseClient';
 import { studioToast } from '@/lib/toast';
-import { Clock, AlertTriangle, ShieldCheck, LogOut, CheckCircle2 } from 'lucide-react';
+import { Clock, AlertTriangle, LogOut, CheckCircle2 } from 'lucide-react';
+
+const COUNTDOWN_DURATION_SECONDS = 60; // 60-second urgent overtime confirmation window
 
 export default function PresenceGuardModal() {
   const { user, signOut } = useAuth();
   const supabase = createClient();
 
   const [isOpen, setIsOpen] = useState(false);
-  const [countdown, setCountdown] = useState(300); // 5 minutes (300 seconds)
+  const [countdown, setCountdown] = useState(COUNTDOWN_DURATION_SECONDS);
   const [submitting, setSubmitting] = useState(false);
   const countdownIntervalRef = useRef<NodeJS.Timeout | null>(null);
+
+  // Helper to read persistent deadline from storage
+  const getStoredDeadline = (): number | null => {
+    if (typeof window === 'undefined') return null;
+    const stored = sessionStorage.getItem('archemist_ot_deadline');
+    return stored ? Number(stored) : null;
+  };
 
   // 1. Morning System Login & Clock-in Integration
   useEffect(() => {
@@ -31,7 +40,6 @@ export default function PresenceGuardModal() {
 
       // 09:30 AM = 570 mins, 09:45 AM = 585 mins, 10:15 AM = 615 mins
       let effectiveCheckIn = '09:30 AM';
-      let isLate = false;
       let notes = 'On-Time (Morning Grace Buffer Applied)';
 
       if (totalMinutes <= 585) {
@@ -49,7 +57,6 @@ export default function PresenceGuardModal() {
         const period = hours >= 12 ? 'PM' : 'AM';
         const displayHours = hours % 12 || 12;
         effectiveCheckIn = `${String(displayHours).padStart(2, '0')}:${String(minutes).padStart(2, '0')} ${period}`;
-        isLate = true;
         notes = 'Late Remark: First login recorded after 10:15 AM';
       }
 
@@ -86,61 +93,54 @@ export default function PresenceGuardModal() {
     }
   }, [user, supabase]);
 
-  // 2. Post-06:30 PM Presence Double-Confirmation Guard
-  useEffect(() => {
+  // Handler: User Leaves Now OR Auto-Timeout Expires -> DIRECT LOGOUT
+  const handleAutoTimeout = async () => {
     if (!user?.id) return;
+    setSubmitting(true);
 
-    const checkEveningPresence = () => {
-      const now = new Date();
-      const hours = now.getHours();
-      const minutes = now.getMinutes();
-      const totalMinutes = hours * 60 + minutes;
+    const todayStr = new Date().toISOString().split('T')[0];
+    sessionStorage.removeItem('archemist_ot_deadline');
+    sessionStorage.removeItem('archemist_ot_current_slot');
+    sessionStorage.removeItem('archemist_active_overtime');
 
-      // 06:30 PM is 18:30 (1110 minutes), 06:45 PM is 18:45 (1125 minutes)
-      const todayStr = now.toISOString().split('T')[0];
+    try {
+      // 1. Log AUTO_TIMEOUT in system_login_activity
+      supabase
+        .from('system_login_activity')
+        .insert({
+          user_id: user.id,
+          event_type: 'AUTO_TIMEOUT',
+          is_confirmed_active: false,
+        })
+        .then();
 
-      // Check if after 06:30 PM (>= 1110 mins)
-      if (totalMinutes >= 1110 && totalMinutes < 1440) {
-        // Slot 1: 18:30 to 18:44 -> 'slot_1830'
-        // Slot 2: 18:45 onwards -> 'slot_1845'
-        const slotKey = totalMinutes < 1125 ? `presence_prompt_${todayStr}_1830` : `presence_prompt_${todayStr}_1845`;
-        const alreadyAnswered = sessionStorage.getItem(slotKey);
+      // 2. Stamp clock_out cleanly at 06:30 PM
+      fetch('/api/hr/attendance', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          user_id: user.id,
+          date: todayStr,
+          check_out: '06:30 PM',
+          notes: 'Shift Concluded at 06:30 PM: Presence check unconfirmed, auto-logout executed.',
+        }),
+      }).catch((e) => console.warn('Attendance auto-timeout record notice:', e));
 
-        if (!alreadyAnswered && !isOpen) {
-          setIsOpen(true);
-          setCountdown(300); // 5 minute countdown
-        }
+      studioToast.error('Shift Concluded', 'Overtime unconfirmed. Stamping clock-out at 06:30 PM and logging out directly...');
+      setIsOpen(false);
+
+      // 3. Direct, immediate sign-out
+      await signOut();
+    } catch (err) {
+      console.error('Timeout handler error:', err);
+    } finally {
+      if (typeof window !== 'undefined') {
+        localStorage.clear();
+        sessionStorage.clear();
+        window.location.replace('/login');
       }
-    };
-
-    // Run check immediately and then every 30 seconds
-    checkEveningPresence();
-    const interval = setInterval(checkEveningPresence, 30000);
-
-    return () => clearInterval(interval);
-  }, [user?.id, isOpen]);
-
-  // Countdown timer when modal is open
-  useEffect(() => {
-    if (isOpen) {
-      countdownIntervalRef.current = setInterval(() => {
-        setCountdown((prev) => {
-          if (prev <= 1) {
-            clearInterval(countdownIntervalRef.current!);
-            handleAutoTimeout();
-            return 0;
-          }
-          return prev - 1;
-        });
-      }, 1000);
-    } else {
-      if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
     }
-
-    return () => {
-      if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
-    };
-  }, [isOpen]);
+  };
 
   // Handler: User Confirms Overtime
   const handleConfirmOvertime = async () => {
@@ -153,7 +153,10 @@ export default function PresenceGuardModal() {
       const hours = now.getHours();
       const minutes = now.getMinutes();
       const totalMinutes = hours * 60 + minutes;
-      const slotKey = totalMinutes < 1125 ? `presence_prompt_${todayStr}_1830` : `presence_prompt_${todayStr}_1845`;
+      const slotMinutes = Math.floor((totalMinutes - 1110) / 45) * 45 + 1110;
+      const slotKey =
+        sessionStorage.getItem('archemist_ot_current_slot') ||
+        `presence_prompt_${todayStr}_slot_${slotMinutes}`;
 
       // 1. Insert HEARTBEAT in Supabase system_login_activity
       await supabase.from('system_login_activity').insert({
@@ -173,13 +176,27 @@ export default function PresenceGuardModal() {
         body: JSON.stringify({
           user_id: user.id,
           date: todayStr,
-          status: 'site', // Or keep present with Overtime notes
+          status: 'ot',
           check_out: currentOutTime,
           notes: `Overtime Presence Verified via Shift Heartbeat at ${currentOutTime}`,
         }),
       });
 
+      sessionStorage.removeItem('archemist_ot_deadline');
+      sessionStorage.removeItem('archemist_ot_current_slot');
       sessionStorage.setItem(slotKey, 'confirmed_ot');
+      sessionStorage.setItem(
+        'archemist_active_overtime',
+        JSON.stringify({
+          confirmedAt: now.toISOString(),
+          date: todayStr,
+        })
+      );
+
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('archemist_overtime_status_changed'));
+      }
+
       studioToast.success('Overtime Logged', 'Presence confirmed: studio shift extended with active heartbeat.');
       setIsOpen(false);
     } catch (err) {
@@ -189,89 +206,144 @@ export default function PresenceGuardModal() {
     }
   };
 
-  // Handler: User Leaves Now OR 5-Min Auto-Timeout
-  const handleAutoTimeout = async () => {
+  // 2. Post-06:30 PM Presence & Overtime Guard (Every 45-min recurring slots)
+  useEffect(() => {
     if (!user?.id) return;
-    setSubmitting(true);
 
-    try {
-      const todayStr = new Date().toISOString().split('T')[0];
+    const checkEveningPresence = () => {
+      const now = new Date();
+      const hours = now.getHours();
+      const minutes = now.getMinutes();
+      const totalMinutes = hours * 60 + minutes;
+      const todayStr = now.toISOString().split('T')[0];
 
-      // 1. Log AUTO_TIMEOUT in system_login_activity
-      await supabase.from('system_login_activity').insert({
-        user_id: user.id,
-        event_type: 'AUTO_TIMEOUT',
-        is_confirmed_active: false,
-      });
+      // Check if after 06:30 PM (18:30 = 1110 minutes)
+      if (totalMinutes >= 1110 && totalMinutes < 1440) {
+        // Calculate current 45-minute slot after 18:30
+        const slotMinutes = Math.floor((totalMinutes - 1110) / 45) * 45 + 1110;
+        const slotKey = `presence_prompt_${todayStr}_slot_${slotMinutes}`;
+        const alreadyAnswered = sessionStorage.getItem(slotKey);
 
-      // 2. Stamp clock_out cleanly at 06:30 PM
-      await fetch('/api/hr/attendance', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          user_id: user.id,
-          date: todayStr,
-          check_out: '06:30 PM',
-          notes: 'Shift Concluded at 06:30 PM: Presence check auto-timeout completed.',
-        }),
-      });
+        const storedDeadline = getStoredDeadline();
+        if (storedDeadline) {
+          const remaining = Math.ceil((storedDeadline - Date.now()) / 1000);
+          if (remaining <= 0) {
+            handleAutoTimeout();
+            return;
+          }
+          setCountdown(remaining);
+          setIsOpen(true);
+          return;
+        }
 
-      studioToast.info('Shift Concluded', 'Clock-out stamped at 06:30 PM. Logging out for the evening...');
-      setIsOpen(false);
+        if (!alreadyAnswered && !isOpen) {
+          const deadline = Date.now() + COUNTDOWN_DURATION_SECONDS * 1000;
+          sessionStorage.setItem('archemist_ot_deadline', String(deadline));
+          sessionStorage.setItem('archemist_ot_current_slot', slotKey);
+          setCountdown(COUNTDOWN_DURATION_SECONDS);
+          setIsOpen(true);
+        }
+      }
+    };
 
-      // Sign out
-      setTimeout(() => {
-        signOut();
-      }, 1200);
-    } catch (err) {
-      console.error('Timeout handler error:', err);
-      signOut();
+    // Check immediately and poll every 15 seconds
+    checkEveningPresence();
+    const interval = setInterval(checkEveningPresence, 15000);
+
+    return () => clearInterval(interval);
+  }, [user?.id, isOpen]);
+
+  // Countdown timer when modal is open
+  useEffect(() => {
+    if (isOpen) {
+      countdownIntervalRef.current = setInterval(() => {
+        const storedDeadline = getStoredDeadline();
+        if (storedDeadline) {
+          const remaining = Math.max(0, Math.ceil((storedDeadline - Date.now()) / 1000));
+          setCountdown(remaining);
+          if (remaining <= 0) {
+            if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
+            handleAutoTimeout();
+          }
+        } else {
+          setCountdown((prev) => {
+            if (prev <= 1) {
+              if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
+              handleAutoTimeout();
+              return 0;
+            }
+            return prev - 1;
+          });
+        }
+      }, 1000);
+    } else {
+      if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
     }
-  };
+
+    return () => {
+      if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
+    };
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
   const minutesRemaining = Math.floor(countdown / 60);
   const secondsRemaining = countdown % 60;
+  const progressPercent = Math.max(0, Math.min(100, (countdown / COUNTDOWN_DURATION_SECONDS) * 100));
 
   return (
-    <div className="fixed inset-0 z-[100] bg-[#053229]/80 backdrop-blur-md flex items-center justify-center p-4">
-      <div className="bg-white border-2 border-[#A78D78]/40 rounded-3xl w-full max-w-lg shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+    <div className="fixed inset-0 z-[100] bg-[#053229]/85 backdrop-blur-md flex items-center justify-center p-4">
+      <div className="bg-white border-2 border-red-500/30 rounded-3xl w-full max-w-lg shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+        
         {/* Header */}
         <div className="px-6 py-5 bg-[#053229] text-[#E1D4C2] flex items-center justify-between border-b border-[#72B0AB]/20">
           <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-2xl bg-[#72B0AB]/20 border border-[#72B0AB]/40 text-[#72B0AB]">
+            <div className="p-2.5 rounded-2xl bg-red-500/20 border border-red-400/40 text-[#FE9179]">
               <Clock className="w-6 h-6 animate-pulse" />
             </div>
             <div>
-              <h3 className="font-bold text-base text-[#E1D4C2]">Studio Shift Completed</h3>
-              <p className="text-xs text-[#BCDDDC] font-mono">Presence Confirmation Guard</p>
+              <h3 className="font-bold text-base text-[#E1D4C2]">Overtime Presence Guard</h3>
+              <p className="text-xs text-[#BCDDDC] font-mono">Shift Completed &bull; 06:30 PM Policy</p>
             </div>
           </div>
           <div className="text-right">
-            <span className="font-mono text-xs px-2.5 py-1 rounded-full font-bold bg-[#FAF8F5]/10 text-[#FE9179] border border-[#FE9179]/30">
+            <div className="font-mono text-sm px-3 py-1 rounded-full font-black bg-red-500/20 text-[#FE9179] border border-red-500/40 animate-pulse">
               {String(minutesRemaining).padStart(2, '0')}:{String(secondsRemaining).padStart(2, '0')}
-            </span>
+            </div>
+            <span className="text-[9px] font-mono text-[#A78D78] uppercase block mt-0.5">Time Remaining</span>
           </div>
+        </div>
+
+        {/* Progress Countdown Bar */}
+        <div className="w-full h-1.5 bg-zinc-200 overflow-hidden">
+          <div
+            className={`h-full transition-all duration-1000 ${
+              countdown <= 15 ? 'bg-red-600' : countdown <= 30 ? 'bg-amber-500' : 'bg-[#72B0AB]'
+            }`}
+            style={{ width: `${progressPercent}%` }}
+          />
         </div>
 
         {/* Body */}
         <div className="p-6 space-y-4">
-          <div className="p-4 rounded-2xl bg-[#FAF8F5] border border-[#A78D78]/25 space-y-2">
-            <div className="flex items-center gap-2 text-xs font-bold text-[#053229]">
-              <AlertTriangle className="w-4 h-4 text-[#B89D47]" />
-              <span>Are you still working in the studio?</span>
+          <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-200/80 space-y-2">
+            <div className="flex items-center gap-2 text-xs font-bold text-amber-950">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>Confirm Your Studio Overtime Presence</span>
             </div>
-            <p className="text-xs text-[#355E58] leading-relaxed">
-              Standard office shift hours conclude at <strong className="text-[#053229]">06:30 PM</strong>.
-              If you are working overtime, please confirm your active studio presence.
-              Unanswered confirmations automatically clock out at 06:30 PM and close your session.
+            <p className="text-xs text-amber-900 leading-relaxed">
+              Standard office shift hours conclude at <strong className="font-bold text-amber-950">06:30 PM</strong>.
+              If you are sitting overtime, you must confirm your active presence.
             </p>
+            <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-[11px] text-red-900 font-mono">
+              <strong>Direct Auto-Logout Notice:</strong> If this counter reaches 00:00 without confirmation,
+              the system will automatically stamp your clock-out at 06:30 PM and log you out immediately.
+            </div>
           </div>
 
           <div className="flex items-center justify-between text-[11px] font-mono text-[#A78D78] px-1">
-            <span>Staff: {user?.full_name}</span>
-            <span>Policy: Shift Concluded (06:30 PM)</span>
+            <span>Staff: <strong className="text-[#053229]">{user?.full_name}</strong></span>
+            <span>Policy: Post-06:30 PM Double Guard</span>
           </div>
 
           {/* Action Buttons */}
@@ -280,17 +352,17 @@ export default function PresenceGuardModal() {
               type="button"
               disabled={submitting}
               onClick={handleAutoTimeout}
-              className="w-full py-3 px-4 rounded-xl border border-[#A78D78]/30 bg-white hover:bg-[#FAF8F5] text-[#355E58] font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer"
+              className="w-full py-3 px-4 rounded-xl border border-red-200 bg-red-50/60 hover:bg-red-100 text-red-800 font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50"
             >
-              <LogOut className="w-4 h-4 text-[#A78D78]" />
-              <span>No, Leaving Now</span>
+              <LogOut className="w-4 h-4 text-red-600" />
+              <span>No, Clock Out &amp; Logout</span>
             </button>
 
             <button
               type="button"
               disabled={submitting}
               onClick={handleConfirmOvertime}
-              className="w-full py-3 px-4 rounded-xl bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] font-bold text-xs flex items-center justify-center gap-2 transition-all shadow-md hover:shadow-lg cursor-pointer"
+              className="w-full py-3 px-4 rounded-xl bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] font-bold text-xs flex items-center justify-center gap-2 transition-all shadow-md hover:shadow-lg cursor-pointer disabled:opacity-50"
             >
               <CheckCircle2 className="w-4 h-4 text-[#72B0AB]" />
               <span>Yes, Working Overtime</span>

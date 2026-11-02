@@ -5,6 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useAuth, getDepartmentHome } from '@/context/AuthContext';
 import { isRouteAllowed } from '@/lib/rolePermissions';
 import { studioToast } from '@/lib/toast';
+import PresenceGuardModal from '@/components/PresenceGuardModal';
 
 export default function RouteGuard({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
@@ -63,5 +64,10 @@ export default function RouteGuard({ children }: { children: React.ReactNode }) 
     return null;
   }
 
-  return <>{children}</>;
+  return (
+    <>
+      <PresenceGuardModal />
+      {children}
+    </>
+  );
 }

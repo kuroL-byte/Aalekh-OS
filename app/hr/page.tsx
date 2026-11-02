@@ -1776,10 +1776,11 @@ export default function PeopleAndHRHub() {
                                         setSelectedLeaveForModal(req as any);
                                         setIsLeaveDetailsModalOpen(true);
                                       }}
-                                      className="px-2 py-1 text-[11px] font-semibold text-[#053229] hover:bg-[#FAF8F5] rounded-lg border border-[#A78D78]/30 transition-colors cursor-pointer"
-                                      title="View complete dossier"
+                                      className="px-2 py-1 text-[11px] font-semibold text-[#053229] hover:bg-[#FAF8F5] rounded-lg border border-[#A78D78]/30 transition-colors cursor-pointer flex items-center gap-1"
+                                      title="Edit leave parameters & view dossier"
                                     >
-                                      Dossier
+                                      <Edit2 className="w-3 h-3 text-[#72B0AB]" />
+                                      <span>Edit / Dossier</span>
                                     </button>
                                   </div>
                                 ) : req.status === 'approved' ? (
@@ -1794,9 +1795,11 @@ export default function PeopleAndHRHub() {
                                         setSelectedLeaveForModal(req as any);
                                         setIsLeaveDetailsModalOpen(true);
                                       }}
-                                      className="px-2.5 py-1 text-[11px] font-semibold text-[#355E58] hover:bg-[#FAF8F5] rounded-lg border border-[#A78D78]/20 transition-colors cursor-pointer"
+                                      className="px-2.5 py-1 text-[11px] font-semibold text-[#355E58] hover:bg-[#FAF8F5] rounded-lg border border-[#A78D78]/20 transition-colors cursor-pointer flex items-center gap-1"
+                                      title="Modify or view dossier"
                                     >
-                                      Dossier
+                                      <Edit2 className="w-3 h-3 text-[#72B0AB]" />
+                                      <span>Edit / Dossier</span>
                                     </button>
                                   </div>
                                 ) : (
@@ -1811,9 +1814,11 @@ export default function PeopleAndHRHub() {
                                         setSelectedLeaveForModal(req as any);
                                         setIsLeaveDetailsModalOpen(true);
                                       }}
-                                      className="px-2.5 py-1 text-[11px] font-semibold text-[#355E58] hover:bg-[#FAF8F5] rounded-lg border border-[#A78D78]/20 transition-colors cursor-pointer"
+                                      className="px-2.5 py-1 text-[11px] font-semibold text-[#355E58] hover:bg-[#FAF8F5] rounded-lg border border-[#A78D78]/20 transition-colors cursor-pointer flex items-center gap-1"
+                                      title="Modify or view dossier"
                                     >
-                                      Dossier
+                                      <Edit2 className="w-3 h-3 text-[#72B0AB]" />
+                                      <span>Edit / Dossier</span>
                                     </button>
                                   </div>
                                 )}
@@ -2837,6 +2842,7 @@ export default function PeopleAndHRHub() {
         onClose={() => {
           setIsLeaveDetailsModalOpen(false);
           setSelectedLeaveForModal(null);
+          loadHRData();
         }}
         onDecisionMade={() => {
           setIsLeaveDetailsModalOpen(false);

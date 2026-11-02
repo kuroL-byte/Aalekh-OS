@@ -16,7 +16,9 @@ import {
   Send,
   ShieldCheck,
   ExternalLink,
-  Info
+  Info,
+  Edit2,
+  Trash2
 } from 'lucide-react';
 import LeaveDetailsModal, { LeaveRequestRecord } from './LeaveDetailsModal';
 
@@ -63,6 +65,39 @@ export default function ApplyLeaveModal({
   const [daysCount, setDaysCount] = useState(1);
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [editingRecordId, setEditingRecordId] = useState<string | null>(null);
+
+  const handleStartEdit = (record: UserLeaveRecord) => {
+    setEditingRecordId(record.id);
+    setLeaveType(record.leave_type);
+    setStartDate(record.start_date);
+    setEndDate(record.end_date);
+    setDaysCount(Number(record.days_count));
+    setReason(record.reason || '');
+    setActiveTab('apply');
+  };
+
+  const handleCancelEdit = () => {
+    setEditingRecordId(null);
+    setLeaveType('Casual Leave');
+    setStartDate(new Date().toISOString().split('T')[0]);
+    setEndDate(new Date().toISOString().split('T')[0]);
+    setDaysCount(1);
+    setReason('');
+  };
+
+  const handleWithdrawRequest = async (requestId: string) => {
+    if (!confirm('Are you sure you want to withdraw this pending leave application?')) return;
+    try {
+      const { error } = await supabase.from('leave_requests').delete().eq('id', requestId);
+      if (error) throw error;
+      studioToast.success('Application Withdrawn', 'Your pending request has been cancelled.');
+      await refreshUserData();
+      if (onSubmitted) onSubmitted();
+    } catch (err: unknown) {
+      studioToast.error('Action Failed', (err as Error)?.message || 'Could not withdraw request');
+    }
+  };
 
   // User's live balance
   const [allocatedLeaves, setAllocatedLeaves] = useState(18);
@@ -198,36 +233,71 @@ export default function ApplyLeaveModal({
       const finalDays = isHalfDay ? 0.5 : Number(daysCount);
       const finalEnd = isHalfDay ? startDate : endDate;
 
-      let { error } = await supabase.from('leave_requests').insert({
-        user_id: user.id,
-        leave_type: leaveType,
-        start_date: startDate,
-        end_date: finalEnd,
-        days_count: finalDays,
-        reason: reason.trim(),
-        status: 'pending',
-      });
+      if (editingRecordId) {
+        let { error } = await supabase
+          .from('leave_requests')
+          .update({
+            leave_type: leaveType,
+            start_date: startDate,
+            end_date: finalEnd,
+            days_count: finalDays,
+            reason: reason.trim(),
+          })
+          .eq('id', editingRecordId);
 
-      // Graceful fallback for integer schema prior to SQL migration
-      if (error && (error as any).code === '22P02') {
-        const fallbackRes = await supabase.from('leave_requests').insert({
+        if (error && (error as any).code === '22P02') {
+          const fallbackRes = await supabase
+            .from('leave_requests')
+            .update({
+              leave_type: leaveType,
+              start_date: startDate,
+              end_date: finalEnd,
+              days_count: 1,
+              reason: `[Half Day Request - 0.5d] ${reason.trim()}`,
+            })
+            .eq('id', editingRecordId);
+          error = fallbackRes.error;
+        }
+
+        if (error) throw error;
+
+        studioToast.success(
+          'Application Updated',
+          `Leave request #${editingRecordId.slice(0, 8)} successfully updated.`
+        );
+        setEditingRecordId(null);
+      } else {
+        let { error } = await supabase.from('leave_requests').insert({
           user_id: user.id,
           leave_type: leaveType,
           start_date: startDate,
           end_date: finalEnd,
-          days_count: 1,
-          reason: `[Half Day Request - 0.5d] ${reason.trim()}`,
+          days_count: finalDays,
+          reason: reason.trim(),
           status: 'pending',
         });
-        error = fallbackRes.error;
+
+        // Graceful fallback for integer schema prior to SQL migration
+        if (error && (error as any).code === '22P02') {
+          const fallbackRes = await supabase.from('leave_requests').insert({
+            user_id: user.id,
+            leave_type: leaveType,
+            start_date: startDate,
+            end_date: finalEnd,
+            days_count: 1,
+            reason: `[Half Day Request - 0.5d] ${reason.trim()}`,
+            status: 'pending',
+          });
+          error = fallbackRes.error;
+        }
+
+        if (error) throw error;
+
+        studioToast.success(
+          'Leave Application Submitted',
+          `Request for ${isHalfDay ? '0.5 day (Half Day)' : `${daysCount} ${daysCount === 1 ? 'day' : 'days'}`} sent to CEO & HR for approval.`
+        );
       }
-
-      if (error) throw error;
-
-      studioToast.success(
-        'Leave Application Submitted',
-        `Request for ${isHalfDay ? '0.5 day (Half Day)' : `${daysCount} ${daysCount === 1 ? 'day' : 'days'}`} sent to CEO & HR for approval.`
-      );
 
       setReason('');
       await refreshUserData();
@@ -334,12 +404,30 @@ export default function ApplyLeaveModal({
 
             {activeTab === 'apply' ? (
               <form onSubmit={handleSubmit} className="space-y-4">
-                <div className="p-3 bg-amber-50/70 rounded-xl border border-amber-200/60 text-xs text-amber-900 flex items-start gap-2">
-                  <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                  <span>
-                    Your leave application will be routed directly to both the Chief Executive Officer and HR Leadership for approval. Either authority can review and approve your request.
-                  </span>
-                </div>
+                {editingRecordId ? (
+                  <div className="p-3 bg-amber-50 rounded-xl border border-amber-300 flex items-center justify-between text-xs text-amber-900 font-mono">
+                    <div className="flex items-center gap-2">
+                      <Edit2 className="w-4 h-4 text-amber-700 shrink-0" />
+                      <span>
+                        Editing Application: <strong>#{editingRecordId.slice(0, 8)}</strong> (Pending)
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleCancelEdit}
+                      className="px-2.5 py-1 text-[11px] font-bold bg-amber-200/70 hover:bg-amber-200 text-amber-950 rounded-lg cursor-pointer"
+                    >
+                      Cancel Edit
+                    </button>
+                  </div>
+                ) : (
+                  <div className="p-3 bg-amber-50/70 rounded-xl border border-amber-200/60 text-xs text-amber-900 flex items-start gap-2">
+                    <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                    <span>
+                      Your leave application will be routed directly to both the Chief Executive Officer and HR Leadership for approval. Either authority can review and approve your request.
+                    </span>
+                  </div>
+                )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   <div>
@@ -440,12 +528,12 @@ export default function ApplyLeaveModal({
                     {submitting ? (
                       <>
                         <Loader2 className="w-4 h-4 animate-spin text-[#72B0AB]" />
-                        <span>Sending Request...</span>
+                        <span>{editingRecordId ? 'Saving Changes...' : 'Sending Request...'}</span>
                       </>
                     ) : (
                       <>
                         <Send className="w-4 h-4 text-[#72B0AB]" />
-                        <span>Submit Request to CEO & HR</span>
+                        <span>{editingRecordId ? 'Save Changes & Update Application' : 'Submit Request to CEO & HR'}</span>
                       </>
                     )}
                   </button>
@@ -548,29 +636,59 @@ export default function ApplyLeaveModal({
                             <span className="text-[#A78D78] font-mono">
                               Audit Record ID: {item.id.slice(0, 8)}...
                             </span>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSelectedLeaveForDetails({
-                                  ...item,
-                                  user_id: user?.id || '',
-                                  user: {
-                                    full_name: user?.full_name,
-                                    email: user?.email,
-                                    department: user?.department,
-                                    designation: user?.designation,
-                                    allocated_leaves_per_year: allocatedLeaves,
-                                    leaves_taken: leavesTaken,
-                                  },
-                                });
-                                setIsDetailsModalOpen(true);
-                              }}
-                              className="text-[#053229] font-bold hover:underline flex items-center gap-1 cursor-pointer"
-                            >
-                              <span>View Dossier</span>
-                              <ExternalLink className="w-3 h-3 text-[#72B0AB]" />
-                            </button>
+                            <div className="flex items-center gap-2">
+                              {item.status === 'pending' && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleStartEdit(item);
+                                    }}
+                                    className="px-2 py-0.5 text-[10px] font-bold text-[#053229] hover:bg-white rounded-lg border border-[#A78D78]/30 transition-all flex items-center gap-1 cursor-pointer"
+                                    title="Edit pending application"
+                                  >
+                                    <Edit2 className="w-3 h-3 text-[#72B0AB]" />
+                                    <span>Edit</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleWithdrawRequest(item.id);
+                                    }}
+                                    className="px-2 py-0.5 text-[10px] font-bold text-red-700 hover:bg-red-50 rounded-lg border border-red-200 transition-all flex items-center gap-1 cursor-pointer"
+                                    title="Withdraw application"
+                                  >
+                                    <Trash2 className="w-3 h-3 text-red-500" />
+                                    <span>Withdraw</span>
+                                  </button>
+                                </>
+                              )}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSelectedLeaveForDetails({
+                                    ...item,
+                                    user_id: user?.id || '',
+                                    user: {
+                                      full_name: user?.full_name,
+                                      email: user?.email,
+                                      department: user?.department,
+                                      designation: user?.designation,
+                                      allocated_leaves_per_year: allocatedLeaves,
+                                      leaves_taken: leavesTaken,
+                                    },
+                                  });
+                                  setIsDetailsModalOpen(true);
+                                }}
+                                className="text-[#053229] font-bold hover:underline flex items-center gap-1 cursor-pointer ml-1"
+                              >
+                                <span>View Dossier</span>
+                                <ExternalLink className="w-3 h-3 text-[#72B0AB]" />
+                              </button>
+                            </div>
                           </div>
                         </div>
                       );

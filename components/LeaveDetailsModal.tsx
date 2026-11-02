@@ -20,7 +20,9 @@ import {
   Briefcase,
   Check,
   Send,
-  Info
+  Info,
+  Edit2,
+  Save
 } from 'lucide-react';
 
 export interface LeaveRequestRecord {
@@ -76,6 +78,12 @@ export default function LeaveDetailsModal({
 
   const [reviewNote, setReviewNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [isEditingTerms, setIsEditingTerms] = useState(false);
+  const [editLeaveType, setEditLeaveType] = useState('Casual Leave');
+  const [editStartDate, setEditStartDate] = useState('');
+  const [editEndDate, setEditEndDate] = useState('');
+  const [editDaysCount, setEditDaysCount] = useState(1);
+  const [editReason, setEditReason] = useState('');
   const [employeeProfile, setEmployeeProfile] = useState<{
     allocated_leaves_per_year: number;
     leaves_taken: number;
@@ -98,6 +106,14 @@ export default function LeaveDetailsModal({
     if (!leave || !isOpen) return;
 
     setReviewNote('');
+    setIsEditingTerms(false);
+    if (leave) {
+      setEditLeaveType(leave.leave_type || 'Casual Leave');
+      setEditStartDate(leave.start_date || '');
+      setEditEndDate(leave.end_date || '');
+      setEditDaysCount(Number(leave.days_count) || 1);
+      setEditReason(leave.reason || '');
+    }
     const targetUserId = leave.user_id || leave.user?.id;
 
     if (targetUserId) {
@@ -221,6 +237,103 @@ export default function LeaveDetailsModal({
     }
   };
 
+  const handleEditTypeChange = (val: string) => {
+    setEditLeaveType(val);
+    if (val.startsWith('Half Day')) {
+      setEditEndDate(editStartDate);
+      setEditDaysCount(0.5);
+    }
+  };
+
+  const handleEditStartDateChange = (val: string) => {
+    setEditStartDate(val);
+    if (editLeaveType.startsWith('Half Day')) {
+      setEditEndDate(val);
+      setEditDaysCount(0.5);
+    }
+  };
+
+  const handleSaveTerms = async () => {
+    if (!canApproveLeave || !leave) {
+      studioToast.error('Unauthorized', 'Only CEO and HR have permission to modify leave terms.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const isHalfDay = editLeaveType.startsWith('Half Day');
+      const finalDays = isHalfDay ? 0.5 : Number(editDaysCount);
+      const finalEnd = isHalfDay ? editStartDate : editEndDate;
+
+      let { error } = await supabase
+        .from('leave_requests')
+        .update({
+          leave_type: editLeaveType,
+          start_date: editStartDate,
+          end_date: finalEnd,
+          days_count: finalDays,
+          reason: editReason.trim(),
+        })
+        .eq('id', leave.id);
+
+      if (error && (error as any).code === '22P02') {
+        const fallbackRes = await supabase
+          .from('leave_requests')
+          .update({
+            leave_type: editLeaveType,
+            start_date: editStartDate,
+            end_date: finalEnd,
+            days_count: 1,
+            reason: `[Half Day Request - 0.5d] ${editReason.trim()}`,
+          })
+          .eq('id', leave.id);
+        error = fallbackRes.error;
+      }
+
+      if (error) throw error;
+
+      // If already approved, reconcile quota
+      if (leave.status === 'approved') {
+        const targetUserId = leave.user_id || leave.user?.id;
+        if (targetUserId) {
+          const oldDays = Number(leave.days_count);
+          const diff = finalDays - oldDays;
+          if (diff !== 0) {
+            const newTaken = employeeProfile.leaves_taken + diff;
+            let { error: pErr } = await supabase
+              .from('user_profiles')
+              .update({ leaves_taken: newTaken })
+              .eq('id', targetUserId);
+            if (pErr && (pErr as any).code === '22P02') {
+              await supabase
+                .from('user_profiles')
+                .update({ leaves_taken: Math.ceil(newTaken) })
+                .eq('id', targetUserId);
+            }
+            setEmployeeProfile((prev) => ({ ...prev, leaves_taken: newTaken }));
+          }
+        }
+      }
+
+      leave.leave_type = editLeaveType;
+      leave.start_date = editStartDate;
+      leave.end_date = finalEnd;
+      leave.days_count = finalDays;
+      leave.reason = editReason.trim();
+
+      studioToast.success(
+        'Leave Terms Updated',
+        `Successfully modified leave parameters for ${staffName}.`
+      );
+      setIsEditingTerms(false);
+    } catch (err: any) {
+      console.error('Error saving leave terms:', err);
+      studioToast.error('Save Failed', err.message || 'Could not update leave terms.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const formatDate = (dateStr: string) => {
     try {
       const d = new Date(dateStr);
@@ -273,20 +386,154 @@ export default function LeaveDetailsModal({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-[#E1D4C2] transition-colors cursor-pointer"
-            title="Close (Esc)"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {canApproveLeave && (
+              <button
+                type="button"
+                onClick={() => setIsEditingTerms(!isEditingTerms)}
+                className={`px-3 py-1.5 text-xs font-bold rounded-xl border flex items-center gap-1.5 transition-all cursor-pointer ${
+                  isEditingTerms
+                    ? 'bg-[#72B0AB] text-[#053229] border-[#72B0AB] shadow-xs'
+                    : 'bg-white/10 hover:bg-white/20 text-[#E1D4C2] border-[#72B0AB]/40'
+                }`}
+                title="Modify leave application terms"
+              >
+                <Edit2 className="w-3.5 h-3.5" />
+                <span>{isEditingTerms ? 'View Dossier' : 'Modify Terms'}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-[#E1D4C2] transition-colors cursor-pointer"
+              title="Close (Esc)"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* =========================================================
             MODAL BODY CONTAINER
         ========================================================= */}
         <div className="flex-1 overflow-y-auto p-6 md:p-8 space-y-6">
+          {/* Modify Terms Editor (CEO & HR) */}
+          {isEditingTerms && canApproveLeave && (
+            <div className="bg-white border-2 border-[#72B0AB] rounded-2xl p-5 shadow-md space-y-4 animate-in fade-in zoom-in-95 duration-150">
+              <div className="flex items-center justify-between border-b border-[#A78D78]/20 pb-3">
+                <div className="flex items-center gap-2">
+                  <Edit2 className="w-4 h-4 text-[#72B0AB]" />
+                  <h3 className="font-bold text-sm text-[#053229]">Modify Application Terms &amp; Quota Impact</h3>
+                </div>
+                <span className="text-[10px] font-mono text-[#72B0AB] bg-[#053229] px-2.5 py-0.5 rounded-full font-bold uppercase">
+                  {isCEO ? 'CEO' : 'HR'} Override Mode
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
+                    Leave Category
+                  </label>
+                  <select
+                    value={editLeaveType}
+                    onChange={(e) => handleEditTypeChange(e.target.value)}
+                    className="w-full px-3 py-2 bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none"
+                  >
+                    <option value="Casual Leave">Casual Leave</option>
+                    <option value="Half Day (First Half)">Half Day (First Half &bull; 0.5d)</option>
+                    <option value="Half Day (Second Half)">Half Day (Second Half &bull; 0.5d)</option>
+                    <option value="Sick Leave">Sick Leave</option>
+                    <option value="Privilege Leave">Privilege Leave</option>
+                    <option value="Bereavement Leave">Bereavement Leave</option>
+                    <option value="Compensatory Off">Compensatory Off</option>
+                    <option value="Unpaid Leave">Unpaid Leave</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
+                    Duration (Days)
+                  </label>
+                  <input
+                    type="number"
+                    min={0.5}
+                    step={0.5}
+                    disabled={editLeaveType.startsWith('Half Day')}
+                    value={editDaysCount}
+                    onChange={(e) => setEditDaysCount(Number(e.target.value))}
+                    className={`w-full px-3 py-2 font-mono bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none ${
+                      editLeaveType.startsWith('Half Day') ? 'bg-amber-50/70 cursor-not-allowed text-amber-950 font-bold' : ''
+                    }`}
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
+                    Start Date
+                  </label>
+                  <input
+                    type="date"
+                    value={editStartDate}
+                    onChange={(e) => handleEditStartDateChange(e.target.value)}
+                    className="w-full px-3 py-2 font-mono bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
+                    End Date
+                  </label>
+                  <input
+                    type="date"
+                    disabled={editLeaveType.startsWith('Half Day')}
+                    value={editLeaveType.startsWith('Half Day') ? editStartDate : editEndDate}
+                    onChange={(e) => setEditEndDate(e.target.value)}
+                    className={`w-full px-3 py-2 font-mono bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none ${
+                      editLeaveType.startsWith('Half Day') ? 'bg-zinc-100/80 cursor-not-allowed opacity-75' : ''
+                    }`}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
+                  Reason &amp; Administrative Handover Remarks
+                </label>
+                <textarea
+                  rows={2}
+                  value={editReason}
+                  onChange={(e) => setEditReason(e.target.value)}
+                  className="w-full px-3 py-2 bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
+                />
+              </div>
+
+              <div className="flex items-center justify-between pt-2 border-t border-[#A78D78]/20">
+                <span className="text-[10px] font-mono text-[#A78D78]">
+                  Modifications reconcile quota and synchronize across CEO &amp; HR dashboards.
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingTerms(false)}
+                    className="px-3.5 py-1.5 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#355E58] hover:bg-[#FAF8F5] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={handleSaveTerms}
+                    className="px-4 py-1.5 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50"
+                  >
+                    <Save className="w-3.5 h-3.5 text-[#72B0AB]" />
+                    <span>Save Modified Terms</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
           {/* Employee Identity Card */}
           <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-5 shadow-2xs space-y-3">
             <div className="flex items-start justify-between gap-4">
