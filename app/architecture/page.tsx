@@ -20,10 +20,13 @@ import {
   CalendarDays,
   Camera,
   StickyNote,
-  ListTodo
+  ListTodo,
+  Lock,
+  Shield,
 } from 'lucide-react';
 import ProjectNotesModal from '@/components/ProjectNotesModal';
 import DailyTasksModal from '@/components/DailyTasksModal';
+import { filterProjectsForUser, isExecutiveRole } from '@/lib/projectAccess';
 
 interface Project {
   id: string;
@@ -34,6 +37,10 @@ interface Project {
   name?: string;
   company_name?: string;
   status?: string;
+  project_owner?: string | null;
+  project_manager_id?: string | null;
+  site_lead_id?: string | null;
+  team?: string | null;
 }
 
 interface Drawing {
@@ -143,33 +150,71 @@ export default function ArchitectureStudioMaster() {
   async function loadAllStudioData() {
     setLoading(true);
 
-    const [projectsRes, drawingsRes, conceptsRes, snagsRes] = await Promise.all([
+    const isExec = isExecutiveRole(user?.department);
+
+    const [projectsRes, pipelineRes, extDetailsRes, drawingsRes, conceptsRes, snagsRes] = await Promise.all([
       supabase
         .from('projects')
-        .select('id, project_code, project_name, client_name, current_stage, name, company_name, status')
+        .select('id, project_code, project_name, client_name, current_stage, name, company_name, status, project_owner, project_manager_id, site_lead_id')
         .order('name', { ascending: true }),
+      supabase
+        .from('ceo_pipeline_projects')
+        .select('id, project_name, project_owner, team'),
+      fetch('/api/project-details')
+        .then((r) => r.json())
+        .catch(() => ({ allDetails: {} })),
       supabase.from('architectural_drawings').select('*').order('created_at', { ascending: false }).limit(2000),
       supabase.from('design_concepts').select('*').order('created_at', { ascending: false }).limit(2000),
       supabase.from('snag_items').select('*').order('created_at', { ascending: false }).limit(2000),
     ]);
 
     if (projectsRes.data) {
-      const projData = (projectsRes.data as any[]).map((p) => ({
+      const rawProjects = (projectsRes.data as any[]).map((p) => ({
         ...p,
         name: p.name || p.project_name || 'Commission',
         project_name: p.name || p.project_name || 'Commission',
         client_name: p.client_name || p.company_name || '',
         company_name: p.company_name || p.client_name || '',
       })) as Project[];
-      setProjects(projData);
-      if (projData.length > 0 && !gfcForm.project_id) {
-        setGfcForm((prev) => ({ ...prev, project_id: projData[0].id }));
-        setConceptForm((prev) => ({ ...prev, project_id: projData[0].id }));
+
+      // Enforce strict architect project assignment boundary
+      const allowedProjects = filterProjectsForUser(
+        rawProjects,
+        user,
+        pipelineRes.data || [],
+        extDetailsRes?.allDetails || {}
+      );
+
+      setProjects(allowedProjects);
+
+      const allowedIds = new Set(allowedProjects.map((p) => p.id));
+
+      if (allowedProjects.length > 0) {
+        if (selectedProjectId !== 'all' && !allowedIds.has(selectedProjectId)) {
+          setSelectedProjectId('all');
+        }
+        setGfcForm((prev) => ({ ...prev, project_id: allowedProjects[0].id }));
+        setConceptForm((prev) => ({ ...prev, project_id: allowedProjects[0].id }));
+      } else {
+        setSelectedProjectId('all');
+        setGfcForm((prev) => ({ ...prev, project_id: '' }));
+        setConceptForm((prev) => ({ ...prev, project_id: '' }));
+      }
+
+      // Filter technical drawings, design concepts & snag items to ONLY assigned projects
+      if (drawingsRes.data) {
+        const rawDrawings = drawingsRes.data as Drawing[];
+        setDrawings(isExec ? rawDrawings : rawDrawings.filter((d) => allowedIds.has(d.project_id)));
+      }
+      if (conceptsRes.data) {
+        const rawConcepts = conceptsRes.data as ConceptBoard[];
+        setConcepts(isExec ? rawConcepts : rawConcepts.filter((c) => allowedIds.has(c.project_id)));
+      }
+      if (snagsRes.data) {
+        const rawSnags = snagsRes.data as SnagItem[];
+        setSnags(isExec ? rawSnags : rawSnags.filter((s) => allowedIds.has(s.project_id)));
       }
     }
-    if (drawingsRes.data) setDrawings(drawingsRes.data as Drawing[]);
-    if (conceptsRes.data) setConcepts(conceptsRes.data as ConceptBoard[]);
-    if (snagsRes.data) setSnags(snagsRes.data as SnagItem[]);
 
     setLoading(false);
   }
@@ -443,9 +488,23 @@ export default function ArchitectureStudioMaster() {
             <Compass className="w-8 h-8 text-[#72B0AB]" />
           </div>
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-[#053229]">Architecture Command Studio</h1>
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h1 className="text-2xl font-bold tracking-tight text-[#053229]">Architecture Command Studio</h1>
+              {isExecutiveRole(userDept) ? (
+                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#053229]/10 text-[#053229] border border-[#053229]/20 font-mono">
+                  Executive Cockpit • All Studio Projects ({projects.length})
+                </span>
+              ) : (
+                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-800 border border-emerald-500/30 font-mono flex items-center gap-1">
+                  <Shield className="w-3 h-3 text-emerald-600" />
+                  Assigned Commissions Only ({projects.length})
+                </span>
+              )}
+            </div>
             <p className="text-xs text-[#355E58] mt-0.5">
-              GFC Technical Drawing Sets, Creative Concept Boards & Field Snag Verifications
+              {isExecutiveRole(userDept)
+                ? 'GFC Technical Drawing Sets, Creative Concept Boards & Field Snag Verifications'
+                : 'Project workspace scoped strictly to your assigned architectural commissions.'}
             </p>
           </div>
         </div>
@@ -475,6 +534,10 @@ export default function ArchitectureStudioMaster() {
           {activeTab === 'gfc' && (
             <button
               onClick={() => {
+                if (projects.length === 0) {
+                  studioToast.error('No Project Allocated', 'You must be assigned to at least one project to issue GFC sheets.');
+                  return;
+                }
                 if (selectedProjectId !== 'all') {
                   setGfcForm((prev) => ({ ...prev, project_id: selectedProjectId }));
                 }
@@ -489,6 +552,10 @@ export default function ArchitectureStudioMaster() {
           {activeTab === 'concepts' && (
             <button
               onClick={() => {
+                if (projects.length === 0) {
+                  studioToast.error('No Project Allocated', 'You must be assigned to at least one project to upload concept boards.');
+                  return;
+                }
                 if (selectedProjectId !== 'all') {
                   setConceptForm((prev) => ({ ...prev, project_id: selectedProjectId }));
                 }
@@ -549,23 +616,43 @@ export default function ArchitectureStudioMaster() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Projects Sidebar */}
           <div className="lg:col-span-3 space-y-3">
-            <h2 className="text-xs font-bold uppercase tracking-wider flex items-center gap-2 text-[#355E58]">
-              <Building className="w-4 h-4 text-[#053229]" /> Active Commissions
-            </h2>
+            <div className="flex items-center justify-between">
+              <h2 className="text-xs font-bold uppercase tracking-wider flex items-center gap-2 text-[#355E58]">
+                <Building className="w-4 h-4 text-[#053229]" />
+                {isExecutiveRole(userDept) ? 'Active Commissions' : 'My Assigned Commissions'}
+              </h2>
+              <span className="text-[10px] font-mono text-[#355E58] bg-[#E1D4C2]/50 px-2 py-0.5 rounded-full font-bold">
+                {projects.length} Total
+              </span>
+            </div>
 
-            <button
-              onClick={() => setSelectedProjectId('all')}
-              className={`w-full text-left p-3 rounded-xl border text-xs transition-all cursor-pointer ${
-                selectedProjectId === 'all'
-                  ? 'bg-[#053229] text-[#E1D4C2] border-[#053229] shadow-xs'
-                  : 'bg-white text-[#053229] border-[#A78D78]/30 hover:bg-[#FAF8F5]'
-              }`}
-            >
-              <div className="font-bold">All Projects</div>
-              <div className={selectedProjectId === 'all' ? 'text-[#BCDDDC] text-[10px]' : 'text-[#355E58] text-[10px]'}>
-                Studio-wide view
+            {projects.length === 0 ? (
+              <div className="p-5 bg-white border border-[#A78D78]/30 rounded-2xl text-center space-y-2.5 shadow-2xs">
+                <div className="w-10 h-10 rounded-xl bg-amber-500/10 text-amber-700 flex items-center justify-center mx-auto">
+                  <Shield className="w-5 h-5" />
+                </div>
+                <h4 className="text-xs font-bold text-[#053229]">No Assigned Projects</h4>
+                <p className="text-[11px] text-[#355E58] leading-relaxed">
+                  You are currently not assigned to any studio commissions. You will only be able to view projects where you are assigned as project lead or team member.
+                </p>
               </div>
-            </button>
+            ) : (
+              <button
+                onClick={() => setSelectedProjectId('all')}
+                className={`w-full text-left p-3 rounded-xl border text-xs transition-all cursor-pointer ${
+                  selectedProjectId === 'all'
+                    ? 'bg-[#053229] text-[#E1D4C2] border-[#053229] shadow-xs'
+                    : 'bg-white text-[#053229] border-[#A78D78]/30 hover:bg-[#FAF8F5]'
+                }`}
+              >
+                <div className="font-bold">
+                  {isExecutiveRole(userDept) ? 'All Projects' : 'All My Projects'}
+                </div>
+                <div className={selectedProjectId === 'all' ? 'text-[#BCDDDC] text-[10px]' : 'text-[#355E58] text-[10px]'}>
+                  {isExecutiveRole(userDept) ? 'Studio-wide master view' : `Showing all ${projects.length} assigned commissions`}
+                </div>
+              </button>
+            )}
 
             {projects.map((p) => (
               <div
