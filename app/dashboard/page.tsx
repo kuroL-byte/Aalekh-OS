@@ -45,12 +45,23 @@ import {
   Wallet,
   Landmark,
   ListTodo,
+  BookmarkPlus,
+  Bookmark,
+  Star,
+  FileSpreadsheet,
 } from 'lucide-react';
 import DailyTasksModal from '@/components/DailyTasksModal';
 import ProjectDetailsModal, { PipelineProjectData } from '@/components/ProjectDetailsModal';
 import CompanyProjectsModal from '@/components/CompanyProjectsModal';
 import ExecutiveNotificationCenter from '@/components/ExecutiveNotificationCenter';
 import LeaveDetailsModal, { LeaveRequestRecord } from '@/components/LeaveDetailsModal';
+import SaveViewModal from '@/components/SaveViewModal';
+import CsvUploader from '@/components/CsvUploader';
+import {
+  SavedMatrixView,
+  STORAGE_KEY_SAVED_VIEWS,
+  STORAGE_KEY_ACTIVE_VIEW_ID,
+} from '@/lib/savedViews';
 
 export interface EmployeeOption {
   id: string;
@@ -246,6 +257,21 @@ export default function CEODashboardMaster() {
   // Scroll-to-top Arrow
   const [showScrollTop, setShowScrollTop] = useState(false);
 
+  // Saved Matrix Views State (CEO Custom Views)
+  const [savedViews, setSavedViews] = useState<SavedMatrixView[]>([]);
+  const [activeViewId, setActiveViewId] = useState<string | null>(null);
+  const [isSaveViewModalOpen, setIsSaveViewModalOpen] = useState(false);
+  const [isSavedViewsDropdownOpen, setIsSavedViewsDropdownOpen] = useState(false);
+  const savedViewsDropdownRef = useRef<HTMLDivElement | null>(null);
+
+  // Active saved view computed
+  const activeView = useMemo(() => {
+    return savedViews.find((v) => v.id === activeViewId) || null;
+  }, [savedViews, activeViewId]);
+
+  // CSV Ingestion Modal
+  const [isCsvModalOpen, setIsCsvModalOpen] = useState(false);
+
   // Add Commission Modal
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isDailyTasksOpen, setIsDailyTasksOpen] = useState(false);
@@ -327,6 +353,7 @@ export default function CEODashboardMaster() {
       fetchPipeline();
       fetchPendingLeaves();
       fetchEmployees();
+      loadSavedViews();
 
       // Realtime subscription for instant leave notifications on CEO dashboard
       const leavesChannel = supabase
@@ -1318,6 +1345,180 @@ export default function CEODashboardMaster() {
     setSortRules((prev) => prev.filter((r) => getRuleColumnId(r) !== colId));
     setActiveHeaderMenu(null);
   };
+
+  // ---------------------------------------------------------------------------
+  // Saved Matrix Views Handlers (CEO Multi-View Engine)
+  // ---------------------------------------------------------------------------
+  const applySavedViewRules = (view: SavedMatrixView) => {
+    if (view.sortRules && Array.isArray(view.sortRules)) {
+      setSortRules(view.sortRules);
+    }
+    if (view.columnActiveFilters) {
+      setColumnActiveFilters(view.columnActiveFilters);
+    }
+    if (view.visibleColumnIds && Array.isArray(view.visibleColumnIds)) {
+      setVisibleColumnIds(view.visibleColumnIds);
+    }
+    if (typeof view.isProjectLocked === 'boolean') {
+      setIsProjectLocked(view.isProjectLocked);
+    }
+    if (typeof view.isTicketSizeHidden === 'boolean') {
+      setIsTicketSizeHidden(view.isTicketSizeHidden);
+    }
+    setActiveViewId(view.id);
+    try {
+      localStorage.setItem(STORAGE_KEY_ACTIVE_VIEW_ID, view.id);
+    } catch { }
+  };
+
+  const handleApplySavedView = (view: SavedMatrixView) => {
+    applySavedViewRules(view);
+    setIsSavedViewsDropdownOpen(false);
+    studioToast.success('View Applied', `Matrix configured to "${view.name}".`);
+  };
+
+  const handleSaveCurrentView = async (name: string, isDefault: boolean) => {
+    const newView: SavedMatrixView = {
+      id: crypto.randomUUID(),
+      name,
+      createdAt: new Date().toISOString(),
+      sortRules: [...sortRules],
+      columnActiveFilters: { ...columnActiveFilters },
+      visibleColumnIds: [...visibleColumnIds],
+      isProjectLocked,
+      isTicketSizeHidden,
+      isDefault,
+      createdBy: user?.full_name || 'CEO',
+    };
+
+    let updatedList = [...savedViews];
+    if (isDefault) {
+      updatedList = updatedList.map((v) => ({ ...v, isDefault: false }));
+    }
+    // Check if updating existing view by name
+    const existingIndex = updatedList.findIndex((v) => v.name.toLowerCase() === name.toLowerCase());
+    if (existingIndex !== -1) {
+      newView.id = updatedList[existingIndex].id;
+      updatedList[existingIndex] = newView;
+    } else {
+      updatedList.push(newView);
+    }
+
+    setSavedViews(updatedList);
+    setActiveViewId(newView.id);
+
+    try {
+      localStorage.setItem(STORAGE_KEY_SAVED_VIEWS, JSON.stringify(updatedList));
+      localStorage.setItem(STORAGE_KEY_ACTIVE_VIEW_ID, newView.id);
+    } catch { }
+
+    try {
+      await fetch('/api/admin/saved-views', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ view: newView }),
+      });
+    } catch (err) {
+      console.warn('Could not sync view to cloud:', err);
+    }
+
+    studioToast.success('View Saved', `"${name}" saved to your views library.`);
+  };
+
+  const handleDeleteSavedView = async (e: React.MouseEvent, id: string, name: string) => {
+    e.stopPropagation();
+    if (!confirm(`Are you sure you want to delete saved view "${name}"?`)) return;
+
+    const updatedList = savedViews.filter((v) => v.id !== id);
+    setSavedViews(updatedList);
+
+    if (activeViewId === id) {
+      setActiveViewId(null);
+      try {
+        localStorage.removeItem(STORAGE_KEY_ACTIVE_VIEW_ID);
+      } catch { }
+    }
+
+    try {
+      localStorage.setItem(STORAGE_KEY_SAVED_VIEWS, JSON.stringify(updatedList));
+    } catch { }
+
+    try {
+      await fetch(`/api/admin/saved-views?id=${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
+    } catch (err) {
+      console.warn('Could not sync deletion to cloud:', err);
+    }
+
+    studioToast.info('View Removed', `"${name}" deleted.`);
+  };
+
+  const handleResetToStudioDefault = () => {
+    if (hasAnyFilterActive) handleResetAllFilters();
+    handleResetSort();
+    setActiveViewId(null);
+    setIsSavedViewsDropdownOpen(false);
+    try {
+      localStorage.removeItem(STORAGE_KEY_ACTIVE_VIEW_ID);
+    } catch { }
+    studioToast.info('Default View Restored', 'Standard matrix view restored.');
+  };
+
+  const loadSavedViews = async () => {
+    // 1. Instant local storage read
+    try {
+      const local = localStorage.getItem(STORAGE_KEY_SAVED_VIEWS);
+      if (local) {
+        const parsed = JSON.parse(local) as SavedMatrixView[];
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setSavedViews(parsed);
+          const savedActiveId = localStorage.getItem(STORAGE_KEY_ACTIVE_VIEW_ID);
+          const defaultView = parsed.find((v) => v.isDefault);
+          const targetView = parsed.find((v) => v.id === savedActiveId) || defaultView;
+          if (targetView && !savedActiveId) {
+            applySavedViewRules(targetView);
+          }
+        }
+      }
+    } catch { }
+
+    // 2. Fetch from cloud storage
+    try {
+      const res = await fetch('/api/admin/saved-views');
+      if (res.ok) {
+        const json = await res.json();
+        if (json.success && Array.isArray(json.views)) {
+          setSavedViews(json.views);
+          try {
+            localStorage.setItem(STORAGE_KEY_SAVED_VIEWS, JSON.stringify(json.views));
+          } catch { }
+
+          const savedActiveId = localStorage.getItem(STORAGE_KEY_ACTIVE_VIEW_ID);
+          const defaultView = json.views.find((v: SavedMatrixView) => v.isDefault);
+          const targetView = json.views.find((v: SavedMatrixView) => v.id === savedActiveId) || defaultView;
+          if (targetView && !activeViewId) {
+            applySavedViewRules(targetView);
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('Failed to sync saved views from cloud:', err);
+    }
+  };
+
+  useEffect(() => {
+    function handleClickOutside(e: MouseEvent) {
+      if (
+        savedViewsDropdownRef.current &&
+        !savedViewsDropdownRef.current.contains(e.target as Node)
+      ) {
+        setIsSavedViewsDropdownOpen(false);
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   // Inline Cell Update
   const handleInlineUpdate = async (id: string, field: keyof PipelineProject, value: any) => {
@@ -2755,13 +2956,11 @@ export default function CEODashboardMaster() {
                     Filtered
                   </span>
                 )}
-                {(hasAnyFilterActive || sortRules.length > 0) && (
+                {/* Reset View Button */}
+                {(hasAnyFilterActive || sortRules.length > 0 || activeViewId) && (
                   <button
                     type="button"
-                    onClick={() => {
-                      if (hasAnyFilterActive) handleResetAllFilters();
-                      handleResetSort();
-                    }}
+                    onClick={handleResetToStudioDefault}
                     className="px-2 py-0.5 rounded-full text-[10px] font-bold text-red-600 hover:bg-red-50 transition-colors cursor-pointer border border-red-200 flex items-center gap-1"
                     title="Reset all filters and restore default view"
                   >
@@ -2769,6 +2968,126 @@ export default function CEODashboardMaster() {
                     <span>Reset View</span>
                   </button>
                 )}
+
+                {/* Save View Button */}
+                <button
+                  type="button"
+                  onClick={() => setIsSaveViewModalOpen(true)}
+                  className="px-2.5 py-0.5 rounded-full text-[10px] font-bold text-[#053229] hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition-colors cursor-pointer border border-[#A78D78]/30 flex items-center gap-1 bg-white shadow-2xs"
+                  title="Save current filters, sorts, and matrix layout as a named view"
+                >
+                  <BookmarkPlus className="w-2.5 h-2.5 text-[#72B0AB]" />
+                  <span>Save View</span>
+                </button>
+
+                {/* Saved Views Dropdown Switcher */}
+                <div className="relative" ref={savedViewsDropdownRef}>
+                  <button
+                    type="button"
+                    onClick={() => setIsSavedViewsDropdownOpen(!isSavedViewsDropdownOpen)}
+                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold transition-all cursor-pointer border flex items-center gap-1.5 shadow-2xs ${
+                      activeView
+                        ? 'bg-[#053229] text-[#E1D4C2] border-[#053229]'
+                        : 'bg-white text-zinc-700 hover:bg-zinc-50 border-[#A78D78]/30'
+                    }`}
+                    title="Open and switch between your saved matrix views"
+                  >
+                    <Bookmark className={`w-2.5 h-2.5 ${activeView ? 'text-[#72B0AB] fill-[#72B0AB]' : 'text-[#A78D78]'}`} />
+                    <span>{activeView ? activeView.name : `Saved Views (${savedViews.length})`}</span>
+                    <ChevronDown className="w-2.5 h-2.5 opacity-60" />
+                  </button>
+
+                  {isSavedViewsDropdownOpen && (
+                    <div className="absolute left-0 mt-1.5 w-72 bg-white border border-[#A78D78]/30 rounded-2xl shadow-xl z-50 overflow-hidden animate-in fade-in duration-100 text-zinc-800">
+                      <div className="p-2.5 border-b border-[#A78D78]/20 bg-[#F2EDE4]/60 flex items-center justify-between">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-[#355E58]">
+                          Saved Matrix Views
+                        </span>
+                        <span className="text-[10px] font-mono text-[#A78D78]">
+                          {savedViews.length} views
+                        </span>
+                      </div>
+
+                      <div className="max-h-60 overflow-y-auto p-1.5 space-y-1">
+                        {/* Option to restore standard default */}
+                        <div
+                          onClick={handleResetToStudioDefault}
+                          className={`p-2 rounded-xl flex items-center justify-between cursor-pointer transition-all ${
+                            !activeViewId
+                              ? 'bg-[#053229]/10 font-bold text-[#053229]'
+                              : 'hover:bg-zinc-100 text-zinc-600'
+                          }`}
+                        >
+                          <div className="flex items-center gap-1.5 text-xs">
+                            <RotateCcw className="w-3 h-3 text-[#A78D78]" />
+                            <span>Studio Standard (Default)</span>
+                          </div>
+                          {!activeViewId && <Check className="w-3 h-3 text-[#053229]" />}
+                        </div>
+
+                        {savedViews.length === 0 && (
+                          <div className="p-3 text-center text-zinc-400 text-[11px] italic">
+                            No custom views saved yet. Set up filters/sorts and click &quot;Save View&quot;.
+                          </div>
+                        )}
+
+                        {savedViews.map((sv) => {
+                          const isActive = activeViewId === sv.id;
+                          return (
+                            <div
+                              key={sv.id}
+                              onClick={() => handleApplySavedView(sv)}
+                              className={`p-2 rounded-xl flex items-center justify-between cursor-pointer transition-all ${
+                                isActive
+                                  ? 'bg-[#053229] text-[#E1D4C2]'
+                                  : 'hover:bg-zinc-100 text-zinc-800'
+                              }`}
+                            >
+                              <div className="truncate pr-2">
+                                <div className="text-xs font-bold truncate flex items-center gap-1.5">
+                                  {sv.isDefault && (
+                                    <Star className="w-3 h-3 text-amber-400 fill-amber-400 shrink-0" />
+                                  )}
+                                  <span className="truncate">{sv.name}</span>
+                                </div>
+                                <div className={`text-[10px] font-mono ${isActive ? 'text-[#BCDDDC]' : 'text-zinc-400'}`}>
+                                  {sv.sortRules?.length || 0} sorts • {Object.keys(sv.columnActiveFilters || {}).length} filters
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                {isActive && <Check className="w-3.5 h-3.5 text-[#72B0AB] mr-1" />}
+                                <button
+                                  type="button"
+                                  onClick={(e) => handleDeleteSavedView(e, sv.id, sv.name)}
+                                  className={`p-1 rounded hover:bg-black/10 transition-colors ${
+                                    isActive ? 'text-red-300 hover:text-red-100' : 'text-zinc-400 hover:text-red-600'
+                                  }`}
+                                  title="Delete saved view"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <div className="p-2 border-t border-[#A78D78]/20 bg-[#FAF8F5]">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsSavedViewsDropdownOpen(false);
+                            setIsSaveViewModalOpen(true);
+                          }}
+                          className="w-full py-1.5 px-2 bg-[#053229] hover:bg-[#074337] text-[#E1D4C2] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors shadow-2xs"
+                        >
+                          <BookmarkPlus className="w-3 h-3 text-[#72B0AB]" />
+                          <span>+ Save Current View</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           </div>
@@ -2936,6 +3255,16 @@ export default function CEODashboardMaster() {
             >
               <Sparkles className="w-3.5 h-3.5 text-[#A78D78]" />
               <span>Quick Row</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsCsvModalOpen(true)}
+              className="px-3.5 py-1.5 bg-white hover:bg-zinc-50 active:scale-95 text-[#053229] border border-[#A78D78]/30 rounded-full text-xs font-bold flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer"
+              title="Import CSV spreadsheet into Matrix"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-[#053229]" />
+              <span>Import CSV</span>
             </button>
 
             <button
@@ -4010,6 +4339,24 @@ export default function CEODashboardMaster() {
         userName={user?.full_name || 'Chief Executive'}
         department={user?.department || 'executive'}
         userId={user?.id || ''}
+      />
+
+      {/* Save Matrix View Modal */}
+      <SaveViewModal
+        isOpen={isSaveViewModalOpen}
+        onClose={() => setIsSaveViewModalOpen(false)}
+        onSave={handleSaveCurrentView}
+        currentSortRules={sortRules}
+        currentFilters={columnActiveFilters}
+        visibleColumnsCount={visibleColumnIds.length}
+      />
+
+      {/* CSV Ingestion Engine Modal */}
+      <CsvUploader
+        isOpen={isCsvModalOpen}
+        onClose={() => setIsCsvModalOpen(false)}
+        defaultTarget="ceo_pipeline_projects"
+        onImportComplete={fetchPipeline}
       />
     </div>
   );
