@@ -33,7 +33,7 @@ export interface LeaveRequestRecord {
   end_date: string;
   days_count: number;
   reason: string;
-  status: 'pending' | 'approved' | 'rejected' | string;
+  status: 'pending' | 'hr_verified' | 'approved' | 'rejected' | string;
   reviewed_by?: string | null;
   created_at: string;
   staff?: {
@@ -64,7 +64,7 @@ interface LeaveDetailsModalProps {
   leave: LeaveRequestRecord | null;
   isOpen: boolean;
   onClose: () => void;
-  onDecisionMade?: (leaveId: string, decision: 'approved' | 'rejected', daysCount: number, userId: string) => void;
+  onDecisionMade?: (leaveId: string, decision: 'approved' | 'rejected' | 'hr_verified', daysCount: number, userId: string) => void;
 }
 
 export default function LeaveDetailsModal({
@@ -159,29 +159,77 @@ export default function LeaveDetailsModal({
   const remainingQuota = employeeProfile.allocated_leaves_per_year - employeeProfile.leaves_taken;
   const isExceeded = leave.status === 'pending' && leave.days_count > remainingQuota;
 
-  const handleDecision = async (decision: 'approved' | 'rejected') => {
-    if (!canApproveLeave) {
-      studioToast.error('Unauthorized', 'Only the Chief Executive Officer or HR Leadership has authority to approve or deny leaves.');
+  const handleHRVerify = async () => {
+    if (!isHR && !isCEO) {
+      studioToast.error('Unauthorized', 'Only HR or Executive Leadership can verify leave applications.');
       return;
     }
 
     setSubmitting(true);
     try {
       const targetUserId = leave.user_id || leave.user?.id || '';
-      const authorityLabel = isCEO ? 'CEO' : 'HR';
       const updateData: {
-        status: 'approved' | 'rejected';
+        status: 'hr_verified';
         reviewed_by: string;
         reason?: string;
       } = {
-        status: decision,
+        status: 'hr_verified',
         reviewed_by: user?.id || '',
       };
 
-      if (decision === 'rejected' && reviewNote.trim()) {
-        updateData.reason = `${leave.reason} (${authorityLabel} Rejection Note: ${reviewNote.trim()})`;
-      } else if (decision === 'approved' && reviewNote.trim()) {
-        updateData.reason = `${leave.reason} (${authorityLabel} Approval Remarks: ${reviewNote.trim()})`;
+      if (reviewNote.trim()) {
+        updateData.reason = `${leave.reason} (HR Verification Note: ${reviewNote.trim()})`;
+      }
+
+      const { error: reqError } = await supabase
+        .from('leave_requests')
+        .update(updateData)
+        .eq('id', leave.id);
+
+      if (reqError) throw reqError;
+
+      leave.status = 'hr_verified';
+      studioToast.success(
+        'Leave Verified by HR',
+        `Application for ${staffName} verified and escalated to the CEO for final approval. Quota not deducted.`
+      );
+
+      if (onDecisionMade) {
+        onDecisionMade(leave.id, 'hr_verified', Number(leave.days_count), targetUserId);
+      }
+
+      onClose();
+    } catch (err: any) {
+      console.error('HR verification failed:', err);
+      studioToast.error('Verification Failed', err.message || 'Could not verify leave request.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCEOApprove = async () => {
+    if (!isCEO) {
+      studioToast.error(
+        'Executive Authority Required',
+        'Only the Chief Executive Officer or Super Admin can grant final leave approval and deduct quota.'
+      );
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const targetUserId = leave.user_id || leave.user?.id || '';
+      const updateData: {
+        status: 'approved';
+        reviewed_by: string;
+        reason?: string;
+      } = {
+        status: 'approved',
+        reviewed_by: user?.id || '',
+      };
+
+      if (reviewNote.trim()) {
+        updateData.reason = `${leave.reason} (CEO Approval Remarks: ${reviewNote.trim()})`;
       }
 
       // 1. Update leave_requests status in Supabase
@@ -192,8 +240,8 @@ export default function LeaveDetailsModal({
 
       if (reqError) throw reqError;
 
-      // 2. If approved, deduct leave days from employee quota in user_profiles
-      if (decision === 'approved' && targetUserId) {
+      // 2. Deduct leave days from employee quota in user_profiles
+      if (targetUserId) {
         const newTaken = employeeProfile.leaves_taken + Number(leave.days_count);
         let { error: profError } = await supabase
           .from('user_profiles')
@@ -213,25 +261,71 @@ export default function LeaveDetailsModal({
         if (profError) throw profError;
 
         setEmployeeProfile((prev) => ({ ...prev, leaves_taken: newTaken }));
-        studioToast.success(
-          'Leave Approved & Quota Deducted',
-          `Approved ${Number(leave.days_count) === 0.5 ? '0.5 day (Half Day)' : `${leave.days_count} ${leave.days_count === 1 ? 'day' : 'days'}`} for ${staffName}. Annual quota updated.`
-        );
-      } else {
-        studioToast.info(
-          'Leave Application Denied',
-          `Request for ${staffName} was denied. No days deducted.`
-        );
       }
 
+      leave.status = 'approved';
+      studioToast.success(
+        'Leave Approved & Quota Deducted',
+        `Approved ${Number(leave.days_count) === 0.5 ? '0.5 day (Half Day)' : `${leave.days_count} ${leave.days_count === 1 ? 'day' : 'days'}`} for ${staffName}. Annual quota updated.`
+      );
+
       if (onDecisionMade) {
-        onDecisionMade(leave.id, decision, Number(leave.days_count), targetUserId);
+        onDecisionMade(leave.id, 'approved', Number(leave.days_count), targetUserId);
       }
 
       onClose();
     } catch (err: any) {
-      console.error('Decision execution failed:', err);
-      studioToast.error('Decision Failed', err.message || 'Could not process leave decision.');
+      console.error('CEO approval failed:', err);
+      studioToast.error('Approval Failed', err.message || 'Could not approve leave application.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleReject = async () => {
+    if (!canApproveLeave) {
+      studioToast.error('Unauthorized', 'Only Executive Leadership or HR has authority to deny applications.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const targetUserId = leave.user_id || leave.user?.id || '';
+      const authorityLabel = isCEO ? 'CEO' : 'HR';
+      const updateData: {
+        status: 'rejected';
+        reviewed_by: string;
+        reason?: string;
+      } = {
+        status: 'rejected',
+        reviewed_by: user?.id || '',
+      };
+
+      if (reviewNote.trim()) {
+        updateData.reason = `${leave.reason} (${authorityLabel} Rejection Note: ${reviewNote.trim()})`;
+      }
+
+      const { error: reqError } = await supabase
+        .from('leave_requests')
+        .update(updateData)
+        .eq('id', leave.id);
+
+      if (reqError) throw reqError;
+
+      leave.status = 'rejected';
+      studioToast.info(
+        'Leave Application Denied',
+        `Request for ${staffName} was denied by ${authorityLabel}. No days deducted.`
+      );
+
+      if (onDecisionMade) {
+        onDecisionMade(leave.id, 'rejected', Number(leave.days_count), targetUserId);
+      }
+
+      onClose();
+    } catch (err: any) {
+      console.error('Rejection failed:', err);
+      studioToast.error('Action Failed', err.message || 'Could not deny leave request.');
     } finally {
       setSubmitting(false);
     }
@@ -370,9 +464,13 @@ export default function LeaveDetailsModal({
                 <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#BCDDDC]">
                   Employee Leave Dossier &bull; Archemist Studio OS
                 </span>
-                {canApproveLeave ? (
+                {isCEO ? (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#72B0AB]/20 text-[#72B0AB] border border-[#72B0AB]/40">
-                    <Shield className="w-2.5 h-2.5" /> {isCEO ? 'CEO' : 'HR'} Approval Authority
+                    <Shield className="w-2.5 h-2.5" /> CEO Approval Authority
+                  </span>
+                ) : isHR ? (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">
+                    <Shield className="w-2.5 h-2.5" /> HR Verification Authority
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#A78D78]/25 text-[#E1D4C2] border border-[#A78D78]/40">
@@ -564,23 +662,30 @@ export default function LeaveDetailsModal({
                       ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                       : leave.status === 'rejected'
                       ? 'bg-red-50 text-red-800 border-red-200'
+                      : leave.status === 'hr_verified'
+                      ? 'bg-cyan-50 text-cyan-800 border-cyan-200'
                       : 'bg-amber-50 text-amber-800 border-amber-200 animate-pulse'
                   }`}
                 >
                   {leave.status === 'approved' ? (
                     <>
                       <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>Approved (CEO / HR)</span>
+                      <span>Approved by CEO</span>
                     </>
                   ) : leave.status === 'rejected' ? (
                     <>
                       <XCircle className="w-3.5 h-3.5 text-red-600" />
-                      <span>Denied (CEO / HR)</span>
+                      <span>Denied</span>
+                    </>
+                  ) : leave.status === 'hr_verified' ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-cyan-600" />
+                      <span>HR Verified &bull; Pending CEO</span>
                     </>
                   ) : (
                     <>
                       <Clock className="w-3.5 h-3.5 text-amber-600" />
-                      <span>Pending CEO / HR Approval</span>
+                      <span>Pending HR Review</span>
                     </>
                   )}
                 </span>
@@ -689,37 +794,41 @@ export default function LeaveDetailsModal({
             </div>
           </div>
 
-          {/* CEO & HR Decision & Remarks Box for Pending Leaves */}
-          {canApproveLeave && leave.status === 'pending' && (
-            <div className="bg-amber-50/60 border border-amber-200 rounded-2xl p-5 space-y-3">
+          {/* TIER 1: HR VERIFICATION ACTION BOX (For Pending Leaves when viewed by HR) */}
+          {isHR && leave.status === 'pending' && (
+            <div className="bg-cyan-50/70 border border-cyan-200 rounded-2xl p-5 space-y-3">
               <div className="flex items-center gap-2">
-                <Shield className="w-4 h-4 text-amber-700" />
-                <h4 className="text-xs font-bold uppercase tracking-wider text-amber-900">
-                  {isCEO ? 'CEO Executive Decision & Sign-off' : 'HR Leadership Decision & Sign-off'}
+                <Shield className="w-4 h-4 text-cyan-800" />
+                <h4 className="text-xs font-bold uppercase tracking-wider text-cyan-950">
+                  HR Review & Verification Desk
                 </h4>
               </div>
 
-              <p className="text-xs text-amber-800">
-                Approving this application will automatically deduct <strong>{Number(leave.days_count) === 0.5 ? '0.5 days (Half Day)' : `${leave.days_count} days`}</strong> from {staffName}'s quota balance.
+              <p className="text-xs text-cyan-900 leading-relaxed">
+                Verifying validates that <strong>{staffName}</strong> has sufficient leave balance and meets studio policies. 
+                This will escalate the request to the <strong>CEO for final sign-off</strong>. 
+                <span className="block mt-1 text-[11px] font-semibold text-cyan-800">
+                  &bull; HR verification does NOT deduct quota. Quota deduction occurs only upon CEO approval.
+                </span>
               </p>
 
               <div>
-                <label className="text-[11px] font-mono uppercase font-bold text-amber-900 block mb-1">
-                  {isCEO ? 'CEO' : 'HR'} Remarks / Review Notes (Optional)
+                <label className="text-[11px] font-mono uppercase font-bold text-cyan-950 block mb-1">
+                  HR Verification / Eligibility Notes (Optional)
                 </label>
                 <textarea
-                  rows={3}
+                  rows={2}
                   value={reviewNote}
                   onChange={(e) => setReviewNote(e.target.value)}
-                  placeholder="e.g. Approved with condition that project handover is completed prior to absence..."
-                  className="w-full px-3.5 py-2 bg-white border border-amber-300 rounded-xl text-xs text-[#053229] focus:outline-none focus:ring-1 focus:ring-[#053229]"
+                  placeholder="e.g. Quota balance confirmed; handover assigned to senior associate..."
+                  className="w-full px-3.5 py-2 bg-white border border-cyan-300 rounded-xl text-xs text-[#053229] focus:outline-none focus:ring-1 focus:ring-cyan-600"
                 />
               </div>
 
               <div className="flex items-center justify-end gap-2.5 pt-2">
                 <button
                   type="button"
-                  onClick={() => handleDecision('rejected')}
+                  onClick={handleReject}
                   disabled={submitting}
                   className="px-4 py-2 bg-red-600 hover:bg-red-700 active:scale-95 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
                 >
@@ -729,7 +838,88 @@ export default function LeaveDetailsModal({
 
                 <button
                   type="button"
-                  onClick={() => handleDecision('approved')}
+                  onClick={handleHRVerify}
+                  disabled={submitting}
+                  className="px-5 py-2 bg-cyan-700 hover:bg-cyan-800 active:scale-95 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+                >
+                  <Check className="w-3.5 h-3.5 text-cyan-200" />
+                  <span>{submitting ? 'Processing...' : 'Verify Application (Send to CEO)'}</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* HR BANNER WHEN ALREADY VERIFIED */}
+          {isHR && leave.status === 'hr_verified' && (
+            <div className="p-4 bg-cyan-50/80 border border-cyan-200 rounded-2xl flex items-start justify-between gap-3 text-xs text-cyan-950">
+              <div className="flex items-start gap-2.5">
+                <CheckCircle2 className="w-4 h-4 text-cyan-700 shrink-0 mt-0.5" />
+                <div>
+                  <strong className="block text-cyan-900 font-bold">Verified by HR &bull; Awaiting Executive Decision</strong>
+                  <span>
+                    This leave application has been verified by HR. It is queued in the CEO Cockpit awaiting final approval and quota deduction.
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleReject}
+                disabled={submitting}
+                className="px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-xl text-xs font-bold transition-all cursor-pointer shrink-0"
+              >
+                Deny Application
+              </button>
+            </div>
+          )}
+
+          {/* TIER 2: CEO EXECUTIVE DECISION BOX (For Pending or HR-Verified Leaves when viewed by CEO) */}
+          {isCEO && (leave.status === 'pending' || leave.status === 'hr_verified') && (
+            <div className="bg-emerald-50/70 border border-emerald-300 rounded-2xl p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Shield className="w-4 h-4 text-emerald-800" />
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-emerald-950">
+                    CEO Executive Decision &amp; Quota Sign-off
+                  </h4>
+                </div>
+                {leave.status === 'hr_verified' && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-cyan-100 text-cyan-900 border border-cyan-300">
+                    Pre-vetted &bull; HR Verified
+                  </span>
+                )}
+              </div>
+
+              <p className="text-xs text-emerald-900">
+                Approving this application will authorize the absence and automatically deduct <strong>{Number(leave.days_count) === 0.5 ? '0.5 days (Half Day)' : `${leave.days_count} days`}</strong> from {staffName}&apos;s annual leave quota balance.
+              </p>
+
+              <div>
+                <label className="text-[11px] font-mono uppercase font-bold text-emerald-950 block mb-1">
+                  CEO Remarks / Operational Sign-off (Optional)
+                </label>
+                <textarea
+                  rows={2}
+                  value={reviewNote}
+                  onChange={(e) => setReviewNote(e.target.value)}
+                  placeholder="e.g. Approved. Project delivery milestones re-aligned with client..."
+                  className="w-full px-3.5 py-2 bg-white border border-emerald-300 rounded-xl text-xs text-[#053229] focus:outline-none focus:ring-1 focus:ring-emerald-700"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={handleReject}
+                  disabled={submitting}
+                  className="px-4 py-2 bg-red-600 hover:bg-red-700 active:scale-95 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+                >
+                  <XCircle className="w-3.5 h-3.5" />
+                  <span>{submitting ? 'Processing...' : 'Deny Application'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleCEOApprove}
                   disabled={submitting}
                   className="px-5 py-2 bg-[#053229] hover:bg-[#074337] active:scale-95 text-[#E1D4C2] rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
                 >
@@ -746,7 +936,7 @@ export default function LeaveDetailsModal({
               <Info className="w-4 h-4 text-[#72B0AB] shrink-0 mt-0.5" />
               <div>
                 <strong className="text-[#053229] block">Leave Governance Compliance:</strong>
-                All employee leave applications are routed to the Chief Executive Officer and HR Leadership for review and approval.
+                All employee leave applications are routed through HR Verification and final CEO Approval.
               </div>
             </div>
           )}

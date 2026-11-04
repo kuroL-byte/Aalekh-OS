@@ -37,7 +37,17 @@ import {
   Info,
   Shield,
   Lock,
-  ListTodo
+  ListTodo,
+  FolderKanban,
+  Building2,
+  MessageSquare,
+  StickyNote,
+  Radio,
+  ArrowRightCircle,
+  Package,
+  ExternalLink,
+  Layers,
+  Activity
 } from 'lucide-react';
 import DailyTasksModal from '@/components/DailyTasksModal';
 import LeaveDetailsModal, { LeaveRequestRecord } from '@/components/LeaveDetailsModal';
@@ -45,7 +55,44 @@ import AddEmployeeModal from '@/components/AddEmployeeModal';
 import EmployeeDossierModal from '@/components/EmployeeDossierModal';
 import RemoveEmployeeModal from '@/components/RemoveEmployeeModal';
 import MemberAttendanceCalendar from '@/components/MemberAttendanceCalendar';
+import ProjectNotesModal from '@/components/ProjectNotesModal';
 import { EmployeeExtendedRecord } from '@/app/api/hr/employees/route';
+
+export interface HRProject {
+  id: string;
+  project_code?: string;
+  project_name?: string;
+  name?: string;
+  client_name?: string;
+  company_name?: string;
+  current_stage?: string;
+  status?: string;
+  project_owner?: string;
+  project_manager_id?: string;
+  site_lead_id?: string;
+  team?: string;
+  notes_count?: number;
+  latest_note?: {
+    id: string;
+    content: string;
+    author_name: string;
+    department: string;
+    created_at: string;
+    note_type: string;
+  } | null;
+  has_blocker?: boolean;
+}
+
+export interface HRProjectNoteItem {
+  id: string;
+  project_id: string;
+  project_name: string;
+  author_name: string;
+  department: string;
+  note_type: string;
+  content: string;
+  created_at: string;
+}
 
 export interface StaffProfile extends EmployeeExtendedRecord {
   id: string;
@@ -142,7 +189,7 @@ interface LeaveRequest {
   end_date: string;
   days_count: number;
   reason: string;
-  status: 'pending' | 'approved' | 'rejected';
+  status: 'pending' | 'hr_verified' | 'approved' | 'rejected' | string;
   created_at: string;
   reviewed_by?: string | null;
   staff?: {
@@ -160,11 +207,24 @@ export default function PeopleAndHRHub() {
   const { user, loading: authLoading } = useAuth();
   const supabase = createClient();
 
-  const [activeTab, setActiveTab] = useState<'directory' | 'attendance' | 'meetings' | 'leaves'>('attendance');
+  const isCEOUser = (user?.department || '').toLowerCase().trim() === 'ceo' || (user?.department || '').toLowerCase().trim() === 'super_admin';
+  const isHRUser = (user?.department || '').toLowerCase().trim() === 'hr';
+
+  const [activeTab, setActiveTab] = useState<'directory' | 'attendance' | 'meetings' | 'leaves' | 'projects'>('attendance');
   const [staffList, setStaffList] = useState<StaffProfile[]>([]);
   const [meetings, setMeetings] = useState<ExecutiveMeeting[]>([]);
   const [leaveRequests, setLeaveRequests] = useState<LeaveRequest[]>([]);
+  const [projectsList, setProjectsList] = useState<HRProject[]>([]);
+  const [allProjectNotes, setAllProjectNotes] = useState<HRProjectNoteItem[]>([]);
   const [loading, setLoading] = useState(true);
+
+  // Projects & Notes Tab States
+  const [projectSearchQuery, setProjectSearchQuery] = useState('');
+  const [projectStageFilter, setProjectStageFilter] = useState('all');
+  const [projectsSubView, setProjectsSubView] = useState<'directory' | 'feed'>('directory');
+  const [selectedProjectForNotes, setSelectedProjectForNotes] = useState<HRProject | null>(null);
+  const [isProjectNotesModalOpen, setIsProjectNotesModalOpen] = useState(false);
+  const [notesFeedTypeFilter, setNotesFeedTypeFilter] = useState<string>('all');
 
   // Filters
   const [searchQuery, setSearchQuery] = useState('');
@@ -181,7 +241,7 @@ export default function PeopleAndHRHub() {
   const [isRemoveModalOpen, setIsRemoveModalOpen] = useState(false);
 
   // Leave Tab Filters
-  const [leaveStatusFilter, setLeaveStatusFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('pending');
+  const [leaveStatusFilter, setLeaveStatusFilter] = useState<'all' | 'pending' | 'hr_verified' | 'approved' | 'rejected'>('pending');
   const [leaveSearchQuery, setLeaveSearchQuery] = useState('');
   const [leaveDeptFilter, setLeaveDeptFilter] = useState('all');
   // Leave Details Modal (Double-Click Trigger)
@@ -286,14 +346,22 @@ export default function PeopleAndHRHub() {
     if (user && (dept === 'hr' || dept === 'ceo' || dept === 'super_admin')) {
       loadHRData();
 
-      // Realtime subscription for instant leave request synchronization
+      // Realtime subscription for instant leave request & project notes synchronization
       const channel = supabase
-        .channel('hr-leave-realtime-channel')
+        .channel('hr-live-sync-channel')
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'leave_requests' },
           (payload) => {
             console.log('Realtime leave_requests change:', payload);
+            loadHRData();
+          }
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'project_notes' },
+          (payload) => {
+            console.log('Realtime project_notes change:', payload);
             loadHRData();
           }
         )
@@ -309,7 +377,7 @@ export default function PeopleAndHRHub() {
     setLoading(true);
 
     try {
-      const [empRes, meetingsRes, leavesRes] = await Promise.all([
+      const [empRes, meetingsRes, leavesRes, projectsRes, pipelineRes, notesRes] = await Promise.all([
         fetch('/api/hr/employees').then((r) => r.json()).catch(() => null),
         supabase.from('executive_meetings').select('*').order('scheduled_at', { ascending: false }),
         supabase
@@ -319,6 +387,17 @@ export default function PeopleAndHRHub() {
             staff:user_profiles!leave_requests_user_id_fkey(full_name, department, designation),
             reviewer:user_profiles!leave_requests_reviewed_by_fkey(full_name)
           `)
+          .order('created_at', { ascending: false }),
+        supabase
+          .from('projects')
+          .select('id, project_code, project_name, client_name, current_stage, name, company_name, status, project_owner, project_manager_id, site_lead_id')
+          .order('name', { ascending: true }),
+        supabase
+          .from('ceo_pipeline_projects')
+          .select('id, project_name, project_owner, team'),
+        supabase
+          .from('project_notes')
+          .select('*')
           .order('created_at', { ascending: false }),
       ]);
 
@@ -349,6 +428,53 @@ export default function PeopleAndHRHub() {
       } else if (leavesRes.data) {
         setLeaveRequests(leavesRes.data as unknown as LeaveRequest[]);
       }
+
+      // Map Projects and Project Notes
+      const rawNotes = (notesRes.data || []) as any[];
+      const notesByProject: Record<string, any[]> = {};
+      rawNotes.forEach((n) => {
+        if (!notesByProject[n.project_id]) notesByProject[n.project_id] = [];
+        notesByProject[n.project_id].push(n);
+      });
+
+      const rawProjects = (projectsRes.data || []) as any[];
+      const pipelineMap = new Map((pipelineRes.data || []).map((p: any) => [p.id, p]));
+
+      const mappedProjects: HRProject[] = rawProjects.map((p) => {
+        const pipe = pipelineMap.get(p.id);
+        const pNotes = notesByProject[p.id] || [];
+        const latestNote = pNotes.length > 0 ? pNotes[0] : null;
+        const hasBlocker = pNotes.some((n: any) => n.note_type === 'blocker');
+
+        return {
+          ...p,
+          name: p.name || p.project_name || 'Commission',
+          project_name: p.name || p.project_name || 'Commission',
+          client_name: p.client_name || p.company_name || 'Private Client',
+          company_name: p.company_name || p.client_name || 'Archemist Studio',
+          team: pipe?.team || '',
+          notes_count: pNotes.length,
+          latest_note: latestNote,
+          has_blocker: hasBlocker,
+        };
+      });
+
+      setProjectsList(mappedProjects);
+
+      // Build Chronological Cross-Project Feed
+      const projectNameMap = new Map(mappedProjects.map((p) => [p.id, p.name || p.project_name || 'Studio Project']));
+      const feedItems: HRProjectNoteItem[] = rawNotes.map((n) => ({
+        id: n.id,
+        project_id: n.project_id,
+        project_name: projectNameMap.get(n.project_id) || 'Studio Project',
+        author_name: n.author_name || 'Studio Member',
+        department: n.department || 'studio',
+        note_type: n.note_type || 'general',
+        content: n.content || '',
+        created_at: n.created_at || new Date().toISOString(),
+      }));
+
+      setAllProjectNotes(feedItems);
     } catch (err: unknown) {
       console.error('loadHRData unexpected error:', err);
     } finally {
@@ -579,6 +705,44 @@ export default function PeopleAndHRHub() {
   };
 
   // --- LEAVE ACTIONS ---
+  const handleVerifyLeave = async (
+    leaveId: string,
+    userId: string,
+    note?: string
+  ) => {
+    try {
+      const updateData: { status: 'hr_verified'; reviewed_by: string | null; reason?: string } = {
+        status: 'hr_verified',
+        reviewed_by: user?.id || null,
+      };
+
+      if (note?.trim()) {
+        const existing = leaveRequests.find((r) => r.id === leaveId);
+        updateData.reason = existing
+          ? `${existing.reason} (HR Verification Note: ${note.trim()})`
+          : `HR Verification Note: ${note.trim()}`;
+      }
+
+      const { error: leaveErr } = await supabase
+        .from('leave_requests')
+        .update(updateData)
+        .eq('id', leaveId);
+
+      if (leaveErr) throw leaveErr;
+
+      const staff = staffList.find((s) => s.id === userId);
+      studioToast.success(
+        'Leave Application Verified',
+        `Request for ${staff?.full_name || 'Staff'} verified and forwarded to CEO for final approval. Quota not deducted.`
+      );
+
+      loadHRData();
+    } catch (err: unknown) {
+      const msg = (err as { message?: string })?.message || 'Database error verifying leave';
+      studioToast.error('Action Failed', msg);
+    }
+  };
+
   const handleLeaveDecision = async (
     leaveId: string,
     userId: string,
@@ -586,8 +750,18 @@ export default function PeopleAndHRHub() {
     decision: 'approved' | 'rejected',
     note?: string
   ) => {
+    // Permission Guard: Only CEO / Super Admin can grant final leave approval and deduct quota
+    if (decision === 'approved' && !isCEOUser) {
+      studioToast.error(
+        'Executive Authority Required',
+        'Only the Chief Executive Officer or Super Admin can grant final leave approval and deduct quota. Please click "Verify" to escalate to the CEO.'
+      );
+      return;
+    }
+
     try {
       // 1. Update the leave request record
+      const authorityLabel = isCEOUser ? 'CEO' : 'HR';
       const updateData: { status: 'approved' | 'rejected'; reviewed_by: string | null; reason?: string } = {
         status: decision,
         reviewed_by: user?.id || null,
@@ -596,8 +770,13 @@ export default function PeopleAndHRHub() {
       if (decision === 'rejected' && note?.trim()) {
         const existing = leaveRequests.find((r) => r.id === leaveId);
         updateData.reason = existing
-          ? `${existing.reason} (HR Rejection Note: ${note.trim()})`
-          : `HR Rejection Note: ${note.trim()}`;
+          ? `${existing.reason} (${authorityLabel} Rejection Note: ${note.trim()})`
+          : `${authorityLabel} Rejection Note: ${note.trim()}`;
+      } else if (decision === 'approved' && note?.trim()) {
+        const existing = leaveRequests.find((r) => r.id === leaveId);
+        updateData.reason = existing
+          ? `${existing.reason} (CEO Approval Remarks: ${note.trim()})`
+          : `CEO Approval Remarks: ${note.trim()}`;
       }
 
       const { error: leaveErr } = await supabase
@@ -865,6 +1044,22 @@ export default function PeopleAndHRHub() {
               className="px-4 py-2.5 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] border border-[#72B0AB]/30 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-sm hover:shadow cursor-pointer"
             >
               <Plus className="w-4 h-4 text-[#72B0AB]" /> Apply Leave for Staff
+            </button>
+          )}
+
+          {activeTab === 'projects' && (
+            <button
+              onClick={() => {
+                if (projectsList.length > 0) {
+                  setSelectedProjectForNotes(projectsList[0]);
+                  setIsProjectNotesModalOpen(true);
+                } else {
+                  studioToast.info('No Projects', 'No studio projects found.');
+                }
+              }}
+              className="px-4 py-2.5 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] border border-[#72B0AB]/30 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-sm hover:shadow cursor-pointer"
+            >
+              <Plus className="w-4 h-4 text-[#72B0AB]" /> Add Project Note
             </button>
           )}
         </div>
@@ -1155,6 +1350,21 @@ export default function PeopleAndHRHub() {
         >
           <CalendarDays className="w-3.5 h-3.5" />
           <span>Leave Governance ({pendingLeaves.length} Pending)</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('projects')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${
+            activeTab === 'projects'
+              ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
+              : 'bg-white border border-[#A78D78]/30 text-[#355E58] hover:bg-[#FAF8F5]'
+          }`}
+        >
+          <FolderKanban className="w-3.5 h-3.5 text-[#72B0AB]" />
+          <span>Project Notes &amp; Updates ({projectsList.length})</span>
+          {projectsList.some((p) => p.has_blocker) && (
+            <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" title="Active blockers flagged" />
+          )}
         </button>
 
         <button
@@ -1524,6 +1734,7 @@ export default function PeopleAndHRHub() {
           {/* TAB 2: LEAVE GOVERNANCE */}
           {activeTab === 'leaves' && (() => {
             const pendingList = leaveRequests.filter((l) => l.status === 'pending');
+            const hrVerifiedList = leaveRequests.filter((l) => l.status === 'hr_verified');
             const approvedList = leaveRequests.filter((l) => l.status === 'approved');
             const rejectedList = leaveRequests.filter((l) => l.status === 'rejected');
 
@@ -1554,7 +1765,7 @@ export default function PeopleAndHRHub() {
                       </span>
                     </div>
                     <p className="text-xs text-[#355E58]">
-                      HR audit ledger & live quota tracking. Approvals are routed exclusively to CEO. Double-click any row to view complete dossier.
+                      HR audit ledger &amp; live quota tracking. Approvals are routed exclusively to CEO. Double-click any row to view complete dossier.
                     </p>
                   </div>
 
@@ -1569,7 +1780,19 @@ export default function PeopleAndHRHub() {
                       }`}
                     >
                       <Clock className="w-3.5 h-3.5" />
-                      <span>Pending ({pendingList.length})</span>
+                      <span>Pending HR ({pendingList.length})</span>
+                    </button>
+
+                    <button
+                      onClick={() => setLeaveStatusFilter('hr_verified')}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                        leaveStatusFilter === 'hr_verified'
+                          ? 'bg-cyan-700 text-white shadow-xs'
+                          : 'bg-[#FAF8F5] text-[#355E58] hover:bg-white border border-[#A78D78]/20'
+                      }`}
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span>HR Verified ({hrVerifiedList.length})</span>
                     </button>
 
                     <button
@@ -1581,7 +1804,7 @@ export default function PeopleAndHRHub() {
                       }`}
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>Approved ({approvedList.length})</span>
+                      <span>Approved by CEO ({approvedList.length})</span>
                     </button>
 
                     <button
@@ -1730,10 +1953,18 @@ export default function PeopleAndHRHub() {
                                       ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
                                       : req.status === 'rejected'
                                       ? 'bg-red-50 text-red-800 border border-red-200'
+                                      : req.status === 'hr_verified'
+                                      ? 'bg-cyan-50 text-cyan-800 border border-cyan-200'
                                       : 'bg-amber-50 text-amber-800 border border-amber-200'
                                   }`}
                                 >
-                                  {req.status === 'pending' ? 'Pending' : req.status}
+                                  {req.status === 'pending'
+                                    ? 'Pending HR'
+                                    : req.status === 'hr_verified'
+                                    ? 'HR Verified'
+                                    : req.status === 'approved'
+                                    ? 'Approved (CEO)'
+                                    : req.status}
                                 </span>
                                 {req.reviewer?.full_name && (
                                   <div className="text-[9px] font-mono text-[#A78D78] mt-0.5">
@@ -1745,18 +1976,34 @@ export default function PeopleAndHRHub() {
                               <td className="py-3 px-4 text-right">
                                 {req.status === 'pending' ? (
                                   <div className="flex items-center justify-end gap-1.5">
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        handleLeaveDecision(req.id, req.user_id, Number(req.days_count), 'approved');
-                                      }}
-                                      className="px-2.5 py-1 bg-[#053229] hover:bg-[#074337] active:scale-95 text-[#E1D4C2] rounded-lg text-xs font-bold transition-all shadow-xs flex items-center gap-1 cursor-pointer"
-                                      title="Approve Leave & Deduct Quota"
-                                    >
-                                      <Check className="w-3 h-3 text-[#72B0AB]" />
-                                      <span>Approve</span>
-                                    </button>
+                                    {isCEOUser ? (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          handleLeaveDecision(req.id, req.user_id, Number(req.days_count), 'approved');
+                                        }}
+                                        className="px-2.5 py-1 bg-[#053229] hover:bg-[#074337] active:scale-95 text-[#E1D4C2] rounded-lg text-xs font-bold transition-all shadow-xs flex items-center gap-1 cursor-pointer"
+                                        title="Approve Leave & Deduct Quota (CEO)"
+                                      >
+                                        <Check className="w-3 h-3 text-[#72B0AB]" />
+                                        <span>Approve</span>
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          handleVerifyLeave(req.id, req.user_id);
+                                        }}
+                                        className="px-2.5 py-1 bg-cyan-700 hover:bg-cyan-800 active:scale-95 text-white rounded-lg text-xs font-bold transition-all shadow-xs flex items-center gap-1 cursor-pointer"
+                                        title="Verify Application & Send to CEO (No Quota Deduction)"
+                                      >
+                                        <Check className="w-3 h-3 text-cyan-200" />
+                                        <span>Verify</span>
+                                      </button>
+                                    )}
+
                                     <button
                                       type="button"
                                       onClick={(e) => {
@@ -1770,6 +2017,7 @@ export default function PeopleAndHRHub() {
                                       <X className="w-3 h-3" />
                                       <span>Deny</span>
                                     </button>
+
                                     <button
                                       type="button"
                                       onClick={() => {
@@ -1783,11 +2031,60 @@ export default function PeopleAndHRHub() {
                                       <span>Edit / Dossier</span>
                                     </button>
                                   </div>
+                                ) : req.status === 'hr_verified' ? (
+                                  <div className="flex items-center justify-end gap-1.5">
+                                    {isCEOUser ? (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          handleLeaveDecision(req.id, req.user_id, Number(req.days_count), 'approved');
+                                        }}
+                                        className="px-2.5 py-1 bg-[#053229] hover:bg-[#074337] active:scale-95 text-[#E1D4C2] rounded-lg text-xs font-bold transition-all shadow-xs flex items-center gap-1 cursor-pointer"
+                                        title="Approve Leave & Deduct Quota (CEO)"
+                                      >
+                                        <Check className="w-3 h-3 text-[#72B0AB]" />
+                                        <span>Approve &amp; Sign</span>
+                                      </button>
+                                    ) : (
+                                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-cyan-50 text-cyan-800 border border-cyan-200">
+                                        <Check className="w-3 h-3 text-cyan-600" />
+                                        HR Verified (Awaiting CEO)
+                                      </span>
+                                    )}
+
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setRejectingRequest(req as any);
+                                        setRejectReason('');
+                                      }}
+                                      className="px-2.5 py-1 bg-red-600 hover:bg-red-700 active:scale-95 text-white rounded-lg text-xs font-bold transition-all shadow-xs flex items-center gap-1 cursor-pointer"
+                                      title="Deny Application"
+                                    >
+                                      <X className="w-3 h-3" />
+                                      <span>Deny</span>
+                                    </button>
+
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSelectedLeaveForModal(req as any);
+                                        setIsLeaveDetailsModalOpen(true);
+                                      }}
+                                      className="px-2.5 py-1 text-[11px] font-semibold text-[#355E58] hover:bg-[#FAF8F5] rounded-lg border border-[#A78D78]/20 transition-colors cursor-pointer flex items-center gap-1"
+                                      title="Modify or view dossier"
+                                    >
+                                      <Edit2 className="w-3 h-3 text-[#72B0AB]" />
+                                      <span>Edit / Dossier</span>
+                                    </button>
+                                  </div>
                                 ) : req.status === 'approved' ? (
                                   <div className="flex items-center justify-end gap-2">
                                     <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
                                       <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                                      Approved
+                                      Approved by CEO
                                     </span>
                                     <button
                                       type="button"
@@ -1930,6 +2227,491 @@ export default function PeopleAndHRHub() {
               currentUserName={user?.full_name}
             />
           )}
+
+          {/* TAB 5: PROJECTS VIEW & COMMISSION NOTES */}
+          {activeTab === 'projects' && (() => {
+            const getStaffNameById = (id?: string | null) => {
+              if (!id) return null;
+              const staff = staffList.find((s) => s.id === id);
+              return staff?.full_name || null;
+            };
+
+            const getStageBadge = (stage?: string) => {
+              const s = (stage || 'Design Review').trim();
+              const sl = s.toLowerCase();
+              let colorCls = 'bg-[#FAF8F5] text-[#053229] border-[#A78D78]/30';
+              if (sl.includes('gfc')) colorCls = 'bg-emerald-50 text-emerald-800 border-emerald-300';
+              else if (sl.includes('site') || sl.includes('construction') || sl.includes('execution')) colorCls = 'bg-amber-50 text-amber-800 border-amber-300';
+              else if (sl.includes('concept') || sl.includes('schematic')) colorCls = 'bg-sky-50 text-sky-800 border-sky-300';
+              else if (sl.includes('development') || sl.includes('design')) colorCls = 'bg-purple-50 text-purple-800 border-purple-300';
+              else if (sl.includes('complete') || sl.includes('handover')) colorCls = 'bg-zinc-100 text-zinc-700 border-zinc-300';
+
+              return (
+                <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase tracking-wider border ${colorCls}`}>
+                  {s}
+                </span>
+              );
+            };
+
+            const getNoteDeptBadge = (dept?: string) => {
+              const d = (dept || '').toLowerCase().trim();
+              switch (d) {
+                case 'hr':
+                case 'people':
+                case 'people_ops':
+                  return { label: 'HR & People Ops', className: 'bg-emerald-50 text-emerald-800 border border-emerald-300' };
+                case 'ceo':
+                case 'super_admin':
+                  return { label: 'Executive CEO', className: 'bg-[#053229] text-[#E1D4C2] border border-[#053229]' };
+                case 'architecture':
+                case 'architect':
+                  return { label: 'Architecture', className: 'bg-[#72B0AB]/15 text-[#053229] border border-[#72B0AB]/40' };
+                case 'site_engineering':
+                case 'site':
+                  return { label: 'Civil & Site Lead', className: 'bg-[#B89D47]/15 text-[#735a16] border border-[#B89D47]/40' };
+                case 'procurement':
+                  return { label: 'Procurement', className: 'bg-sky-50 text-sky-700 border border-sky-300' };
+                default:
+                  return { label: (dept || 'Studio').toUpperCase(), className: 'bg-zinc-100 text-zinc-700 border border-zinc-200' };
+              }
+            };
+
+            const getNoteTypeBadge = (type?: string) => {
+              switch (type) {
+                case 'blocker':
+                  return { label: 'Blocker / Constraint', icon: <AlertTriangle className="w-3 h-3 text-red-500" />, className: 'bg-rose-50 text-rose-700 border-rose-200' };
+                case 'next_move':
+                  return { label: 'Next Move', icon: <ArrowRightCircle className="w-3 h-3 text-purple-500" />, className: 'bg-purple-50 text-purple-700 border-purple-200' };
+                case 'material_update':
+                  return { label: 'Material Update', icon: <Package className="w-3 h-3 text-sky-500" />, className: 'bg-sky-50 text-sky-700 border-sky-200' };
+                case 'staffing_update':
+                case 'hr_update':
+                  return { label: 'Staffing / HR Note', icon: <Users2 className="w-3 h-3 text-emerald-600" />, className: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
+                default:
+                  return { label: 'General', icon: <FileText className="w-3 h-3 text-zinc-500" />, className: 'bg-zinc-100 text-zinc-700 border-zinc-200' };
+              }
+            };
+
+            const filteredProjects = projectsList.filter((p) => {
+              const q = projectSearchQuery.toLowerCase().trim();
+              const matchesSearch =
+                !q ||
+                (p.name || '').toLowerCase().includes(q) ||
+                (p.project_name || '').toLowerCase().includes(q) ||
+                (p.client_name || '').toLowerCase().includes(q) ||
+                (p.project_code || '').toLowerCase().includes(q) ||
+                (p.project_owner || '').toLowerCase().includes(q) ||
+                (p.company_name || '').toLowerCase().includes(q) ||
+                (p.team || '').toLowerCase().includes(q);
+
+              const stageStr = (p.current_stage || '').toLowerCase();
+              let matchesStage = true;
+              if (projectStageFilter !== 'all') {
+                matchesStage = stageStr.includes(projectStageFilter.toLowerCase());
+              }
+
+              return matchesSearch && matchesStage;
+            });
+
+            const filteredFeedNotes = allProjectNotes.filter((n) => {
+              if (notesFeedTypeFilter === 'all') return true;
+              if (notesFeedTypeFilter === 'staffing') return n.note_type === 'staffing_update' || n.note_type === 'hr_update';
+              return n.note_type === notesFeedTypeFilter;
+            });
+
+            const totalProjects = projectsList.length;
+            const projectsWithNotes = projectsList.filter((p) => (p.notes_count || 0) > 0).length;
+            const activeBlockersCount = projectsList.filter((p) => p.has_blocker).length;
+            const hrNotesCount = allProjectNotes.filter((n) => n.department === 'hr' || n.department === 'people').length;
+
+            return (
+              <div className="space-y-5 animate-in fade-in duration-150">
+                {/* Header & Overview Ribbon */}
+                <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-5 shadow-xs space-y-4">
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-[#A78D78]/20 pb-3">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <FolderKanban className="w-4 h-4 text-[#72B0AB]" />
+                        <h3 className="font-bold text-sm text-[#053229]">
+                          Studio Commissions &amp; Cross-Department Project Notes
+                        </h3>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#053229]/10 text-[#053229] border border-[#053229]/20">
+                          HR &amp; People Ops Desk
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#355E58] mt-0.5">
+                        Review studio projects, add operational &amp; staffing notes, and track real-time cross-departmental updates across all teams.
+                      </p>
+                    </div>
+
+                    {/* Sub-view switcher: Directory Grid vs Live Feed */}
+                    <div className="flex items-center gap-1.5 bg-[#FAF8F5] p-1 rounded-xl border border-[#A78D78]/20 self-start lg:self-auto">
+                      <button
+                        type="button"
+                        onClick={() => setProjectsSubView('directory')}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                          projectsSubView === 'directory'
+                            ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
+                            : 'text-[#355E58] hover:bg-white'
+                        }`}
+                      >
+                        <Building2 className="w-3.5 h-3.5" />
+                        <span>Commissions Directory ({filteredProjects.length})</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setProjectsSubView('feed')}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                          projectsSubView === 'feed'
+                            ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
+                            : 'text-[#355E58] hover:bg-white'
+                        }`}
+                      >
+                        <Radio className="w-3.5 h-3.5 text-emerald-500 animate-pulse" />
+                        <span>Live Updates Feed ({allProjectNotes.length})</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Summary Metric Counters */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="p-3 bg-[#FAF8F5] border border-[#A78D78]/20 rounded-xl space-y-0.5">
+                      <span className="text-[10px] font-mono text-[#355E58] uppercase font-bold block">
+                        Active Commissions
+                      </span>
+                      <div className="text-lg font-black text-[#053229]">{totalProjects} Projects</div>
+                      <span className="text-[10px] text-[#A78D78] font-mono block">All Studio Stages</span>
+                    </div>
+
+                    <div className="p-3 bg-[#FAF8F5] border border-[#A78D78]/20 rounded-xl space-y-0.5">
+                      <span className="text-[10px] font-mono text-[#355E58] uppercase font-bold block">
+                        Logged Project Notes
+                      </span>
+                      <div className="text-lg font-black text-[#053229]">{allProjectNotes.length} Notes</div>
+                      <span className="text-[10px] text-[#A78D78] font-mono block">{projectsWithNotes} Projects Commented</span>
+                    </div>
+
+                    <div className="p-3 bg-[#FAF8F5] border border-[#A78D78]/20 rounded-xl space-y-0.5">
+                      <span className="text-[10px] font-mono text-[#355E58] uppercase font-bold block">
+                        HR &amp; Staffing Notes
+                      </span>
+                      <div className="text-lg font-black text-emerald-800">{hrNotesCount} Notes</div>
+                      <span className="text-[10px] text-emerald-600 font-mono block">Broadcast by People Ops</span>
+                    </div>
+
+                    <div className={`p-3 rounded-xl border space-y-0.5 ${activeBlockersCount > 0 ? 'bg-red-50 border-red-200' : 'bg-[#FAF8F5] border-[#A78D78]/20'}`}>
+                      <span className="text-[10px] font-mono text-red-800 uppercase font-bold block flex items-center gap-1">
+                        {activeBlockersCount > 0 && <AlertTriangle className="w-3 h-3 text-red-600 animate-pulse" />}
+                        Active Blockers
+                      </span>
+                      <div className={`text-lg font-black ${activeBlockersCount > 0 ? 'text-red-700' : 'text-[#053229]'}`}>
+                        {activeBlockersCount} Blockers
+                      </div>
+                      <span className="text-[10px] text-red-700/80 font-mono block">Flagged Constraints</span>
+                    </div>
+                  </div>
+
+                  {/* Filter & Search Bar */}
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-1">
+                    <div className="relative flex-1 max-w-md">
+                      <Search className="w-3.5 h-3.5 text-[#355E58] absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        placeholder="Search project name, client, code, manager, or owner..."
+                        value={projectSearchQuery}
+                        onChange={(e) => setProjectSearchQuery(e.target.value)}
+                        className="w-full pl-9 pr-3 py-2 bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs text-[#053229] focus:outline-none focus:ring-1 focus:ring-[#72B0AB]"
+                      />
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-[11px] font-mono font-bold text-[#355E58] flex items-center gap-1">
+                        <Filter className="w-3 h-3 text-[#72B0AB]" /> Stage:
+                      </span>
+                      <select
+                        value={projectStageFilter}
+                        onChange={(e) => setProjectStageFilter(e.target.value)}
+                        className="px-3 py-2 bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none cursor-pointer"
+                      >
+                        <option value="all">All Stages ({projectsList.length})</option>
+                        <option value="concept">Concept Design</option>
+                        <option value="schematic">Schematic Design</option>
+                        <option value="development">Design Development</option>
+                        <option value="gfc">GFC Release</option>
+                        <option value="site">Site Execution / Construction</option>
+                        <option value="handover">Handover / Completed</option>
+                      </select>
+
+                      {(projectSearchQuery || projectStageFilter !== 'all') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProjectSearchQuery('');
+                            setProjectStageFilter('all');
+                          }}
+                          className="px-2.5 py-1.5 text-xs text-red-600 font-bold hover:underline cursor-pointer"
+                        >
+                          Clear Filters
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* SUB-VIEW 1: COMMISSIONS DIRECTORY CARDS */}
+                {projectsSubView === 'directory' && (
+                  <div>
+                    {filteredProjects.length === 0 ? (
+                      <div className="bg-white border-2 border-dashed border-[#A78D78]/25 rounded-2xl p-12 text-center space-y-3">
+                        <FolderKanban className="w-10 h-10 text-zinc-300 mx-auto" />
+                        <h4 className="font-bold text-sm text-[#053229]">No Projects Match Filters</h4>
+                        <p className="text-xs text-[#355E58] max-w-sm mx-auto">
+                          Try adjusting your search query or stage filters to view studio commissions.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProjectSearchQuery('');
+                            setProjectStageFilter('all');
+                          }}
+                          className="px-4 py-2 bg-[#053229] text-[#E1D4C2] rounded-xl text-xs font-bold cursor-pointer"
+                        >
+                          Reset Filters
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4.5">
+                        {filteredProjects.map((p) => {
+                          const pmName = getStaffNameById(p.project_manager_id) || p.project_owner || 'Design Lead';
+                          const siteLeadName = getStaffNameById(p.site_lead_id);
+
+                          return (
+                            <div
+                              key={p.id}
+                              className="bg-white border border-[#A78D78]/25 hover:border-[#053229]/40 rounded-2xl p-5 shadow-xs transition-all flex flex-col justify-between space-y-4 group"
+                            >
+                              <div className="space-y-3">
+                                {/* Top Bar */}
+                                <div className="flex items-center justify-between gap-2 flex-wrap">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-[#053229]/10 text-[#053229] border border-[#053229]/20">
+                                      {p.project_code || 'PRJ'}
+                                    </span>
+                                    {getStageBadge(p.current_stage || p.status)}
+                                  </div>
+
+                                  <div className="flex items-center gap-1.5">
+                                    {p.has_blocker && (
+                                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200 flex items-center gap-1 animate-pulse">
+                                        <AlertTriangle className="w-3 h-3 text-red-500" />
+                                        Blocker
+                                      </span>
+                                    )}
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#FAF8F5] text-[#355E58] border border-[#A78D78]/20 flex items-center gap-1">
+                                      <StickyNote className="w-2.5 h-2.5 text-[#72B0AB]" />
+                                      {p.notes_count || 0}
+                                    </span>
+                                  </div>
+                                </div>
+
+                                {/* Project Name & Client */}
+                                <div>
+                                  <h4 className="font-extrabold text-base text-[#053229] group-hover:text-[#355E58] transition-colors truncate" title={p.name || p.project_name}>
+                                    {p.name || p.project_name}
+                                  </h4>
+                                  <p className="text-xs text-[#355E58] flex items-center gap-1.5 mt-0.5 truncate">
+                                    <MapPin className="w-3.5 h-3.5 text-[#72B0AB] shrink-0" />
+                                    <span>{p.client_name || p.company_name || 'Private Client'}</span>
+                                  </p>
+                                </div>
+
+                                {/* Team & Personnel */}
+                                <div className="pt-2 border-t border-[#A78D78]/15 space-y-1 text-xs">
+                                  <div className="flex items-center justify-between text-[11px]">
+                                    <span className="text-[#A78D78] font-mono">Lead Architect:</span>
+                                    <span className="font-bold text-[#053229] truncate max-w-[170px]">{pmName}</span>
+                                  </div>
+                                  {siteLeadName && (
+                                    <div className="flex items-center justify-between text-[11px]">
+                                      <span className="text-[#A78D78] font-mono">Site Lead:</span>
+                                      <span className="font-bold text-[#355E58] truncate max-w-[170px]">{siteLeadName}</span>
+                                    </div>
+                                  )}
+                                  {p.team && (
+                                    <div className="flex items-center justify-between text-[11px]">
+                                      <span className="text-[#A78D78] font-mono">Team:</span>
+                                      <span className="text-[#355E58] truncate max-w-[170px]" title={p.team}>{p.team}</span>
+                                    </div>
+                                  )}
+                                </div>
+
+                                {/* Latest Note Preview Box */}
+                                <div className="bg-[#FAF8F5] border border-[#A78D78]/20 rounded-xl p-3 text-xs space-y-1.5">
+                                  {p.latest_note ? (
+                                    <>
+                                      <div className="flex items-center justify-between gap-1 text-[10px]">
+                                        <span className={`px-1.5 py-0.2 rounded font-mono font-bold ${getNoteDeptBadge(p.latest_note.department).className}`}>
+                                          {getNoteDeptBadge(p.latest_note.department).label}
+                                        </span>
+                                        <span className="text-[#A78D78] font-mono">
+                                          {new Date(p.latest_note.created_at).toLocaleDateString([], { month: 'short', day: 'numeric' })}
+                                        </span>
+                                      </div>
+                                      <p className="text-xs text-[#053229] line-clamp-2 leading-relaxed font-sans italic">
+                                        &ldquo;{p.latest_note.content}&rdquo;
+                                      </p>
+                                      <div className="text-[10px] text-[#A78D78] font-mono text-right">
+                                        by {p.latest_note.author_name}
+                                      </div>
+                                    </>
+                                  ) : (
+                                    <div className="text-center py-2 text-zinc-400 italic text-[11px]">
+                                      No notes logged yet. Click below to add the first HR/staffing remark.
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+
+                              {/* Card Action Buttons */}
+                              <div className="pt-2 border-t border-[#A78D78]/15 flex items-center justify-between gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedProjectForNotes(p);
+                                    setIsProjectNotesModalOpen(true);
+                                  }}
+                                  className="flex-1 py-2 bg-[#053229] hover:bg-[#074337] active:scale-95 text-[#E1D4C2] rounded-xl text-xs font-bold transition-all shadow-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                                >
+                                  <MessageSquare className="w-3.5 h-3.5 text-[#72B0AB]" />
+                                  <span>View &amp; Add Notes</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedProjectForNotes(p);
+                                    setIsProjectNotesModalOpen(true);
+                                  }}
+                                  className="p-2 border border-[#A78D78]/30 hover:bg-[#FAF8F5] text-[#053229] rounded-xl transition-all cursor-pointer"
+                                  title="Add quick note"
+                                >
+                                  <Plus className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* SUB-VIEW 2: LIVE CHRONOLOGICAL FEED OF ALL NOTES */}
+                {projectsSubView === 'feed' && (
+                  <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-5 shadow-xs space-y-4">
+                    {/* Feed Filter Chips */}
+                    <div className="flex items-center justify-between gap-2 flex-wrap border-b border-[#A78D78]/15 pb-3">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-[11px] font-mono font-bold text-[#355E58] mr-1 flex items-center gap-1">
+                          <Filter className="w-3 h-3 text-[#72B0AB]" /> Filter Category:
+                        </span>
+                        {[
+                          { id: 'all', label: `All Notes (${allProjectNotes.length})` },
+                          { id: 'staffing', label: `Staffing / HR (${allProjectNotes.filter((n) => n.note_type === 'staffing_update' || n.note_type === 'hr_update').length})` },
+                          { id: 'blocker', label: `Blockers (${allProjectNotes.filter((n) => n.note_type === 'blocker').length})` },
+                          { id: 'next_move', label: `Next Moves (${allProjectNotes.filter((n) => n.note_type === 'next_move').length})` },
+                          { id: 'material_update', label: `Materials (${allProjectNotes.filter((n) => n.note_type === 'material_update').length})` },
+                        ].map((chip) => (
+                          <button
+                            key={chip.id}
+                            type="button"
+                            onClick={() => setNotesFeedTypeFilter(chip.id)}
+                            className={`px-3 py-1 rounded-full text-xs font-bold transition-all cursor-pointer ${
+                              notesFeedTypeFilter === chip.id
+                                ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
+                                : 'bg-[#FAF8F5] text-[#355E58] hover:bg-white border border-[#A78D78]/20'
+                            }`}
+                          >
+                            {chip.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <span className="text-[10px] font-mono text-[#A78D78] flex items-center gap-1">
+                        <Radio className="w-2.5 h-2.5 text-emerald-600 animate-pulse" />
+                        Live Cross-Department Feed Active
+                      </span>
+                    </div>
+
+                    {/* Timeline Feed Stream */}
+                    {filteredFeedNotes.length === 0 ? (
+                      <div className="py-12 text-center text-zinc-400 italic text-xs">
+                        No cross-department notes found matching the selected filter.
+                      </div>
+                    ) : (
+                      <div className="space-y-3.5">
+                        {filteredFeedNotes.map((note) => {
+                          const deptBadge = getNoteDeptBadge(note.department);
+                          const typeBadge = getNoteTypeBadge(note.note_type);
+                          const matchedProj = projectsList.find((p) => p.id === note.project_id);
+
+                          return (
+                            <div
+                              key={note.id}
+                              className="bg-[#FAF8F5]/80 hover:bg-white border border-[#A78D78]/20 hover:border-[#72B0AB]/50 rounded-2xl p-4.5 shadow-2xs transition-all space-y-2.5"
+                            >
+                              <div className="flex items-center justify-between gap-2 flex-wrap">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  {/* Clickable Project Badge */}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (matchedProj) {
+                                        setSelectedProjectForNotes(matchedProj);
+                                        setIsProjectNotesModalOpen(true);
+                                      }
+                                    }}
+                                    className="px-2.5 py-1 bg-white hover:bg-[#053229] hover:text-[#E1D4C2] border border-[#A78D78]/30 text-[#053229] rounded-lg text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                                    title="Open project notes dossier"
+                                  >
+                                    <Building2 className="w-3.5 h-3.5 text-[#72B0AB]" />
+                                    <span>{note.project_name}</span>
+                                    <ExternalLink className="w-2.5 h-2.5 opacity-60" />
+                                  </button>
+
+                                  <span className={`text-[10px] font-mono uppercase font-black px-2 py-0.5 rounded-full ${deptBadge.className}`}>
+                                    {deptBadge.label}
+                                  </span>
+
+                                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full inline-flex items-center gap-1 border ${typeBadge.className}`}>
+                                    {typeBadge.icon}
+                                    <span>{typeBadge.label}</span>
+                                  </span>
+                                </div>
+
+                                <div className="text-[11px] font-mono text-[#A78D78] flex items-center gap-1.5">
+                                  <span className="font-bold text-[#053229]">{note.author_name}</span>
+                                  <span>&bull;</span>
+                                  <span>
+                                    {new Date(note.created_at).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })} at{' '}
+                                    {new Date(note.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                  </span>
+                                </div>
+                              </div>
+
+                              <p className="text-xs text-[#053229] whitespace-pre-wrap leading-relaxed font-sans bg-white p-3 rounded-xl border border-[#A78D78]/15">
+                                {note.content}
+                              </p>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </>
       )}
 
@@ -2906,6 +3688,18 @@ export default function PeopleAndHRHub() {
         userName={user?.full_name || 'HR Lead'}
         department="hr"
         userId={user?.id || ''}
+      />
+
+      {/* Cross-Departmental Real-time Project Notes Modal (HR Broadcasting) */}
+      <ProjectNotesModal
+        isOpen={isProjectNotesModalOpen}
+        onClose={() => {
+          setIsProjectNotesModalOpen(false);
+          setSelectedProjectForNotes(null);
+          loadHRData();
+        }}
+        project={selectedProjectForNotes}
+        currentDepartment="hr"
       />
     </div>
   );

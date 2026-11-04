@@ -148,9 +148,20 @@ export default function ExecutiveNotificationCenter({
                     </div>
                   </div>
 
-                  <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 shrink-0 uppercase tracking-wider font-mono">
-                    {Number(req.days_count) === 0.5 ? '0.5d (Half Day)' : `${req.days_count} ${req.days_count === 1 ? 'day' : 'days'}`}
-                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {req.status === 'hr_verified' ? (
+                      <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-cyan-50 text-cyan-800 border border-cyan-300 uppercase tracking-wider font-mono">
+                        HR Verified
+                      </span>
+                    ) : (
+                      <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 uppercase tracking-wider font-mono">
+                        Direct
+                      </span>
+                    )}
+                    <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-[#053229]/5 text-[#053229] border border-[#A78D78]/25 uppercase tracking-wider font-mono">
+                      {Number(req.days_count) === 0.5 ? '0.5d (Half Day)' : `${req.days_count} ${req.days_count === 1 ? 'day' : 'days'}`}
+                    </span>
+                  </div>
                 </div>
 
                 {/* Date Window & Reason */}

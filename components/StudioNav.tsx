@@ -198,12 +198,19 @@ export default function StudioNav() {
                   newRecord.days_count === 1 ? 'day' : 'days'
                 } was approved by the CEO. Quota recorded in your ledger.`
               );
+            } else if (newRecord.status === 'hr_verified') {
+              studioToast.info(
+                'Leave Verified by HR',
+                `Your ${newRecord.leave_type} for ${newRecord.days_count} ${
+                  newRecord.days_count === 1 ? 'day' : 'days'
+                } has been verified by HR and escalated to the CEO for final approval.`
+              );
             } else if (newRecord.status === 'rejected') {
               studioToast.error(
-                'Leave Denied by CEO',
+                'Leave Denied',
                 `Your ${newRecord.leave_type} request for ${newRecord.days_count} ${
                   newRecord.days_count === 1 ? 'day' : 'days'
-                } was denied by the executive office.`
+                } was denied.`
               );
             }
           }

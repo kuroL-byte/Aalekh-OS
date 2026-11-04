@@ -25,8 +25,8 @@ export interface ProjectNote {
   project_id: string;
   user_id?: string | null;
   author_name: string;
-  department: 'ceo' | 'architecture' | 'site_engineering' | 'procurement' | string;
-  note_type: 'general' | 'blocker' | 'next_move' | 'material_update' | string;
+  department: 'ceo' | 'architecture' | 'site_engineering' | 'procurement' | 'hr' | string;
+  note_type: 'general' | 'blocker' | 'next_move' | 'material_update' | 'staffing_update' | string;
   content: string;
   created_at: string;
   updated_at?: string;
@@ -44,7 +44,7 @@ export interface ProjectNotesModalProps {
     status?: string;
     project_code?: string;
   } | null;
-  currentDepartment: 'architecture' | 'site_engineering' | 'procurement' | 'ceo' | string;
+  currentDepartment: 'architecture' | 'site_engineering' | 'procurement' | 'ceo' | 'hr' | string;
 }
 
 export default function ProjectNotesModal({
@@ -60,8 +60,8 @@ export default function ProjectNotesModal({
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [content, setContent] = useState('');
-  const [selectedType, setSelectedType] = useState<'general' | 'blocker' | 'next_move' | 'material_update'>('general');
-  const [activeFilter, setActiveFilter] = useState<'all' | 'blocker' | 'next_move' | 'material_update'>('all');
+  const [selectedType, setSelectedType] = useState<'general' | 'blocker' | 'next_move' | 'material_update' | 'staffing_update'>('general');
+  const [activeFilter, setActiveFilter] = useState<'all' | 'blocker' | 'next_move' | 'material_update' | 'staffing_update'>('all');
 
   const notesEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -225,6 +225,13 @@ export default function ProjectNotesModal({
           label: 'Procurement & Vendor',
           className: 'bg-sky-50 text-[#0284c7] border border-sky-300',
         };
+      case 'hr':
+      case 'people':
+      case 'people_ops':
+        return {
+          label: 'HR & People Ops',
+          className: 'bg-emerald-50 text-emerald-800 border border-emerald-300',
+        };
       default:
         return {
           label: dept.toUpperCase(),
@@ -252,6 +259,13 @@ export default function ProjectNotesModal({
           label: 'Material Update',
           icon: <Package className="w-3 h-3 text-sky-600" />,
           className: 'bg-sky-50 text-sky-700 border border-sky-200',
+        };
+      case 'staffing_update':
+      case 'hr_update':
+        return {
+          label: 'Staffing & HR Note',
+          icon: <User className="w-3 h-3 text-emerald-600" />,
+          className: 'bg-emerald-50 text-emerald-700 border border-emerald-200',
         };
       default:
         return {
@@ -281,6 +295,9 @@ export default function ProjectNotesModal({
 
   const filteredNotes = notes.filter((n) => {
     if (activeFilter === 'all') return true;
+    if (activeFilter === 'staffing_update') {
+      return n.note_type === 'staffing_update' || n.note_type === 'hr_update';
+    }
     return n.note_type === activeFilter;
   });
 
@@ -342,6 +359,7 @@ export default function ProjectNotesModal({
                 { id: 'blocker', label: `Blockers (${notes.filter((n) => n.note_type === 'blocker').length})` },
                 { id: 'next_move', label: `Next Moves (${notes.filter((n) => n.note_type === 'next_move').length})` },
                 { id: 'material_update', label: `Materials (${notes.filter((n) => n.note_type === 'material_update').length})` },
+                { id: 'staffing_update', label: `Staffing/HR (${notes.filter((n) => n.note_type === 'staffing_update' || n.note_type === 'hr_update').length})` },
               ] as const
             ).map((f) => (
               <button
@@ -443,6 +461,7 @@ export default function ProjectNotesModal({
               {(
                 [
                   { id: 'general', label: 'General', icon: <FileText className="w-3 h-3" /> },
+                  { id: 'staffing_update', label: 'Staffing / HR Note', icon: <User className="w-3 h-3 text-emerald-500" /> },
                   { id: 'blocker', label: 'Blocker / Constraint', icon: <AlertTriangle className="w-3 h-3 text-red-500" /> },
                   { id: 'next_move', label: 'Next Move', icon: <ArrowRightCircle className="w-3 h-3 text-purple-500" /> },
                   { id: 'material_update', label: 'Material Update', icon: <Package className="w-3 h-3 text-sky-500" /> },

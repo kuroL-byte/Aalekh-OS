@@ -519,7 +519,7 @@ export default function CEODashboardMaster() {
           id, user_id, leave_type, start_date, end_date, days_count, reason, status, created_at, reviewed_by,
           user:user_profiles!leave_requests_user_id_fkey(*)
         `)
-        .eq('status', 'pending')
+        .in('status', ['pending', 'hr_verified'])
         .order('created_at', { ascending: false });
 
       if (error) {

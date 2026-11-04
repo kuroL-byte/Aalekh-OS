@@ -11,6 +11,7 @@ import {
   Clock,
   History,
   CheckCircle2,
+  Check,
   XCircle,
   FileText,
   Send,
@@ -317,7 +318,7 @@ export default function ApplyLeaveModal({
     <>
       <div className="fixed inset-0 z-50 bg-[#053229]/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
         <div className="bg-white border border-[#A78D78]/30 rounded-3xl w-full max-w-2xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
-          
+
           {/* Header */}
           <div className="px-6 py-4 bg-gradient-to-r from-[#053229] to-[#074337] text-[#E1D4C2] flex items-center justify-between shrink-0 border-b border-[#A78D78]/20">
             <div className="flex items-center gap-3">
@@ -378,11 +379,10 @@ export default function ApplyLeaveModal({
                   setActiveTab('history');
                   refreshUserData();
                 }}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-                  activeTab === 'history'
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${activeTab === 'history'
                     ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
                     : 'text-[#355E58] hover:bg-[#FAF8F5]'
-                }`}
+                  }`}
               >
                 <History className="w-3.5 h-3.5" />
                 <span>My Leave Ledger ({userHistory.length})</span>
@@ -391,11 +391,10 @@ export default function ApplyLeaveModal({
               <button
                 type="button"
                 onClick={() => setActiveTab('apply')}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-                  activeTab === 'apply'
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${activeTab === 'apply'
                     ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
                     : 'text-[#355E58] hover:bg-[#FAF8F5]'
-                }`}
+                  }`}
               >
                 <CalendarDays className="w-3.5 h-3.5" />
                 <span>Apply for Leave</span>
@@ -462,9 +461,8 @@ export default function ApplyLeaveModal({
                       readOnly={leaveType.startsWith('Half Day')}
                       value={daysCount}
                       onChange={(e) => setDaysCount(Number(e.target.value))}
-                      className={`w-full px-3 py-2 font-mono bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none ${
-                        leaveType.startsWith('Half Day') ? 'bg-amber-50/60 cursor-not-allowed text-amber-900 font-extrabold' : ''
-                      }`}
+                      className={`w-full px-3 py-2 font-mono bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none ${leaveType.startsWith('Half Day') ? 'bg-amber-50/60 cursor-not-allowed text-amber-900 font-extrabold' : ''
+                        }`}
                     />
                   </div>
 
@@ -491,9 +489,8 @@ export default function ApplyLeaveModal({
                       disabled={leaveType.startsWith('Half Day')}
                       value={leaveType.startsWith('Half Day') ? startDate : endDate}
                       onChange={(e) => handleEndDateChange(e.target.value)}
-                      className={`w-full px-3 py-2 font-mono bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none ${
-                        leaveType.startsWith('Half Day') ? 'bg-zinc-100/80 cursor-not-allowed opacity-75' : ''
-                      }`}
+                      className={`w-full px-3 py-2 font-mono bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none ${leaveType.startsWith('Half Day') ? 'bg-zinc-100/80 cursor-not-allowed opacity-75' : ''
+                        }`}
                     />
                   </div>
                 </div>
@@ -604,17 +601,22 @@ export default function ApplyLeaveModal({
                             {isApproved ? (
                               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
                                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                                Approved (CEO / HR)
+                                Approved by CEO
                               </span>
                             ) : isRejected ? (
                               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-800 border border-red-300">
                                 <XCircle className="w-3.5 h-3.5 text-red-600" />
-                                Denied (CEO / HR)
+                                Denied
+                              </span>
+                            ) : item.status === 'hr_verified' ? (
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-cyan-100 text-cyan-800 border border-cyan-300">
+                                <Check className="w-3.5 h-3.5 text-cyan-600" />
+                                HR Verified &bull; Pending CEO
                               </span>
                             ) : (
                               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
                                 <Clock className="w-3.5 h-3.5 text-amber-600 animate-pulse" />
-                                Awaiting CEO / HR Decision
+                                Pending HR Verification
                               </span>
                             )}
                           </div>
