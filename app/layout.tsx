@@ -3,7 +3,7 @@ import { Geist, Geist_Mono } from 'next/font/google';
 import './globals.css';
 import { AuthProvider } from '@/context/AuthContext';
 import { ThemeProvider } from '@/context/ThemeContext';
-import StudioNav from '@/components/StudioNav';
+import EnterpriseAppShell from '@/components/EnterpriseAppShell';
 import RouteGuard from '@/components/RouteGuard';
 import { Toaster } from 'sonner';
 import { SpeedInsights } from '@vercel/speed-insights/next';
@@ -19,8 +19,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'Archemist Studio OS',
-  description: 'Internal Management System for Architecture, Site, Procurement & HR',
+  title: 'Archemist Studio OS 2.0',
+  description: 'Enterprise Operations System for Architecture, Site, Procurement, HR & Commercials',
 };
 
 export default function RootLayout({
@@ -30,12 +30,13 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <body className={`${geistSans.variable} ${geistMono.variable} antialiased min-h-screen bg-[#E1D4C2] dark:bg-[#091311] text-[#053229] dark:text-[#E1D4C2] transition-colors duration-200`}>
+      <body className={`${geistSans.variable} ${geistMono.variable} antialiased min-h-screen bg-slate-50 dark:bg-[#081210] text-[#053229] dark:text-[#E1D4C2] transition-colors duration-200`}>
         <AuthProvider>
           <ThemeProvider>
             <RouteGuard>
-              <StudioNav />
-              {children}
+              <EnterpriseAppShell>
+                {children}
+              </EnterpriseAppShell>
             </RouteGuard>
             <Toaster
               position="bottom-right"

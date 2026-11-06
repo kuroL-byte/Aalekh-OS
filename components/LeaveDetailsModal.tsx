@@ -22,7 +22,8 @@ import {
   Send,
   Info,
   Edit2,
-  Save
+  Save,
+  Trash2
 } from 'lucide-react';
 
 export interface LeaveRequestRecord {
@@ -65,6 +66,7 @@ interface LeaveDetailsModalProps {
   isOpen: boolean;
   onClose: () => void;
   onDecisionMade?: (leaveId: string, decision: 'approved' | 'rejected' | 'hr_verified', daysCount: number, userId: string) => void;
+  onLeaveDeleted?: (leaveId: string) => void;
 }
 
 export default function LeaveDetailsModal({
@@ -72,6 +74,7 @@ export default function LeaveDetailsModal({
   isOpen,
   onClose,
   onDecisionMade,
+  onLeaveDeleted,
 }: LeaveDetailsModalProps) {
   const { user } = useAuth();
   const supabase = createClient();
@@ -326,6 +329,79 @@ export default function LeaveDetailsModal({
     } catch (err: any) {
       console.error('Rejection failed:', err);
       studioToast.error('Action Failed', err.message || 'Could not deny leave request.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDeleteLeaveFromModal = async () => {
+    if (!leave) return;
+    const isOwner = user?.id === (leave.user_id || leave.user?.id);
+    if (!isOwner && !isCEO && !isHR) {
+      studioToast.error('Unauthorized', 'You do not have permission to delete this leave request.');
+      return;
+    }
+
+    let confirmMsg = 'Are you sure you want to delete this leave application?';
+    if (leave.status === 'approved') {
+      const daysText = Number(leave.days_count) === 0.5 ? '0.5 day (Half Day)' : `${leave.days_count} day(s)`;
+      confirmMsg = `Are you sure you want to cancel and delete this APPROVED leave?\n\n• Schedule: ${leave.start_date} to ${leave.end_date}\n• Type: ${leave.leave_type}\n• Duration: ${daysText}\n\nAnnual quota will be restored by ${daysText}.`;
+    } else if (leave.status === 'hr_verified') {
+      confirmMsg = `This leave request has been verified by HR.\nAre you sure you want to cancel and delete it?`;
+    } else if (leave.status === 'rejected') {
+      confirmMsg = `Are you sure you want to delete this denied leave record from your history?`;
+    } else {
+      confirmMsg = `Are you sure you want to withdraw and delete this leave application?`;
+    }
+
+    if (!confirm(confirmMsg)) return;
+
+    setSubmitting(true);
+    try {
+      let success = false;
+      try {
+        const res = await fetch('/api/hr/delete-leave', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ leaveId: leave.id, userId: user?.id }),
+        });
+        const data = await res.json();
+        if (data.success) {
+          success = true;
+        }
+      } catch (apiErr) {
+        console.warn('API delete-leave failed, using direct client delete:', apiErr);
+      }
+
+      if (!success) {
+        const targetUserId = leave.user_id || leave.user?.id;
+        if (leave.status === 'approved' && targetUserId) {
+          const newTaken = Math.max(0, employeeProfile.leaves_taken - Number(leave.days_count));
+          await supabase.from('user_profiles').update({ leaves_taken: newTaken }).eq('id', targetUserId);
+        }
+        const { error } = await supabase.from('leave_requests').delete().eq('id', leave.id);
+        if (error) throw error;
+      }
+
+      studioToast.success(
+        leave.status === 'approved' ? 'Leave Cancelled & Quota Restored' : 'Leave Record Deleted',
+        leave.status === 'approved'
+          ? `${Number(leave.days_count) === 0.5 ? '0.5 day' : `${leave.days_count} day(s)`} has been refunded to the annual leave quota.`
+          : 'The leave application has been removed.'
+      );
+
+      if (onLeaveDeleted) {
+        onLeaveDeleted(leave.id);
+      }
+
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('archemist_leave_deleted', { detail: { id: leave.id } }));
+      }
+
+      onClose();
+    } catch (err: unknown) {
+      console.error('Delete from modal failed:', err);
+      studioToast.error('Action Failed', (err as Error)?.message || 'Could not delete leave request');
     } finally {
       setSubmitting(false);
     }
@@ -946,8 +1022,22 @@ export default function LeaveDetailsModal({
             FOOTER BAR
         ========================================================= */}
         <div className="bg-white border-t border-[#A78D78]/20 px-6 py-3.5 flex items-center justify-between gap-4 shrink-0">
-          <div className="text-[11px] font-mono text-[#355E58]">
-            Reference ID: <span className="font-bold text-[#053229]">{leave.id.slice(0, 8)}</span>
+          <div className="flex items-center gap-3">
+            {(user?.id === (leave.user_id || leave.user?.id) || isCEO || isHR) && (
+              <button
+                type="button"
+                onClick={handleDeleteLeaveFromModal}
+                disabled={submitting}
+                className="px-3 py-1.5 rounded-xl border border-rose-300 bg-rose-50 hover:bg-rose-100 active:scale-95 text-rose-700 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs disabled:opacity-50"
+                title="Delete this leave application"
+              >
+                <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+                <span>{leave.status === 'approved' ? 'Cancel & Restore Quota' : 'Delete Leave'}</span>
+              </button>
+            )}
+            <div className="text-[11px] font-mono text-[#355E58]">
+              Reference ID: <span className="font-bold text-[#053229]">{leave.id.slice(0, 8)}</span>
+            </div>
           </div>
 
           <button

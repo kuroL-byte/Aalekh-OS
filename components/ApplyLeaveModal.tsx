@@ -87,16 +87,90 @@ export default function ApplyLeaveModal({
     setReason('');
   };
 
-  const handleWithdrawRequest = async (requestId: string) => {
-    if (!confirm('Are you sure you want to withdraw this pending leave application?')) return;
+  const handleDeleteLeave = async (record: UserLeaveRecord) => {
+    let confirmMsg = 'Are you sure you want to delete this leave application?';
+    if (record.status === 'approved') {
+      const daysText = Number(record.days_count) === 0.5 ? '0.5 day (Half Day)' : `${record.days_count} day(s)`;
+      confirmMsg = `Are you sure you want to cancel and delete this APPROVED leave?\n\n• Schedule: ${record.start_date} to ${record.end_date}\n• Type: ${record.leave_type}\n• Duration: ${daysText}\n\nYour annual quota will be restored by ${daysText}.`;
+    } else if (record.status === 'hr_verified') {
+      confirmMsg = `This leave request has been verified by HR.\nAre you sure you want to cancel and delete it?`;
+    } else if (record.status === 'rejected') {
+      confirmMsg = `Are you sure you want to delete this denied leave record from your ledger?`;
+    } else {
+      confirmMsg = `Are you sure you want to withdraw and delete this pending leave application?`;
+    }
+
+    if (!confirm(confirmMsg)) return;
+
     try {
-      const { error } = await supabase.from('leave_requests').delete().eq('id', requestId);
-      if (error) throw error;
-      studioToast.success('Application Withdrawn', 'Your pending request has been cancelled.');
+      // 1. Attempt deletion via backend API
+      let success = false;
+      try {
+        const res = await fetch('/api/hr/delete-leave', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ leaveId: record.id, userId: user?.id }),
+        });
+        const data = await res.json();
+        if (data.success) {
+          success = true;
+        }
+      } catch (apiErr) {
+        console.warn('API delete-leave failed, using client fallback:', apiErr);
+      }
+
+      // 2. Direct client fallback if API was unavailable
+      if (!success) {
+        if (record.status === 'approved' && user?.id) {
+          const { data: prof } = await supabase
+            .from('user_profiles')
+            .select('leaves_taken')
+            .eq('id', user.id)
+            .maybeSingle();
+
+          const currentTaken = prof?.leaves_taken ?? leavesTaken ?? 0;
+          const newTaken = Math.max(0, currentTaken - Number(record.days_count));
+
+          let { error: profError } = await supabase
+            .from('user_profiles')
+            .update({ leaves_taken: newTaken })
+            .eq('id', user.id);
+
+          if (profError && (profError as any).code === '22P02') {
+            const roundedTaken = Math.ceil(newTaken);
+            await supabase
+              .from('user_profiles')
+              .update({ leaves_taken: roundedTaken })
+              .eq('id', user.id);
+          }
+          setLeavesTaken(newTaken);
+        }
+
+        const { error } = await supabase.from('leave_requests').delete().eq('id', record.id);
+        if (error) throw error;
+      }
+
+      // 3. Optimistic local update
+      setUserHistory((prev) => prev.filter((r) => r.id !== record.id));
+
+      if (record.status === 'approved') {
+        studioToast.success(
+          'Leave Cancelled & Quota Restored',
+          `${Number(record.days_count) === 0.5 ? '0.5 day' : `${record.days_count} day(s)`} has been refunded to your annual leave quota.`
+        );
+      } else {
+        studioToast.success('Leave Record Deleted', 'The leave application has been removed from your ledger.');
+      }
+
       await refreshUserData();
       if (onSubmitted) onSubmitted();
+
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('archemist_leave_deleted', { detail: { id: record.id } }));
+      }
     } catch (err: unknown) {
-      studioToast.error('Action Failed', (err as Error)?.message || 'Could not withdraw request');
+      console.error('Delete leave failed:', err);
+      studioToast.error('Action Failed', (err as Error)?.message || 'Could not delete leave request');
     }
   };
 
@@ -638,35 +712,49 @@ export default function ApplyLeaveModal({
                             <span className="text-[#A78D78] font-mono">
                               Audit Record ID: {item.id.slice(0, 8)}...
                             </span>
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-1.5 sm:gap-2">
                               {item.status === 'pending' && (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleStartEdit(item);
-                                    }}
-                                    className="px-2 py-0.5 text-[10px] font-bold text-[#053229] hover:bg-white rounded-lg border border-[#A78D78]/30 transition-all flex items-center gap-1 cursor-pointer"
-                                    title="Edit pending application"
-                                  >
-                                    <Edit2 className="w-3 h-3 text-[#72B0AB]" />
-                                    <span>Edit</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleWithdrawRequest(item.id);
-                                    }}
-                                    className="px-2 py-0.5 text-[10px] font-bold text-red-700 hover:bg-red-50 rounded-lg border border-red-200 transition-all flex items-center gap-1 cursor-pointer"
-                                    title="Withdraw application"
-                                  >
-                                    <Trash2 className="w-3 h-3 text-red-500" />
-                                    <span>Withdraw</span>
-                                  </button>
-                                </>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleStartEdit(item);
+                                  }}
+                                  className="px-2 py-0.5 text-[10px] font-bold text-[#053229] hover:bg-white rounded-lg border border-[#A78D78]/30 transition-all flex items-center gap-1 cursor-pointer"
+                                  title="Edit pending application"
+                                >
+                                  <Edit2 className="w-3 h-3 text-[#72B0AB]" />
+                                  <span>Edit</span>
+                                </button>
                               )}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleDeleteLeave(item);
+                                }}
+                                className="px-2 py-0.5 text-[10px] font-bold text-red-700 hover:text-white hover:bg-red-600 rounded-lg border border-red-200 transition-all flex items-center gap-1 cursor-pointer shadow-2xs"
+                                title={
+                                  item.status === 'approved'
+                                    ? 'Cancel approved leave and restore quota balance'
+                                    : item.status === 'hr_verified'
+                                    ? 'Cancel HR-verified leave request'
+                                    : item.status === 'rejected'
+                                    ? 'Delete denied leave record'
+                                    : 'Withdraw and delete pending application'
+                                }
+                              >
+                                <Trash2 className="w-3 h-3 text-red-500 hover:text-white" />
+                                <span>
+                                  {item.status === 'approved'
+                                    ? 'Cancel & Restore'
+                                    : item.status === 'pending'
+                                    ? 'Withdraw'
+                                    : item.status === 'hr_verified'
+                                    ? 'Cancel Request'
+                                    : 'Delete'}
+                                </span>
+                              </button>
                               <button
                                 type="button"
                                 onClick={(e) => {
@@ -685,7 +773,7 @@ export default function ApplyLeaveModal({
                                   });
                                   setIsDetailsModalOpen(true);
                                 }}
-                                className="text-[#053229] font-bold hover:underline flex items-center gap-1 cursor-pointer ml-1"
+                                className="text-[#053229] font-bold hover:underline flex items-center gap-1 cursor-pointer ml-1 text-[10px] sm:text-xs"
                               >
                                 <span>View Dossier</span>
                                 <ExternalLink className="w-3 h-3 text-[#72B0AB]" />
@@ -725,6 +813,13 @@ export default function ApplyLeaveModal({
         onClose={() => {
           setIsDetailsModalOpen(false);
           setSelectedLeaveForDetails(null);
+        }}
+        onLeaveDeleted={(deletedId) => {
+          setIsDetailsModalOpen(false);
+          setSelectedLeaveForDetails(null);
+          setUserHistory((prev) => prev.filter((r) => r.id !== deletedId));
+          refreshUserData();
+          if (onSubmitted) onSubmitted();
         }}
       />
     </>

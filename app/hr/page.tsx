@@ -3631,6 +3631,11 @@ export default function PeopleAndHRHub() {
           setSelectedLeaveForModal(null);
           loadHRData();
         }}
+        onLeaveDeleted={() => {
+          setIsLeaveDetailsModalOpen(false);
+          setSelectedLeaveForModal(null);
+          loadHRData();
+        }}
       />
 
       {/* ONBOARD NEW EMPLOYEE MODAL */}

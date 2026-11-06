@@ -4331,6 +4331,11 @@ export default function CEODashboardMaster() {
           setSelectedLeaveForModal(null);
           fetchPendingLeaves();
         }}
+        onLeaveDeleted={() => {
+          setIsLeaveDetailsModalOpen(false);
+          setSelectedLeaveForModal(null);
+          fetchPendingLeaves();
+        }}
       />
 
       <DailyTasksModal
