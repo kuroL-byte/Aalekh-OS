@@ -7,6 +7,7 @@ import EnterpriseAppShell from '@/components/EnterpriseAppShell';
 import RouteGuard from '@/components/RouteGuard';
 import { Toaster } from 'sonner';
 import { SpeedInsights } from '@vercel/speed-insights/next';
+import { Analytics } from '@vercel/analytics/next';
 
 const geistSans = Geist({
   variable: '--font-geist-sans',
@@ -54,6 +55,8 @@ export default function RootLayout({
             />
           </ThemeProvider>
         </AuthProvider>
+        <Analytics />
+        <SpeedInsights />
       </body>
     </html>
   );
