@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabaseClient';
 import { studioToast } from '@/lib/toast';
 import { getDepartmentHome } from '@/context/AuthContext';
+import { logUserAuthEvent } from '@/lib/authLogger';
 import { Loader2, Eye, EyeOff } from 'lucide-react';
 
 export default function LoginPage() {
@@ -40,6 +41,19 @@ export default function LoginPage() {
 
         const resolvedDept = (profile?.department || data.user.user_metadata?.department || '').toLowerCase().trim();
         const targetRoute = getDepartmentHome(resolvedDept);
+
+        // Mark session in sessionStorage so AuthContext does not double-log
+        if (typeof window !== 'undefined') {
+          sessionStorage.setItem(`archemist_logged_session_${data.user.id}`, data.session?.access_token || 'active');
+        }
+
+        // Record audit LOGIN event
+        await logUserAuthEvent(
+          data.user.id,
+          data.user.email || email.trim(),
+          profile?.full_name || data.user.user_metadata?.full_name || (data.user.email || email).split('@')[0],
+          'LOGIN'
+        );
 
         studioToast.success('Welcome back', profile?.full_name || 'Signed in successfully');
 

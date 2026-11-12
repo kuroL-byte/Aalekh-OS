@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabaseClient';
+import { logUserAuthEvent } from '@/lib/authLogger';
 
 export interface UserProfile {
   id: string;
@@ -133,8 +134,31 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
 
     initAuth();
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (_event, session) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
       if (session?.user) {
+        // Log SIGNED_IN event if not already tracked in the current browser session
+        if (event === 'SIGNED_IN') {
+          const sessionKey = `archemist_logged_session_${session.user.id}`;
+          const isAlreadyLogged = typeof window !== 'undefined' && sessionStorage.getItem(sessionKey);
+          if (!isAlreadyLogged) {
+            if (typeof window !== 'undefined') {
+              sessionStorage.setItem(sessionKey, session.access_token);
+            }
+            const { data: profile } = await supabase
+              .from('user_profiles')
+              .select('full_name')
+              .eq('id', session.user.id)
+              .maybeSingle();
+
+            await logUserAuthEvent(
+              session.user.id,
+              session.user.email || '',
+              profile?.full_name || session.user.user_metadata?.full_name,
+              'LOGIN'
+            );
+          }
+        }
+
         await fetchProfile(
           session.user.id,
           session.user.email || '',
@@ -153,6 +177,10 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
 
   const signOut = async () => {
     try {
+      // Record audit LOGOUT event before session teardown
+      if (user) {
+        await logUserAuthEvent(user.id, user.email, user.full_name, 'LOGOUT');
+      }
       await supabase.auth.signOut({ scope: 'local' });
     } catch (err) {
       console.error('Sign-out error:', err);

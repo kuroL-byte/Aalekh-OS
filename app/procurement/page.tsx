@@ -25,10 +25,12 @@ import {
   UserCheck,
   Trash2,
   StickyNote,
-  ListTodo
+  ListTodo,
+  CalendarDays
 } from 'lucide-react';
 import ProjectNotesModal from '@/components/ProjectNotesModal';
 import DailyTasksModal from '@/components/DailyTasksModal';
+import EmployeePersonalCalendar from '@/components/EmployeePersonalCalendar';
 
 interface Project {
   id: string;
@@ -92,7 +94,7 @@ export default function ProcurementMaster() {
   const { user, loading: authLoading } = useAuth();
   const supabase = createClient();
 
-  const [activeTab, setActiveTab] = useState<'deliveries' | 'contractors' | 'specs' | 'vendors'>('deliveries');
+  const [activeTab, setActiveTab] = useState<'deliveries' | 'contractors' | 'specs' | 'vendors' | 'attendance'>('deliveries');
   const [projects, setProjects] = useState<Project[]>([]);
   const [contractors, setContractors] = useState<Contractor[]>([]);
   const [deliveries, setDeliveries] = useState<Delivery[]>([]);
@@ -546,11 +548,34 @@ export default function ProcurementMaster() {
           <Briefcase className="w-3.5 h-3.5" />
           <span>Vendors ({projectVendors.length})</span>
         </button>
+
+        <button
+          onClick={() => setActiveTab('attendance')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${activeTab === 'attendance'
+            ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
+            : 'bg-white border border-[#A78D78]/30 text-[#355E58] hover:bg-[#FAF8F5]'
+            }`}
+        >
+          <CalendarDays className="w-3.5 h-3.5" />
+          <span>My Attendance &amp; Duty Calendar</span>
+        </button>
       </div>
 
       {loading ? (
         <div className="flex items-center justify-center py-24 text-xs font-mono font-bold text-[#355E58]">
           <Clock className="w-5 h-5 animate-spin mr-2 text-[#72B0AB]" /> Synchronizing Procurement Registers...
+        </div>
+      ) : activeTab === 'attendance' ? (
+        <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-6 shadow-xs">
+          <div className="mb-4 pb-3 border-b border-[#A78D78]/20 flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-bold text-[#053229]">Procurement Desk &bull; Personal Attendance &amp; Coverage</h2>
+              <p className="text-xs text-[#355E58]">Monthly check-in/checkout hours, absent colleague coverage, and task warnings</p>
+            </div>
+          </div>
+          <EmployeePersonalCalendar
+            onOpenDailyTasks={() => setIsDailyTasksOpen(true)}
+          />
         </div>
       ) : (
         <>

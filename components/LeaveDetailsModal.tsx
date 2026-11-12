@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { createClient } from '@/lib/supabaseClient';
 import { useAuth } from '@/context/AuthContext';
 import { studioToast } from '@/lib/toast';
+import { extractDelegationInfo, getCleanReason } from '@/lib/delegationUtils';
 import {
   X,
   User,
@@ -23,7 +24,9 @@ import {
   Info,
   Edit2,
   Save,
-  Trash2
+  Trash2,
+  UserCheck,
+  UserX
 } from 'lucide-react';
 
 export interface LeaveRequestRecord {
@@ -37,6 +40,10 @@ export interface LeaveRequestRecord {
   status: 'pending' | 'hr_verified' | 'approved' | 'rejected' | string;
   reviewed_by?: string | null;
   created_at: string;
+  delegated_to_id?: string | null;
+  delegated_to_name?: string | null;
+  delegation_notes?: string | null;
+  delegation_status?: 'pending' | 'accepted' | 'declined' | string | null;
   staff?: {
     full_name?: string;
     department?: string;
@@ -98,6 +105,10 @@ export default function LeaveDetailsModal({
     allocated_leaves_per_year: 18,
     leaves_taken: 0,
   });
+
+  // Dynamic delegation status state (in case user accepts/declines inside modal)
+  const [delegationStatusState, setDelegationStatusState] = useState<string | null>(null);
+  const [delegationActionLoading, setDelegationActionLoading] = useState(false);
 
   const userDept = (user?.department || '').toLowerCase().trim();
   const isCEO = userDept === 'ceo' || userDept === 'super_admin';
@@ -162,9 +173,66 @@ export default function LeaveDetailsModal({
   const remainingQuota = employeeProfile.allocated_leaves_per_year - employeeProfile.leaves_taken;
   const isExceeded = leave.status === 'pending' && leave.days_count > remainingQuota;
 
+  const delegation = extractDelegationInfo(leave);
+  const currentDelegationStatus = delegationStatusState || delegation.delegation_status;
+  const isDelegationAccepted = currentDelegationStatus === 'accepted';
+  const isDelegationPending = currentDelegationStatus === 'pending';
+  const isDelegationDeclined = currentDelegationStatus === 'declined';
+  const isCurrentUserDelegated = !!user?.id && delegation.delegated_to_id === user.id;
+
+  const handleRespondDelegation = async (decision: 'accepted' | 'declined') => {
+    if (!leave?.id || !user?.id) return;
+    setDelegationActionLoading(true);
+    try {
+      const res = await fetch('/api/hr/delegation', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          leaveId: leave.id,
+          decision,
+          userId: user.id,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to update delegation status');
+      }
+
+      setDelegationStatusState(decision);
+      if (leave) {
+        (leave as any).delegation_status = decision;
+      }
+
+      if (decision === 'accepted') {
+        studioToast.success(
+          'Handover Accepted',
+          `You have accepted responsibility coverage for ${staffName}. HR can now verify this application.`
+        );
+      } else {
+        studioToast.info(
+          'Handover Declined',
+          `You declined handover coverage. ${staffName} will need to re-delegate duties.`
+        );
+      }
+    } catch (err: any) {
+      console.error('Failed to respond to delegation:', err);
+      studioToast.error('Delegation Action Failed', err.message || 'Could not update delegation');
+    } finally {
+      setDelegationActionLoading(false);
+    }
+  };
+
   const handleHRVerify = async () => {
     if (!isHR && !isCEO) {
       studioToast.error('Unauthorized', 'Only HR or Executive Leadership can verify leave applications.');
+      return;
+    }
+
+    if (!isDelegationAccepted) {
+      studioToast.error(
+        'Delegation Incomplete',
+        `Cannot verify or send to CEO: ${delegation.delegated_to_name || 'The delegated colleague'} has not accepted handover duties yet.`
+      );
       return;
     }
 
@@ -217,6 +285,13 @@ export default function LeaveDetailsModal({
         'Only the Chief Executive Officer or Super Admin can grant final leave approval and deduct quota.'
       );
       return;
+    }
+
+    if (!isDelegationAccepted) {
+      const proceed = window.confirm(
+        `Warning: Handover responsibilities have NOT been accepted by ${delegation.delegated_to_name || 'the delegated colleague'} (status: ${currentDelegationStatus}). Do you still wish to approve this leave?`
+      );
+      if (!proceed) return;
     }
 
     setSubmitting(true);
@@ -851,13 +926,107 @@ export default function LeaveDetailsModal({
             )}
           </div>
 
+          {/* Work Delegation & Colleague Handover Card */}
+          <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-5 shadow-2xs space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <UserCheck className="w-4 h-4 text-[#72B0AB]" />
+                <h4 className="text-xs font-bold uppercase tracking-wider text-[#053229]">
+                  Work Delegation &amp; Colleague Handover
+                </h4>
+              </div>
+              <div>
+                {currentDelegationStatus === 'accepted' ? (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
+                    <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                    Handover Accepted
+                  </span>
+                ) : currentDelegationStatus === 'declined' ? (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-300">
+                    <XCircle className="w-3 h-3 text-rose-600" />
+                    Handover Declined
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                    <Clock className="w-3 h-3 text-amber-600" />
+                    Awaiting Handover Acceptance
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 bg-[#FAF8F5] border border-[#A78D78]/20 rounded-xl text-xs">
+              <div>
+                <span className="text-[10px] font-mono text-[#A78D78] uppercase block">Designated Colleague</span>
+                <span className="font-bold text-[#053229]">
+                  {delegation.delegated_to_name ? (
+                    <>@{delegation.delegated_to_name}</>
+                  ) : (
+                    <span className="text-amber-700 italic">No colleague tagged</span>
+                  )}
+                </span>
+              </div>
+              <div>
+                <span className="text-[10px] font-mono text-[#A78D78] uppercase block">Delegation Status</span>
+                <span className={`font-semibold capitalize ${
+                  currentDelegationStatus === 'accepted' ? 'text-emerald-700' :
+                  currentDelegationStatus === 'declined' ? 'text-rose-700' : 'text-amber-700'
+                }`}>
+                  {currentDelegationStatus === 'accepted' ? 'Accepted & Active' :
+                   currentDelegationStatus === 'declined' ? 'Declined by Colleague' :
+                   'Pending Colleague Acceptance'}
+                </span>
+              </div>
+              <div className="sm:col-span-2 pt-1 border-t border-[#A78D78]/15">
+                <span className="text-[10px] font-mono text-[#A78D78] uppercase block mb-1">Handover Notes &amp; Assigned Duties</span>
+                <p className="text-xs text-[#053229] whitespace-pre-wrap leading-relaxed">
+                  {delegation.delegation_notes ? delegation.delegation_notes : <span className="text-zinc-400 italic">No specific handover duties specified.</span>}
+                </p>
+              </div>
+            </div>
+
+            {/* If currently logged-in user is the tagged colleague and status is pending */}
+            {isCurrentUserDelegated && isDelegationPending && (
+              <div className="p-3.5 bg-amber-50/80 border border-amber-300 rounded-xl space-y-2.5">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
+                  <p className="text-xs font-bold text-amber-950">
+                    You have been tagged to cover duties during {staffName}&apos;s absence.
+                  </p>
+                </div>
+                <p className="text-[11px] text-amber-900 leading-snug">
+                  Please review the handover notes above. HR cannot verify and the CEO cannot approve this leave until you accept responsibility.
+                </p>
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => handleRespondDelegation('accepted')}
+                    disabled={delegationActionLoading}
+                    className="px-3.5 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>{delegationActionLoading ? 'Processing...' : 'Accept Handover Responsibilities'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRespondDelegation('declined')}
+                    disabled={delegationActionLoading}
+                    className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 rounded-lg text-xs font-bold transition-all cursor-pointer disabled:opacity-50"
+                  >
+                    Decline Handover
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* Detailed Reason Box */}
           <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-5 shadow-2xs space-y-2.5">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <FileText className="w-4 h-4 text-[#72B0AB]" />
                 <h4 className="text-xs font-bold uppercase tracking-wider text-[#053229]">
-                  Detailed Statement of Reason & Operational Handover
+                  Detailed Statement of Reason
                 </h4>
               </div>
               <span className="text-[10px] font-mono text-[#A78D78]">
@@ -866,7 +1035,7 @@ export default function LeaveDetailsModal({
             </div>
 
             <div className="p-4 bg-[#FAF8F5] border border-[#A78D78]/20 rounded-xl text-xs text-[#053229] whitespace-pre-wrap leading-relaxed font-sans">
-              {leave.reason ? leave.reason : <span className="text-zinc-400 italic">No detailed reason provided.</span>}
+              {getCleanReason(leave.reason) ? getCleanReason(leave.reason) : <span className="text-zinc-400 italic">No detailed reason provided.</span>}
             </div>
           </div>
 
@@ -876,9 +1045,28 @@ export default function LeaveDetailsModal({
               <div className="flex items-center gap-2">
                 <Shield className="w-4 h-4 text-cyan-800" />
                 <h4 className="text-xs font-bold uppercase tracking-wider text-cyan-950">
-                  HR Review & Verification Desk
+                  HR Review &amp; Verification Desk
                 </h4>
               </div>
+
+              {!isDelegationAccepted ? (
+                <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl flex items-start gap-2.5 text-xs text-amber-950">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <div>
+                    <strong className="block font-bold">Delegation Gate Enforced</strong>
+                    <span>
+                      This application cannot be verified or sent to the CEO until <strong>{delegation.delegated_to_name ? `@${delegation.delegated_to_name}` : 'the nominated colleague'}</strong> accepts the delegated duties. Current status: <em>{currentDelegationStatus}</em>.
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center gap-2 text-xs text-emerald-950">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>
+                    Delegated duties accepted by <strong>@{delegation.delegated_to_name}</strong>. Ready for HR verification.
+                  </span>
+                </div>
+              )}
 
               <p className="text-xs text-cyan-900 leading-relaxed">
                 Verifying validates that <strong>{staffName}</strong> has sufficient leave balance and meets studio policies. 
@@ -915,8 +1103,9 @@ export default function LeaveDetailsModal({
                 <button
                   type="button"
                   onClick={handleHRVerify}
-                  disabled={submitting}
-                  className="px-5 py-2 bg-cyan-700 hover:bg-cyan-800 active:scale-95 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+                  disabled={submitting || !isDelegationAccepted}
+                  title={!isDelegationAccepted ? 'Colleague must accept delegated duties first' : undefined}
+                  className="px-5 py-2 bg-cyan-700 hover:bg-cyan-800 active:scale-95 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
                 >
                   <Check className="w-3.5 h-3.5 text-cyan-200" />
                   <span>{submitting ? 'Processing...' : 'Verify Application (Send to CEO)'}</span>

@@ -17,7 +17,8 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  RefreshCw
+  RefreshCw,
+  AlertTriangle
 } from 'lucide-react';
 
 interface DailyTasksModalProps {
@@ -513,6 +514,21 @@ export default function DailyTasksModal({
               <Sparkles className="w-4 h-4 text-emerald-600 shrink-0" />
               <span>Outstanding! All tasks for this date are checked off.</span>
             </div>
+          )}
+        </div>
+
+        {/* Studio Policy Compliance Advisory */}
+        <div className="px-6 py-2.5 bg-amber-50/80 border-b border-amber-200/80 flex items-center justify-between gap-3 text-xs text-amber-950 shrink-0">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+            <span className="leading-snug">
+              <strong>Daily Tasks Advisory:</strong> Please log your daily tasks for studio visibility. Your login still records attendance, while missing task entries display a <strong>Compliance Warning</strong> on your schedule.
+            </span>
+          </div>
+          {totalTasks === 0 && isSelectedDateToday && (
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-amber-200 text-amber-900 border border-amber-300 shrink-0 uppercase">
+              Reminder
+            </span>
           )}
         </div>
 

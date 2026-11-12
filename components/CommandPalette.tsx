@@ -104,7 +104,7 @@ export default function CommandPalette({
 
         if (cpData) {
           cpData.forEach((cp) => {
-            if (!combined.some((item) => item.name.toLowerCase() === (cp.project_name || '').toLowerCase())) {
+            if (!combined.some((item) => item.id === cp.id || item.name.toLowerCase().trim() === (cp.project_name || '').toLowerCase().trim())) {
               combined.push({
                 id: cp.id,
                 name: cp.project_name || cp.company_name || 'Pipeline Commission',

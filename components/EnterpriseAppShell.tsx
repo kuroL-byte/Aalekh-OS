@@ -13,6 +13,8 @@ import DailyTasksModal from './DailyTasksModal';
 import ThemeSettingsModal from './ThemeSettingsModal';
 import AboutSystemModal from './AboutSystemModal';
 import SecuritySettingsModal from './SecuritySettingsModal';
+import EmployeePersonalCalendar from './EmployeePersonalCalendar';
+import { CalendarDays, X } from 'lucide-react';
 import { DailyTask } from '@/app/api/tasks/daily/route';
 import { EmployeeLeaveNotification } from './EmployeeNotificationCenter';
 
@@ -39,6 +41,7 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
   const [leaveModalTab, setLeaveModalTab] = useState<'apply' | 'history'>('history');
   const [isDailyTasksOpen, setIsDailyTasksOpen] = useState<boolean>(false);
   const [isSecurityModalOpen, setIsSecurityModalOpen] = useState<boolean>(false);
+  const [isPersonalCalendarOpen, setIsPersonalCalendarOpen] = useState<boolean>(false);
 
   // Overtime state
   const [isOvertimeActive, setIsOvertimeActive] = useState<boolean>(false);
@@ -273,6 +276,7 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
             activeDailyTasksCount={activeDailyTasksCount}
             isOvertimeActive={isOvertimeActive}
             onOpenSecurityModal={() => setIsSecurityModalOpen(true)}
+            onOpenPersonalCalendar={() => setIsPersonalCalendarOpen(true)}
           />
 
           {/* Page Canvas */}
@@ -317,6 +321,44 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
         isOpen={isSecurityModalOpen}
         onClose={() => setIsSecurityModalOpen(false)}
       />
+
+      {/* Employee Personal Attendance & Schedule Calendar Modal */}
+      {isPersonalCalendarOpen && (
+        <div className="fixed inset-0 z-[115] bg-[#053229]/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 animate-in fade-in duration-150">
+          <div className="bg-white dark:bg-[#091513] border border-[#A78D78]/30 rounded-3xl w-full max-w-5xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150">
+            <div className="px-6 py-4 bg-gradient-to-r from-[#053229] to-[#074337] text-[#E1D4C2] flex items-center justify-between shrink-0 border-b border-[#A78D78]/20">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-[#72B0AB]/20 border border-[#72B0AB]/40 text-[#72B0AB] flex items-center justify-center">
+                  <CalendarDays className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-base text-[#E1D4C2]">My Attendance, Schedule &amp; Coverage</h3>
+                  <p className="text-xs text-[#BCDDDC] font-mono">Daily check-in / check-out records and delegated duty assignments</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsPersonalCalendarOpen(false)}
+                className="p-1.5 rounded-xl hover:bg-[#355E58]/50 text-[#E1D4C2] transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+              <EmployeePersonalCalendar
+                onOpenDailyTasks={() => {
+                  setIsPersonalCalendarOpen(false);
+                  setIsDailyTasksOpen(true);
+                }}
+                onOpenLeaveModal={() => {
+                  setIsPersonalCalendarOpen(false);
+                  setIsLeaveModalOpen(true);
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Theme Settings & System Info Modals */}
       <ThemeSettingsModal />

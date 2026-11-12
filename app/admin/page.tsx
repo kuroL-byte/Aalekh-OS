@@ -32,9 +32,11 @@ import {
   Layers,
   Check,
   X,
-  ListTodo
+  ListTodo,
+  CalendarDays
 } from 'lucide-react';
 import DailyTasksModal from '@/components/DailyTasksModal';
+import EmployeePersonalCalendar from '@/components/EmployeePersonalCalendar';
 
 export type FundCategory = 'Petty Cash' | 'Daily Needs' | 'Office Supplies' | 'Maintenance' | 'Emergency';
 export type FundStatus = 'PENDING_HR' | 'PENDING_CEO' | 'APPROVED' | 'REJECTED';
@@ -176,7 +178,7 @@ export default function AdminDepartmentPage() {
   const supabase = createClient();
 
   // Active view tab
-  const [activeTab, setActiveTab] = useState<'requests' | 'spends' | 'policy'>('requests');
+  const [activeTab, setActiveTab] = useState<'requests' | 'spends' | 'policy' | 'attendance'>('requests');
 
   // Fund Requests Data & Filters
   const [requests, setRequests] = useState<FundRequestItem[]>([]);
@@ -694,7 +696,7 @@ export default function AdminDepartmentPage() {
       
       {/* Top Banner & Hub Identity */}
       <div className="bg-[#053229] dark:bg-[#091513] text-[#E1D4C2] border-b border-[#A78D78]/30 px-4 sm:px-6 lg:px-8 py-7 shadow-md">
-        <div className="max-w-7xl mx-auto flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+        <div className="w-full flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2.5">
               <div className="p-2.5 rounded-2xl bg-[#72B0AB]/20 border border-[#72B0AB]/40 text-[#72B0AB]">
@@ -758,7 +760,7 @@ export default function AdminDepartmentPage() {
         </div>
       </div>
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-6 space-y-6">
+      <div className="w-full px-4 sm:px-6 lg:px-8 mt-6 space-y-6">
 
         {/* 4 KPI Metric Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -890,6 +892,19 @@ export default function AdminDepartmentPage() {
               <ShieldCheck className="w-3.5 h-3.5 text-[#72B0AB]" />
               <span>Governance &amp; Limits</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('attendance')}
+              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
+                activeTab === 'attendance'
+                  ? 'bg-[#053229] text-[#E1D4C2] shadow-sm'
+                  : 'bg-white dark:bg-[#121c19] text-[#355E58] dark:text-[#BCDDDC] border border-[#A78D78]/20 hover:border-[#72B0AB]'
+              }`}
+            >
+              <CalendarDays className="w-3.5 h-3.5 text-[#72B0AB]" />
+              <span>My Attendance &amp; Duty Calendar</span>
+            </button>
           </div>
 
           <div className="flex items-center gap-2 text-xs font-mono text-[#A78D78]">
@@ -899,6 +914,25 @@ export default function AdminDepartmentPage() {
             </span>
           </div>
         </div>
+
+        {/* View: Personal Attendance & Duty Calendar */}
+        {activeTab === 'attendance' && (
+          <div className="bg-white dark:bg-[#091513] border border-[#A78D78]/25 rounded-3xl p-6 shadow-xs">
+            <div className="mb-4 pb-3 border-b border-[#A78D78]/20 flex items-center justify-between">
+              <div>
+                <h2 className="text-sm font-bold text-[#053229] dark:text-[#E1D4C2]">
+                  Admin &amp; Operations &bull; Personal Attendance &amp; Delegated Coverage
+                </h2>
+                <p className="text-xs text-[#355E58] dark:text-[#BCDDDC]">
+                  Monthly check-in/checkout hours, absent colleague coverage, and daily task compliance warnings
+                </p>
+              </div>
+            </div>
+            <EmployeePersonalCalendar
+              onOpenDailyTasks={() => setIsDailyTasksOpen(true)}
+            />
+          </div>
+        )}
 
         {/* View 1: Fund Approval Pipeline */}
         {activeTab === 'requests' && (

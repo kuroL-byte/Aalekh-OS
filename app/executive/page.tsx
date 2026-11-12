@@ -47,7 +47,7 @@ export default function CEOExecutiveHome() {
   }, []);
 
   return (
-    <div className="max-w-7xl mx-auto p-6 space-y-8">
+    <div className="w-full p-6 space-y-8">
       
       {/* MORNING BRIEFING BANNER */}
       <div className="relative overflow-hidden bg-linear-to-r from-gray-900 via-gray-800 to-black text-white p-8 rounded-2xl border border-gray-800 shadow-xl">

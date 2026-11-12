@@ -307,8 +307,22 @@ export default function MemberAttendanceCalendar({
       };
     }
 
+    // For today: if no login record exists yet, leave check-in/out blank as '—'
+    if (dateStr === todayStr) {
+      return {
+        tag: '—' as const,
+        label: 'Awaiting Login',
+        color: 'bg-zinc-50 text-zinc-600 border-zinc-200',
+        badgeBg: 'bg-zinc-200 text-zinc-600',
+        check_in: '—',
+        check_out: '—',
+        verified: false,
+        notes: 'No system login recorded yet today',
+      };
+    }
+
     // Default for past working days: Present
-    if (dateStr <= todayStr) {
+    if (dateStr < todayStr) {
       return {
         tag: 'P' as const,
         label: 'Present',
@@ -511,6 +525,80 @@ export default function MemberAttendanceCalendar({
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
             <span>{selectedStaff?.full_name || 'Staff Member'}</span>
           </span>
+        </div>
+      </div>
+
+      {/* TEAM MEMBER DIRECTORY CAROUSEL (Positioned Above Calendar) */}
+      <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-5 shadow-xs space-y-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Users2 className="w-4 h-4 text-[#72B0AB]" />
+            <h4 className="font-bold text-sm text-[#053229]">Team Member Directory</h4>
+            <span className="text-[10px] font-mono text-[#A78D78]">
+              (Select a team member to inspect their calendar)
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-[#355E58] absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                placeholder="Find member..."
+                value={memberSearch}
+                onChange={(e) => setMemberSearch(e.target.value)}
+                className="pl-8 pr-3 py-1 bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs text-[#053229] focus:outline-none"
+              />
+            </div>
+
+            <select
+              value={deptFilter}
+              onChange={(e) => setDeptFilter(e.target.value)}
+              className="px-2.5 py-1 bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none cursor-pointer"
+            >
+              <option value="all">All Departments</option>
+              <option value="architecture">Architecture</option>
+              <option value="site_engineering">Civil &amp; Site</option>
+              <option value="procurement">Procurement</option>
+              <option value="hr">People &amp; HR</option>
+              <option value="design">Interior Design</option>
+            </select>
+          </div>
+        </div>
+
+        {/* Horizontal Carousel */}
+        <div className="flex items-center gap-3 overflow-x-auto pb-2 scrollbar-thin">
+          {filteredTeamMembers.map((staff) => {
+            const isSelected = selectedStaffId === staff.id;
+            return (
+              <button
+                key={staff.id}
+                type="button"
+                onClick={() => setSelectedStaffId(staff.id)}
+                className={`flex items-center gap-3 p-3 rounded-2xl border transition-all shrink-0 cursor-pointer text-left min-w-[210px] ${
+                  isSelected
+                    ? 'bg-[#053229] text-[#E1D4C2] border-[#053229] shadow-md ring-2 ring-[#72B0AB]/40'
+                    : 'bg-white text-[#053229] border-[#A78D78]/30 hover:border-[#053229]/40 hover:bg-[#FAF8F5]'
+                }`}
+              >
+                <div
+                  className={`w-9 h-9 rounded-full flex items-center justify-center font-bold text-xs uppercase font-mono shrink-0 shadow-xs ${
+                    isSelected ? 'bg-[#72B0AB] text-[#053229]' : 'bg-[#053229] text-[#E1D4C2]'
+                  }`}
+                >
+                  {staff.full_name?.charAt(0) || 'S'}
+                </div>
+                <div className="truncate">
+                  <div className={`font-bold text-xs truncate ${isSelected ? 'text-[#E1D4C2]' : 'text-[#053229]'}`}>
+                    {staff.full_name}
+                  </div>
+                  <div className={`text-[10px] font-mono truncate ${isSelected ? 'text-[#BCDDDC]' : 'text-[#A78D78]'}`}>
+                    {staff.designation || 'Staff'} &bull; {staff.department.replace('_', ' ').toUpperCase()}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -816,80 +904,6 @@ export default function MemberAttendanceCalendar({
             </div>
           </div>
 
-        </div>
-      </div>
-
-      {/* BOTTOM SECTION 1: Team Member Avatar Switcher Carousel */}
-      <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-5 shadow-xs space-y-3.5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Users2 className="w-4 h-4 text-[#72B0AB]" />
-            <h4 className="font-bold text-sm text-[#053229]">Team Member Directory</h4>
-            <span className="text-[10px] font-mono text-[#A78D78]">
-              (Click any staff member to view individual monthly calendar)
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-[#355E58] absolute left-2.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                placeholder="Find member..."
-                value={memberSearch}
-                onChange={(e) => setMemberSearch(e.target.value)}
-                className="pl-8 pr-3 py-1 bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs text-[#053229] focus:outline-none"
-              />
-            </div>
-
-            <select
-              value={deptFilter}
-              onChange={(e) => setDeptFilter(e.target.value)}
-              className="px-2.5 py-1 bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none cursor-pointer"
-            >
-              <option value="all">All Departments</option>
-              <option value="architecture">Architecture</option>
-              <option value="site_engineering">Civil &amp; Site</option>
-              <option value="procurement">Procurement</option>
-              <option value="hr">People &amp; HR</option>
-              <option value="design">Interior Design</option>
-            </select>
-          </div>
-        </div>
-
-        {/* Horizontal Carousel */}
-        <div className="flex items-center gap-3 overflow-x-auto pb-2 scrollbar-thin">
-          {filteredTeamMembers.map((staff) => {
-            const isSelected = selectedStaffId === staff.id;
-            return (
-              <button
-                key={staff.id}
-                type="button"
-                onClick={() => setSelectedStaffId(staff.id)}
-                className={`flex items-center gap-3 p-3 rounded-2xl border transition-all shrink-0 cursor-pointer text-left min-w-[210px] ${
-                  isSelected
-                    ? 'bg-[#053229] text-[#E1D4C2] border-[#053229] shadow-md ring-2 ring-[#72B0AB]/40'
-                    : 'bg-white text-[#053229] border-[#A78D78]/30 hover:border-[#053229]/40 hover:bg-[#FAF8F5]'
-                }`}
-              >
-                <div
-                  className={`w-9 h-9 rounded-full flex items-center justify-center font-bold text-xs uppercase font-mono shrink-0 shadow-xs ${
-                    isSelected ? 'bg-[#72B0AB] text-[#053229]' : 'bg-[#053229] text-[#E1D4C2]'
-                  }`}
-                >
-                  {staff.full_name?.charAt(0) || 'S'}
-                </div>
-                <div className="truncate">
-                  <div className={`font-bold text-xs truncate ${isSelected ? 'text-[#E1D4C2]' : 'text-[#053229]'}`}>
-                    {staff.full_name}
-                  </div>
-                  <div className={`text-[10px] font-mono truncate ${isSelected ? 'text-[#BCDDDC]' : 'text-[#A78D78]'}`}>
-                    {staff.designation || 'Staff'} &bull; {staff.department.replace('_', ' ').toUpperCase()}
-                  </div>
-                </div>
-              </button>
-            );
-          })}
         </div>
       </div>
 

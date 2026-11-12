@@ -8,6 +8,7 @@ import DailyTasksModal from '@/components/DailyTasksModal';
 import ApplyLeaveModal from '@/components/ApplyLeaveModal';
 import SecuritySettingsModal from '@/components/SecuritySettingsModal';
 import ThemeSettingsModal from '@/components/ThemeSettingsModal';
+import EmployeePersonalCalendar from '@/components/EmployeePersonalCalendar';
 import {
   Landmark,
   FileSpreadsheet,
@@ -41,6 +42,7 @@ export default function FinanceHubPage() {
   const [isDailyTasksOpen, setIsDailyTasksOpen] = useState(false);
   const [isLeaveModalOpen, setIsLeaveModalOpen] = useState(false);
   const [isSecurityModalOpen, setIsSecurityModalOpen] = useState(false);
+  const [showCalendar, setShowCalendar] = useState(false);
   const [dailyTasks, setDailyTasks] = useState<DailyTask[]>([]);
 
   const fetchDailyTasks = React.useCallback(async () => {
@@ -65,7 +67,7 @@ export default function FinanceHubPage() {
       
       {/* Top Banner & Hub Identity */}
       <div className="bg-[#053229] dark:bg-[#091513] text-[#E1D4C2] border-b border-[#A78D78]/30 px-4 sm:px-6 lg:px-8 py-7 shadow-md">
-        <div className="max-w-7xl mx-auto flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+        <div className="w-full flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2.5">
               <div className="p-2.5 rounded-2xl bg-[#72B0AB]/20 border border-[#72B0AB]/40 text-[#72B0AB]">
@@ -111,6 +113,20 @@ export default function FinanceHubPage() {
 
             <button
               type="button"
+              onClick={() => setShowCalendar(!showCalendar)}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-xs ${
+                showCalendar
+                  ? 'bg-[#72B0AB] text-[#053229] border border-[#72B0AB]'
+                  : 'bg-[#355E58] hover:bg-[#487a72] text-[#E1D4C2] border border-[#A78D78]/40'
+              }`}
+              title="View my attendance check-in/out records and duty delegations"
+            >
+              <CalendarDays className="w-3.5 h-3.5" />
+              <span>{showCalendar ? 'Close Calendar' : 'Schedule & Attendance'}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setIsSecurityModalOpen(true)}
               className="px-3.5 py-2 rounded-xl border border-[#72B0AB]/30 text-xs font-bold text-[#E1D4C2] hover:bg-[#355E58]/50 transition-all flex items-center gap-1.5 cursor-pointer shadow-xs"
               title="Password and 2FA settings"
@@ -132,7 +148,32 @@ export default function FinanceHubPage() {
         </div>
       </div>
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-6 space-y-6">
+      <div className="w-full px-4 sm:px-6 lg:px-8 mt-6 space-y-6">
+
+        {/* Collapsible Employee Attendance & Duty Delegation Calendar */}
+        {showCalendar && (
+          <div className="bg-white dark:bg-[#091513] border border-[#A78D78]/30 rounded-3xl p-6 shadow-sm animate-in fade-in duration-200">
+            <div className="flex items-center justify-between mb-4 border-b border-[#A78D78]/20 pb-3">
+              <div className="flex items-center gap-2.5">
+                <CalendarDays className="w-5 h-5 text-[#72B0AB]" />
+                <h3 className="font-bold text-sm text-[#053229] dark:text-[#E1D4C2]">
+                  Finance &bull; My Attendance, Schedule &amp; Duty Delegation Ledger
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCalendar(false)}
+                className="text-xs font-mono text-[#A78D78] hover:text-[#053229] dark:hover:text-[#E1D4C2] cursor-pointer"
+              >
+                Close &times;
+              </button>
+            </div>
+            <EmployeePersonalCalendar
+              onOpenDailyTasks={() => setIsDailyTasksOpen(true)}
+              onOpenLeaveModal={() => setIsLeaveModalOpen(true)}
+            />
+          </div>
+        )}
 
         {/* 4 Financial Benchmark KPI Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

@@ -268,17 +268,11 @@ export default function EnterpriseSidebar({
     <>
       {/* Desktop Persistent Sidebar */}
       <aside
-        className={`hidden md:block shrink-0 transition-all duration-300 ease-in-out relative z-30 ${
+        className={`hidden md:flex flex-col shrink-0 h-screen sticky top-0 z-30 transition-all duration-300 ease-in-out ${
           isCollapsed ? 'w-[68px]' : 'w-64'
         }`}
       >
-        <div
-          className={`fixed top-0 bottom-0 left-0 overflow-hidden transition-all duration-300 z-30 ${
-            isCollapsed ? 'w-[68px]' : 'w-64'
-          }`}
-        >
-          {sidebarContent}
-        </div>
+        {sidebarContent}
       </aside>
 
       {/* Mobile Drawer Backdrop & Sidebar */}

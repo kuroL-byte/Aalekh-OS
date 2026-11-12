@@ -80,7 +80,7 @@ export default function GlobalProjectSwitcher() {
 
         if (cpData) {
           cpData.forEach((cp) => {
-            if (!list.some((item) => item.name.toLowerCase() === (cp.project_name || '').toLowerCase())) {
+            if (!list.some((item) => item.id === cp.id || item.name.toLowerCase().trim() === (cp.project_name || '').toLowerCase().trim())) {
               list.push({
                 id: cp.id,
                 name: cp.project_name || cp.company_name || 'Commission',

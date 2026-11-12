@@ -16,18 +16,23 @@ import {
   FileText,
   Send,
   ShieldCheck,
+  Shield,
+  UserCheck,
+  UserX,
+  AlertTriangle,
   ExternalLink,
   Info,
   Edit2,
   Trash2
 } from 'lucide-react';
 import LeaveDetailsModal, { LeaveRequestRecord } from './LeaveDetailsModal';
+import { extractDelegationInfo, formatReasonWithDelegation, getCleanReason } from '@/lib/delegationUtils';
 
 interface ApplyLeaveModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSubmitted?: () => void;
-  initialTab?: 'apply' | 'history';
+  initialTab?: 'apply' | 'history' | 'delegated';
 }
 
 interface UserLeaveRecord {
@@ -59,12 +64,19 @@ export default function ApplyLeaveModal({
   const { user } = useAuth();
   const supabase = createClient();
 
-  const [activeTab, setActiveTab] = useState<'apply' | 'history'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'apply' | 'history' | 'delegated'>(initialTab);
   const [leaveType, setLeaveType] = useState('Casual Leave');
   const [startDate, setStartDate] = useState(new Date().toISOString().split('T')[0]);
   const [endDate, setEndDate] = useState(new Date().toISOString().split('T')[0]);
   const [daysCount, setDaysCount] = useState(1);
   const [reason, setReason] = useState('');
+  const [delegatedToId, setDelegatedToId] = useState('');
+  const [delegatedToName, setDelegatedToName] = useState('');
+  const [delegationNotes, setDelegationNotes] = useState('');
+  const [colleagues, setColleagues] = useState<{ id: string; full_name: string; department?: string; designation?: string }[]>([]);
+  const [delegatedToMeList, setDelegatedToMeList] = useState<any[]>([]);
+  const [loadingDelegations, setLoadingDelegations] = useState(false);
+  const [actioningDelegationId, setActioningDelegationId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [editingRecordId, setEditingRecordId] = useState<string | null>(null);
 
@@ -74,7 +86,11 @@ export default function ApplyLeaveModal({
     setStartDate(record.start_date);
     setEndDate(record.end_date);
     setDaysCount(Number(record.days_count));
-    setReason(record.reason || '');
+    const del = extractDelegationInfo(record);
+    setDelegatedToId(del.delegated_to_id || '');
+    setDelegatedToName(del.delegated_to_name || '');
+    setDelegationNotes(del.delegation_notes || '');
+    setReason(getCleanReason(record.reason) || '');
     setActiveTab('apply');
   };
 
@@ -85,6 +101,9 @@ export default function ApplyLeaveModal({
     setEndDate(new Date().toISOString().split('T')[0]);
     setDaysCount(1);
     setReason('');
+    setDelegatedToId('');
+    setDelegatedToName('');
+    setDelegationNotes('');
   };
 
   const handleDeleteLeave = async (record: UserLeaveRecord) => {
@@ -192,6 +211,51 @@ export default function ApplyLeaveModal({
     }
   }, [isOpen, initialTab]);
 
+  const fetchDelegationsToMe = React.useCallback(async () => {
+    if (!user?.id) return;
+    setLoadingDelegations(true);
+    try {
+      const res = await fetch(`/api/hr/delegation?userId=${user.id}`);
+      const data = await res.json();
+      if (data.success && data.records) {
+        setDelegatedToMeList(data.records);
+      }
+    } catch (err) {
+      console.warn('Failed to load delegations to me:', err);
+    } finally {
+      setLoadingDelegations(false);
+    }
+  }, [user?.id]);
+
+  const handleDelegationAction = async (leaveId: string, decision: 'accepted' | 'declined') => {
+    if (!user?.id) return;
+    setActioningDelegationId(leaveId);
+    try {
+      const res = await fetch('/api/hr/delegation', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ leaveId, decision, userId: user.id }),
+      });
+      const data = await res.json();
+      if (!data.success) throw new Error(data.error);
+
+      studioToast.success(
+        decision === 'accepted' ? 'Delegated Duties Accepted' : 'Handover Declined',
+        decision === 'accepted'
+          ? 'You have agreed to cover the delegated duties. HR and CEO have been notified.'
+          : 'You declined to cover the delegated duties.'
+      );
+
+      await fetchDelegationsToMe();
+      await refreshUserData();
+      if (onSubmitted) onSubmitted();
+    } catch (err: any) {
+      studioToast.error('Action Failed', err.message || 'Could not update delegation status.');
+    } finally {
+      setActioningDelegationId(null);
+    }
+  };
+
   useEffect(() => {
     let ignore = false;
     if (user?.id && isOpen) {
@@ -217,12 +281,25 @@ export default function ApplyLeaveModal({
             setUserHistory(data as UserLeaveRecord[]);
           }
         });
+
+      supabase
+        .from('user_profiles')
+        .select('id, full_name, department, designation')
+        .neq('id', user.id)
+        .order('full_name')
+        .then(({ data }) => {
+          if (!ignore && data) {
+            setColleagues(data);
+          }
+        });
+
+      fetchDelegationsToMe();
     }
 
     return () => {
       ignore = true;
     };
-  }, [user?.id, isOpen, supabase]);
+  }, [user?.id, isOpen, supabase, fetchDelegationsToMe]);
 
   const refreshUserData = async () => {
     if (!user?.id) return;
@@ -248,6 +325,7 @@ export default function ApplyLeaveModal({
       if (histRes.data) {
         setUserHistory(histRes.data as UserLeaveRecord[]);
       }
+      fetchDelegationsToMe();
     } finally {
       setLoadingHistory(false);
     }
@@ -302,11 +380,28 @@ export default function ApplyLeaveModal({
       return;
     }
 
+    if (!delegatedToId) {
+      studioToast.error('Delegation Required', 'Please select a colleague to hand over and delegate your duties while on leave.');
+      return;
+    }
+
+    if (!delegationNotes.trim()) {
+      studioToast.error('Handover Plan Required', 'Please specify the project handover plan and delegated duties for your colleague.');
+      return;
+    }
+
     setSubmitting(true);
     try {
       const isHalfDay = leaveType.startsWith('Half Day');
       const finalDays = isHalfDay ? 0.5 : Number(daysCount);
       const finalEnd = isHalfDay ? startDate : endDate;
+
+      const payloadReason = formatReasonWithDelegation(reason.trim(), {
+        toId: delegatedToId,
+        toName: delegatedToName,
+        notes: delegationNotes.trim(),
+        status: 'pending',
+      });
 
       if (editingRecordId) {
         let { error } = await supabase
@@ -316,19 +411,23 @@ export default function ApplyLeaveModal({
             start_date: startDate,
             end_date: finalEnd,
             days_count: finalDays,
-            reason: reason.trim(),
+            reason: payloadReason,
+            delegated_to_id: delegatedToId,
+            delegated_to_name: delegatedToName,
+            delegation_notes: delegationNotes.trim(),
+            delegation_status: 'pending',
           })
           .eq('id', editingRecordId);
 
-        if (error && (error as any).code === '22P02') {
+        if (error) {
           const fallbackRes = await supabase
             .from('leave_requests')
             .update({
               leave_type: leaveType,
               start_date: startDate,
               end_date: finalEnd,
-              days_count: 1,
-              reason: `[Half Day Request - 0.5d] ${reason.trim()}`,
+              days_count: typeof finalDays === 'number' && Number.isInteger(finalDays) ? finalDays : 1,
+              reason: payloadReason,
             })
             .eq('id', editingRecordId);
           error = fallbackRes.error;
@@ -338,7 +437,7 @@ export default function ApplyLeaveModal({
 
         studioToast.success(
           'Application Updated',
-          `Leave request #${editingRecordId.slice(0, 8)} successfully updated.`
+          `Leave request #${editingRecordId.slice(0, 8)} successfully updated with handover to ${delegatedToName}.`
         );
         setEditingRecordId(null);
       } else {
@@ -348,19 +447,23 @@ export default function ApplyLeaveModal({
           start_date: startDate,
           end_date: finalEnd,
           days_count: finalDays,
-          reason: reason.trim(),
+          reason: payloadReason,
           status: 'pending',
+          delegated_to_id: delegatedToId,
+          delegated_to_name: delegatedToName,
+          delegation_notes: delegationNotes.trim(),
+          delegation_status: 'pending',
         });
 
-        // Graceful fallback for integer schema prior to SQL migration
-        if (error && (error as any).code === '22P02') {
+        // Graceful fallback if delegation columns not yet migrated
+        if (error) {
           const fallbackRes = await supabase.from('leave_requests').insert({
             user_id: user.id,
             leave_type: leaveType,
             start_date: startDate,
             end_date: finalEnd,
-            days_count: 1,
-            reason: `[Half Day Request - 0.5d] ${reason.trim()}`,
+            days_count: typeof finalDays === 'number' && Number.isInteger(finalDays) ? finalDays : 1,
+            reason: payloadReason,
             status: 'pending',
           });
           error = fallbackRes.error;
@@ -370,11 +473,14 @@ export default function ApplyLeaveModal({
 
         studioToast.success(
           'Leave Application Submitted',
-          `Request for ${isHalfDay ? '0.5 day (Half Day)' : `${daysCount} ${daysCount === 1 ? 'day' : 'days'}`} sent to CEO & HR for approval.`
+          `Request for ${isHalfDay ? '0.5 day (Half Day)' : `${daysCount} ${daysCount === 1 ? 'day' : 'days'}`} submitted. Duties delegated to ${delegatedToName} for acceptance.`
         );
       }
 
       setReason('');
+      setDelegatedToId('');
+      setDelegatedToName('');
+      setDelegationNotes('');
       await refreshUserData();
       setActiveTab('history');
       if (onSubmitted) onSubmitted();
@@ -445,18 +551,19 @@ export default function ApplyLeaveModal({
               </div>
             </div>
 
-            {/* Tab Toggle: My Leave Records Ledger vs Apply for Leave */}
-            <div className="flex items-center gap-2 border-b border-[#A78D78]/20 pb-2">
+            {/* Tab Toggle: My Leave Records Ledger vs Apply for Leave vs Delegated Duties */}
+            <div className="flex items-center gap-2 border-b border-[#A78D78]/20 pb-2 flex-wrap">
               <button
                 type="button"
                 onClick={() => {
                   setActiveTab('history');
                   refreshUserData();
                 }}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${activeTab === 'history'
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                  activeTab === 'history'
                     ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
                     : 'text-[#355E58] hover:bg-[#FAF8F5]'
-                  }`}
+                }`}
               >
                 <History className="w-3.5 h-3.5" />
                 <span>My Leave Ledger ({userHistory.length})</span>
@@ -465,13 +572,35 @@ export default function ApplyLeaveModal({
               <button
                 type="button"
                 onClick={() => setActiveTab('apply')}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${activeTab === 'apply'
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                  activeTab === 'apply'
                     ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
                     : 'text-[#355E58] hover:bg-[#FAF8F5]'
-                  }`}
+                }`}
               >
                 <CalendarDays className="w-3.5 h-3.5" />
                 <span>Apply for Leave</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('delegated');
+                  fetchDelegationsToMe();
+                }}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer relative ${
+                  activeTab === 'delegated'
+                    ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
+                    : 'text-[#355E58] hover:bg-[#FAF8F5]'
+                }`}
+              >
+                <Shield className="w-3.5 h-3.5 text-[#72B0AB]" />
+                <span>Delegated to Me</span>
+                {delegatedToMeList.filter((d) => d.delegation?.delegation_status === 'pending').length > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full text-[9px] font-mono font-bold bg-amber-500 text-white animate-pulse">
+                    {delegatedToMeList.filter((d) => d.delegation?.delegation_status === 'pending').length}
+                  </span>
+                )}
               </button>
             </div>
 
@@ -494,11 +623,11 @@ export default function ApplyLeaveModal({
                     </button>
                   </div>
                 ) : (
-                  <div className="p-3 bg-amber-50/70 rounded-xl border border-amber-200/60 text-xs text-amber-900 flex items-start gap-2">
-                    <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                    <span>
-                      Your leave application will be routed directly to both the Chief Executive Officer and HR Leadership for approval. Either authority can review and approve your request.
-                    </span>
+                  <div className="p-3 bg-emerald-50/80 rounded-xl border border-emerald-300/80 text-xs text-emerald-950 flex items-start gap-2.5 leading-relaxed">
+                    <Shield className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                    <div>
+                      <strong>Mandatory Delegation Gate:</strong> No leave request will be accepted or escalated to the CEO until the colleague you tag accepts the delegated responsibilities.
+                    </div>
                   </div>
                 )}
 
@@ -535,8 +664,9 @@ export default function ApplyLeaveModal({
                       readOnly={leaveType.startsWith('Half Day')}
                       value={daysCount}
                       onChange={(e) => setDaysCount(Number(e.target.value))}
-                      className={`w-full px-3 py-2 font-mono bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none ${leaveType.startsWith('Half Day') ? 'bg-amber-50/60 cursor-not-allowed text-amber-900 font-extrabold' : ''
-                        }`}
+                      className={`w-full px-3 py-2 font-mono bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none ${
+                        leaveType.startsWith('Half Day') ? 'bg-amber-50/60 cursor-not-allowed text-amber-900 font-extrabold' : ''
+                      }`}
                     />
                   </div>
 
@@ -563,20 +693,86 @@ export default function ApplyLeaveModal({
                       disabled={leaveType.startsWith('Half Day')}
                       value={leaveType.startsWith('Half Day') ? startDate : endDate}
                       onChange={(e) => handleEndDateChange(e.target.value)}
-                      className={`w-full px-3 py-2 font-mono bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none ${leaveType.startsWith('Half Day') ? 'bg-zinc-100/80 cursor-not-allowed opacity-75' : ''
-                        }`}
+                      className={`w-full px-3 py-2 font-mono bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none ${
+                        leaveType.startsWith('Half Day') ? 'bg-zinc-100/80 cursor-not-allowed opacity-75' : ''
+                      }`}
+                    />
+                  </div>
+                </div>
+
+                {/* Handover & Work Delegation Gate (Mandatory) */}
+                <div className="p-4 bg-emerald-50/60 border border-emerald-300/80 rounded-2xl space-y-3">
+                  <div className="flex items-center gap-2">
+                    <Shield className="w-4 h-4 text-emerald-800 shrink-0" />
+                    <div>
+                      <h4 className="text-xs font-bold text-emerald-950 uppercase tracking-wide">
+                        Tag Colleague for Work Delegation <span className="text-rose-600">*</span>
+                      </h4>
+                      <p className="text-[11px] text-emerald-800">
+                        Tag the team member who will cover your drawings, meetings, or site tasks.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
+                        Delegate Work To Colleague <span className="text-rose-600">*</span>
+                      </label>
+                      <select
+                        required
+                        value={delegatedToId}
+                        onChange={(e) => {
+                          const cId = e.target.value;
+                          setDelegatedToId(cId);
+                          const found = colleagues.find((c) => c.id === cId);
+                          setDelegatedToName(found?.full_name || '');
+                        }}
+                        className="w-full px-3 py-2 bg-white border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none focus:ring-1 focus:ring-[#72B0AB]"
+                      >
+                        <option value="">-- Select Colleague to Cover Duties --</option>
+                        {colleagues.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.full_name} ({c.department || 'Studio'}{c.designation ? ` • ${c.designation}` : ''})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
+                        Delegation Acceptance Status
+                      </label>
+                      <div className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-mono font-bold text-amber-800 flex items-center gap-1.5">
+                        <Clock className="w-3.5 h-3.5 text-amber-600 animate-pulse" />
+                        <span>Awaiting Colleague Sign-off</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
+                      Project Handover &amp; Delegated Duties Plan <span className="text-rose-600">*</span>
+                    </label>
+                    <textarea
+                      rows={2}
+                      required
+                      placeholder="Specify exact drawings, site checks, client meetings, or vendor calls delegated to your colleague..."
+                      value={delegationNotes}
+                      onChange={(e) => setDelegationNotes(e.target.value)}
+                      className="w-full px-3 py-2 bg-white border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none focus:ring-1 focus:ring-[#72B0AB]"
                     />
                   </div>
                 </div>
 
                 <div>
                   <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
-                    Reason & Project Handover Plan
+                    Personal Reason for Leave <span className="text-rose-600">*</span>
                   </label>
                   <textarea
-                    rows={3}
+                    rows={2}
                     required
-                    placeholder="e.g. Travel for family commitment; drawing revisions and site sync handed over to Aman Jain..."
+                    placeholder="e.g. Family function travel, doctor appointment, personal emergency..."
                     value={reason}
                     onChange={(e) => setReason(e.target.value)}
                     className="w-full px-3 py-2 bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
@@ -604,13 +800,13 @@ export default function ApplyLeaveModal({
                     ) : (
                       <>
                         <Send className="w-4 h-4 text-[#72B0AB]" />
-                        <span>{editingRecordId ? 'Save Changes & Update Application' : 'Submit Request to CEO & HR'}</span>
+                        <span>{editingRecordId ? 'Save Changes & Update Application' : 'Submit Request to Colleague & HR'}</span>
                       </>
                     )}
                   </button>
                 </div>
               </form>
-            ) : (
+            ) : activeTab === 'history' ? (
               /* MY LEAVE RECORDS LEDGER TAB */
               <div className="space-y-3">
                 <div className="flex items-center justify-between text-xs text-[#355E58]">
@@ -695,6 +891,33 @@ export default function ApplyLeaveModal({
                             )}
                           </div>
 
+                          {/* Delegation Acceptance Pill */}
+                          {(() => {
+                            const del = extractDelegationInfo(item);
+                            if (!del.delegated_to_name) return null;
+                            return (
+                              <div className="flex items-center gap-1.5 text-[10px] font-mono">
+                                <span className="text-[#A78D78] font-bold">Handover Colleague:</span>
+                                {del.delegation_status === 'accepted' ? (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
+                                    <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                                    Duties Accepted by {del.delegated_to_name}
+                                  </span>
+                                ) : del.delegation_status === 'declined' ? (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold bg-rose-100 text-rose-800 border border-rose-300">
+                                    <XCircle className="w-3 h-3 text-rose-600" />
+                                    Handover Declined by {del.delegated_to_name}
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold bg-amber-100 text-amber-800 border border-amber-300">
+                                    <Clock className="w-3 h-3 text-amber-600 animate-pulse" />
+                                    Awaiting {del.delegated_to_name} Acceptance
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })()}
+
                           <div className="text-[11px] font-mono text-[#355E58] flex items-center justify-between">
                             <div>
                               <strong>Schedule:</strong> {item.start_date} &rarr; {item.end_date}
@@ -705,7 +928,7 @@ export default function ApplyLeaveModal({
                           </div>
 
                           <div className="text-xs text-[#355E58] bg-white p-2.5 rounded-xl border border-[#A78D78]/20 leading-relaxed">
-                            <p className="line-clamp-2">{item.reason}</p>
+                            <p className="line-clamp-2">{getCleanReason(item.reason)}</p>
                           </div>
 
                           <div className="flex items-center justify-between pt-1 border-t border-[#A78D78]/15 text-[10px]">
@@ -790,6 +1013,139 @@ export default function ApplyLeaveModal({
                   <div className="text-[11px] text-[#355E58] flex items-center gap-1.5">
                     <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
                     <span>Synchronized with central HR compliance records</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="px-4 py-2 bg-[#053229] text-[#E1D4C2] rounded-xl text-xs font-bold hover:bg-[#355E58] transition-colors cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+            ) : (
+              /* DELEGATED DUTIES TO ME TAB */
+              <div className="space-y-3">
+                <div className="flex items-center justify-between text-xs text-[#355E58]">
+                  <span>
+                    Duties & Tasks Handed Over to You by Absent Colleagues
+                  </span>
+                  <span className="font-mono text-[10px] text-[#A78D78]">
+                    {delegatedToMeList.length} Total Handover Requests
+                  </span>
+                </div>
+
+                <div className="space-y-2.5 max-h-96 overflow-y-auto pr-1">
+                  {loadingDelegations ? (
+                    <div className="py-12 flex items-center justify-center text-xs text-[#355E58]">
+                      <Clock className="w-4 h-4 animate-spin mr-2 text-[#72B0AB]" /> Loading delegated duties...
+                    </div>
+                  ) : delegatedToMeList.length === 0 ? (
+                    <div className="py-12 text-center text-xs text-[#355E58] border border-dashed border-[#A78D78]/30 rounded-2xl p-6">
+                      <Shield className="w-7 h-7 mx-auto mb-2 text-[#A78D78]/50" />
+                      <p className="font-bold text-[#053229]">No delegated duties assigned</p>
+                      <p className="text-[11px] text-[#355E58] mt-1">
+                        When a colleague takes leave and tags you to cover their responsibilities, their handover requests will appear here.
+                      </p>
+                    </div>
+                  ) : (
+                    delegatedToMeList.map((item) => {
+                      const isPending = item.delegation?.delegation_status === 'pending';
+                      const isAccepted = item.delegation?.delegation_status === 'accepted';
+                      const isDeclined = item.delegation?.delegation_status === 'declined';
+                      const isActioning = actioningDelegationId === item.id;
+
+                      return (
+                        <div
+                          key={item.id}
+                          className="p-4 rounded-2xl border border-sky-200 bg-sky-50/50 hover:bg-sky-50 transition-all shadow-2xs space-y-2.5"
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="space-y-0.5">
+                              <div className="flex items-center gap-2">
+                                <span className="font-black text-xs text-sky-950">
+                                  {item.user?.full_name || 'Studio Colleague'}
+                                </span>
+                                <span className="px-2 py-0.2 rounded-md bg-white border border-sky-300 text-[10px] font-mono font-bold text-sky-800">
+                                  {item.user?.department || 'Studio'}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-sky-800 font-mono">
+                                Taking <strong>{item.leave_type}</strong> from {item.start_date} to {item.end_date} ({item.days_count}d)
+                              </p>
+                            </div>
+
+                            {/* Status badge */}
+                            {isAccepted ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 shrink-0">
+                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                                You Accepted Handover
+                              </span>
+                            ) : isDeclined ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-300 shrink-0">
+                                <XCircle className="w-3.5 h-3.5 text-rose-600" />
+                                You Declined
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300 animate-pulse shrink-0">
+                                <Clock className="w-3.5 h-3.5 text-amber-600" />
+                                Awaiting Your Acceptance
+                              </span>
+                            )}
+                          </div>
+
+                          {/* Handover Plan Notes */}
+                          <div className="p-3 bg-white border border-sky-200 rounded-xl space-y-1">
+                            <span className="text-[10px] font-mono uppercase font-bold text-sky-900 block">
+                              Delegated Tasks &amp; Handover Responsibilities:
+                            </span>
+                            <p className="text-xs text-slate-800 whitespace-pre-wrap leading-relaxed">
+                              {item.delegation?.delegation_notes || item.clean_reason || item.reason}
+                            </p>
+                          </div>
+
+                          {/* Accept / Decline Action Buttons if Pending */}
+                          {isPending && (
+                            <div className="pt-2 border-t border-sky-200 flex items-center justify-between gap-3">
+                              <span className="text-[10px] text-sky-800 font-semibold">
+                                Accept to confirm that you will cover this colleague&apos;s duties.
+                              </span>
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={isActioning}
+                                  onClick={() => handleDelegationAction(item.id, 'declined')}
+                                  className="px-3 py-1.5 rounded-xl border border-rose-300 bg-white hover:bg-rose-50 text-rose-700 text-xs font-bold transition-all flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                  <span>Decline</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isActioning}
+                                  onClick={() => handleDelegationAction(item.id, 'accepted')}
+                                  className="px-4 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                                >
+                                  {isActioning ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin text-white" />
+                                  ) : (
+                                    <Check className="w-3.5 h-3.5 text-emerald-200" />
+                                  )}
+                                  <span>Accept Handover</span>
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                <div className="pt-3 border-t border-[#A78D78]/20 flex items-center justify-between">
+                  <div className="text-[11px] text-[#355E58] flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>Duties accepted here automatically update in your personal schedule calendar</span>
                   </div>
                   <button
                     type="button"

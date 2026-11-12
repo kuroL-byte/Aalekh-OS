@@ -57,6 +57,7 @@ import RemoveEmployeeModal from '@/components/RemoveEmployeeModal';
 import MemberAttendanceCalendar from '@/components/MemberAttendanceCalendar';
 import ProjectNotesModal from '@/components/ProjectNotesModal';
 import { EmployeeExtendedRecord } from '@/app/api/hr/employees/route';
+import { extractDelegationInfo, getCleanReason } from '@/lib/delegationUtils';
 
 export interface HRProject {
   id: string;
@@ -711,6 +712,18 @@ export default function PeopleAndHRHub() {
     note?: string
   ) => {
     try {
+      const existing = leaveRequests.find((r) => r.id === leaveId);
+      if (existing) {
+        const delegation = extractDelegationInfo(existing);
+        if (delegation.delegation_status !== 'accepted') {
+          studioToast.error(
+            'Cannot Verify Leave',
+            `Work handover has not been accepted by ${delegation.delegated_to_name ? `@${delegation.delegated_to_name}` : 'the delegated colleague'}. Status: ${delegation.delegation_status || 'pending'}.`
+          );
+          return;
+        }
+      }
+
       const updateData: { status: 'hr_verified'; reviewed_by: string | null; reason?: string } = {
         status: 'hr_verified',
         reviewed_by: user?.id || null,
@@ -974,7 +987,7 @@ export default function PeopleAndHRHub() {
   const pendingLeaves = leaveRequests.filter((l) => l.status === 'pending');
 
   return (
-    <div className="max-w-[1580px] mx-auto p-4 md:p-6 lg:p-8 space-y-6 font-sans selection:bg-[#A78D78] selection:text-white">
+    <div className="w-full p-4 md:p-6 lg:p-8 space-y-6 font-sans selection:bg-[#A78D78] selection:text-white">
       
       {/* Header Banner */}
       <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-5 md:p-6 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -1941,9 +1954,35 @@ export default function PeopleAndHRHub() {
                               </td>
 
                               <td className="py-3 px-4 text-[#355E58] max-w-xs">
-                                <p className="line-clamp-2" title={req.reason}>
-                                  {req.reason}
-                                </p>
+                                {(() => {
+                                  const reqDelegation = extractDelegationInfo(req);
+                                  return (
+                                    <>
+                                      <p className="line-clamp-2 text-xs" title={getCleanReason(req.reason)}>
+                                        {getCleanReason(req.reason)}
+                                      </p>
+                                      {reqDelegation.delegated_to_name && (
+                                        <div className="mt-1 flex items-center gap-1.5 text-[10px] flex-wrap">
+                                          <span className="text-[#A78D78]">Handover:</span>
+                                          <span className="font-bold text-[#053229]">@{reqDelegation.delegated_to_name}</span>
+                                          {reqDelegation.delegation_status === 'accepted' ? (
+                                            <span className="text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded font-bold border border-emerald-200">
+                                              ✓ Accepted
+                                            </span>
+                                          ) : reqDelegation.delegation_status === 'declined' ? (
+                                            <span className="text-rose-700 bg-rose-50 px-1.5 py-0.2 rounded font-bold border border-rose-200">
+                                              ❌ Declined
+                                            </span>
+                                          ) : (
+                                            <span className="text-amber-800 bg-amber-50 px-1.5 py-0.2 rounded font-bold border border-amber-200">
+                                              ⏳ Pending
+                                            </span>
+                                          )}
+                                        </div>
+                                      )}
+                                    </>
+                                  );
+                                })()}
                               </td>
 
                               <td className="py-3 px-4">
@@ -1989,20 +2028,28 @@ export default function PeopleAndHRHub() {
                                         <Check className="w-3 h-3 text-[#72B0AB]" />
                                         <span>Approve</span>
                                       </button>
-                                    ) : (
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          handleVerifyLeave(req.id, req.user_id);
-                                        }}
-                                        className="px-2.5 py-1 bg-cyan-700 hover:bg-cyan-800 active:scale-95 text-white rounded-lg text-xs font-bold transition-all shadow-xs flex items-center gap-1 cursor-pointer"
-                                        title="Verify Application & Send to CEO (No Quota Deduction)"
-                                      >
-                                        <Check className="w-3 h-3 text-cyan-200" />
-                                        <span>Verify</span>
-                                      </button>
-                                    )}
+                                    ) : (() => {
+                                      const isDelegationAccepted = extractDelegationInfo(req).delegation_status === 'accepted';
+                                      return (
+                                        <button
+                                          type="button"
+                                          disabled={!isDelegationAccepted}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            handleVerifyLeave(req.id, req.user_id);
+                                          }}
+                                          className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all shadow-xs flex items-center gap-1 ${
+                                            isDelegationAccepted
+                                              ? 'bg-cyan-700 hover:bg-cyan-800 text-white cursor-pointer active:scale-95'
+                                              : 'bg-cyan-900/30 text-cyan-200/50 cursor-not-allowed opacity-50'
+                                          }`}
+                                          title={isDelegationAccepted ? 'Verify Application & Send to CEO (No Quota Deduction)' : 'Cannot verify: Colleague must accept delegated handover first'}
+                                        >
+                                          <Check className="w-3 h-3 text-cyan-200" />
+                                          <span>Verify</span>
+                                        </button>
+                                      );
+                                    })()}
 
                                     <button
                                       type="button"

@@ -144,13 +144,16 @@ export default function ProjectsPortfolioHub() {
       }
 
       const unified: EnterpriseProject[] = [];
+      const seenIds = new Set<string>();
       const seenNames = new Set<string>();
 
       // Ingest from studio projects
       if (studioProjects) {
         studioProjects.forEach((p, idx) => {
+          if (!p.id || seenIds.has(p.id)) return;
+          seenIds.add(p.id);
           const name = p.project_name || p.name || `Project ${idx + 1}`;
-          seenNames.add(name.toLowerCase());
+          seenNames.add(name.toLowerCase().trim());
           unified.push({
             id: p.id,
             project_code: p.project_code || `PRJ-${String(idx + 1).padStart(2, '0')}`,
@@ -177,8 +180,10 @@ export default function ProjectsPortfolioHub() {
       if (pipelineProjects) {
         pipelineProjects.forEach((cp, idx) => {
           const name = cp.project_name || cp.company_name || `Pipeline ${idx + 1}`;
-          if (!seenNames.has(name.toLowerCase())) {
-            seenNames.add(name.toLowerCase());
+          const normName = name.toLowerCase().trim();
+          if (cp.id && !seenIds.has(cp.id) && !seenNames.has(normName)) {
+            seenIds.add(cp.id);
+            seenNames.add(normName);
             unified.push({
               id: cp.id,
               project_code: cp.sr_no || `ARC-${String(idx + 1).padStart(2, '0')}`,
@@ -535,7 +540,7 @@ export default function ProjectsPortfolioHub() {
   };
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-7xl mx-auto">
+    <div className="p-4 sm:p-6 lg:p-8 space-y-6 w-full">
       {/* Page Header Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-200/80 dark:border-slate-800">
         <div>
@@ -807,10 +812,10 @@ export default function ProjectsPortfolioHub() {
       ) : viewMode === 'grid' ? (
         /* Project Grid / Card View */
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {filteredProjects.map((proj) => {
+          {filteredProjects.map((proj, idx) => {
             return (
               <div
-                key={proj.id}
+                key={`proj-card-${proj.id}-${idx}`}
                 onClick={() => setSelectedProject(proj)}
                 className="bg-white dark:bg-[#0c1815] border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs hover:shadow-md hover:border-[#053229]/50 transition-all flex flex-col justify-between cursor-pointer group"
               >
@@ -936,10 +941,10 @@ export default function ProjectsPortfolioHub() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {filteredProjects.map((proj) => {
+                {filteredProjects.map((proj, idx) => {
                   return (
                     <tr
-                      key={proj.id}
+                      key={`proj-row-${proj.id}-${idx}`}
                       onClick={() => setSelectedProject(proj)}
                       className="hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition-colors cursor-pointer"
                     >
