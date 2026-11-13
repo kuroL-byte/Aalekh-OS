@@ -19,6 +19,8 @@ import {
   Sparkles,
   Building2
 } from 'lucide-react';
+import PrioritySelector from '@/components/PrioritySelector';
+import { CeoPriority, dispatchCeoUpdate } from '@/lib/ceoNotifications';
 
 export interface ProjectNote {
   id: string;
@@ -61,6 +63,7 @@ export default function ProjectNotesModal({
   const [submitting, setSubmitting] = useState(false);
   const [content, setContent] = useState('');
   const [selectedType, setSelectedType] = useState<'general' | 'blocker' | 'next_move' | 'material_update' | 'staffing_update'>('general');
+  const [notePriority, setNotePriority] = useState<CeoPriority>('Normal');
   const [activeFilter, setActiveFilter] = useState<'all' | 'blocker' | 'next_move' | 'material_update' | 'staffing_update'>('all');
 
   const notesEndRef = useRef<HTMLDivElement | null>(null);
@@ -183,10 +186,30 @@ export default function ProjectNotesModal({
         });
       }
 
+      const effectivePriority: CeoPriority =
+        selectedType === 'blocker' && (notePriority === 'Low' || notePriority === 'Normal')
+          ? 'Critical'
+          : notePriority;
+
+      await dispatchCeoUpdate({
+        projectId: project.id,
+        senderId: user?.id || null,
+        sourceModule:
+          selectedType === 'blocker'
+            ? 'BLOCKER'
+            : (currentDepartment || 'NOTES').toUpperCase(),
+        title: `${
+          selectedType === 'blocker' ? 'Project Blocker' : 'Project Note'
+        } · ${projectName}`,
+        message: `${user?.full_name || 'Studio Member'} (${getDepartmentBadge(currentDepartment).label}): ${content.trim()}`,
+        priority: effectivePriority,
+      });
+
       setContent('');
+      setNotePriority('Normal');
       studioToast.success(
         selectedType === 'blocker' ? 'Blocker Logged' : 'Note Recorded',
-        'Synced live across Architecture, Civil & Site, and Procurement.'
+        'Synced live across Architecture, Civil & Site, and CEO Pulse.'
       );
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Database error';
@@ -470,7 +493,12 @@ export default function ProjectNotesModal({
                 <button
                   key={t.id}
                   type="button"
-                  onClick={() => setSelectedType(t.id)}
+                  onClick={() => {
+                    setSelectedType(t.id);
+                    if (t.id === 'blocker' && (notePriority === 'Low' || notePriority === 'Normal')) {
+                      setNotePriority('Critical');
+                    }
+                  }}
                   className={`px-2.5 py-1 rounded-lg text-[10px] font-bold inline-flex items-center gap-1 transition-all cursor-pointer ${
                     selectedType === t.id
                       ? 'bg-[#053229] text-[#E1D4C2] shadow-2xs'
@@ -487,6 +515,13 @@ export default function ProjectNotesModal({
               Broadcasting as <strong className="text-[#053229]">{getDepartmentBadge(currentDepartment).label}</strong>
             </span>
           </div>
+
+          <PrioritySelector
+            value={notePriority}
+            onChange={setNotePriority}
+            compact
+            label="CEO Priority Level"
+          />
 
           {/* Text Input */}
           <div className="relative">

@@ -6,11 +6,21 @@ import { useAuth } from '@/context/AuthContext';
 import { studioToast } from '@/lib/toast';
 import { extractDelegationInfo, getCleanReason } from '@/lib/delegationUtils';
 import {
+  getLeaveStatusMeta,
+  isActivePendingLeaveStatus,
+  isApprovedLeaveStatus,
+  isHRVerifiedStatus,
+  isPendingDesignatedStatus,
+  isPendingHRStatus,
+  isRejectedLeaveStatus,
+} from '@/lib/leaveWorkflow';
+import {
   X,
   User,
   Calendar,
   Clock,
   Shield,
+  ShieldCheck,
   CheckCircle2,
   XCircle,
   AlertTriangle,
@@ -37,13 +47,24 @@ export interface LeaveRequestRecord {
   end_date: string;
   days_count: number;
   reason: string;
-  status: 'pending' | 'hr_verified' | 'approved' | 'rejected' | string;
+  status: string;
   reviewed_by?: string | null;
   created_at: string;
+  designated_approver_id?: string | null;
+  delegated_person_id?: string | null;
+  delegation_verified?: boolean | null;
+  designated_approved_at?: string | null;
+  designated_approver_note?: string | null;
   delegated_to_id?: string | null;
   delegated_to_name?: string | null;
   delegation_notes?: string | null;
   delegation_status?: 'pending' | 'accepted' | 'declined' | string | null;
+  designated_approver?: {
+    full_name?: string | null;
+  } | null;
+  delegated_person?: {
+    full_name?: string | null;
+  } | null;
   staff?: {
     full_name?: string;
     department?: string;
@@ -72,7 +93,7 @@ interface LeaveDetailsModalProps {
   leave: LeaveRequestRecord | null;
   isOpen: boolean;
   onClose: () => void;
-  onDecisionMade?: (leaveId: string, decision: 'approved' | 'rejected' | 'hr_verified', daysCount: number, userId: string) => void;
+  onDecisionMade?: (leaveId: string, decision: string, daysCount: number, userId: string) => void;
   onLeaveDeleted?: (leaveId: string) => void;
 }
 
@@ -106,29 +127,37 @@ export default function LeaveDetailsModal({
     leaves_taken: 0,
   });
 
-  // Dynamic delegation status state (in case user accepts/declines inside modal)
+  // Dynamic delegation & designated approver resolution state
   const [delegationStatusState, setDelegationStatusState] = useState<string | null>(null);
   const [delegationActionLoading, setDelegationActionLoading] = useState(false);
+  const [resolvedApproverName, setResolvedApproverName] = useState<string | null>(null);
+  const [resolvedDelegateName, setResolvedDelegateName] = useState<string | null>(null);
 
   const userDept = (user?.department || '').toLowerCase().trim();
   const isCEO = userDept === 'ceo' || userDept === 'super_admin';
   const isHR = userDept === 'hr';
   const canApproveLeave = isCEO || isHR;
 
-  // Fetch employee profile data for live balance
+  // Fetch employee profile data + resolve designated approver / delegate names
   useEffect(() => {
     if (!leave || !isOpen) return;
 
     setReviewNote('');
     setIsEditingTerms(false);
-    if (leave) {
-      setEditLeaveType(leave.leave_type || 'Casual Leave');
-      setEditStartDate(leave.start_date || '');
-      setEditEndDate(leave.end_date || '');
-      setEditDaysCount(Number(leave.days_count) || 1);
-      setEditReason(leave.reason || '');
-    }
+    setDelegationStatusState(null);
+    setResolvedApproverName(null);
+    setResolvedDelegateName(null);
+
+    setEditLeaveType(leave.leave_type || 'Casual Leave');
+    setEditStartDate(leave.start_date || '');
+    setEditEndDate(leave.end_date || '');
+    setEditDaysCount(Number(leave.days_count) || 1);
+    setEditReason(getCleanReason(leave.reason) || leave.reason || '');
+
     const targetUserId = leave.user_id || leave.user?.id;
+    const delInfo = extractDelegationInfo(leave);
+    const approverId = leave.designated_approver_id || delInfo.designated_approver_id;
+    const delegateId = leave.delegated_person_id || delInfo.delegated_to_id;
 
     if (targetUserId) {
       supabase
@@ -146,6 +175,25 @@ export default function LeaveDetailsModal({
               emergency_contact: data.emergency_contact,
               work_location: data.work_location,
             });
+          }
+        });
+    }
+
+    const idsToResolve = [approverId, delegateId].filter(Boolean) as string[];
+    if (idsToResolve.length > 0) {
+      supabase
+        .from('user_profiles')
+        .select('id, full_name')
+        .in('id', idsToResolve)
+        .then(({ data }) => {
+          if (!data) return;
+          if (approverId) {
+            const found = data.find((p) => p.id === approverId);
+            if (found?.full_name) setResolvedApproverName(found.full_name);
+          }
+          if (delegateId) {
+            const found = data.find((p) => p.id === delegateId);
+            if (found?.full_name) setResolvedDelegateName(found.full_name);
           }
         });
     }
@@ -171,14 +219,25 @@ export default function LeaveDetailsModal({
   const staffPhone = employeeProfile.phone || leave.user?.phone || leave.staff?.phone || '—';
 
   const remainingQuota = employeeProfile.allocated_leaves_per_year - employeeProfile.leaves_taken;
-  const isExceeded = leave.status === 'pending' && leave.days_count > remainingQuota;
+  const isExceeded = isActivePendingLeaveStatus(leave.status) && leave.days_count > remainingQuota;
+  const statusMeta = getLeaveStatusMeta(leave.status);
 
   const delegation = extractDelegationInfo(leave);
+  const effectiveApproverName =
+    resolvedApproverName || delegation.designated_approver_name || leave.designated_approver?.full_name || null;
+  const effectiveDelegateName =
+    resolvedDelegateName ||
+    leave.delegated_person?.full_name ||
+    delegation.delegated_to_name ||
+    null;
   const currentDelegationStatus = delegationStatusState || delegation.delegation_status;
-  const isDelegationAccepted = currentDelegationStatus === 'accepted';
-  const isDelegationPending = currentDelegationStatus === 'pending';
-  const isDelegationDeclined = currentDelegationStatus === 'declined';
+  const isDelegationAccepted = !delegation.delegated_to_id || currentDelegationStatus === 'accepted';
+  const isDelegationPending = Boolean(delegation.delegated_to_id) && currentDelegationStatus === 'pending';
   const isCurrentUserDelegated = !!user?.id && delegation.delegated_to_id === user.id;
+  const isCurrentUserDesignatedApprover =
+    !!user?.id &&
+    Boolean(delegation.designated_approver_id || leave.designated_approver_id) &&
+    (delegation.designated_approver_id || leave.designated_approver_id) === user.id;
 
   const handleRespondDelegation = async (decision: 'accepted' | 'declined') => {
     if (!leave?.id || !user?.id) return;
@@ -222,6 +281,57 @@ export default function LeaveDetailsModal({
     }
   };
 
+  const handleDesignatedApprove = async () => {
+    if (!isCurrentUserDesignatedApprover && !isCEO) {
+      studioToast.error('Unauthorized', 'Only the selected Designated Approver or CEO can perform Tier-1 sign-off.');
+      return;
+    }
+
+    if (!isDelegationAccepted) {
+      studioToast.error(
+        'Delegation Incomplete',
+        `Cannot forward to HR: ${effectiveDelegateName || 'The delegated colleague'} has not accepted handover duties yet.`
+      );
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const targetUserId = leave.user_id || leave.user?.id || '';
+      const res = await fetch('/api/hr/leave', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          leaveId: leave.id,
+          action: 'designated_approve',
+          actorId: user?.id,
+          note: reviewNote.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Could not complete Tier-1 approval');
+      }
+
+      leave.status = data.status || 'PENDING_HR';
+      studioToast.success(
+        'Tier-1 Sign-Off Completed',
+        data.message || `Application for ${staffName} forwarded to HR Verification.`
+      );
+
+      if (onDecisionMade) {
+        onDecisionMade(leave.id, leave.status, Number(leave.days_count), targetUserId);
+      }
+
+      onClose();
+    } catch (err: unknown) {
+      console.error('Designated approval failed:', err);
+      studioToast.error('Approval Failed', (err as Error)?.message || 'Could not sign off request.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleHRVerify = async () => {
     if (!isHR && !isCEO) {
       studioToast.error('Unauthorized', 'Only HR or Executive Leadership can verify leave applications.');
@@ -231,7 +341,7 @@ export default function LeaveDetailsModal({
     if (!isDelegationAccepted) {
       studioToast.error(
         'Delegation Incomplete',
-        `Cannot verify or send to CEO: ${delegation.delegated_to_name || 'The delegated colleague'} has not accepted handover duties yet.`
+        `Cannot verify or send to CEO: ${effectiveDelegateName || 'The delegated colleague'} has not accepted handover duties yet.`
       );
       return;
     }
@@ -239,30 +349,26 @@ export default function LeaveDetailsModal({
     setSubmitting(true);
     try {
       const targetUserId = leave.user_id || leave.user?.id || '';
-      const updateData: {
-        status: 'hr_verified';
-        reviewed_by: string;
-        reason?: string;
-      } = {
-        status: 'hr_verified',
-        reviewed_by: user?.id || '',
-      };
-
-      if (reviewNote.trim()) {
-        updateData.reason = `${leave.reason} (HR Verification Note: ${reviewNote.trim()})`;
+      const res = await fetch('/api/hr/leave', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          leaveId: leave.id,
+          action: 'hr_verify',
+          actorId: user?.id,
+          note: reviewNote.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Could not verify leave request');
       }
-
-      const { error: reqError } = await supabase
-        .from('leave_requests')
-        .update(updateData)
-        .eq('id', leave.id);
-
-      if (reqError) throw reqError;
 
       leave.status = 'hr_verified';
       studioToast.success(
         'Leave Verified by HR',
-        `Application for ${staffName} verified and escalated to the CEO for final approval. Quota not deducted.`
+        data.message ||
+          `Application for ${staffName} verified and escalated to the CEO for final approval. Quota not deducted.`
       );
 
       if (onDecisionMade) {
@@ -270,9 +376,9 @@ export default function LeaveDetailsModal({
       }
 
       onClose();
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('HR verification failed:', err);
-      studioToast.error('Verification Failed', err.message || 'Could not verify leave request.');
+      studioToast.error('Verification Failed', (err as Error)?.message || 'Could not verify leave request.');
     } finally {
       setSubmitting(false);
     }
@@ -289,7 +395,7 @@ export default function LeaveDetailsModal({
 
     if (!isDelegationAccepted) {
       const proceed = window.confirm(
-        `Warning: Handover responsibilities have NOT been accepted by ${delegation.delegated_to_name || 'the delegated colleague'} (status: ${currentDelegationStatus}). Do you still wish to approve this leave?`
+        `Warning: Handover responsibilities have NOT been accepted by ${effectiveDelegateName || 'the delegated colleague'} (status: ${currentDelegationStatus}). Do you still wish to approve this leave?`
       );
       if (!proceed) return;
     }
@@ -297,113 +403,88 @@ export default function LeaveDetailsModal({
     setSubmitting(true);
     try {
       const targetUserId = leave.user_id || leave.user?.id || '';
-      const updateData: {
-        status: 'approved';
-        reviewed_by: string;
-        reason?: string;
-      } = {
-        status: 'approved',
-        reviewed_by: user?.id || '',
-      };
-
-      if (reviewNote.trim()) {
-        updateData.reason = `${leave.reason} (CEO Approval Remarks: ${reviewNote.trim()})`;
+      const res = await fetch('/api/hr/leave', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          leaveId: leave.id,
+          action: 'ceo_approve',
+          actorId: user?.id,
+          note: reviewNote.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Could not approve leave application.');
       }
 
-      // 1. Update leave_requests status in Supabase
-      const { error: reqError } = await supabase
-        .from('leave_requests')
-        .update(updateData)
-        .eq('id', leave.id);
-
-      if (reqError) throw reqError;
-
-      // 2. Deduct leave days from employee quota in user_profiles
-      if (targetUserId) {
-        const newTaken = employeeProfile.leaves_taken + Number(leave.days_count);
-        let { error: profError } = await supabase
-          .from('user_profiles')
-          .update({ leaves_taken: newTaken })
-          .eq('id', targetUserId);
-
-        // Fallback if column is still integer
-        if (profError && (profError as any).code === '22P02') {
-          const roundedTaken = Math.ceil(newTaken);
-          const fallbackProfRes = await supabase
-            .from('user_profiles')
-            .update({ leaves_taken: roundedTaken })
-            .eq('id', targetUserId);
-          profError = fallbackProfRes.error;
-        }
-
-        if (profError) throw profError;
-
-        setEmployeeProfile((prev) => ({ ...prev, leaves_taken: newTaken }));
+      if (typeof data.leaves_taken === 'number') {
+        setEmployeeProfile((prev) => ({ ...prev, leaves_taken: data.leaves_taken }));
+      } else {
+        setEmployeeProfile((prev) => ({
+          ...prev,
+          leaves_taken: prev.leaves_taken + Number(leave.days_count),
+        }));
       }
 
-      leave.status = 'approved';
+      leave.status = data.status || 'APPROVED';
       studioToast.success(
         'Leave Approved & Quota Deducted',
         `Approved ${Number(leave.days_count) === 0.5 ? '0.5 day (Half Day)' : `${leave.days_count} ${leave.days_count === 1 ? 'day' : 'days'}`} for ${staffName}. Annual quota updated.`
       );
 
       if (onDecisionMade) {
-        onDecisionMade(leave.id, 'approved', Number(leave.days_count), targetUserId);
+        onDecisionMade(leave.id, leave.status, Number(leave.days_count), targetUserId);
       }
 
       onClose();
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('CEO approval failed:', err);
-      studioToast.error('Approval Failed', err.message || 'Could not approve leave application.');
+      studioToast.error('Approval Failed', (err as Error)?.message || 'Could not approve leave application.');
     } finally {
       setSubmitting(false);
     }
   };
 
   const handleReject = async () => {
-    if (!canApproveLeave) {
-      studioToast.error('Unauthorized', 'Only Executive Leadership or HR has authority to deny applications.');
+    if (!canApproveLeave && !isCurrentUserDesignatedApprover) {
+      studioToast.error('Unauthorized', 'Only the Designated Approver, HR, or CEO can deny applications.');
       return;
     }
 
     setSubmitting(true);
     try {
       const targetUserId = leave.user_id || leave.user?.id || '';
-      const authorityLabel = isCEO ? 'CEO' : 'HR';
-      const updateData: {
-        status: 'rejected';
-        reviewed_by: string;
-        reason?: string;
-      } = {
-        status: 'rejected',
-        reviewed_by: user?.id || '',
-      };
-
-      if (reviewNote.trim()) {
-        updateData.reason = `${leave.reason} (${authorityLabel} Rejection Note: ${reviewNote.trim()})`;
+      const authorityLabel = isCEO ? 'CEO' : isHR ? 'HR' : 'Designated Approver';
+      const res = await fetch('/api/hr/leave', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          leaveId: leave.id,
+          action: 'reject',
+          actorId: user?.id,
+          note: reviewNote.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Could not deny leave request.');
       }
 
-      const { error: reqError } = await supabase
-        .from('leave_requests')
-        .update(updateData)
-        .eq('id', leave.id);
-
-      if (reqError) throw reqError;
-
-      leave.status = 'rejected';
+      leave.status = data.status || 'REJECTED';
       studioToast.info(
         'Leave Application Denied',
         `Request for ${staffName} was denied by ${authorityLabel}. No days deducted.`
       );
 
       if (onDecisionMade) {
-        onDecisionMade(leave.id, 'rejected', Number(leave.days_count), targetUserId);
+        onDecisionMade(leave.id, leave.status, Number(leave.days_count), targetUserId);
       }
 
       onClose();
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Rejection failed:', err);
-      studioToast.error('Action Failed', err.message || 'Could not deny leave request.');
+      studioToast.error('Action Failed', (err as Error)?.message || 'Could not deny leave request.');
     } finally {
       setSubmitting(false);
     }
@@ -418,12 +499,12 @@ export default function LeaveDetailsModal({
     }
 
     let confirmMsg = 'Are you sure you want to delete this leave application?';
-    if (leave.status === 'approved') {
+    if (isApprovedLeaveStatus(leave.status)) {
       const daysText = Number(leave.days_count) === 0.5 ? '0.5 day (Half Day)' : `${leave.days_count} day(s)`;
       confirmMsg = `Are you sure you want to cancel and delete this APPROVED leave?\n\n• Schedule: ${leave.start_date} to ${leave.end_date}\n• Type: ${leave.leave_type}\n• Duration: ${daysText}\n\nAnnual quota will be restored by ${daysText}.`;
-    } else if (leave.status === 'hr_verified') {
+    } else if (isHRVerifiedStatus(leave.status)) {
       confirmMsg = `This leave request has been verified by HR.\nAre you sure you want to cancel and delete it?`;
-    } else if (leave.status === 'rejected') {
+    } else if (isRejectedLeaveStatus(leave.status)) {
       confirmMsg = `Are you sure you want to delete this denied leave record from your history?`;
     } else {
       confirmMsg = `Are you sure you want to withdraw and delete this leave application?`;
@@ -450,7 +531,7 @@ export default function LeaveDetailsModal({
 
       if (!success) {
         const targetUserId = leave.user_id || leave.user?.id;
-        if (leave.status === 'approved' && targetUserId) {
+        if (isApprovedLeaveStatus(leave.status) && targetUserId) {
           const newTaken = Math.max(0, employeeProfile.leaves_taken - Number(leave.days_count));
           await supabase.from('user_profiles').update({ leaves_taken: newTaken }).eq('id', targetUserId);
         }
@@ -459,8 +540,8 @@ export default function LeaveDetailsModal({
       }
 
       studioToast.success(
-        leave.status === 'approved' ? 'Leave Cancelled & Quota Restored' : 'Leave Record Deleted',
-        leave.status === 'approved'
+        isApprovedLeaveStatus(leave.status) ? 'Leave Cancelled & Quota Restored' : 'Leave Record Deleted',
+        isApprovedLeaveStatus(leave.status)
           ? `${Number(leave.days_count) === 0.5 ? '0.5 day' : `${leave.days_count} day(s)`} has been refunded to the annual leave quota.`
           : 'The leave application has been removed.'
       );
@@ -510,70 +591,45 @@ export default function LeaveDetailsModal({
       const finalDays = isHalfDay ? 0.5 : Number(editDaysCount);
       const finalEnd = isHalfDay ? editStartDate : editEndDate;
 
-      let { error } = await supabase
-        .from('leave_requests')
-        .update({
-          leave_type: editLeaveType,
-          start_date: editStartDate,
-          end_date: finalEnd,
-          days_count: finalDays,
-          reason: editReason.trim(),
-        })
-        .eq('id', leave.id);
-
-      if (error && (error as any).code === '22P02') {
-        const fallbackRes = await supabase
-          .from('leave_requests')
-          .update({
-            leave_type: editLeaveType,
-            start_date: editStartDate,
-            end_date: finalEnd,
-            days_count: 1,
-            reason: `[Half Day Request - 0.5d] ${editReason.trim()}`,
-          })
-          .eq('id', leave.id);
-        error = fallbackRes.error;
+      const res = await fetch('/api/hr/leave', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          leaveId: leave.id,
+          action: 'edit_terms',
+          actorId: user?.id,
+          terms: {
+            leaveType: editLeaveType,
+            startDate: editStartDate,
+            endDate: finalEnd,
+            daysCount: finalDays,
+            reason: editReason.trim(),
+          },
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Could not update leave terms.');
       }
 
-      if (error) throw error;
-
-      // If already approved, reconcile quota
-      if (leave.status === 'approved') {
-        const targetUserId = leave.user_id || leave.user?.id;
-        if (targetUserId) {
-          const oldDays = Number(leave.days_count);
-          const diff = finalDays - oldDays;
-          if (diff !== 0) {
-            const newTaken = employeeProfile.leaves_taken + diff;
-            let { error: pErr } = await supabase
-              .from('user_profiles')
-              .update({ leaves_taken: newTaken })
-              .eq('id', targetUserId);
-            if (pErr && (pErr as any).code === '22P02') {
-              await supabase
-                .from('user_profiles')
-                .update({ leaves_taken: Math.ceil(newTaken) })
-                .eq('id', targetUserId);
-            }
-            setEmployeeProfile((prev) => ({ ...prev, leaves_taken: newTaken }));
-          }
-        }
+      if (typeof data.leaves_taken === 'number') {
+        setEmployeeProfile((prev) => ({ ...prev, leaves_taken: data.leaves_taken }));
       }
 
       leave.leave_type = editLeaveType;
       leave.start_date = editStartDate;
       leave.end_date = finalEnd;
       leave.days_count = finalDays;
-      leave.reason = editReason.trim();
+      if (data.record?.reason) leave.reason = data.record.reason;
 
       studioToast.success(
         'Leave Terms Updated',
         `Successfully modified leave parameters for ${staffName}.`
       );
       setIsEditingTerms(false);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Error saving leave terms:', err);
-      studioToast.error('Save Failed', err.message || 'Could not update leave terms.');
+      studioToast.error('Save Failed', (err as Error)?.message || 'Could not update leave terms.');
     } finally {
       setSubmitting(false);
     }
@@ -808,37 +864,18 @@ export default function LeaveDetailsModal({
               {/* Status Badge */}
               <div className="text-right shrink-0">
                 <span
-                  className={`px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider inline-flex items-center gap-1.5 border ${
-                    leave.status === 'approved'
-                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                      : leave.status === 'rejected'
-                      ? 'bg-red-50 text-red-800 border-red-200'
-                      : leave.status === 'hr_verified'
-                      ? 'bg-cyan-50 text-cyan-800 border-cyan-200'
-                      : 'bg-amber-50 text-amber-800 border-amber-200 animate-pulse'
-                  }`}
+                  className={`px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider inline-flex items-center gap-1.5 border ${statusMeta.pillClass}`}
                 >
-                  {leave.status === 'approved' ? (
-                    <>
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>Approved by CEO</span>
-                    </>
-                  ) : leave.status === 'rejected' ? (
-                    <>
-                      <XCircle className="w-3.5 h-3.5 text-red-600" />
-                      <span>Denied</span>
-                    </>
-                  ) : leave.status === 'hr_verified' ? (
-                    <>
-                      <Check className="w-3.5 h-3.5 text-cyan-600" />
-                      <span>HR Verified &bull; Pending CEO</span>
-                    </>
+                  {isApprovedLeaveStatus(leave.status) ? (
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                  ) : isRejectedLeaveStatus(leave.status) ? (
+                    <XCircle className="w-3.5 h-3.5 text-red-600" />
+                  ) : isHRVerifiedStatus(leave.status) ? (
+                    <Check className="w-3.5 h-3.5 text-cyan-600" />
                   ) : (
-                    <>
-                      <Clock className="w-3.5 h-3.5 text-amber-600" />
-                      <span>Pending HR Review</span>
-                    </>
+                    <Clock className="w-3.5 h-3.5 animate-pulse" />
                   )}
+                  <span>{statusMeta.label}</span>
                 </span>
                 {leave.reviewer?.full_name && (
                   <div className="text-[10px] font-mono text-[#A78D78] mt-1">
@@ -926,16 +963,22 @@ export default function LeaveDetailsModal({
             )}
           </div>
 
-          {/* Work Delegation & Colleague Handover Card */}
+          {/* Multi-Tier Routing, Work Delegation & Presence Verification Card */}
           <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-5 shadow-2xs space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <UserCheck className="w-4 h-4 text-[#72B0AB]" />
                 <h4 className="text-xs font-bold uppercase tracking-wider text-[#053229]">
-                  Work Delegation &amp; Colleague Handover
+                  Approval Chain, Work Delegation &amp; Presence Verification
                 </h4>
               </div>
-              <div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(leave.delegation_verified || delegation.delegation_verified) && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-teal-100 text-teal-900 border border-teal-300">
+                    <ShieldCheck className="w-3 h-3 text-teal-700" />
+                    Delegation Presence Verified
+                  </span>
+                )}
                 {currentDelegationStatus === 'accepted' ? (
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
                     <CheckCircle2 className="w-3 h-3 text-emerald-600" />
@@ -955,19 +998,65 @@ export default function LeaveDetailsModal({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 bg-[#FAF8F5] border border-[#A78D78]/20 rounded-xl text-xs">
+            {/* 3-Step Approval Progress Stepper */}
+            <div className="grid grid-cols-3 gap-2 text-[10px] font-mono">
+              <div
+                className={`p-2 rounded-xl border ${
+                  statusMeta.tierStep > 1
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                    : statusMeta.tierStep === 1
+                    ? 'bg-violet-50 border-violet-300 text-violet-950 font-bold'
+                    : 'bg-slate-50 border-slate-200 text-slate-600'
+                }`}
+              >
+                <span className="uppercase block opacity-75">Step 1 • Tier 1</span>
+                <span>{effectiveApproverName || 'Designated Approver'}</span>
+              </div>
+              <div
+                className={`p-2 rounded-xl border ${
+                  statusMeta.tierStep > 2
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                    : statusMeta.tierStep === 2
+                    ? 'bg-amber-50 border-amber-300 text-amber-950 font-bold'
+                    : 'bg-slate-50 border-slate-200 text-slate-500'
+                }`}
+              >
+                <span className="uppercase block opacity-75">Step 2 • Verification</span>
+                <span>HR Compliance Review</span>
+              </div>
+              <div
+                className={`p-2 rounded-xl border ${
+                  statusMeta.tierStep === 4
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-900 font-bold'
+                    : statusMeta.tierStep === 3
+                    ? 'bg-cyan-50 border-cyan-300 text-cyan-950 font-bold'
+                    : 'bg-slate-50 border-slate-200 text-slate-500'
+                }`}
+              >
+                <span className="uppercase block opacity-75">Step 3 • Final</span>
+                <span>CEO Quota Sign-Off</span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3.5 bg-[#FAF8F5] border border-[#A78D78]/20 rounded-xl text-xs">
               <div>
-                <span className="text-[10px] font-mono text-[#A78D78] uppercase block">Designated Colleague</span>
+                <span className="text-[10px] font-mono text-[#A78D78] uppercase block">Designated Approver</span>
                 <span className="font-bold text-[#053229]">
-                  {delegation.delegated_to_name ? (
-                    <>@{delegation.delegated_to_name}</>
+                  {effectiveApproverName || <span className="text-slate-500 italic">Standard HR Routing</span>}
+                </span>
+              </div>
+              <div>
+                <span className="text-[10px] font-mono text-[#A78D78] uppercase block">Delegated Colleague</span>
+                <span className="font-bold text-[#053229]">
+                  {effectiveDelegateName ? (
+                    <>@{effectiveDelegateName}</>
                   ) : (
                     <span className="text-amber-700 italic">No colleague tagged</span>
                   )}
                 </span>
               </div>
               <div>
-                <span className="text-[10px] font-mono text-[#A78D78] uppercase block">Delegation Status</span>
+                <span className="text-[10px] font-mono text-[#A78D78] uppercase block">Handover Status</span>
                 <span className={`font-semibold capitalize ${
                   currentDelegationStatus === 'accepted' ? 'text-emerald-700' :
                   currentDelegationStatus === 'declined' ? 'text-rose-700' : 'text-amber-700'
@@ -977,7 +1066,7 @@ export default function LeaveDetailsModal({
                    'Pending Colleague Acceptance'}
                 </span>
               </div>
-              <div className="sm:col-span-2 pt-1 border-t border-[#A78D78]/15">
+              <div className="sm:col-span-3 pt-1 border-t border-[#A78D78]/15">
                 <span className="text-[10px] font-mono text-[#A78D78] uppercase block mb-1">Handover Notes &amp; Assigned Duties</span>
                 <p className="text-xs text-[#053229] whitespace-pre-wrap leading-relaxed">
                   {delegation.delegation_notes ? delegation.delegation_notes : <span className="text-zinc-400 italic">No specific handover duties specified.</span>}
@@ -1039,13 +1128,96 @@ export default function LeaveDetailsModal({
             </div>
           </div>
 
-          {/* TIER 1: HR VERIFICATION ACTION BOX (For Pending Leaves when viewed by HR) */}
-          {isHR && leave.status === 'pending' && (
+          {/* TIER 1: DESIGNATED APPROVER SIGN-OFF BOX */}
+          {isPendingDesignatedStatus(leave.status) && (isCurrentUserDesignatedApprover || isCEO) && (
+            <div className="bg-violet-50/70 border border-violet-300 rounded-2xl p-5 space-y-3">
+              <div className="flex items-center gap-2">
+                <UserCheck className="w-4 h-4 text-violet-800" />
+                <h4 className="text-xs font-bold uppercase tracking-wider text-violet-950">
+                  Tier 1 &bull; Designated Approver Review
+                </h4>
+              </div>
+
+              {!isDelegationAccepted ? (
+                <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl flex items-start gap-2.5 text-xs text-amber-950">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <div>
+                    <strong className="block font-bold">Delegation Handover Gate</strong>
+                    <span>
+                      Waiting for <strong>@{effectiveDelegateName || 'the delegated colleague'}</strong> to accept handover coverage before forwarding to HR.
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center gap-2 text-xs text-emerald-950">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>
+                    Delegation verified &amp; handover accepted. Approve below to advance to <strong>PENDING_HR</strong>.
+                  </span>
+                </div>
+              )}
+
+              <div>
+                <label className="text-[11px] font-mono uppercase font-bold text-violet-950 block mb-1">
+                  Designated Approver Sign-Off Note (Optional)
+                </label>
+                <textarea
+                  rows={2}
+                  value={reviewNote}
+                  onChange={(e) => setReviewNote(e.target.value)}
+                  placeholder="e.g. Project deadlines verified and handover plan approved..."
+                  className="w-full px-3.5 py-2 bg-white border border-violet-300 rounded-xl text-xs text-[#053229] focus:outline-none focus:ring-1 focus:ring-violet-600"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={handleReject}
+                  disabled={submitting}
+                  className="px-4 py-2 bg-red-600 hover:bg-red-700 active:scale-95 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+                >
+                  <XCircle className="w-3.5 h-3.5" />
+                  <span>{submitting ? 'Processing...' : 'Deny Application'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleDesignatedApprove}
+                  disabled={submitting || !isDelegationAccepted}
+                  className="px-5 py-2 bg-violet-700 hover:bg-violet-800 active:scale-95 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
+                >
+                  <Check className="w-3.5 h-3.5 text-violet-200" />
+                  <span>{submitting ? 'Processing...' : 'Approve & Forward to HR'}</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* INFO BANNER FOR HR WHEN STILL AT TIER 1 */}
+          {isHR && !isCEO && isPendingDesignatedStatus(leave.status) && (
+            <div className="p-4 bg-violet-50/80 border border-violet-200 rounded-2xl flex items-start justify-between gap-3 text-xs text-violet-950">
+              <div className="flex items-start gap-2.5">
+                <Clock className="w-4 h-4 text-violet-700 shrink-0 mt-0.5 animate-pulse" />
+                <div>
+                  <strong className="block text-violet-900 font-bold">
+                    Awaiting Tier-1 Designated Approver ({effectiveApproverName || 'Supervisor'})
+                  </strong>
+                  <span>
+                    This application must clear Tier-1 Designated Approver sign-off before advancing to the HR Verification Desk.
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TIER 2: HR VERIFICATION ACTION BOX (For PENDING_HR / legacy pending Leaves when viewed by HR) */}
+          {isHR && isPendingHRStatus(leave.status) && (
             <div className="bg-cyan-50/70 border border-cyan-200 rounded-2xl p-5 space-y-3">
               <div className="flex items-center gap-2">
                 <Shield className="w-4 h-4 text-cyan-800" />
                 <h4 className="text-xs font-bold uppercase tracking-wider text-cyan-950">
-                  HR Review &amp; Verification Desk
+                  Tier 2 &bull; HR Review &amp; Verification Desk
                 </h4>
               </div>
 
@@ -1055,7 +1227,7 @@ export default function LeaveDetailsModal({
                   <div>
                     <strong className="block font-bold">Delegation Gate Enforced</strong>
                     <span>
-                      This application cannot be verified or sent to the CEO until <strong>{delegation.delegated_to_name ? `@${delegation.delegated_to_name}` : 'the nominated colleague'}</strong> accepts the delegated duties. Current status: <em>{currentDelegationStatus}</em>.
+                      This application cannot be verified or sent to the CEO until <strong>{effectiveDelegateName ? `@${effectiveDelegateName}` : 'the nominated colleague'}</strong> accepts the delegated duties. Current status: <em>{currentDelegationStatus}</em>.
                     </span>
                   </div>
                 </div>
@@ -1063,14 +1235,16 @@ export default function LeaveDetailsModal({
                 <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center gap-2 text-xs text-emerald-950">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                   <span>
-                    Delegated duties accepted by <strong>@{delegation.delegated_to_name}</strong>. Ready for HR verification.
+                    {effectiveDelegateName
+                      ? `Delegated duties accepted by @${effectiveDelegateName}. Ready for HR verification.`
+                      : 'Handover verified. Ready for HR verification.'}
                   </span>
                 </div>
               )}
 
               <p className="text-xs text-cyan-900 leading-relaxed">
-                Verifying validates that <strong>{staffName}</strong> has sufficient leave balance and meets studio policies. 
-                This will escalate the request to the <strong>CEO for final sign-off</strong>. 
+                Verifying validates that <strong>{staffName}</strong> has sufficient leave balance and meets studio policies.
+                This will escalate the request to the <strong>CEO for final sign-off</strong>.
                 <span className="block mt-1 text-[11px] font-semibold text-cyan-800">
                   &bull; HR verification does NOT deduct quota. Quota deduction occurs only upon CEO approval.
                 </span>
@@ -1115,7 +1289,7 @@ export default function LeaveDetailsModal({
           )}
 
           {/* HR BANNER WHEN ALREADY VERIFIED */}
-          {isHR && leave.status === 'hr_verified' && (
+          {isHR && isHRVerifiedStatus(leave.status) && (
             <div className="p-4 bg-cyan-50/80 border border-cyan-200 rounded-2xl flex items-start justify-between gap-3 text-xs text-cyan-950">
               <div className="flex items-start gap-2.5">
                 <CheckCircle2 className="w-4 h-4 text-cyan-700 shrink-0 mt-0.5" />
@@ -1137,17 +1311,17 @@ export default function LeaveDetailsModal({
             </div>
           )}
 
-          {/* TIER 2: CEO EXECUTIVE DECISION BOX (For Pending or HR-Verified Leaves when viewed by CEO) */}
-          {isCEO && (leave.status === 'pending' || leave.status === 'hr_verified') && (
+          {/* TIER 3: CEO EXECUTIVE DECISION BOX (For Pending Designated, Pending HR, or HR-Verified Leaves when viewed by CEO) */}
+          {isCEO && isActivePendingLeaveStatus(leave.status) && (
             <div className="bg-emerald-50/70 border border-emerald-300 rounded-2xl p-5 space-y-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <Shield className="w-4 h-4 text-emerald-800" />
                   <h4 className="text-xs font-bold uppercase tracking-wider text-emerald-950">
-                    CEO Executive Decision &amp; Quota Sign-off
+                    Tier 3 &bull; CEO Executive Decision &amp; Quota Sign-off
                   </h4>
                 </div>
-                {leave.status === 'hr_verified' && (
+                {isHRVerifiedStatus(leave.status) && (
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-cyan-100 text-cyan-900 border border-cyan-300">
                     Pre-vetted &bull; HR Verified
                   </span>
@@ -1196,12 +1370,12 @@ export default function LeaveDetailsModal({
           )}
 
           {/* Non-Management Staff Notice */}
-          {!canApproveLeave && (
+          {!canApproveLeave && !isCurrentUserDesignatedApprover && (
             <div className="p-4 bg-white border border-[#A78D78]/25 rounded-2xl flex items-start gap-3 text-xs text-[#355E58]">
               <Info className="w-4 h-4 text-[#72B0AB] shrink-0 mt-0.5" />
               <div>
                 <strong className="text-[#053229] block">Leave Governance Compliance:</strong>
-                All employee leave applications are routed through HR Verification and final CEO Approval.
+                All employee leave applications are routed through Designated Approver Tier-1 sign-off, HR Verification, and final CEO Approval.
               </div>
             </div>
           )}
@@ -1221,7 +1395,7 @@ export default function LeaveDetailsModal({
                 title="Delete this leave application"
               >
                 <Trash2 className="w-3.5 h-3.5 text-rose-600" />
-                <span>{leave.status === 'approved' ? 'Cancel & Restore Quota' : 'Delete Leave'}</span>
+                <span>{isApprovedLeaveStatus(leave.status) ? 'Cancel & Restore Quota' : 'Delete Leave'}</span>
               </button>
             )}
             <div className="text-[11px] font-mono text-[#355E58]">

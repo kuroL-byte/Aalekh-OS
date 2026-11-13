@@ -47,7 +47,9 @@ import {
   Package,
   ExternalLink,
   Layers,
-  Activity
+  Activity,
+  UserCheck,
+  ShieldCheck
 } from 'lucide-react';
 import DailyTasksModal from '@/components/DailyTasksModal';
 import LeaveDetailsModal, { LeaveRequestRecord } from '@/components/LeaveDetailsModal';
@@ -58,6 +60,15 @@ import MemberAttendanceCalendar from '@/components/MemberAttendanceCalendar';
 import ProjectNotesModal from '@/components/ProjectNotesModal';
 import { EmployeeExtendedRecord } from '@/app/api/hr/employees/route';
 import { extractDelegationInfo, getCleanReason } from '@/lib/delegationUtils';
+import {
+  getLeaveStatusMeta,
+  isActivePendingLeaveStatus,
+  isApprovedLeaveStatus,
+  isHRVerifiedStatus,
+  isPendingDesignatedStatus,
+  isPendingHRStatus,
+  isRejectedLeaveStatus,
+} from '@/lib/leaveWorkflow';
 
 export interface HRProject {
   id: string;
@@ -190,9 +201,12 @@ interface LeaveRequest {
   end_date: string;
   days_count: number;
   reason: string;
-  status: 'pending' | 'hr_verified' | 'approved' | 'rejected' | string;
+  status: string;
   created_at: string;
   reviewed_by?: string | null;
+  designated_approver_id?: string | null;
+  delegated_person_id?: string | null;
+  delegation_verified?: boolean | null;
   staff?: {
     full_name: string;
     department: string;
@@ -242,7 +256,9 @@ export default function PeopleAndHRHub() {
   const [isRemoveModalOpen, setIsRemoveModalOpen] = useState(false);
 
   // Leave Tab Filters
-  const [leaveStatusFilter, setLeaveStatusFilter] = useState<'all' | 'pending' | 'hr_verified' | 'approved' | 'rejected'>('pending');
+  const [leaveStatusFilter, setLeaveStatusFilter] = useState<
+    'all' | 'PENDING_DESIGNATED' | 'pending' | 'hr_verified' | 'approved' | 'rejected'
+  >('pending');
   const [leaveSearchQuery, setLeaveSearchQuery] = useState('');
   const [leaveDeptFilter, setLeaveDeptFilter] = useState('all');
   // Leave Details Modal (Double-Click Trigger)
@@ -385,6 +401,7 @@ export default function PeopleAndHRHub() {
           .from('leave_requests')
           .select(`
             id, user_id, leave_type, start_date, end_date, days_count, reason, status, created_at, reviewed_by,
+            designated_approver_id, delegated_person_id, delegation_verified,
             staff:user_profiles!leave_requests_user_id_fkey(full_name, department, designation),
             reviewer:user_profiles!leave_requests_reviewed_by_fkey(full_name)
           `)
@@ -706,6 +723,33 @@ export default function PeopleAndHRHub() {
   };
 
   // --- LEAVE ACTIONS ---
+  const handleDesignatedApproveHR = async (leaveId: string, userId: string, note?: string) => {
+    try {
+      const res = await fetch('/api/hr/leave', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          leaveId,
+          action: 'designated_approve',
+          actorId: user?.id,
+          note: note?.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Could not complete Tier-1 sign-off');
+      }
+      const staff = staffList.find((s) => s.id === userId);
+      studioToast.success(
+        'Tier-1 Sign-Off Completed',
+        data.message || `Application for ${staff?.full_name || 'Staff'} forwarded to HR Verification.`
+      );
+      loadHRData();
+    } catch (err: unknown) {
+      studioToast.error('Sign-Off Failed', (err as Error)?.message || 'Database error during Tier-1 approval');
+    }
+  };
+
   const handleVerifyLeave = async (
     leaveId: string,
     userId: string,
@@ -715,7 +759,7 @@ export default function PeopleAndHRHub() {
       const existing = leaveRequests.find((r) => r.id === leaveId);
       if (existing) {
         const delegation = extractDelegationInfo(existing);
-        if (delegation.delegation_status !== 'accepted') {
+        if (delegation.delegated_to_id && delegation.delegation_status !== 'accepted') {
           studioToast.error(
             'Cannot Verify Leave',
             `Work handover has not been accepted by ${delegation.delegated_to_name ? `@${delegation.delegated_to_name}` : 'the delegated colleague'}. Status: ${delegation.delegation_status || 'pending'}.`
@@ -724,29 +768,26 @@ export default function PeopleAndHRHub() {
         }
       }
 
-      const updateData: { status: 'hr_verified'; reviewed_by: string | null; reason?: string } = {
-        status: 'hr_verified',
-        reviewed_by: user?.id || null,
-      };
-
-      if (note?.trim()) {
-        const existing = leaveRequests.find((r) => r.id === leaveId);
-        updateData.reason = existing
-          ? `${existing.reason} (HR Verification Note: ${note.trim()})`
-          : `HR Verification Note: ${note.trim()}`;
+      const res = await fetch('/api/hr/leave', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          leaveId,
+          action: 'hr_verify',
+          actorId: user?.id,
+          note: note?.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Database error verifying leave');
       }
-
-      const { error: leaveErr } = await supabase
-        .from('leave_requests')
-        .update(updateData)
-        .eq('id', leaveId);
-
-      if (leaveErr) throw leaveErr;
 
       const staff = staffList.find((s) => s.id === userId);
       studioToast.success(
         'Leave Application Verified',
-        `Request for ${staff?.full_name || 'Staff'} verified and forwarded to CEO for final approval. Quota not deducted.`
+        data.message ||
+          `Request for ${staff?.full_name || 'Staff'} verified and forwarded to CEO for final approval. Quota not deducted.`
       );
 
       loadHRData();
@@ -773,55 +814,29 @@ export default function PeopleAndHRHub() {
     }
 
     try {
-      // 1. Update the leave request record
-      const authorityLabel = isCEOUser ? 'CEO' : 'HR';
-      const updateData: { status: 'approved' | 'rejected'; reviewed_by: string | null; reason?: string } = {
-        status: decision,
-        reviewed_by: user?.id || null,
-      };
-
-      if (decision === 'rejected' && note?.trim()) {
-        const existing = leaveRequests.find((r) => r.id === leaveId);
-        updateData.reason = existing
-          ? `${existing.reason} (${authorityLabel} Rejection Note: ${note.trim()})`
-          : `${authorityLabel} Rejection Note: ${note.trim()}`;
-      } else if (decision === 'approved' && note?.trim()) {
-        const existing = leaveRequests.find((r) => r.id === leaveId);
-        updateData.reason = existing
-          ? `${existing.reason} (CEO Approval Remarks: ${note.trim()})`
-          : `CEO Approval Remarks: ${note.trim()}`;
+      const res = await fetch('/api/hr/leave', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          leaveId,
+          action: decision === 'approved' ? 'ceo_approve' : 'reject',
+          actorId: user?.id,
+          note: note?.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Database error processing leave');
       }
 
-      const { error: leaveErr } = await supabase
-        .from('leave_requests')
-        .update(updateData)
-        .eq('id', leaveId);
+      const staff = staffList.find((s) => s.id === userId);
 
-      if (leaveErr) throw leaveErr;
-
-      // 2. If approved, immediately deduct leave days from employee's balance in user_profiles
       if (decision === 'approved') {
-        const staff = staffList.find((s) => s.id === userId);
-        const currentTaken = staff?.leaves_taken || 0;
-        const newTaken = currentTaken + Number(daysCount);
+        const newTaken =
+          typeof data.leaves_taken === 'number'
+            ? data.leaves_taken
+            : (staff?.leaves_taken || 0) + Number(daysCount);
 
-        let { error: profileErr } = await supabase
-          .from('user_profiles')
-          .update({ leaves_taken: newTaken })
-          .eq('id', userId);
-
-        if (profileErr && (profileErr as any).code === '22P02') {
-          const roundedTaken = Math.ceil(newTaken);
-          const fallbackRes = await supabase
-            .from('user_profiles')
-            .update({ leaves_taken: roundedTaken })
-            .eq('id', userId);
-          profileErr = fallbackRes.error;
-        }
-
-        if (profileErr) throw profileErr;
-
-        // Update local state immediately
         setStaffList((prev) =>
           prev.map((s) => (s.id === userId ? { ...s, leaves_taken: newTaken } : s))
         );
@@ -869,10 +884,10 @@ export default function PeopleAndHRHub() {
         end_date: finalEnd,
         days_count: finalDays,
         reason: leaveForm.reason.trim(),
-        status: 'pending',
+        status: 'PENDING_HR',
       });
 
-      if (error && (error as any).code === '22P02') {
+      if (error && (error as { code?: string }).code === '22P02') {
         const fallbackRes = await supabase.from('leave_requests').insert({
           user_id: leaveForm.user_id,
           leave_type: leaveForm.leave_type,
@@ -880,9 +895,22 @@ export default function PeopleAndHRHub() {
           end_date: finalEnd,
           days_count: 1,
           reason: `[Half Day Request - 0.5d] ${leaveForm.reason.trim()}`,
-          status: 'pending',
+          status: 'PENDING_HR',
         });
         error = fallbackRes.error;
+      }
+
+      if (error && (error as { code?: string }).code === '23514') {
+        const legacyRes = await supabase.from('leave_requests').insert({
+          user_id: leaveForm.user_id,
+          leave_type: leaveForm.leave_type,
+          start_date: leaveForm.start_date,
+          end_date: finalEnd,
+          days_count: isHalfDay ? 1 : finalDays,
+          reason: isHalfDay ? `[Half Day Request - 0.5d] ${leaveForm.reason.trim()}` : leaveForm.reason.trim(),
+          status: 'pending',
+        });
+        error = legacyRes.error;
       }
 
       if (error) throw error;
@@ -984,7 +1012,7 @@ export default function PeopleAndHRHub() {
     return matchesSearch && matchesDept && matchesStatus && matchesLocation;
   });
 
-  const pendingLeaves = leaveRequests.filter((l) => l.status === 'pending');
+  const pendingLeaves = leaveRequests.filter((l) => isActivePendingLeaveStatus(l.status));
 
   return (
     <div className="w-full p-4 md:p-6 lg:p-8 space-y-6 font-sans selection:bg-[#A78D78] selection:text-white">
@@ -1746,15 +1774,21 @@ export default function PeopleAndHRHub() {
 
           {/* TAB 2: LEAVE GOVERNANCE */}
           {activeTab === 'leaves' && (() => {
-            const pendingList = leaveRequests.filter((l) => l.status === 'pending');
-            const hrVerifiedList = leaveRequests.filter((l) => l.status === 'hr_verified');
-            const approvedList = leaveRequests.filter((l) => l.status === 'approved');
-            const rejectedList = leaveRequests.filter((l) => l.status === 'rejected');
+            const pendingDesignatedList = leaveRequests.filter((l) => isPendingDesignatedStatus(l.status));
+            const pendingHRList = leaveRequests.filter((l) => isPendingHRStatus(l.status));
+            const hrVerifiedList = leaveRequests.filter((l) => isHRVerifiedStatus(l.status));
+            const approvedList = leaveRequests.filter((l) => isApprovedLeaveStatus(l.status));
+            const rejectedList = leaveRequests.filter((l) => isRejectedLeaveStatus(l.status));
 
             const filteredLeaves = leaveRequests.filter((req) => {
               const staff = getStaffForLeave(req);
               const matchesStatus =
-                leaveStatusFilter === 'all' || req.status === leaveStatusFilter;
+                leaveStatusFilter === 'all' ||
+                (leaveStatusFilter === 'PENDING_DESIGNATED' && isPendingDesignatedStatus(req.status)) ||
+                (leaveStatusFilter === 'pending' && isPendingHRStatus(req.status)) ||
+                (leaveStatusFilter === 'hr_verified' && isHRVerifiedStatus(req.status)) ||
+                (leaveStatusFilter === 'approved' && isApprovedLeaveStatus(req.status)) ||
+                (leaveStatusFilter === 'rejected' && isRejectedLeaveStatus(req.status));
               const matchesSearch =
                 staff.full_name?.toLowerCase().includes(leaveSearchQuery.toLowerCase()) ||
                 req.leave_type?.toLowerCase().includes(leaveSearchQuery.toLowerCase()) ||
@@ -1774,16 +1808,28 @@ export default function PeopleAndHRHub() {
                     <div className="flex items-center gap-2">
                       <h3 className="font-bold text-sm text-[#053229]">Staff Leave Applications Ledger</h3>
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#053229]/10 text-[#053229] border border-[#053229]/20">
-                        Executive Routing Active
+                        Multi-Tier Routing Active
                       </span>
                     </div>
                     <p className="text-xs text-[#355E58]">
-                      HR audit ledger &amp; live quota tracking. Approvals are routed exclusively to CEO. Double-click any row to view complete dossier.
+                      Designated Approver (Tier 1) &rarr; HR Verification (Tier 2) &rarr; CEO Approval (Tier 3). Double-click any row to inspect dossier.
                     </p>
                   </div>
 
                   {/* Status Filter Chips */}
                   <div className="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      onClick={() => setLeaveStatusFilter('PENDING_DESIGNATED')}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                        leaveStatusFilter === 'PENDING_DESIGNATED'
+                          ? 'bg-violet-700 text-white shadow-xs'
+                          : 'bg-[#FAF8F5] text-[#355E58] hover:bg-white border border-[#A78D78]/20'
+                      }`}
+                    >
+                      <UserCheck className="w-3.5 h-3.5" />
+                      <span>Pending Designated ({pendingDesignatedList.length})</span>
+                    </button>
+
                     <button
                       onClick={() => setLeaveStatusFilter('pending')}
                       className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
@@ -1793,7 +1839,7 @@ export default function PeopleAndHRHub() {
                       }`}
                     >
                       <Clock className="w-3.5 h-3.5" />
-                      <span>Pending HR ({pendingList.length})</span>
+                      <span>Pending HR ({pendingHRList.length})</span>
                     </button>
 
                     <button
@@ -1817,7 +1863,7 @@ export default function PeopleAndHRHub() {
                       }`}
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>Approved by CEO ({approvedList.length})</span>
+                      <span>Approved ({approvedList.length})</span>
                     </button>
 
                     <button
@@ -1897,7 +1943,21 @@ export default function PeopleAndHRHub() {
                         {filteredLeaves.map((req) => {
                           const staff = getStaffForLeave(req);
                           const balance = getStaffBalance(req.user_id);
-                          const isExceeded = req.status === 'pending' && req.days_count > balance.remaining;
+                          const isExceeded = isActivePendingLeaveStatus(req.status) && req.days_count > balance.remaining;
+                          const statusMeta = getLeaveStatusMeta(req.status);
+                          const reqDelegation = extractDelegationInfo(req);
+                          const approverId = req.designated_approver_id || reqDelegation.designated_approver_id;
+                          const approverName =
+                            staffList.find((s) => s.id === approverId)?.full_name ||
+                            reqDelegation.designated_approver_name;
+                          const delegateId = req.delegated_person_id || reqDelegation.delegated_to_id;
+                          const delegateName =
+                            (reqDelegation.delegated_to_name &&
+                            reqDelegation.delegated_to_name !== 'Assigned Colleague'
+                              ? reqDelegation.delegated_to_name
+                              : staffList.find((s) => s.id === delegateId)?.full_name) ||
+                            reqDelegation.delegated_to_name;
+                          const isDesignatedApproverUser = Boolean(user?.id && approverId && approverId === user.id);
 
                           return (
                             <tr
@@ -1954,56 +2014,51 @@ export default function PeopleAndHRHub() {
                               </td>
 
                               <td className="py-3 px-4 text-[#355E58] max-w-xs">
-                                {(() => {
-                                  const reqDelegation = extractDelegationInfo(req);
-                                  return (
-                                    <>
-                                      <p className="line-clamp-2 text-xs" title={getCleanReason(req.reason)}>
-                                        {getCleanReason(req.reason)}
-                                      </p>
-                                      {reqDelegation.delegated_to_name && (
-                                        <div className="mt-1 flex items-center gap-1.5 text-[10px] flex-wrap">
-                                          <span className="text-[#A78D78]">Handover:</span>
-                                          <span className="font-bold text-[#053229]">@{reqDelegation.delegated_to_name}</span>
-                                          {reqDelegation.delegation_status === 'accepted' ? (
-                                            <span className="text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded font-bold border border-emerald-200">
-                                              ✓ Accepted
-                                            </span>
-                                          ) : reqDelegation.delegation_status === 'declined' ? (
-                                            <span className="text-rose-700 bg-rose-50 px-1.5 py-0.2 rounded font-bold border border-rose-200">
-                                              ❌ Declined
-                                            </span>
-                                          ) : (
-                                            <span className="text-amber-800 bg-amber-50 px-1.5 py-0.2 rounded font-bold border border-amber-200">
-                                              ⏳ Pending
-                                            </span>
-                                          )}
-                                        </div>
-                                      )}
-                                    </>
-                                  );
-                                })()}
+                                <p className="line-clamp-2 text-xs" title={getCleanReason(req.reason)}>
+                                  {getCleanReason(req.reason)}
+                                </p>
+                                {(approverName || delegateName || reqDelegation.delegation_verified) && (
+                                  <div className="mt-1 flex items-center gap-1.5 text-[10px] flex-wrap">
+                                    {approverName && (
+                                      <span className="inline-flex items-center gap-1 text-violet-900 bg-violet-50 px-1.5 py-0.2 rounded font-bold border border-violet-200">
+                                        <UserCheck className="w-2.5 h-2.5" />
+                                        {approverName}
+                                      </span>
+                                    )}
+                                    {delegateName && (
+                                      <>
+                                        <span className="text-[#A78D78]">Handover:</span>
+                                        <span className="font-bold text-[#053229]">@{delegateName}</span>
+                                        {reqDelegation.delegation_status === 'accepted' ? (
+                                          <span className="text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded font-bold border border-emerald-200">
+                                            ✓ Accepted
+                                          </span>
+                                        ) : reqDelegation.delegation_status === 'declined' ? (
+                                          <span className="text-rose-700 bg-rose-50 px-1.5 py-0.2 rounded font-bold border border-rose-200">
+                                            Declined
+                                          </span>
+                                        ) : (
+                                          <span className="text-amber-800 bg-amber-50 px-1.5 py-0.2 rounded font-bold border border-amber-200">
+                                            Pending
+                                          </span>
+                                        )}
+                                      </>
+                                    )}
+                                    {(req.delegation_verified || reqDelegation.delegation_verified) && (
+                                      <span className="inline-flex items-center gap-0.5 text-teal-800 bg-teal-50 px-1.5 py-0.2 rounded font-bold border border-teal-200">
+                                        <ShieldCheck className="w-2.5 h-2.5" />
+                                        Verified
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
                               </td>
 
                               <td className="py-3 px-4">
                                 <span
-                                  className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
-                                    req.status === 'approved'
-                                      ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                                      : req.status === 'rejected'
-                                      ? 'bg-red-50 text-red-800 border border-red-200'
-                                      : req.status === 'hr_verified'
-                                      ? 'bg-cyan-50 text-cyan-800 border border-cyan-200'
-                                      : 'bg-amber-50 text-amber-800 border border-amber-200'
-                                  }`}
+                                  className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider border ${statusMeta.pillClass}`}
                                 >
-                                  {req.status === 'pending'
-                                    ? 'Pending HR'
-                                    : req.status === 'hr_verified'
-                                    ? 'HR Verified'
-                                    : req.status === 'approved'
-                                    ? 'Approved (CEO)'
-                                    : req.status}
+                                  {statusMeta.shortLabel}
                                 </span>
                                 {req.reviewer?.full_name && (
                                   <div className="text-[9px] font-mono text-[#A78D78] mt-0.5">
@@ -2013,7 +2068,53 @@ export default function PeopleAndHRHub() {
                               </td>
 
                               <td className="py-3 px-4 text-right">
-                                {req.status === 'pending' ? (
+                                {isPendingDesignatedStatus(req.status) ? (
+                                  <div className="flex items-center justify-end gap-1.5">
+                                    {(isDesignatedApproverUser || isCEOUser) ? (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          handleDesignatedApproveHR(req.id, req.user_id);
+                                        }}
+                                        className="px-2.5 py-1 bg-violet-700 hover:bg-violet-800 active:scale-95 text-white rounded-lg text-xs font-bold transition-all shadow-xs flex items-center gap-1 cursor-pointer"
+                                        title="Tier-1 Sign-Off (Forward to HR)"
+                                      >
+                                        <UserCheck className="w-3 h-3 text-violet-200" />
+                                        <span>Sign Off</span>
+                                      </button>
+                                    ) : (
+                                      <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-bold bg-violet-50 text-violet-900 border border-violet-200">
+                                        Awaiting Tier-1
+                                      </span>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setRejectingRequest(req as any);
+                                        setRejectReason('');
+                                      }}
+                                      className="px-2.5 py-1 bg-red-600 hover:bg-red-700 active:scale-95 text-white rounded-lg text-xs font-bold transition-all shadow-xs flex items-center gap-1 cursor-pointer"
+                                      title="Deny Application"
+                                    >
+                                      <X className="w-3 h-3" />
+                                      <span>Deny</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSelectedLeaveForModal(req as any);
+                                        setIsLeaveDetailsModalOpen(true);
+                                      }}
+                                      className="px-2 py-1 text-[11px] font-semibold text-[#053229] hover:bg-[#FAF8F5] rounded-lg border border-[#A78D78]/30 transition-colors cursor-pointer flex items-center gap-1"
+                                      title="Edit leave parameters & view dossier"
+                                    >
+                                      <Edit2 className="w-3 h-3 text-[#72B0AB]" />
+                                      <span>Edit / Dossier</span>
+                                    </button>
+                                  </div>
+                                ) : isPendingHRStatus(req.status) ? (
                                   <div className="flex items-center justify-end gap-1.5">
                                     {isCEOUser ? (
                                       <button
@@ -2029,7 +2130,7 @@ export default function PeopleAndHRHub() {
                                         <span>Approve</span>
                                       </button>
                                     ) : (() => {
-                                      const isDelegationAccepted = extractDelegationInfo(req).delegation_status === 'accepted';
+                                      const isDelegationAccepted = !delegateId || reqDelegation.delegation_status === 'accepted';
                                       return (
                                         <button
                                           type="button"
@@ -2078,7 +2179,7 @@ export default function PeopleAndHRHub() {
                                       <span>Edit / Dossier</span>
                                     </button>
                                   </div>
-                                ) : req.status === 'hr_verified' ? (
+                                ) : isHRVerifiedStatus(req.status) ? (
                                   <div className="flex items-center justify-end gap-1.5">
                                     {isCEOUser ? (
                                       <button
@@ -2127,7 +2228,7 @@ export default function PeopleAndHRHub() {
                                       <span>Edit / Dossier</span>
                                     </button>
                                   </div>
-                                ) : req.status === 'approved' ? (
+                                ) : isApprovedLeaveStatus(req.status) ? (
                                   <div className="flex items-center justify-end gap-2">
                                     <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
                                       <CheckCircle2 className="w-3 h-3 text-emerald-600" />

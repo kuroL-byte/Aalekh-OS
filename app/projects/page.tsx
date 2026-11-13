@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { createClient } from '@/lib/supabaseClient';
 import { useAuth } from '@/context/AuthContext';
 import { studioToast } from '@/lib/toast';
+import { dispatchCeoUpdate } from '@/lib/ceoNotifications';
 import {
   FolderKanban,
   Building2,
@@ -297,6 +298,16 @@ export default function ProjectsPortfolioHub() {
       } else if (data && data.length > 0) {
         setProjectNotes((prev) => [data[0], ...prev]);
       }
+
+      await dispatchCeoUpdate({
+        projectId: selectedProject.id,
+        senderId: user.id,
+        sourceModule: 'PROJECT_NOTE',
+        title: `Dossier Update · ${selectedProject.project_name || 'Commission'}`,
+        message: `${user.full_name || 'Team Member'}: ${newNoteContent.trim()}`,
+        priority: 'Normal',
+      });
+
       setNewNoteContent('');
       studioToast.success('Note Logged', 'Update broadcasted to project dossier timeline.');
     } catch (err) {

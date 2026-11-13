@@ -1,0 +1,236 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
+import { normalizeCeoPriority } from '@/lib/ceoNotifications';
+
+// GET /api/ceo-notifications - Fetch recent CEO alerts with project & sender details
+export async function GET(req: NextRequest) {
+  try {
+    const { searchParams } = new URL(req.url);
+    const projectId = searchParams.get('projectId')?.trim();
+    const unreadOnly = searchParams.get('unreadOnly') === 'true';
+    const limitParam = parseInt(searchParams.get('limit') || '50', 10);
+    const limit = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(limitParam, 150) : 50;
+
+    const supabaseAdmin = getSupabaseAdmin();
+
+    let query = supabaseAdmin
+      .from('ceo_notifications')
+      .select(`
+        id,
+        project_id,
+        sender_id,
+        source_module,
+        title,
+        message,
+        priority,
+        media_urls,
+        is_read,
+        created_at,
+        project:projects(id, project_code, project_name, name, company_name),
+        sender:user_profiles(id, full_name, department, email)
+      `)
+      .order('created_at', { ascending: false })
+      .limit(limit);
+
+    if (projectId) {
+      query = query.eq('project_id', projectId);
+    }
+    if (unreadOnly) {
+      query = query.eq('is_read', false);
+    }
+
+    const { data, error } = await query;
+    if (error) {
+      throw new Error(error.message);
+    }
+
+    const notifications = data || [];
+    return NextResponse.json({
+      success: true,
+      notifications,
+      unreadCount: notifications.filter((n) => !n.is_read).length,
+    });
+  } catch (err: unknown) {
+    return NextResponse.json(
+      { success: false, error: (err as Error)?.message || 'Failed to load CEO notifications' },
+      { status: 500 }
+    );
+  }
+}
+
+// POST /api/ceo-notifications - Insert CEO notification AND mark parent project unread/prioritized
+export async function POST(req: NextRequest) {
+  try {
+    const body = await req.json();
+    const {
+      projectId,
+      senderId = null,
+      sourceModule,
+      title,
+      message,
+      priority = 'Normal',
+      mediaUrls = [],
+    } = body;
+
+    if (!projectId || !sourceModule || !title || !message) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'projectId, sourceModule, title, and message are required.',
+        },
+        { status: 400 }
+      );
+    }
+
+    const normalizedPriority = normalizeCeoPriority(priority);
+    const cleanMediaUrls = Array.isArray(mediaUrls)
+      ? mediaUrls.filter((u): u is string => typeof u === 'string' && u.trim().length > 0)
+      : [];
+    const nowIso = new Date().toISOString();
+    const summaryText = `${String(sourceModule).toUpperCase()}: ${String(message).trim()}`.slice(0, 400);
+
+    const supabaseAdmin = getSupabaseAdmin();
+
+    // 1. Insert notification record into public.ceo_notifications
+    const { data: notifRow, error: notifError } = await supabaseAdmin
+      .from('ceo_notifications')
+      .insert({
+        project_id: projectId,
+        sender_id: senderId || null,
+        source_module: String(sourceModule).toUpperCase().trim(),
+        title: String(title).trim(),
+        message: String(message).trim(),
+        priority: normalizedPriority,
+        media_urls: cleanMediaUrls,
+        is_read: false,
+        created_at: nowIso,
+      })
+      .select(`
+        id,
+        project_id,
+        sender_id,
+        source_module,
+        title,
+        message,
+        priority,
+        media_urls,
+        is_read,
+        created_at
+      `)
+      .single();
+
+    if (notifError) {
+      throw new Error(`ceo_notifications insert failed: ${notifError.message}`);
+    }
+
+    // 2. Update parent row in public.projects so ClickUp dynamic board bubbles it immediately
+    const { data: updatedProject, error: projectErr } = await supabaseAdmin
+      .from('projects')
+      .update({
+        last_updated_at: nowIso,
+        last_update_priority: normalizedPriority,
+        last_update_summary: summaryText,
+        has_unread_ceo_update: true,
+        updated_at: nowIso,
+      })
+      .eq('id', projectId)
+      .select('id, project_code, project_name, last_updated_at, last_update_priority, last_update_summary, has_unread_ceo_update')
+      .maybeSingle();
+
+    if (projectErr) {
+      throw new Error(`projects update failed: ${projectErr.message}`);
+    }
+
+    return NextResponse.json({
+      success: true,
+      notification: notifRow,
+      project: updatedProject || null,
+    });
+  } catch (err: unknown) {
+    return NextResponse.json(
+      { success: false, error: (err as Error)?.message || 'Failed to dispatch CEO notification' },
+      { status: 500 }
+    );
+  }
+}
+
+// PATCH /api/ceo-notifications - Mark single notification, entire project, or all notifications as read
+export async function PATCH(req: NextRequest) {
+  try {
+    const body = await req.json();
+    const { notificationId, projectId, markProjectRead, markAllRead } = body;
+
+    if (!notificationId && !projectId && !markAllRead) {
+      return NextResponse.json(
+        { success: false, error: 'notificationId, projectId, or markAllRead is required.' },
+        { status: 400 }
+      );
+    }
+
+    const supabaseAdmin = getSupabaseAdmin();
+
+    if (markAllRead) {
+      await supabaseAdmin
+        .from('ceo_notifications')
+        .update({ is_read: true })
+        .eq('is_read', false);
+
+      await supabaseAdmin
+        .from('projects')
+        .update({ has_unread_ceo_update: false })
+        .eq('has_unread_ceo_update', true);
+
+      return NextResponse.json({ success: true, cleared: 'all' });
+    }
+
+    if (projectId && markProjectRead) {
+      await supabaseAdmin
+        .from('ceo_notifications')
+        .update({ is_read: true })
+        .eq('project_id', projectId)
+        .eq('is_read', false);
+
+      await supabaseAdmin
+        .from('projects')
+        .update({ has_unread_ceo_update: false })
+        .eq('id', projectId);
+
+      return NextResponse.json({ success: true, cleared: 'project', projectId });
+    }
+
+    if (notificationId) {
+      const { data: row } = await supabaseAdmin
+        .from('ceo_notifications')
+        .update({ is_read: true })
+        .eq('id', notificationId)
+        .select('id, project_id')
+        .maybeSingle();
+
+      // If no other unread notifications exist for this project, clear the project's unread badge
+      if (row?.project_id) {
+        const { count } = await supabaseAdmin
+          .from('ceo_notifications')
+          .select('id', { count: 'exact', head: true })
+          .eq('project_id', row.project_id)
+          .eq('is_read', false);
+
+        if (!count || count === 0) {
+          await supabaseAdmin
+            .from('projects')
+            .update({ has_unread_ceo_update: false })
+            .eq('id', row.project_id);
+        }
+      }
+
+      return NextResponse.json({ success: true, cleared: 'notification', notificationId });
+    }
+
+    return NextResponse.json({ success: true });
+  } catch (err: unknown) {
+    return NextResponse.json(
+      { success: false, error: (err as Error)?.message || 'Failed to mark notifications read' },
+      { status: 500 }
+    );
+  }
+}
+

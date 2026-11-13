@@ -16,7 +16,17 @@ import SecuritySettingsModal from './SecuritySettingsModal';
 import EmployeePersonalCalendar from './EmployeePersonalCalendar';
 import { CalendarDays, X } from 'lucide-react';
 import { DailyTask } from '@/app/api/tasks/daily/route';
-import { EmployeeLeaveNotification } from './EmployeeNotificationCenter';
+import EmployeeNotificationCenter, {
+  EmployeeLeaveNotification,
+  fetchUnifiedEmployeeNotifications,
+  markUnifiedNotificationsRead,
+} from './EmployeeNotificationCenter';
+import {
+  isApprovedLeaveStatus,
+  isHRVerifiedStatus,
+  isPendingHRStatus,
+  isRejectedLeaveStatus,
+} from '@/lib/leaveWorkflow';
 
 interface EnterpriseAppShellProps {
   children: React.ReactNode;
@@ -132,45 +142,14 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
     }
   }, [user?.id, supabase]);
 
-  // Fetch Notifications
+  // Fetch Unified Notifications (Leaves + Tagged Project Milestones)
   const fetchUserNotifications = useCallback(async () => {
     if (!user?.id) return;
     try {
-      const { data, error } = await supabase
-        .from('leave_requests')
-        .select('id, leave_type, start_date, end_date, days_count, reason, status, created_at, reviewed_by')
-        .eq('user_id', user.id)
-        .order('created_at', { ascending: false });
-
-      if (error) {
-        console.error('Error fetching employee leave notifications:', error);
-        return;
-      }
-
-      if (data) {
-        let readIds: string[] = [];
-        try {
-          const stored = localStorage.getItem(`archemist_read_leaves_${user.id}`);
-          if (stored) {
-            readIds = JSON.parse(stored);
-          }
-        } catch {
-          readIds = [];
-        }
-
-        const mapped: EmployeeLeaveNotification[] = data.map((item) => {
-          const isDecided = item.status === 'approved' || item.status === 'rejected';
-          const isRead = isDecided ? readIds.includes(item.id) : true;
-          return {
-            ...item,
-            isRead,
-          };
-        });
-
-        setNotifications(mapped);
-      }
+      const unified = await fetchUnifiedEmployeeNotifications(supabase, user.id);
+      setNotifications(unified);
     } catch (err) {
-      console.error('Failed to load employee leave notifications:', err);
+      console.error('Failed to load employee notifications:', err);
     }
   }, [user?.id, supabase]);
 
@@ -195,21 +174,26 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
 
           if (payload.eventType === 'UPDATE') {
             const newRecord = payload.new as any;
-            if (newRecord.status === 'approved') {
+            if (isApprovedLeaveStatus(newRecord.status)) {
               studioToast.success(
                 'Leave Approved by CEO!',
                 `Your ${newRecord.leave_type} for ${newRecord.days_count} ${
                   newRecord.days_count === 1 ? 'day' : 'days'
                 } was approved by the CEO.`
               );
-            } else if (newRecord.status === 'hr_verified') {
+            } else if (isHRVerifiedStatus(newRecord.status)) {
               studioToast.info(
                 'Leave Verified by HR',
                 `Your ${newRecord.leave_type} for ${newRecord.days_count} ${
                   newRecord.days_count === 1 ? 'day' : 'days'
                 } has been verified by HR and escalated to the CEO.`
               );
-            } else if (newRecord.status === 'rejected') {
+            } else if (isPendingHRStatus(newRecord.status)) {
+              studioToast.info(
+                'Designated Approver Signed Off',
+                `Your ${newRecord.leave_type} passed Tier-1 review and is awaiting HR.`
+              );
+            } else if (isRejectedLeaveStatus(newRecord.status)) {
               studioToast.error(
                 'Leave Denied',
                 `Your ${newRecord.leave_type} request for ${newRecord.days_count} ${
@@ -229,12 +213,7 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
 
   const handleMarkAllAsRead = () => {
     if (!user?.id) return;
-    const allIds = notifications.map((n) => n.id);
-    try {
-      localStorage.setItem(`archemist_read_leaves_${user.id}`, JSON.stringify(allIds));
-    } catch {
-      // fallback
-    }
+    void markUnifiedNotificationsRead(user.id, notifications);
     setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
   };
 

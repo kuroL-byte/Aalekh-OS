@@ -1,9 +1,13 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
+import { isRouteAllowed, getUserAccessList } from '@/lib/rolePermissions';
+import { getStudioTodayDateStr } from '@/lib/leaveWorkflow';
+import { ProjectExtendedDetails } from '@/app/api/project-details/route';
+import { ProjectMeetingItem, ProjectMilestoneItem } from '@/lib/projectMilestones';
 import {
   LayoutDashboard,
   FolderKanban,
@@ -54,6 +58,7 @@ export const ERP_NAV_GROUPS: NavGroup[] = [
     items: [
       { name: 'Executive Cockpit', href: '/dashboard', icon: LayoutDashboard, badge: 'CEO', deptKey: 'ceo' },
       { name: 'Portfolio Hub', href: '/projects', icon: FolderKanban, badge: 'v2.0', badgeColor: 'bg-emerald-500/20 text-emerald-400' },
+      { name: 'Studio Calendar', href: '/calendar', icon: CalendarDays },
     ],
   },
   {
@@ -81,7 +86,7 @@ export const ERP_NAV_GROUPS: NavGroup[] = [
     title: 'Field Operations',
     items: [
       { name: 'Civil & Site Eng.', href: '/site', icon: HardHat, deptKey: 'site_engineering' },
-      { name: 'Site Progress & DSR', href: '/site', icon: ClipboardCheck, deptKey: 'site_engineering' },
+      { name: 'Quick Field DSR', href: '/dsr', icon: ClipboardCheck, deptKey: 'site_engineering' },
     ],
   },
   {
@@ -115,6 +120,55 @@ export default function EnterpriseSidebar({
 
   // Group accordion state (expanded by default)
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [reviewsTodayCount, setReviewsTodayCount] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    const loadTodayReviews = async () => {
+      try {
+        const res = await fetch('/api/project-details');
+        const json = await res.json();
+        if (!active || !json?.success || !json?.allDetails) return;
+        const today = getStudioTodayDateStr();
+        let count = 0;
+        Object.values(json.allDetails as Record<string, ProjectExtendedDetails>).forEach((proj) => {
+          (proj.milestones || []).forEach((m: ProjectMilestoneItem) => {
+            if (!m.is_completed && m.review_date === today) count += 1;
+          });
+          (proj.scheduled_meetings || []).forEach((mtg: ProjectMeetingItem) => {
+            if (mtg.meeting_date === today) count += 1;
+          });
+        });
+        setReviewsTodayCount(count);
+      } catch {
+        // non-fatal sidebar badge fetch
+      }
+    };
+    if (user?.id) {
+      loadTodayReviews();
+    }
+    return () => {
+      active = false;
+    };
+  }, [user?.id, pathname]);
+
+  const filteredNavGroups = useMemo(() => {
+    return ERP_NAV_GROUPS.map((group) => ({
+      ...group,
+      items: group.items.filter((item) => isRouteAllowed(item.href, userDept)),
+    })).filter((group) => group.items.length > 0);
+  }, [userDept]);
+
+  const accessSummary = useMemo(
+    () =>
+      getUserAccessList(userDept, {
+        can_approve_budget: user?.can_approve_budget,
+        can_advance_stage: user?.can_advance_stage,
+        can_release_gfc: user?.can_release_gfc,
+        can_log_blocker: user?.can_log_blocker,
+      }),
+    [userDept, user?.can_approve_budget, user?.can_advance_stage, user?.can_release_gfc, user?.can_log_blocker]
+  );
 
   const toggleGroup = (title: string) => {
     if (isCollapsed) return;
@@ -151,9 +205,9 @@ export default function EnterpriseSidebar({
         </button>
       </div>
 
-      {/* Navigation Groups List */}
+      {/* Navigation Groups List (Scoped strictly to accessible views) */}
       <div className="flex-1 overflow-y-auto px-2.5 py-3 space-y-4 scrollbar-thin scrollbar-thumb-[#355E58]">
-        {ERP_NAV_GROUPS.map((group) => {
+        {filteredNavGroups.map((group) => {
           const isGroupCollapsed = !!collapsedGroups[group.title];
 
           return (
@@ -167,9 +221,8 @@ export default function EnterpriseSidebar({
                 >
                   <span>{group.title}</span>
                   <ChevronDown
-                    className={`w-3 h-3 transition-transform duration-150 ${
-                      isGroupCollapsed ? '-rotate-90' : ''
-                    }`}
+                    className={`w-3 h-3 transition-transform duration-150 ${isGroupCollapsed ? '-rotate-90' : ''
+                      }`}
                   />
                 </button>
               ) : (
@@ -181,6 +234,16 @@ export default function EnterpriseSidebar({
                 <div className="space-y-0.5">
                   {group.items.map((item, idx) => {
                     const Icon = item.icon;
+                    const isCalendarItem = item.href === '/calendar';
+                    const dynamicBadge =
+                      isCalendarItem && reviewsTodayCount > 0
+                        ? `${reviewsTodayCount} Today`
+                        : item.badge;
+                    const dynamicBadgeColor =
+                      isCalendarItem && reviewsTodayCount > 0
+                        ? 'bg-amber-400/20 text-amber-300 border-amber-400/40'
+                        : item.badgeColor;
+
                     // Determine if active route
                     const isActive =
                       pathname === item.href ||
@@ -191,17 +254,15 @@ export default function EnterpriseSidebar({
                         key={`${group.title}-${item.name}-${idx}`}
                         href={item.href}
                         onClick={onCloseMobile}
-                        className={`group relative flex items-center gap-3 px-2.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-                          isActive
+                        className={`group relative flex items-center gap-3 px-2.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${isActive
                             ? 'bg-[#355E58] text-[#E1D4C2] border border-[#72B0AB]/40 shadow-xs'
                             : 'text-[#E1D4C2]/75 hover:text-[#E1D4C2] hover:bg-[#355E58]/40 border border-transparent'
-                        } ${isCollapsed ? 'justify-center px-0' : ''}`}
+                          } ${isCollapsed ? 'justify-center px-0' : ''}`}
                         title={isCollapsed ? `${group.title} • ${item.name}` : undefined}
                       >
                         <div
-                          className={`shrink-0 transition-transform group-hover:scale-110 ${
-                            isActive ? 'text-[#72B0AB]' : 'text-[#A78D78] group-hover:text-[#BCDDDC]'
-                          }`}
+                          className={`shrink-0 transition-transform group-hover:scale-110 ${isActive ? 'text-[#72B0AB]' : 'text-[#A78D78] group-hover:text-[#BCDDDC]'
+                            }`}
                         >
                           <Icon className="w-4 h-4" />
                         </div>
@@ -209,13 +270,12 @@ export default function EnterpriseSidebar({
                         {!isCollapsed && (
                           <div className="flex-1 flex items-center justify-between truncate">
                             <span className="truncate">{item.name}</span>
-                            {item.badge && (
+                            {dynamicBadge && (
                               <span
-                                className={`text-[9px] font-mono font-bold px-1.5 py-0.2 rounded-md uppercase border border-[#72B0AB]/30 ${
-                                  item.badgeColor || 'bg-[#72B0AB]/20 text-[#72B0AB]'
-                                }`}
+                                className={`text-[9px] font-mono font-bold px-1.5 py-0.2 rounded-md uppercase border border-[#72B0AB]/30 ${dynamicBadgeColor || 'bg-[#72B0AB]/20 text-[#72B0AB]'
+                                  }`}
                               >
-                                {item.badge}
+                                {dynamicBadge}
                               </span>
                             )}
                           </div>
@@ -241,6 +301,58 @@ export default function EnterpriseSidebar({
             </div>
           );
         })}
+
+        {/* Explicit Access Scope Card */}
+        {!isCollapsed && (
+          <div className="mt-4 p-3 rounded-xl bg-[#04241d] border border-[#A78D78]/20 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#BCDDDC] flex items-center gap-1.5">
+                <Shield className="w-3 h-3 text-[#72B0AB]" />
+                Your Access
+              </span>
+              <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-[#355E58]/70 text-[#72B0AB]">
+                {userDept ? userDept.replace('_', ' ') : 'studio'}
+              </span>
+            </div>
+
+            <div className="space-y-1">
+              <div className="text-[9px] font-mono uppercase text-[#A78D78] tracking-wider">
+                Accessible Views ({accessSummary.views.length})
+              </div>
+              <ul className="space-y-1 list-none m-0 p-0">
+                {accessSummary.views.map((view) => (
+                  <li key={view.href} className="text-[11px] flex items-start gap-1.5 text-[#E1D4C2]/90">
+                    <span className="mt-1.5 w-1 h-1 rounded-full bg-emerald-400 shrink-0" />
+                    <Link
+                      href={view.href}
+                      onClick={onCloseMobile}
+                      className="hover:text-[#72B0AB] transition-colors truncate"
+                      title={view.scope}
+                    >
+                      {view.name}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            {accessSummary.capabilities.length > 0 && (
+              <div className="pt-2 border-t border-[#A78D78]/15 space-y-1">
+                <div className="text-[9px] font-mono uppercase text-[#A78D78] tracking-wider">
+                  Permissions
+                </div>
+                <ul className="space-y-1 list-none m-0 p-0">
+                  {accessSummary.capabilities.map((cap) => (
+                    <li key={cap} className="text-[10px] flex items-start gap-1.5 text-[#BCDDDC]/85 leading-snug">
+                      <CheckCircle2 className="w-2.5 h-2.5 text-emerald-400 mt-0.5 shrink-0" />
+                      <span>{cap}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Bottom Controls / Collapse Toggle */}
@@ -268,9 +380,8 @@ export default function EnterpriseSidebar({
     <>
       {/* Desktop Persistent Sidebar */}
       <aside
-        className={`hidden md:flex flex-col shrink-0 h-screen sticky top-0 z-30 transition-all duration-300 ease-in-out ${
-          isCollapsed ? 'w-[68px]' : 'w-64'
-        }`}
+        className={`hidden md:flex flex-col shrink-0 h-screen sticky top-0 z-30 transition-all duration-300 ease-in-out ${isCollapsed ? 'w-[68px]' : 'w-64'
+          }`}
       >
         {sidebarContent}
       </aside>

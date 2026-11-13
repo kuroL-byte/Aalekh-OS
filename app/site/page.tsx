@@ -26,6 +26,19 @@ import {
 import ProjectNotesModal from '@/components/ProjectNotesModal';
 import DailyTasksModal from '@/components/DailyTasksModal';
 import EmployeePersonalCalendar from '@/components/EmployeePersonalCalendar';
+import MultiPhotoUploader, { uploadMultipleSitePhotos } from '@/components/MultiPhotoUploader';
+import PhotoLightboxModal from '@/components/PhotoLightboxModal';
+import PrioritySelector from '@/components/PrioritySelector';
+import {
+  CeoPriority,
+  dispatchCeoUpdate,
+  getPriorityVisuals,
+} from '@/lib/ceoNotifications';
+import {
+  decodeDsrGeneralNotes,
+  encodeDsrGeneralNotes,
+  extractDsrPhotoUrls,
+} from '@/lib/dsrUtils';
 
 interface Project {
   id: string;
@@ -40,6 +53,7 @@ interface DailyReport {
   id: string;
   project_id: string;
   report_date: string;
+  priority: CeoPriority;
   weather_conditions: string;
   labor_count_civil: number;
   labor_count_carpentry: number;
@@ -49,7 +63,7 @@ interface DailyReport {
   delays_or_impediments?: string;
   photos?: string[];
   created_at: string;
-  project?: { project_code: string; project_name: string };
+  project?: { project_code: string; project_name: string; name?: string };
 }
 
 interface Snag {
@@ -109,7 +123,8 @@ export default function CivilSiteMaster() {
   // DSR Modal
   const [isDsrModalOpen, setIsDsrModalOpen] = useState(false);
   const [dsrUploading, setDsrUploading] = useState(false);
-  const [dsrPhoto, setDsrPhoto] = useState<File | null>(null);
+  const [dsrPhotos, setDsrPhotos] = useState<File[]>([]);
+  const [dsrPriority, setDsrPriority] = useState<CeoPriority>('Normal');
   const [dsrForm, setDsrForm] = useState({
     project_id: '',
     report_date: new Date().toISOString().split('T')[0],
@@ -121,6 +136,12 @@ export default function CivilSiteMaster() {
     work_completed_today: '',
     delays_or_impediments: '',
   });
+
+  // Lightbox Gallery Modal
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [lightboxPhotos, setLightboxPhotos] = useState<string[]>([]);
+  const [lightboxIndex, setLightboxIndex] = useState(0);
+  const [lightboxTitle, setLightboxTitle] = useState('Site Evidence');
 
   // Snag Modal
   const [isSnagModalOpen, setIsSnagModalOpen] = useState(false);
@@ -209,12 +230,13 @@ export default function CivilSiteMaster() {
       supabase
         .from('daily_site_reports')
         .select(`
-          id, project_id, report_date, weather_conditions, labor_count_civil,
-          labor_count_carpentry, labor_count_electrical, machinery_active,
-          work_completed_today, delays_or_impediments, photos, created_at,
-          project:projects(project_code, project_name)
+          id, project_id, supervisor_id, submitted_by, report_date,
+          labor_count, total_labor_count, site_photos, photo_urls,
+          general_notes, work_completed_notes, report_status, created_at,
+          project:projects(project_code, project_name, name)
         `)
-        .order('report_date', { ascending: false }),
+        .order('report_date', { ascending: false })
+        .order('created_at', { ascending: false }),
       supabase
         .from('snag_items')
         .select(`
@@ -259,7 +281,36 @@ export default function CivilSiteMaster() {
       }
     }
 
-    if (reportsRes.data) setReports(reportsRes.data as unknown as DailyReport[]);
+    if (reportsRes.data) {
+      const normalizedReports: DailyReport[] = (reportsRes.data as any[]).map((r) => {
+        const meta = decodeDsrGeneralNotes(r.general_notes, r.total_labor_count || r.labor_count);
+        const urls = extractDsrPhotoUrls(r);
+        const projObj = Array.isArray(r.project) ? r.project[0] : r.project;
+        return {
+          id: r.id,
+          project_id: r.project_id,
+          report_date: r.report_date,
+          priority: meta.priority,
+          weather_conditions: meta.weather_conditions,
+          labor_count_civil: meta.labor_count_civil,
+          labor_count_carpentry: meta.labor_count_carpentry,
+          labor_count_electrical: meta.labor_count_electrical,
+          machinery_active: meta.machinery_active,
+          work_completed_today: r.work_completed_notes || meta.general_remarks || 'Site update logged.',
+          delays_or_impediments: meta.delays_or_impediments || undefined,
+          photos: urls,
+          created_at: r.created_at,
+          project: projObj
+            ? {
+                project_code: projObj.project_code || 'PROJ',
+                project_name: projObj.project_name || projObj.name || 'Studio Project',
+                name: projObj.name,
+              }
+            : undefined,
+        };
+      });
+      setReports(normalizedReports);
+    }
     if (snagsRes.data) setSnags(snagsRes.data as unknown as Snag[]);
     if (boqRes.data) setBoqItems(boqRes.data as unknown as BOQItem[]);
     if (surveysRes.data) setSurveys(surveysRes.data as unknown as SiteSurvey[]);
@@ -276,39 +327,62 @@ export default function CivilSiteMaster() {
     setDsrUploading(true);
 
     try {
-      const photoUrls: string[] = [];
-      if (dsrPhoto) {
-        const sanitized = dsrPhoto.name.replace(/[^a-zA-Z0-9.-]/g, '_');
-        const filePath = `dsr/${targetProjId}/${Date.now()}_${sanitized}`;
-        const { error: uploadErr } = await supabase.storage.from('site-logs').upload(filePath, dsrPhoto, {
-          cacheControl: '3600',
-          upsert: true,
-        });
-        if (uploadErr) throw new Error(uploadErr.message);
+      const photoUrls = await uploadMultipleSitePhotos(supabase, targetProjId, dsrPhotos, 'dsr');
 
-        const { data: pubData } = supabase.storage.from('site-logs').getPublicUrl(filePath);
-        photoUrls.push(pubData.publicUrl);
-      }
+      const totalLabor =
+        Number(dsrForm.labor_count_civil || 0) +
+        Number(dsrForm.labor_count_carpentry || 0) +
+        Number(dsrForm.labor_count_electrical || 0);
+
+      const encodedNotes = encodeDsrGeneralNotes({
+        priority: dsrPriority,
+        weather_conditions: dsrForm.weather_conditions,
+        labor_count_civil: Number(dsrForm.labor_count_civil || 0),
+        labor_count_carpentry: Number(dsrForm.labor_count_carpentry || 0),
+        labor_count_electrical: Number(dsrForm.labor_count_electrical || 0),
+        machinery_active: dsrForm.machinery_active.trim(),
+        delays_or_impediments: dsrForm.delays_or_impediments.trim(),
+      });
 
       const { error: insertErr } = await supabase.from('daily_site_reports').insert({
         project_id: targetProjId,
         report_date: dsrForm.report_date,
-        weather_conditions: dsrForm.weather_conditions,
-        labor_count_civil: Number(dsrForm.labor_count_civil),
-        labor_count_carpentry: Number(dsrForm.labor_count_carpentry),
-        labor_count_electrical: Number(dsrForm.labor_count_electrical),
-        machinery_active: dsrForm.machinery_active.trim(),
-        work_completed_today: dsrForm.work_completed_today.trim(),
-        delays_or_impediments: dsrForm.delays_or_impediments.trim() || null,
-        photos: photoUrls.length > 0 ? photoUrls : null,
-        site_engineer_id: user?.id || null,
+        labor_count: totalLabor,
+        total_labor_count: totalLabor,
+        work_completed_notes: dsrForm.work_completed_today.trim(),
+        general_notes: encodedNotes,
+        photo_urls: photoUrls,
+        site_photos: photoUrls,
+        supervisor_id: user?.id || null,
+        submitted_by: user?.id || null,
       });
 
       if (insertErr) throw insertErr;
 
-      studioToast.success('DSR Logged', `Recorded report for ${dsrForm.report_date}`);
+      const projMeta = projects.find((p) => p.id === targetProjId);
+      const authorName = user?.full_name || 'Site Engineer';
+
+      await dispatchCeoUpdate({
+        projectId: targetProjId,
+        senderId: user?.id || null,
+        sourceModule: 'DSR',
+        title: `Site DSR · ${projMeta?.project_code || 'PROJ'} (${totalLabor} workers · ${photoUrls.length} photos)`,
+        message: `${authorName}: ${dsrForm.work_completed_today.trim()}${
+          dsrForm.delays_or_impediments.trim()
+            ? ` | Delay: ${dsrForm.delays_or_impediments.trim()}`
+            : ''
+        }`,
+        priority: dsrPriority,
+        mediaUrls: photoUrls,
+      });
+
+      studioToast.success(
+        'DSR Logged & CEO Notified',
+        `Recorded ${dsrForm.report_date} (${photoUrls.length} photos · ${dsrPriority} priority)`
+      );
       setIsDsrModalOpen(false);
-      setDsrPhoto(null);
+      setDsrPhotos([]);
+      setDsrPriority('Normal');
       loadSiteData();
     } catch (err: unknown) {
       studioToast.error('Submission Failed', err instanceof Error ? err.message : 'Error logging DSR');
@@ -358,6 +432,23 @@ export default function CivilSiteMaster() {
       });
 
       if (insertErr) throw insertErr;
+
+      const mappedPriority: CeoPriority =
+        snagForm.severity === 'critical'
+          ? 'Critical'
+          : snagForm.severity === 'moderate'
+          ? 'High'
+          : 'Normal';
+
+      await dispatchCeoUpdate({
+        projectId: targetProjId,
+        senderId: user?.id || null,
+        sourceModule: 'SITE_SNAG',
+        title: `${snagForm.severity.toUpperCase()} Snag Flagged (${loc})`,
+        message: `${user?.full_name || 'Site Engineer'} flagged ${snagForm.trade_category} defect at ${loc}: ${desc}`,
+        priority: mappedPriority,
+        mediaUrls: photoUrl ? [photoUrl] : [],
+      });
 
       studioToast.success('Snag Item Logged', `Defect logged in ${loc}`);
       setIsSnagModalOpen(false);
@@ -548,7 +639,11 @@ export default function CivilSiteMaster() {
 
           {activeTab === 'dsr' && (
             <button
-              onClick={() => { setDsrPhoto(null); setIsDsrModalOpen(true); }}
+              onClick={() => {
+                setDsrPhotos([]);
+                setDsrPriority('Normal');
+                setIsDsrModalOpen(true);
+              }}
               className="px-4 py-2 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] border border-[#A78D78]/30 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-xs cursor-pointer"
             >
               <Plus className="w-4 h-4 text-[#72B0AB]" /> File Daily Site Report
@@ -739,23 +834,37 @@ export default function CivilSiteMaster() {
                     No Daily Site Reports logged for this selection.
                   </div>
                 ) : (
-                  filteredReports.map((report) => (
+                  filteredReports.map((report) => {
+                    const pVisual = getPriorityVisuals(report.priority, true);
+                    const reportPhotos = report.photos || [];
+                    return (
                     <div
                       key={report.id}
                       className="p-5 rounded-xl border border-[#A78D78]/20 bg-[#FAF8F5] space-y-3"
                     >
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#A78D78]/15 pb-3">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className="font-mono text-xs font-bold bg-[#053229] text-[#E1D4C2] px-2.5 py-1 rounded-lg">
                             {report.report_date}
+                          </span>
+                          <span className={`text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded-full border ${pVisual.badgeClass}`}>
+                            {report.priority}
                           </span>
                           <span className="font-bold text-sm text-[#053229]">
                             {report.project?.project_code} • {report.project?.project_name}
                           </span>
                         </div>
-                        <div className="flex items-center gap-2 text-xs font-mono text-[#355E58]">
-                          <SunMedium className="w-3.5 h-3.5 text-[#B89D47]" />
-                          <span>{report.weather_conditions}</span>
+                        <div className="flex items-center gap-3 text-xs font-mono text-[#355E58]">
+                          <span className="inline-flex items-center gap-1">
+                            <SunMedium className="w-3.5 h-3.5 text-[#B89D47]" />
+                            {report.weather_conditions}
+                          </span>
+                          {reportPhotos.length > 0 && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-[#A78D78]/25 text-[10px] font-bold text-[#053229]">
+                              <Camera className="w-3 h-3 text-[#72B0AB]" />
+                              {reportPhotos.length} photo{reportPhotos.length === 1 ? '' : 's'}
+                            </span>
+                          )}
                         </div>
                       </div>
 
@@ -792,23 +901,31 @@ export default function CivilSiteMaster() {
                         </div>
                       )}
 
-                      {report.photos && report.photos.length > 0 && (
-                        <div className="flex items-center gap-3 pt-2">
-                          {report.photos.map((url, idx) => (
-                            <a
+                      {reportPhotos.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-2.5 pt-2">
+                          {reportPhotos.map((url, idx) => (
+                            <button
                               key={idx}
-                              href={url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="relative w-16 h-16 rounded-xl border border-[#A78D78]/30 overflow-hidden hover:opacity-80 transition-opacity block"
+                              type="button"
+                              onClick={() => {
+                                setLightboxPhotos(reportPhotos);
+                                setLightboxIndex(idx);
+                                setLightboxTitle(
+                                  `${report.project?.project_code || ''} ${report.project?.project_name || 'Site DSR'} (${report.report_date})`
+                                );
+                                setLightboxOpen(true);
+                              }}
+                              className="relative w-16 h-16 rounded-xl border border-[#A78D78]/30 overflow-hidden hover:ring-2 hover:ring-[#053229] transition-all block cursor-pointer"
+                              title="Click to inspect full resolution gallery"
                             >
-                              <img src={url} alt="Site evidence" className="w-full h-full object-cover" />
-                            </a>
+                              <img src={url} alt={`Site evidence ${idx + 1}`} className="w-full h-full object-cover" />
+                            </button>
                           ))}
                         </div>
                       )}
                     </div>
-                  ))
+                  );
+                  })
                 )}
               </div>
             )}
@@ -1178,17 +1295,21 @@ export default function CivilSiteMaster() {
                 />
               </div>
 
-              <div>
-                <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">Site Photo (Uses site-logs)</label>
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={(e) => {
-                    if (e.target.files && e.target.files[0]) setDsrPhoto(e.target.files[0]);
-                  }}
-                  className="w-full mt-1 text-xs text-[#355E58] file:mr-3 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-[#053229] file:text-[#E1D4C2] cursor-pointer"
-                />
-              </div>
+              <PrioritySelector
+                value={dsrPriority}
+                onChange={setDsrPriority}
+                theme="light"
+                label="CEO Alert Priority (Urgent/Critical bubbles project to top)"
+              />
+
+              <MultiPhotoUploader
+                files={dsrPhotos}
+                onChange={setDsrPhotos}
+                disabled={dsrUploading}
+                theme="light"
+                label="Site Evidence Photos (Multi-Upload Supported)"
+                helperText="Select or drag & drop multiple photos at once (uploaded concurrently via Promise.all)"
+              />
 
               <div className="pt-3 flex items-center justify-end gap-2 border-t border-[#A78D78]/20">
                 <button
@@ -1649,6 +1770,14 @@ export default function CivilSiteMaster() {
         userName={user?.full_name || 'Site Engineer'}
         department="site_engineering"
         userId={user?.id || ''}
+      />
+
+      <PhotoLightboxModal
+        photos={lightboxPhotos}
+        initialIndex={lightboxIndex}
+        title={lightboxTitle}
+        isOpen={lightboxOpen}
+        onClose={() => setLightboxOpen(false)}
       />
     </div>
   );

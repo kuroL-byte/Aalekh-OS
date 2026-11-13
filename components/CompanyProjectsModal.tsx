@@ -22,6 +22,7 @@ interface CompanyProjectsModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSelectProject: (project: PipelineProjectData) => void;
+  hideValuation?: boolean;
 }
 
 export default function CompanyProjectsModal({
@@ -30,6 +31,7 @@ export default function CompanyProjectsModal({
   isOpen,
   onClose,
   onSelectProject,
+  hideValuation = false,
 }: CompanyProjectsModalProps) {
   const [searchTerm, setSearchTerm] = useState('');
 
@@ -197,14 +199,16 @@ export default function CompanyProjectsModal({
             </div>
           </div>
 
-          <div className="space-y-0.5">
-            <span className="text-[10px] font-mono font-bold uppercase text-[#355E58]">
-              Portfolio Valuation
-            </span>
-            <div className="text-base font-extrabold text-emerald-700 font-mono">
-              {formatINR(totalValue)}
+          {!hideValuation && (
+            <div className="space-y-0.5">
+              <span className="text-[10px] font-mono font-bold uppercase text-[#355E58]">
+                Portfolio Valuation
+              </span>
+              <div className="text-base font-extrabold text-emerald-700 font-mono">
+                {formatINR(totalValue)}
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
         {/* =========================================================
@@ -298,14 +302,16 @@ export default function CompanyProjectsModal({
                 </div>
 
                 <div className="flex items-center gap-3 shrink-0 text-right">
-                  <div>
-                    <span className="text-[10px] font-mono uppercase text-[#355E58] block">
-                      Ticket Size
-                    </span>
-                    <strong className="text-sm font-mono font-bold text-[#053229]">
-                      {formatINR(prj.ticket_size)}
-                    </strong>
-                  </div>
+                  {!hideValuation && (
+                    <div>
+                      <span className="text-[10px] font-mono uppercase text-[#355E58] block">
+                        Ticket Size
+                      </span>
+                      <strong className="text-sm font-mono font-bold text-[#053229]">
+                        {formatINR(prj.ticket_size)}
+                      </strong>
+                    </div>
+                  )}
 
                   <div className="w-8 h-8 rounded-xl bg-[#053229]/5 group-hover:bg-[#053229] group-hover:text-[#E1D4C2] text-[#053229] flex items-center justify-center transition-all shadow-2xs">
                     <ChevronRight className="w-4 h-4" />

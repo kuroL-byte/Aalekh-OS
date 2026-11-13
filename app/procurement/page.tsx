@@ -31,6 +31,7 @@ import {
 import ProjectNotesModal from '@/components/ProjectNotesModal';
 import DailyTasksModal from '@/components/DailyTasksModal';
 import EmployeePersonalCalendar from '@/components/EmployeePersonalCalendar';
+import { dispatchCeoUpdate } from '@/lib/ceoNotifications';
 
 interface Project {
   id: string;
@@ -276,6 +277,15 @@ export default function ProcurementMaster() {
 
       if (error) throw error;
 
+      await dispatchCeoUpdate({
+        projectId: targetProjId,
+        senderId: user?.id || null,
+        sourceModule: 'PROCUREMENT',
+        title: `Material Delivery · Challan ${deliveryForm.challan_number.trim()}`,
+        message: `${user?.full_name || 'Procurement'} logged delivery of ${deliveryForm.quantity_received} ${deliveryForm.unit} of ${deliveryForm.material_description.trim()} from ${deliveryForm.supplier_name.trim()}.`,
+        priority: 'Normal',
+      });
+
       studioToast.success('Challan Recorded', `Logged delivery ${deliveryForm.challan_number}`);
       setIsDeliveryModalOpen(false);
       setDeliveryForm({
@@ -368,6 +378,19 @@ export default function ProcurementMaster() {
       if (!res.ok || !data.success) {
         throw new Error(data.error || 'Failed to add vendor to projects');
       }
+
+      await Promise.all(
+        targetProjectIds.map((pid) =>
+          dispatchCeoUpdate({
+            projectId: pid,
+            senderId: user?.id || null,
+            sourceModule: 'PROCUREMENT',
+            title: `Vendor Assigned · ${vendorForm.name.trim()} (${vendorForm.category})`,
+            message: `${user?.full_name || 'Procurement'} onboarded vendor ${vendorForm.name.trim()} for scope: ${vendorForm.work.trim() || vendorForm.category}.`,
+            priority: 'Normal',
+          })
+        )
+      );
 
       studioToast.success(
         'Vendor Assigned to Projects',

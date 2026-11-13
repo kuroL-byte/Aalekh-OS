@@ -21,9 +21,25 @@ import {
   MapPin,
   Check,
   XCircle,
-  Briefcase
+  Briefcase,
+  Users2,
+  AtSign
 } from 'lucide-react';
+import {
+  isUserTaggedInMilestone,
+  ProjectMeetingItem,
+  ProjectMilestoneItem,
+} from '@/lib/projectMilestones';
+import { ProjectExtendedDetails } from '@/app/api/project-details/route';
 import { extractDelegationInfo, getCleanReason, DelegationInfo } from '@/lib/delegationUtils';
+import {
+  ACTIVE_LEAVE_STATUSES,
+  formatAttendanceTime,
+  getLeaveStatusMeta,
+  getStudioTodayDateStr,
+  isApprovedLeaveStatus,
+  normalizeAttendanceStatusCode,
+} from '@/lib/leaveWorkflow';
 import { DailyTask } from '@/app/api/tasks/daily/route';
 
 export interface DelegatedCoverageItem {
@@ -41,6 +57,19 @@ export interface DelegatedCoverageItem {
   status: string;
 }
 
+export interface TeamLeaveScheduleItem {
+  id: string;
+  userId: string;
+  userName: string;
+  department?: string | null;
+  startDate: string;
+  endDate: string;
+  leaveType: string;
+  isApproved: boolean;
+  calendarBadge: string;
+  stageLabel: string;
+}
+
 export interface DayAttendanceStatus {
   dateStr: string;
   dayNumber: number;
@@ -52,6 +81,9 @@ export interface DayAttendanceStatus {
   checkOut: string;
   statusTag: 'PRESENT' | 'PRESENT_WARN' | 'SITE' | 'LEAVE' | 'OFF' | 'ABSENT' | 'AWAITING' | 'FUTURE';
   statusLabel: string;
+  calendarBadge?: string | null;
+  leaveKind?: 'approved' | 'pending' | null;
+  leaveStage?: string | null;
   statusColor: string;
   badgeBg: string;
   tasksCount: number;
@@ -79,15 +111,25 @@ export default function EmployeePersonalCalendar({
 
   // Data states
   const [loginHistory, setLoginHistory] = useState<{ event_type: string; created_at: string }[]>([]);
+  const [attendanceRecordsMap, setAttendanceRecordsMap] = useState<
+    Map<string, { status: string; checkIn: string | null; checkOut: string | null; remarks?: string | null }>
+  >(new Map());
   const [approvedLeaves, setApprovedLeaves] = useState<any[]>([]);
   const [delegatedCoverages, setDelegatedCoverages] = useState<DelegatedCoverageItem[]>([]);
+  const [teamLeavesList, setTeamLeavesList] = useState<TeamLeaveScheduleItem[]>([]);
   const [monthlyTasks, setMonthlyTasks] = useState<DailyTask[]>([]);
+  const [taggedReviews, setTaggedReviews] = useState<
+    { id: string; date: string; projectName: string; title: string; isCompleted: boolean }[]
+  >([]);
+  const [scheduledMeetings, setScheduledMeetings] = useState<
+    { id: string; date: string; time?: string | null; projectName: string; title: string }[]
+  >([]);
   const [loading, setLoading] = useState<boolean>(true);
 
   const year = currentDate.getFullYear();
   const month = currentDate.getMonth(); // 0-indexed
   const monthName = currentDate.toLocaleString('default', { month: 'long', year: 'numeric' });
-  const todayStr = useMemo(() => new Intl.DateTimeFormat('en-CA').format(new Date()), []);
+  const todayStr = useMemo(() => getStudioTodayDateStr(), []);
 
   const startOfMonthStr = `${year}-${String(month + 1).padStart(2, '0')}-01`;
   const lastDay = new Date(year, month + 1, 0).getDate();
@@ -122,28 +164,80 @@ export default function EmployeePersonalCalendar({
 
       setLoginHistory(authEvents || []);
 
-      // 2. Fetch user's approved personal leaves
+      // 1b. Fetch official attendance_records for this employee in the month
+      // Fetch via unified server endpoint /api/hr/attendance which bypasses RLS and merges cloud adjustments
+      const monthParam = startOfMonthStr.slice(0, 7);
+      const attRes = await fetch(`/api/hr/attendance?month=${monthParam}&userId=${user.id}`)
+        .then((r) => r.json())
+        .catch(() => null);
+
+      const attMap = new Map<
+        string,
+        { status: string; checkIn: string | null; checkOut: string | null; remarks?: string | null }
+      >();
+
+      if (attRes?.records && Array.isArray(attRes.records)) {
+        attRes.records.forEach((row: any) => {
+          if (!row.date) return;
+          attMap.set(row.date, {
+            status: normalizeAttendanceStatusCode(row.status),
+            checkIn: formatAttendanceTime(row.check_in),
+            checkOut: formatAttendanceTime(row.check_out),
+            remarks: row.notes || null,
+          });
+        });
+      }
+
+      // Also overlay direct DB rows if any
+      const { data: attRows } = await supabase
+        .from('attendance_records')
+        .select('work_date, status, clock_in, clock_out, system_remarks')
+        .eq('user_id', user.id)
+        .gte('work_date', startOfMonthStr)
+        .lte('work_date', endOfMonthStr);
+
+      (attRows || []).forEach((row: any) => {
+        if (!row.work_date) return;
+        const existing = attMap.get(row.work_date);
+        attMap.set(row.work_date, {
+          status: normalizeAttendanceStatusCode(row.status) || existing?.status || 'present',
+          checkIn: formatAttendanceTime(row.clock_in) || existing?.checkIn || null,
+          checkOut: formatAttendanceTime(row.clock_out) || existing?.checkOut || null,
+          remarks: row.system_remarks || existing?.remarks || null,
+        });
+      });
+      setAttendanceRecordsMap(attMap);
+
+      // 2. Fetch user's active (approved + pending multi-tier) personal leaves
       const { data: myLeaves } = await supabase
         .from('leave_requests')
         .select('*')
         .eq('user_id', user.id)
-        .in('status', ['approved', 'hr_verified', 'pending'])
+        .in('status', [...ACTIVE_LEAVE_STATUSES])
         .lte('start_date', endOfMonthStr)
         .gte('end_date', startOfMonthStr);
 
       setApprovedLeaves(myLeaves || []);
 
-      // 3. Fetch delegated duties accepted by this employee
+      // 3. Fetch delegated duties & team leaves visible in this month
       const { data: allLeaves } = await supabase
         .from('leave_requests')
-        .select('id, user_id, leave_type, start_date, end_date, days_count, reason, status, created_at, user:user_profiles!leave_requests_user_id_fkey(full_name, department, designation, email)')
+        .select(
+          'id, user_id, leave_type, start_date, end_date, days_count, reason, status, created_at, designated_approver_id, delegated_person_id, delegation_verified, user:user_profiles!leave_requests_user_id_fkey(full_name, department, designation, email)'
+        )
+        .in('status', [...ACTIVE_LEAVE_STATUSES])
         .lte('start_date', endOfMonthStr)
         .gte('end_date', startOfMonthStr);
 
       const coverages: DelegatedCoverageItem[] = [];
+      const teamAway: TeamLeaveScheduleItem[] = [];
       (allLeaves || []).forEach((item: any) => {
         const info = extractDelegationInfo(item);
-        if (info.delegated_to_id === user.id && (info.delegation_status === 'accepted' || item.status === 'approved')) {
+        const delegateId = item.delegated_person_id || info.delegated_to_id;
+        if (
+          delegateId === user.id &&
+          (info.delegation_status === 'accepted' || isApprovedLeaveStatus(item.status))
+        ) {
           coverages.push({
             leaveId: item.id,
             absentColleagueName: item.user?.full_name || 'Studio Colleague',
@@ -159,9 +253,26 @@ export default function EmployeePersonalCalendar({
             status: item.status,
           });
         }
+
+        if (item.user_id !== user.id) {
+          const meta = getLeaveStatusMeta(item.status);
+          teamAway.push({
+            id: item.id,
+            userId: item.user_id,
+            userName: item.user?.full_name || 'Studio Colleague',
+            department: item.user?.department,
+            startDate: item.start_date,
+            endDate: item.end_date,
+            leaveType: item.leave_type,
+            isApproved: isApprovedLeaveStatus(item.status),
+            calendarBadge: meta.calendarBadge,
+            stageLabel: meta.shortLabel,
+          });
+        }
       });
 
       setDelegatedCoverages(coverages);
+      setTeamLeavesList(teamAway);
 
       // 4. Fetch daily tasks for this user in this month
       const { data: tasks } = await supabase
@@ -172,6 +283,64 @@ export default function EmployeePersonalCalendar({
         .lte('task_date', endOfMonthStr);
 
       setMonthlyTasks(tasks || []);
+
+      // 5. Fetch Tagged Project Reviews & Scheduled Meetings for Calendar
+      try {
+        const detailsRes = await fetch('/api/project-details').then((r) => r.json());
+        if (detailsRes?.success && detailsRes.allDetails) {
+          const reviewsList: {
+            id: string;
+            date: string;
+            projectName: string;
+            title: string;
+            isCompleted: boolean;
+          }[] = [];
+          const meetingsList: {
+            id: string;
+            date: string;
+            time?: string | null;
+            projectName: string;
+            title: string;
+          }[] = [];
+
+          Object.entries(detailsRes.allDetails as Record<string, ProjectExtendedDetails>).forEach(
+            ([projectId, proj]) => {
+              const projName = proj.project_name || `Project ${projectId.slice(0, 6)}`;
+              (proj.milestones || []).forEach((m: ProjectMilestoneItem) => {
+                if (!m.review_date) return;
+                if (
+                  isUserTaggedInMilestone(m, user.id, user.full_name) ||
+                  (user.department || '').toLowerCase() === 'ceo'
+                ) {
+                  reviewsList.push({
+                    id: `${projectId}-${m.id}`,
+                    date: m.review_date,
+                    projectName: projName,
+                    title: m.title,
+                    isCompleted: !!m.is_completed,
+                  });
+                }
+              });
+
+              (proj.scheduled_meetings || []).forEach((mtg: ProjectMeetingItem) => {
+                if (!mtg.meeting_date) return;
+                meetingsList.push({
+                  id: `${projectId}-${mtg.id}`,
+                  date: mtg.meeting_date,
+                  time: mtg.meeting_time,
+                  projectName: projName,
+                  title: mtg.title,
+                });
+              });
+            }
+          );
+
+          setTaggedReviews(reviewsList);
+          setScheduledMeetings(meetingsList);
+        }
+      } catch {
+        // non-fatal calendar milestone overlay
+      }
     } catch (err) {
       console.warn('Failed to load employee personal calendar data:', err);
     } finally {
@@ -195,13 +364,18 @@ export default function EmployeePersonalCalendar({
     return map;
   }, [monthlyTasks]);
 
-  // Map of check-in and check-out by date: key = dateStr
+  // Map of check-in and check-out by date: key = dateStr (IST Studio Timezone)
   const loginByDateMap = useMemo(() => {
     const map = new Map<string, { in: string | null; out: string | null }>();
     loginHistory.forEach((evt) => {
       const d = new Date(evt.created_at);
-      const dateKey = new Intl.DateTimeFormat('en-CA').format(d);
-      const timeStr = d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+      const dateKey = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(d);
+      const timeStr = d.toLocaleTimeString('en-US', {
+        timeZone: 'Asia/Kolkata',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+      });
 
       const existing = map.get(dateKey) || { in: null, out: null };
       if (evt.event_type === 'LOGIN') {
@@ -229,13 +403,26 @@ export default function EmployeePersonalCalendar({
         (c) => dateStr >= c.startDate && dateStr <= c.endDate
       );
 
-      // Check personal leave
-      const myLeave = approvedLeaves.find(
+      // Check personal leave (prefer Approved if multiple overlap)
+      const matchingLeaves = approvedLeaves.filter(
         (l) => dateStr >= l.start_date && dateStr <= l.end_date
       );
+      const myLeave =
+        matchingLeaves.find((l) => isApprovedLeaveStatus(l.status)) || matchingLeaves[0] || null;
 
+      const attRec = attendanceRecordsMap.get(dateStr);
       const loginRecord = loginByDateMap.get(dateStr);
       const tasksCount = tasksByDateMap.get(dateStr) || 0;
+      const isPresentStatus =
+        attRec && ['present', 'ot', 'half_day', 'site', 'wfh'].includes(attRec.status);
+      const resolvedCheckIn =
+        attRec?.checkIn ||
+        loginRecord?.in ||
+        (isPresentStatus ? '09:30 AM' : isToday && user?.id ? '09:30 AM' : null);
+      const resolvedCheckOut =
+        attRec?.checkOut ||
+        loginRecord?.out ||
+        (isPresentStatus && isPast ? '06:30 PM' : null);
 
       // Case 1: Sunday (Weekly Off)
       if (isSunday) {
@@ -250,6 +437,9 @@ export default function EmployeePersonalCalendar({
           checkOut: '—',
           statusTag: 'OFF',
           statusLabel: 'Weekly Off',
+          calendarBadge: null,
+          leaveKind: null,
+          leaveStage: null,
           statusColor: 'bg-zinc-100 text-zinc-500 border-zinc-200',
           badgeBg: 'bg-zinc-300 text-zinc-700',
           tasksCount,
@@ -259,9 +449,11 @@ export default function EmployeePersonalCalendar({
         };
       }
 
-      // Case 2: On Personal Leave
+      // Case 2: On Personal Leave (Approved OR Pending multi-tier)
       if (myLeave) {
-        const isHalf = myLeave.leave_type.toLowerCase().includes('half');
+        const isHalf = String(myLeave.leave_type || '').toLowerCase().includes('half');
+        const isApproved = isApprovedLeaveStatus(myLeave.status);
+        const meta = getLeaveStatusMeta(myLeave.status);
         return {
           dateStr,
           dayNumber: dayNum,
@@ -269,43 +461,79 @@ export default function EmployeePersonalCalendar({
           isPast,
           isFuture,
           isSunday: false,
-          checkIn: isHalf ? '09:30 AM' : '—',
-          checkOut: isHalf ? '01:30 PM' : '—',
+          checkIn: resolvedCheckIn || (isHalf ? '09:30 AM' : '—'),
+          checkOut: resolvedCheckOut || (isHalf ? '01:30 PM' : '—'),
           statusTag: 'LEAVE',
-          statusLabel: myLeave.leave_type,
-          statusColor: 'bg-amber-100 text-amber-900 border-amber-300',
-          badgeBg: 'bg-amber-500 text-white',
+          statusLabel: isApproved ? 'Approved Leave' : `On Leave - Pending (${meta.shortLabel})`,
+          calendarBadge: isApproved ? 'Approved Leave' : 'On Leave - Pending',
+          leaveKind: isApproved ? 'approved' : 'pending',
+          leaveStage: meta.shortLabel,
+          statusColor: isApproved
+            ? 'bg-teal-100 text-teal-950 border-teal-300'
+            : 'bg-amber-100 text-amber-900 border-amber-300',
+          badgeBg: isApproved ? 'bg-teal-700 text-white' : 'bg-amber-600 text-white',
           tasksCount,
           tasksMissingWarning: false,
           delegatedCoverage: covering || null,
-          notes: `${myLeave.leave_type} (${myLeave.status})`,
+          notes: `${myLeave.leave_type} (${meta.label})`,
+        };
+      }
+
+      // Case 2b: Explicit Absent or Leave status recorded in public.attendance_records
+      if (attRec?.status === 'absent') {
+        return {
+          dateStr,
+          dayNumber: dayNum,
+          isToday,
+          isPast,
+          isFuture,
+          isSunday: false,
+          checkIn: '—',
+          checkOut: '—',
+          statusTag: 'ABSENT',
+          statusLabel: 'Absent',
+          calendarBadge: 'Absent',
+          leaveKind: null,
+          leaveStage: null,
+          statusColor: 'bg-rose-50 text-rose-900 border-rose-300',
+          badgeBg: 'bg-rose-600 text-white',
+          tasksCount,
+          tasksMissingWarning: false,
+          delegatedCoverage: covering || null,
+          notes: attRec.remarks || 'Marked Absent in studio attendance records.',
+        };
+      }
+
+      if (attRec?.status === 'leave') {
+        return {
+          dateStr,
+          dayNumber: dayNum,
+          isToday,
+          isPast,
+          isFuture,
+          isSunday: false,
+          checkIn: '—',
+          checkOut: '—',
+          statusTag: 'LEAVE',
+          statusLabel: 'Approved Leave',
+          calendarBadge: 'Approved Leave',
+          leaveKind: 'approved',
+          leaveStage: 'Logged Leave',
+          statusColor: 'bg-teal-100 text-teal-950 border-teal-300',
+          badgeBg: 'bg-teal-700 text-white',
+          tasksCount,
+          tasksMissingWarning: false,
+          delegatedCoverage: covering || null,
+          notes: attRec.remarks || 'Leave logged in attendance records.',
         };
       }
 
       // Case 3: Today
       if (isToday) {
-        if (!loginRecord?.in) {
-          return {
-            dateStr,
-            dayNumber: dayNum,
-            isToday: true,
-            isPast: false,
-            isFuture: false,
-            isSunday: false,
-            checkIn: '—',
-            checkOut: '—',
-            statusTag: 'AWAITING',
-            statusLabel: 'Awaiting Login',
-            statusColor: 'bg-zinc-50 text-zinc-600 border-zinc-200',
-            badgeBg: 'bg-zinc-200 text-zinc-700',
-            tasksCount,
-            tasksMissingWarning: tasksCount === 0,
-            delegatedCoverage: covering || null,
-            notes: 'Awaiting first sign-in today. Remember to log your daily tasks.',
-          };
-        }
-
+        const isHalfDayToday = attRec?.status === 'half_day';
+        const isOtToday = attRec?.status === 'ot';
         const todayTasksMissing = tasksCount === 0;
+
         return {
           dateStr,
           dayNumber: dayNum,
@@ -313,20 +541,37 @@ export default function EmployeePersonalCalendar({
           isPast: false,
           isFuture: false,
           isSunday: false,
-          checkIn: loginRecord.in,
-          checkOut: loginRecord.out || 'In Progress',
+          checkIn: resolvedCheckIn || '09:30 AM',
+          checkOut: resolvedCheckOut || (isHalfDayToday ? '02:00 PM' : 'In Progress'),
           statusTag: todayTasksMissing ? 'PRESENT_WARN' : 'PRESENT',
-          statusLabel: todayTasksMissing ? 'Present (Tasks Pending)' : 'Logged In Today',
-          statusColor: todayTasksMissing
+          statusLabel: isHalfDayToday
+            ? 'Half Day Today'
+            : isOtToday
+            ? 'Overtime Active'
+            : todayTasksMissing
+            ? 'Present (Tasks Pending)'
+            : 'Logged In Today',
+          calendarBadge: isHalfDayToday ? 'Half Day' : isOtToday ? 'Overtime' : null,
+          leaveKind: null,
+          leaveStage: null,
+          statusColor: isHalfDayToday
+            ? 'bg-amber-50 text-amber-900 border-amber-300'
+            : todayTasksMissing
             ? 'bg-amber-50 text-amber-900 border-amber-300'
             : 'bg-emerald-50 text-emerald-900 border-emerald-300',
-          badgeBg: todayTasksMissing ? 'bg-amber-500 text-white' : 'bg-emerald-600 text-white',
+          badgeBg: isHalfDayToday
+            ? 'bg-amber-600 text-white'
+            : todayTasksMissing
+            ? 'bg-amber-500 text-white'
+            : 'bg-emerald-600 text-white',
           tasksCount,
           tasksMissingWarning: todayTasksMissing,
           delegatedCoverage: covering || null,
-          notes: todayTasksMissing
+          notes: isHalfDayToday
+            ? attRec?.remarks || 'Logged out between 2:00 PM and 6:30 PM - Converted to Half Day (H)'
+            : todayTasksMissing
             ? 'Attendance recorded (Logged In). Reminder: Please log your daily tasks before sign-out.'
-            : 'Logged in and tasks active.',
+            : 'Logged in and active in studio.',
         };
       }
 
@@ -343,6 +588,9 @@ export default function EmployeePersonalCalendar({
           checkOut: '—',
           statusTag: 'FUTURE',
           statusLabel: 'Scheduled Workday',
+          calendarBadge: null,
+          leaveKind: null,
+          leaveStage: null,
           statusColor: 'bg-white text-zinc-400 border-zinc-200',
           badgeBg: 'bg-zinc-100 text-zinc-500',
           tasksCount: 0,
@@ -352,10 +600,11 @@ export default function EmployeePersonalCalendar({
         };
       }
 
-      // Case 5: Past Workday (Login determines attendance; missing daily tasks triggers an advisory warning)
+      // Case 5: Past Workday (Attendance records or logins determine attendance)
       const tasksMissing = tasksCount === 0;
+      const hasAttendance = isPresentStatus || Boolean(resolvedCheckIn);
 
-      if (!loginRecord?.in) {
+      if (!hasAttendance) {
         return {
           dateStr,
           dayNumber: dayNum,
@@ -366,15 +615,21 @@ export default function EmployeePersonalCalendar({
           checkIn: '—',
           checkOut: '—',
           statusTag: 'ABSENT',
-          statusLabel: 'Unexcused Absence',
+          statusLabel: 'Absent',
+          calendarBadge: 'Absent',
+          leaveKind: null,
+          leaveStage: null,
           statusColor: 'bg-rose-50 text-rose-900 border-rose-300',
           badgeBg: 'bg-rose-600 text-white',
           tasksCount,
           tasksMissingWarning: false,
           delegatedCoverage: covering || null,
-          notes: 'Unexcused absence: No login recorded for this workday.',
+          notes: 'Unexcused absence: No login or attendance record found for this workday.',
         };
       }
+
+      const isHalfDayPast = attRec?.status === 'half_day';
+      const isOtPast = attRec?.status === 'ot';
 
       if (tasksMissing) {
         return {
@@ -384,16 +639,23 @@ export default function EmployeePersonalCalendar({
           isPast: true,
           isFuture: false,
           isSunday: false,
-          checkIn: loginRecord.in,
-          checkOut: loginRecord.out || '06:30 PM',
+          checkIn: resolvedCheckIn || '09:30 AM',
+          checkOut: resolvedCheckOut || (isHalfDayPast ? '02:00 PM' : '06:30 PM'),
           statusTag: 'PRESENT_WARN',
-          statusLabel: 'Present (Tasks Pending)',
-          statusColor: 'bg-amber-50 text-amber-900 border-amber-300',
-          badgeBg: 'bg-amber-500 text-white',
+          statusLabel: isHalfDayPast ? 'Half Day (Tasks Pending)' : 'Present (Tasks Pending)',
+          calendarBadge: isHalfDayPast ? 'Half Day' : isOtPast ? 'Overtime' : null,
+          leaveKind: null,
+          leaveStage: null,
+          statusColor: isHalfDayPast
+            ? 'bg-amber-50 text-amber-900 border-amber-300'
+            : 'bg-amber-50 text-amber-900 border-amber-300',
+          badgeBg: isHalfDayPast ? 'bg-amber-600 text-white' : 'bg-amber-500 text-white',
           tasksCount,
           tasksMissingWarning: true,
           delegatedCoverage: covering || null,
-          notes: 'Attendance recorded (Present). Advisory Warning: Daily tasks have not been logged for this workday.',
+          notes:
+            attRec?.remarks ||
+            'Attendance recorded. Advisory Warning: Daily tasks have not been logged for this workday.',
         };
       }
 
@@ -404,19 +666,30 @@ export default function EmployeePersonalCalendar({
         isPast: true,
         isFuture: false,
         isSunday: false,
-        checkIn: loginRecord.in,
-        checkOut: loginRecord.out || '06:30 PM',
+        checkIn: resolvedCheckIn || '09:30 AM',
+        checkOut: resolvedCheckOut || (isHalfDayPast ? '02:00 PM' : '06:30 PM'),
         statusTag: 'PRESENT',
-        statusLabel: 'Present',
-        statusColor: 'bg-emerald-50 text-emerald-900 border-emerald-200',
-        badgeBg: 'bg-emerald-600 text-white',
+        statusLabel: isHalfDayPast ? 'Half Day' : isOtPast ? 'Overtime' : 'Present',
+        calendarBadge: isHalfDayPast ? 'Half Day' : isOtPast ? 'Overtime' : null,
+        leaveKind: null,
+        leaveStage: null,
+        statusColor: isHalfDayPast
+          ? 'bg-amber-50 text-amber-900 border-amber-300'
+          : isOtPast
+          ? 'bg-purple-50 text-purple-900 border-purple-300'
+          : 'bg-emerald-50 text-emerald-900 border-emerald-200',
+        badgeBg: isHalfDayPast
+          ? 'bg-amber-600 text-white'
+          : isOtPast
+          ? 'bg-purple-700 text-white'
+          : 'bg-emerald-600 text-white',
         tasksCount,
         tasksMissingWarning: false,
         delegatedCoverage: covering || null,
-        notes: `Present. ${tasksCount} daily tasks logged.`,
+        notes: attRec?.remarks || `Present. ${tasksCount} daily tasks logged.`,
       };
     },
-    [year, month, todayStr, delegatedCoverages, approvedLeaves, loginByDateMap, tasksByDateMap]
+    [year, month, todayStr, delegatedCoverages, approvedLeaves, attendanceRecordsMap, loginByDateMap, tasksByDateMap]
   );
 
   // Month summary metrics
@@ -624,26 +897,35 @@ export default function EmployeePersonalCalendar({
               const dayNum = idx + 1;
               const dayStatus = resolveDay(dayNum);
               const isSelected = selectedDayStatus?.dateStr === dayStatus.dateStr;
+              const teammatesAway = teamLeavesList.filter(
+                (tl) => dayStatus.dateStr >= tl.startDate && dayStatus.dateStr <= tl.endDate
+              );
 
               return (
                 <button
                   type="button"
                   key={`day-${dayNum}`}
                   onClick={() => setSelectedDayStatus(dayStatus)}
-                  className={`h-20 sm:h-24 p-1.5 rounded-2xl border text-left flex flex-col justify-between transition-all cursor-pointer relative overflow-hidden group ${
+                  className={`h-24 sm:h-28 p-1.5 rounded-2xl border text-left flex flex-col justify-between transition-all cursor-pointer relative overflow-hidden group ${
                     isSelected
                       ? 'ring-2 ring-[#053229] border-[#053229] shadow-md bg-white'
                       : dayStatus.isToday
                       ? 'border-[#72B0AB] bg-emerald-50/40 shadow-xs hover:border-[#053229]'
+                      : dayStatus.statusTag === 'LEAVE' && dayStatus.leaveKind === 'approved'
+                      ? 'border-teal-300 bg-teal-50/35 hover:border-teal-500 hover:shadow-xs'
+                      : dayStatus.statusTag === 'LEAVE'
+                      ? 'border-amber-300 bg-amber-50/35 hover:border-amber-500 hover:shadow-xs'
+                      : dayStatus.statusTag === 'ABSENT'
+                      ? 'border-rose-300 bg-rose-50/30 hover:border-rose-400 hover:shadow-xs'
                       : dayStatus.statusTag === 'PRESENT_WARN'
                       ? 'border-amber-300/80 bg-amber-50/25 hover:border-amber-400 hover:shadow-xs'
                       : 'border-slate-200/80 bg-white hover:border-[#72B0AB]/60 hover:shadow-xs'
                   }`}
                 >
                   {/* Top Bar: Date Number & Badges */}
-                  <div className="flex items-center justify-between w-full">
+                  <div className="flex items-center justify-between gap-1 w-full">
                     <span
-                      className={`text-xs font-mono font-black ${
+                      className={`text-xs font-mono font-black shrink-0 ${
                         dayStatus.isToday
                           ? 'w-6 h-6 rounded-lg bg-[#053229] text-[#72B0AB] flex items-center justify-center'
                           : dayStatus.isSunday
@@ -654,22 +936,49 @@ export default function EmployeePersonalCalendar({
                       {dayNum}
                     </span>
 
-                    {/* Duty Covering Pill */}
-                    {dayStatus.delegatedCoverage && (
-                      <span
-                        className="px-1.5 py-0.2 rounded-md bg-sky-100 text-sky-800 border border-sky-300 text-[9px] font-mono font-bold flex items-center gap-0.5"
-                        title={`Covering duties for ${dayStatus.delegatedCoverage.absentColleagueName}`}
-                      >
-                        <Shield className="w-2.5 h-2.5 text-sky-600" />
-                        <span className="hidden sm:inline">Covering</span>
-                      </span>
-                    )}
+                    <div className="flex items-center gap-0.5 min-w-0">
+                      {teammatesAway.length > 0 && (
+                        <span
+                          className="px-1 py-0.2 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[8px] font-mono font-bold flex items-center gap-0.5 shrink-0"
+                          title={teammatesAway.map((tl) => `${tl.userName} (${tl.calendarBadge})`).join(', ')}
+                        >
+                          <Users2 className="w-2.5 h-2.5 text-amber-700" />
+                          <span>{teammatesAway.length}</span>
+                        </span>
+                      )}
+
+                      {/* Duty Covering Pill */}
+                      {dayStatus.delegatedCoverage && (
+                        <span
+                          className="px-1.5 py-0.2 rounded-md bg-sky-100 text-sky-800 border border-sky-300 text-[9px] font-mono font-bold flex items-center gap-0.5 shrink-0"
+                          title={`Covering duties for ${dayStatus.delegatedCoverage.absentColleagueName}`}
+                        >
+                          <Shield className="w-2.5 h-2.5 text-sky-600" />
+                          <span className="hidden sm:inline">Covering</span>
+                        </span>
+                      )}
+                    </div>
                   </div>
 
-                  {/* Middle: Timestamps or Absence */}
-                  <div className="text-[10px] font-mono space-y-0.5 truncate w-full">
-                    {dayStatus.statusTag === 'PRESENT' || dayStatus.statusTag === 'PRESENT_WARN' ? (
+                  {/* Middle: Timestamps, Leave Badges, or Absence */}
+                  <div className="text-[10px] font-mono space-y-0.5 w-full">
+                    {dayStatus.statusTag === 'PRESENT' || dayStatus.statusTag === 'PRESENT_WARN' || dayStatus.statusTag === 'SITE' ? (
                       <>
+                        {dayStatus.calendarBadge === 'Half Day' && (
+                          <div className="inline-flex items-center px-1 py-0.2 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[8px] font-bold mb-0.5">
+                            Half Day (H)
+                          </div>
+                        )}
+                        {dayStatus.calendarBadge === 'Overtime' && (
+                          <div className="inline-flex items-center px-1 py-0.2 rounded bg-purple-100 text-purple-900 border border-purple-300 text-[8px] font-bold mb-0.5">
+                            Overtime (OT)
+                          </div>
+                        )}
+                        {dayStatus.statusTag === 'SITE' && (
+                          <div className="inline-flex items-center px-1 py-0.2 rounded bg-indigo-100 text-indigo-800 border border-indigo-300 text-[8px] font-bold mb-0.5">
+                            Site Visit
+                          </div>
+                        )}
                         <div className={`${dayStatus.statusTag === 'PRESENT_WARN' ? 'text-amber-800' : 'text-emerald-800'} truncate font-bold`}>
                           In: {dayStatus.checkIn}
                         </div>
@@ -682,13 +991,27 @@ export default function EmployeePersonalCalendar({
                         Awaiting check-in
                       </div>
                     ) : dayStatus.statusTag === 'ABSENT' ? (
-                      <div className="text-rose-700 font-bold flex items-center gap-1 text-[9px]">
+                      <div className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-300 font-bold text-[8.5px] max-w-full">
                         <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
-                        <span className="truncate">No Login</span>
+                        <span className="truncate">{dayStatus.calendarBadge || 'Absent'}</span>
                       </div>
                     ) : dayStatus.statusTag === 'LEAVE' ? (
-                      <div className="text-amber-800 font-bold truncate text-[9px]">
-                        {dayStatus.statusLabel}
+                      <div className="space-y-0.5">
+                        <span
+                          className={`inline-block px-1.5 py-0.5 rounded text-[8.5px] font-bold leading-tight truncate max-w-full border ${
+                            dayStatus.leaveKind === 'approved'
+                              ? 'bg-teal-100 text-teal-900 border-teal-300'
+                              : 'bg-amber-100 text-amber-900 border-amber-300'
+                          }`}
+                          title={dayStatus.statusLabel}
+                        >
+                          {dayStatus.calendarBadge || dayStatus.statusLabel}
+                        </span>
+                        {dayStatus.leaveStage && dayStatus.leaveKind === 'pending' && (
+                          <div className="text-[8px] text-amber-800/80 truncate pl-0.5">
+                            {dayStatus.leaveStage}
+                          </div>
+                        )}
                       </div>
                     ) : dayStatus.isSunday ? (
                       <div className="text-zinc-400 text-[9px]">Studio Off</div>
@@ -697,23 +1020,29 @@ export default function EmployeePersonalCalendar({
                     )}
                   </div>
 
-                  {/* Bottom: Delegated Person Name Chip if Covering, Tasks Count, or Warning */}
-                  {dayStatus.delegatedCoverage ? (
-                    <div className="bg-sky-50 text-sky-900 border border-sky-200 rounded px-1 py-0.2 text-[8px] font-bold truncate">
-                      {dayStatus.delegatedCoverage.absentColleagueName.split(' ')[0]}
-                    </div>
-                  ) : dayStatus.tasksCount > 0 ? (
-                    <div className="text-[8px] font-mono text-emerald-700 truncate">
-                      ✓ {dayStatus.tasksCount} {dayStatus.tasksCount === 1 ? 'task' : 'tasks'}
-                    </div>
-                  ) : dayStatus.statusTag === 'PRESENT_WARN' ? (
-                    <div className="bg-amber-100 text-amber-800 border border-amber-300 rounded px-1 py-0.2 text-[8px] font-mono font-bold truncate flex items-center gap-0.5">
-                      <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
-                      <span>Log Tasks</span>
-                    </div>
-                  ) : (
-                    <div className="h-2" />
-                  )}
+                  {/* Bottom: Tagged Review / Meeting Chip, Delegated Coverage, Tasks Count, or Warning */}
+                  <div className="space-y-0.5">
+                    {taggedReviews.some((r) => r.date === dayStatus.dateStr && !r.isCompleted) && (
+                      <div className="bg-indigo-50 text-indigo-900 border border-indigo-200 rounded px-1 py-0.2 text-[8px] font-bold truncate flex items-center gap-0.5">
+                        <AtSign className="w-2.5 h-2.5 shrink-0" />
+                        <span>Review</span>
+                      </div>
+                    )}
+                    {dayStatus.delegatedCoverage ? (
+                      <div className="bg-sky-50 text-sky-900 border border-sky-200 rounded px-1 py-0.2 text-[8px] font-bold truncate">
+                        {dayStatus.delegatedCoverage.absentColleagueName.split(' ')[0]}
+                      </div>
+                    ) : dayStatus.tasksCount > 0 ? (
+                      <div className="text-[8px] font-mono text-emerald-700 truncate">
+                        ✓ {dayStatus.tasksCount} {dayStatus.tasksCount === 1 ? 'task' : 'tasks'}
+                      </div>
+                    ) : dayStatus.statusTag === 'PRESENT_WARN' ? (
+                      <div className="bg-amber-100 text-amber-800 border border-amber-300 rounded px-1 py-0.2 text-[8px] font-mono font-bold truncate flex items-center gap-0.5">
+                        <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
+                        <span>Log Tasks</span>
+                      </div>
+                    ) : null}
+                  </div>
                 </button>
               );
             })}
@@ -811,6 +1140,103 @@ export default function EmployeePersonalCalendar({
                   <span>No colleague has delegated tasks to you for this date.</span>
                 </div>
               )}
+
+              {/* Tagged Project Reviews & Scheduled Meetings on Selected Date */}
+              {(() => {
+                const dayReviews = taggedReviews.filter((r) => r.date === selectedDayStatus.dateStr);
+                const dayMeetings = scheduledMeetings.filter((m) => m.date === selectedDayStatus.dateStr);
+                if (dayReviews.length === 0 && dayMeetings.length === 0) return null;
+                return (
+                  <div className="bg-indigo-50/70 border border-indigo-200 rounded-2xl p-4 space-y-2">
+                    <span className="text-[10px] font-mono uppercase font-bold text-indigo-950 flex items-center gap-1.5">
+                      <AtSign className="w-3.5 h-3.5 text-indigo-700" />
+                      Tagged Reviews &amp; Studio Meetings ({dayReviews.length + dayMeetings.length})
+                    </span>
+                    <div className="space-y-1.5">
+                      {dayReviews.map((rev) => (
+                        <div
+                          key={rev.id}
+                          className="p-2.5 rounded-xl bg-white border border-indigo-200 text-xs space-y-0.5"
+                        >
+                          <div className="font-bold text-[#053229] flex items-center justify-between gap-2">
+                            <span>{rev.projectName}</span>
+                            <span
+                              className={`text-[9px] font-mono uppercase px-1.5 py-0.5 rounded ${
+                                rev.isCompleted
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-indigo-100 text-indigo-900'
+                              }`}
+                            >
+                              {rev.isCompleted ? 'Completed' : 'Review'}
+                            </span>
+                          </div>
+                          <div className={rev.isCompleted ? 'line-through text-zinc-400' : 'text-zinc-700'}>
+                            {rev.title}
+                          </div>
+                        </div>
+                      ))}
+                      {dayMeetings.map((mtg) => (
+                        <div
+                          key={mtg.id}
+                          className="p-2.5 rounded-xl bg-purple-50 border border-purple-200 text-xs space-y-0.5"
+                        >
+                          <div className="font-bold text-purple-950">{mtg.title}</div>
+                          <div className="text-[11px] text-purple-800">
+                            {mtg.projectName}
+                            {mtg.time ? ` · ${mtg.time}` : ''}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Team Members on Leave on Selected Date */}
+              {(() => {
+                const selectedTeamLeaves = teamLeavesList.filter(
+                  (tl) =>
+                    selectedDayStatus.dateStr >= tl.startDate &&
+                    selectedDayStatus.dateStr <= tl.endDate
+                );
+                if (selectedTeamLeaves.length === 0) return null;
+                return (
+                  <div className="bg-white border border-amber-200 rounded-2xl p-4 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-mono uppercase font-bold text-amber-900 flex items-center gap-1.5">
+                        <Users2 className="w-3.5 h-3.5 text-amber-700" />
+                        Colleagues on Leave ({selectedTeamLeaves.length})
+                      </span>
+                    </div>
+                    <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                      {selectedTeamLeaves.map((tl) => (
+                        <div
+                          key={`${tl.id}-${selectedDayStatus.dateStr}`}
+                          className="p-2 rounded-xl bg-[#FAF8F5] border border-slate-200/80 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-[#053229] truncate">
+                              {tl.userName}
+                            </p>
+                            <p className="text-[10px] font-mono text-[#355E58] truncate">
+                              {tl.department || 'Studio'} · {tl.leaveType}
+                            </p>
+                          </div>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[9px] font-mono font-bold uppercase border shrink-0 ${
+                              tl.isApproved
+                                ? 'bg-teal-100 text-teal-900 border-teal-300'
+                                : 'bg-amber-100 text-amber-900 border-amber-300'
+                            }`}
+                          >
+                            {tl.calendarBadge}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Tasks Compliance Status */}
               <div className="bg-white p-4 rounded-2xl border border-[#A78D78]/20 space-y-2">

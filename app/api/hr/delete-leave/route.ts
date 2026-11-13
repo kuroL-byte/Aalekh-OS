@@ -1,18 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
+import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
+import { adjustUserLeaveQuota } from '@/lib/leaveServer';
+import { isApprovedLeaveStatus } from '@/lib/leaveWorkflow';
 
 export async function POST(req: NextRequest) {
   try {
-    const supabaseAdmin = createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-      {
-        auth: { autoRefreshToken: false, persistSession: false },
-      }
-    );
+    const supabaseAdmin = getSupabaseAdmin();
 
     const body = await req.json();
-    const { leaveId, userId } = body;
+    const { leaveId } = body;
 
     if (!leaveId) {
       return NextResponse.json(
@@ -44,34 +40,12 @@ export async function POST(req: NextRequest) {
 
     const targetUserId = leave.user_id;
 
-    // 2. If the leave was approved, restore / refund the quota in user_profiles
+    // 2. If the leave was approved (APPROVED or legacy approved), restore / refund the quota
     let refundedDays = 0;
-    if (leave.status === 'approved' && targetUserId) {
+    if (isApprovedLeaveStatus(leave.status) && targetUserId) {
       const daysCount = Number(leave.days_count) || 0;
       refundedDays = daysCount;
-
-      const { data: userProf } = await supabaseAdmin
-        .from('user_profiles')
-        .select('leaves_taken')
-        .eq('id', targetUserId)
-        .maybeSingle();
-
-      const currentTaken = userProf?.leaves_taken ?? 0;
-      const newTaken = Math.max(0, currentTaken - daysCount);
-
-      let { error: updateProfErr } = await supabaseAdmin
-        .from('user_profiles')
-        .update({ leaves_taken: newTaken })
-        .eq('id', targetUserId);
-
-      // Integer column fallback
-      if (updateProfErr && (updateProfErr as any).code === '22P02') {
-        const roundedTaken = Math.ceil(newTaken);
-        await supabaseAdmin
-          .from('user_profiles')
-          .update({ leaves_taken: roundedTaken })
-          .eq('id', targetUserId);
-      }
+      await adjustUserLeaveQuota(supabaseAdmin, targetUserId, -daysCount);
     }
 
     // 3. Delete the leave request from leave_requests

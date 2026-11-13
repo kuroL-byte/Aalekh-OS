@@ -10,11 +10,11 @@ export interface LogAuthEventParams {
 }
 
 /**
- * Inserts an audit log record into public.user_login_history.
- * 
- * Attempts direct client-side insertion using the active Supabase session.
- * Automatically falls back to the secure /api/auth/log-event endpoint if 
- * the client token has already expired or been revoked (common during sign-out).
+ * Logs authentication events (LOGIN / LOGOUT) and synchronizes daily attendance:
+ * - On LOGIN: Records instant check-in in public.attendance_records for today.
+ * - On LOGOUT: Records clock-out in public.attendance_records, and if between 2:00 PM
+ *   and 6:30 PM, automatically converts today's attendance to Half Day (H).
+ * - Always records an audit entry in public.user_login_history via secure admin endpoint.
  */
 export async function logUserAuthEvent(
   userId: string,
@@ -39,33 +39,34 @@ export async function logUserAuthEvent(
   };
 
   try {
+    // Primary path: Server-side API endpoint with admin service role
+    // This executes instant attendance check-in on LOGIN and half-day conversion on LOGOUT
+    const res = await fetch('/api/auth/log-event', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    if (res.ok) {
+      return true;
+    }
+
+    console.warn('[authLogger] /api/auth/log-event returned non-ok status:', res.status);
+  } catch (apiErr) {
+    console.warn('[authLogger] Exception calling /api/auth/log-event, attempting direct client fallback:', apiErr);
+  }
+
+  // Fallback path: Direct client insertion into user_login_history if network/server is unreachable
+  try {
     const supabase = createClient();
     const { error } = await supabase.from('user_login_history').insert(payload);
-
     if (error) {
-      console.warn('[authLogger] Direct Supabase insert failed, attempting API fallback:', error.message);
-      const res = await fetch('/api/auth/log-event', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      return res.ok;
-    }
-
-    return true;
-  } catch (err) {
-    console.warn('[authLogger] Exception in client insert, attempting API fallback:', err);
-    try {
-      const res = await fetch('/api/auth/log-event', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      return res.ok;
-    } catch (fallbackErr) {
-      console.error('[authLogger] Failed to log auth event completely:', fallbackErr);
+      console.error('[authLogger] Direct client insert fallback failed:', error.message);
       return false;
     }
+    return true;
+  } catch (fallbackErr) {
+    console.error('[authLogger] Direct client fallback failed completely:', fallbackErr);
+    return false;
   }
 }
-

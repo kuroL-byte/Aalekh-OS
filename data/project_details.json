@@ -1,1 +1,84 @@
-{}
+{
+  "7b119947-447b-454c-8632-5f0d24544c30": {
+    "id": "7b119947-447b-454c-8632-5f0d24544c30",
+    "principal_architect": "",
+    "team_members": [],
+    "description": "",
+    "notes": "Update from Nitya needed",
+    "next_steps": "1. Update and drafting of plan of internal road sent on Friday i.e. 6th Nov \n2. process flow study and individual details study - 12th Nov\n3. Zoning - 13th Nov",
+    "meeting_notes": "last meeting on 6th Nov along with Mayur, Nitya, asmita, Ajay Nair & md Goodrich\ndiscussion on various inputs regarding road and msedcl noc",
+    "permissions": {
+      "can_edit_users": [],
+      "can_view_users": []
+    },
+    "updated_at": "2026-11-12T06:35:38.231Z",
+    "updated_by": "Jayesh Kulkarni"
+  },
+  "846cda52-0538-470e-877f-026559ef8204": {
+    "id": "846cda52-0538-470e-877f-026559ef8204",
+    "principal_architect": "",
+    "team_members": [],
+    "description": "",
+    "notes": "Need to start the project briefing with client and arrange a meet",
+    "next_steps": "update on ",
+    "meeting_notes": "",
+    "permissions": {
+      "can_edit_users": [],
+      "can_view_users": []
+    },
+    "updated_at": "2026-11-12T06:38:03.155Z",
+    "updated_by": "Jayesh Kulkarni"
+  },
+  "2e247d24-f8a9-45ae-8541-d5adc9648a99": {
+    "id": "2e247d24-f8a9-45ae-8541-d5adc9648a99",
+    "project_name": "Production Office",
+    "company_name": "Croda",
+    "principal_architect": "",
+    "team_members": [],
+    "description": "",
+    "notes": "",
+    "next_steps": "• [ ] @Rohit Kadam (Review: 2026-11-18)",
+    "milestones": [
+      {
+        "id": "ms-1794476388196-0kzdz",
+        "title": "@Rohit Kadam",
+        "is_completed": false,
+        "review_date": "2026-11-18",
+        "tagged_users": [
+          {
+            "id": "92cf907a-c972-44a6-989f-fa00b338ee81",
+            "full_name": "Rohit Kadam ",
+            "email": "rohit@archemist.com",
+            "department": "ceo"
+          }
+        ],
+        "created_by_id": "35d1b91a-cab6-4a8c-b745-17ae3340c8f3",
+        "created_by_name": "Anagh Kulkarni",
+        "created_at": "2026-11-12T09:39:48.196Z"
+      }
+    ],
+    "milestone_logs": [
+      {
+        "id": "log-1794476388196-56as",
+        "milestone_id": "ms-1794476388196-0kzdz",
+        "milestone_title": "@Rohit Kadam",
+        "action": "created",
+        "actor_id": "35d1b91a-cab6-4a8c-b745-17ae3340c8f3",
+        "actor_name": "Anagh Kulkarni",
+        "timestamp": "2026-11-12T09:39:48.196Z",
+        "review_date": "2026-11-18",
+        "tagged_names": [
+          "Rohit Kadam "
+        ]
+      }
+    ],
+    "scheduled_meetings": [],
+    "meeting_notes": "",
+    "permissions": {
+      "can_edit_users": [],
+      "can_view_users": []
+    },
+    "updated_at": "2026-11-12T09:40:19.232Z",
+    "updated_by": "Anagh Kulkarni"
+  }
+}

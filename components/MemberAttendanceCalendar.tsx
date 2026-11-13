@@ -29,6 +29,14 @@ import {
 import { studioToast } from '@/lib/toast';
 import { StaffProfile } from '@/app/hr/page';
 import { LeaveRequestRecord } from '@/components/LeaveDetailsModal';
+import {
+  getLeaveStatusMeta,
+  getStudioTodayDateStr,
+  isActivePendingLeaveStatus,
+  isApprovedLeaveStatus,
+  isRejectedLeaveStatus,
+} from '@/lib/leaveWorkflow';
+import { extractDelegationInfo, getCleanReason } from '@/lib/delegationUtils';
 
 export interface AttendanceRecord {
   id: string; // `${userId}_${dateStr}`
@@ -85,10 +93,7 @@ export default function MemberAttendanceCalendar({
   }, [activeStaff, selectedStaffId]);
 
   // Selected Day on Calendar Grid for Timestamp Inspector
-  const [selectedDateStr, setSelectedDateStr] = useState<string>(() => {
-    const today = new Date();
-    return today.toISOString().split('T')[0];
-  });
+  const [selectedDateStr, setSelectedDateStr] = useState<string>(() => getStudioTodayDateStr());
 
   // Filters for Team Member Switcher
   const [memberSearch, setMemberSearch] = useState('');
@@ -132,22 +137,55 @@ export default function MemberAttendanceCalendar({
     fetchAttendance();
   }, [monthStr]);
 
-  // Approved Leaves Map
-  const approvedLeavesMap = useMemo(() => {
-    const map = new Map<string, { type: string; reason: string }>();
+  // Active Leaves Map (Approved + Pending multi-tier requests)
+  const activeLeavesMap = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        type: string;
+        reason: string;
+        status: string;
+        isApproved: boolean;
+        isPending: boolean;
+        calendarBadge: string;
+        stageLabel: string;
+        delegateName?: string | null;
+      }
+    >();
     leaveRequests.forEach((req) => {
-      if (req.status === 'approved') {
-        const start = new Date(req.start_date);
-        const end = new Date(req.end_date);
-        const cur = new Date(start);
-        while (cur <= end) {
-          const dateStr = cur.toISOString().split('T')[0];
-          map.set(`${req.user_id}_${dateStr}`, {
-            type: req.leave_type || 'Approved Leave',
-            reason: req.reason || 'Authorized Leave',
+      if (isRejectedLeaveStatus(req.status)) return;
+      const start = new Date(`${req.start_date}T00:00:00`);
+      const end = new Date(`${req.end_date}T00:00:00`);
+      if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return;
+
+      const isApproved = isApprovedLeaveStatus(req.status);
+      const isPending = isActivePendingLeaveStatus(req.status);
+      const meta = getLeaveStatusMeta(req.status);
+      const del = extractDelegationInfo(req);
+      const cleanReason = getCleanReason(req.reason) || req.reason || 'Authorized Leave';
+
+      const cur = new Date(start);
+      while (cur <= end) {
+        const y = cur.getFullYear();
+        const m = String(cur.getMonth() + 1).padStart(2, '0');
+        const d = String(cur.getDate()).padStart(2, '0');
+        const dateStr = `${y}-${m}-${d}`;
+        const key = `${req.user_id}_${dateStr}`;
+        const existing = map.get(key);
+        // Approved leaves take priority over pending leaves on overlapping dates
+        if (!existing || (isApproved && !existing.isApproved)) {
+          map.set(key, {
+            type: req.leave_type || 'Leave',
+            reason: cleanReason,
+            status: req.status,
+            isApproved,
+            isPending,
+            calendarBadge: meta.calendarBadge,
+            stageLabel: meta.shortLabel,
+            delegateName: del.delegated_to_name,
           });
-          cur.setDate(cur.getDate() + 1);
         }
+        cur.setDate(cur.getDate() + 1);
       }
     });
     return map;
@@ -209,39 +247,14 @@ export default function MemberAttendanceCalendar({
   ) => {
     const key = `${staffId}_${dateStr}`;
     const record = attendanceRecords[key];
-    const leaveInfo = approvedLeavesMap.get(key);
-
-    if (leaveInfo) {
-      const isHalf = leaveInfo.type.toLowerCase().includes('half');
-      if (isHalf) {
-        const isSecond = leaveInfo.type.toLowerCase().includes('second');
-        return {
-          tag: 'HD' as const,
-          label: leaveInfo.type,
-          color: 'bg-sky-100 text-sky-900 border-sky-300',
-          badgeBg: 'bg-sky-500 text-white',
-          check_in: isSecond ? '02:00 PM' : '09:25 AM',
-          check_out: isSecond ? '06:35 PM' : '01:30 PM',
-          verified: true,
-          notes: `${leaveInfo.type}: ${leaveInfo.reason}`,
-        };
-      }
-
-      return {
-        tag: 'CL' as const,
-        label: leaveInfo.type,
-        color: 'bg-amber-100 text-amber-900 border-amber-300',
-        badgeBg: 'bg-amber-500 text-white',
-        check_in: '—',
-        check_out: '—',
-        verified: true,
-        notes: leaveInfo.reason,
-      };
-    }
+    const leaveInfo = activeLeavesMap.get(key);
 
     if (isSunday) {
       return {
         tag: 'OFF' as const,
+        leaveKind: null as 'approved' | 'pending' | null,
+        calendarBadge: null as string | null,
+        stageLabel: null as string | null,
         label: 'Weekly Off',
         color: 'bg-zinc-100 text-zinc-500 border-zinc-200',
         badgeBg: 'bg-zinc-300 text-zinc-700',
@@ -252,13 +265,68 @@ export default function MemberAttendanceCalendar({
       };
     }
 
-    const todayStr = new Date().toISOString().split('T')[0];
+    if (leaveInfo) {
+      const isHalf = leaveInfo.type.toLowerCase().includes('half');
+      if (leaveInfo.isPending) {
+        return {
+          tag: 'PL' as const,
+          leaveKind: 'pending' as const,
+          calendarBadge: 'On Leave - Pending',
+          stageLabel: leaveInfo.stageLabel,
+          label: `On Leave - Pending (${leaveInfo.stageLabel})`,
+          color: 'bg-amber-50 text-amber-950 border-amber-300',
+          badgeBg: 'bg-amber-600 text-white',
+          check_in: record?.check_in || '—',
+          check_out: record?.check_out || '—',
+          verified: false,
+          notes: `${leaveInfo.type} (${leaveInfo.stageLabel})${
+            leaveInfo.delegateName ? ` • Handover: @${leaveInfo.delegateName}` : ''
+          } — ${leaveInfo.reason}`,
+        };
+      }
+
+      if (isHalf) {
+        const isSecond = leaveInfo.type.toLowerCase().includes('second');
+        return {
+          tag: 'HD' as const,
+          leaveKind: 'approved' as const,
+          calendarBadge: 'Approved Leave',
+          stageLabel: 'Approved',
+          label: leaveInfo.type,
+          color: 'bg-sky-100 text-sky-900 border-sky-300',
+          badgeBg: 'bg-sky-600 text-white',
+          check_in: record?.check_in || (isSecond ? '02:00 PM' : '09:25 AM'),
+          check_out: record?.check_out || (isSecond ? '06:35 PM' : '01:30 PM'),
+          verified: true,
+          notes: `${leaveInfo.type}: ${leaveInfo.reason}`,
+        };
+      }
+
+      return {
+        tag: 'CL' as const,
+        leaveKind: 'approved' as const,
+        calendarBadge: 'Approved Leave',
+        stageLabel: 'Approved',
+        label: leaveInfo.type,
+        color: 'bg-teal-100 text-teal-950 border-teal-300',
+        badgeBg: 'bg-teal-700 text-white',
+        check_in: '—',
+        check_out: '—',
+        verified: true,
+        notes: `${leaveInfo.type} (Approved Leave): ${leaveInfo.reason}`,
+      };
+    }
+
+    const todayStr = getStudioTodayDateStr();
 
     if (record) {
       const isOt = record.status === 'ot' || (record.notes && record.notes.toLowerCase().includes('overtime'));
       if (isOt) {
         return {
           tag: 'OT' as const,
+          leaveKind: null as 'approved' | 'pending' | null,
+          calendarBadge: null as string | null,
+          stageLabel: null as string | null,
           label: 'Over Time',
           color: 'bg-purple-100 text-purple-900 border-purple-300',
           badgeBg: 'bg-purple-600 text-white',
@@ -272,6 +340,9 @@ export default function MemberAttendanceCalendar({
       if (record.status === 'half_day') {
         return {
           tag: 'HD' as const,
+          leaveKind: null as 'approved' | 'pending' | null,
+          calendarBadge: null as string | null,
+          stageLabel: null as string | null,
           label: 'Half Day',
           color: 'bg-sky-100 text-sky-900 border-sky-300',
           badgeBg: 'bg-sky-500 text-white',
@@ -285,9 +356,12 @@ export default function MemberAttendanceCalendar({
       if (record.status === 'absent') {
         return {
           tag: 'A' as const,
+          leaveKind: null as 'approved' | 'pending' | null,
+          calendarBadge: 'Absent',
+          stageLabel: null as string | null,
           label: 'Absent',
           color: 'bg-red-100 text-red-900 border-red-300',
-          badgeBg: 'bg-red-500 text-white',
+          badgeBg: 'bg-red-600 text-white',
           check_in: '—',
           check_out: '—',
           verified: false,
@@ -295,8 +369,27 @@ export default function MemberAttendanceCalendar({
         };
       }
 
+      if (record.status === 'leave') {
+        return {
+          tag: 'CL' as const,
+          leaveKind: 'approved' as const,
+          calendarBadge: 'Approved Leave',
+          stageLabel: 'Logged Leave',
+          label: 'Leave',
+          color: 'bg-teal-100 text-teal-950 border-teal-300',
+          badgeBg: 'bg-teal-700 text-white',
+          check_in: '—',
+          check_out: '—',
+          verified: true,
+          notes: record.notes || 'Leave recorded on attendance sheet',
+        };
+      }
+
       return {
         tag: 'P' as const,
+        leaveKind: null as 'approved' | 'pending' | null,
+        calendarBadge: null as string | null,
+        stageLabel: null as string | null,
         label: 'Present',
         color: 'bg-emerald-100 text-emerald-950 border-emerald-300',
         badgeBg: 'bg-[#053229] text-[#E1D4C2]',
@@ -311,6 +404,9 @@ export default function MemberAttendanceCalendar({
     if (dateStr === todayStr) {
       return {
         tag: '—' as const,
+        leaveKind: null as 'approved' | 'pending' | null,
+        calendarBadge: null as string | null,
+        stageLabel: null as string | null,
         label: 'Awaiting Login',
         color: 'bg-zinc-50 text-zinc-600 border-zinc-200',
         badgeBg: 'bg-zinc-200 text-zinc-600',
@@ -325,6 +421,9 @@ export default function MemberAttendanceCalendar({
     if (dateStr < todayStr) {
       return {
         tag: 'P' as const,
+        leaveKind: null as 'approved' | 'pending' | null,
+        calendarBadge: null as string | null,
+        stageLabel: null as string | null,
         label: 'Present',
         color: 'bg-emerald-50 text-emerald-950 border-emerald-200',
         badgeBg: 'bg-[#053229] text-[#E1D4C2]',
@@ -338,6 +437,9 @@ export default function MemberAttendanceCalendar({
     // Future days
     return {
       tag: '—' as const,
+      leaveKind: null as 'approved' | 'pending' | null,
+      calendarBadge: null as string | null,
+      stageLabel: null as string | null,
       label: 'Scheduled',
       color: 'bg-zinc-50 text-zinc-400 border-zinc-200',
       badgeBg: 'bg-zinc-200 text-zinc-500',
@@ -350,17 +452,20 @@ export default function MemberAttendanceCalendar({
 
   // Compute selected member's monthly totals
   const memberMonthlySummary = useMemo(() => {
-    if (!selectedStaff) return { present: 0, absent: 0, halfDay: 0, sickLeave: 0, casualLeave: 0, overtimeDays: 0, lateRemarks: 0 };
+    if (!selectedStaff) {
+      return { present: 0, absent: 0, halfDay: 0, sickLeave: 0, casualLeave: 0, pendingLeave: 0, overtimeDays: 0, lateRemarks: 0 };
+    }
 
     let present = 0;
     let absent = 0;
     let halfDay = 0;
     let sickLeave = 0;
     let casualLeave = 0;
+    let pendingLeave = 0;
     let overtimeDays = 0;
     let lateRemarks = 0;
 
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = getStudioTodayDateStr();
 
     daysArray.forEach((day) => {
       if (day.dateStr > todayStr || day.isSunday) return;
@@ -370,12 +475,17 @@ export default function MemberAttendanceCalendar({
       else if (resolved.tag === 'OT') {
         present++;
         overtimeDays++;
-      } else if (resolved.tag === 'CL') casualLeave++;
-      else if (resolved.tag === 'HD') {
+      } else if (resolved.tag === 'CL') {
+        if (resolved.label.toLowerCase().includes('sick')) sickLeave++;
+        else casualLeave++;
+      } else if (resolved.tag === 'PL') {
+        pendingLeave++;
+      } else if (resolved.tag === 'HD') {
         halfDay++;
         present += 0.5;
+      } else if (resolved.tag === 'A') {
+        absent++;
       }
-      else if (resolved.tag === 'A') absent++;
 
       if (resolved.notes && resolved.notes.toLowerCase().includes('late')) {
         lateRemarks++;
@@ -388,19 +498,20 @@ export default function MemberAttendanceCalendar({
       halfDay,
       sickLeave,
       casualLeave,
+      pendingLeave,
       overtimeDays,
       lateRemarks,
     };
-  }, [selectedStaff, daysArray, attendanceRecords, approvedLeavesMap]);
+  }, [selectedStaff, daysArray, attendanceRecords, activeLeavesMap]);
 
   // Selected Day Timestamp Details
   const selectedDayInfo = useMemo(() => {
-    const isSunday = new Date(selectedDateStr).getDay() === 0;
+    const isSunday = new Date(`${selectedDateStr}T00:00:00`).getDay() === 0;
     const resolved = selectedStaff
       ? resolveDayAttendance(selectedStaff.id, selectedDateStr, isSunday)
       : null;
 
-    const parsedDate = new Date(selectedDateStr);
+    const parsedDate = new Date(`${selectedDateStr}T00:00:00`);
     const formattedDate = parsedDate.toLocaleDateString('en-US', {
       weekday: 'long',
       year: 'numeric',
@@ -413,7 +524,7 @@ export default function MemberAttendanceCalendar({
       isSunday,
       resolved,
     };
-  }, [selectedStaff, selectedDateStr, attendanceRecords, approvedLeavesMap]);
+  }, [selectedStaff, selectedDateStr, attendanceRecords, activeLeavesMap]);
 
   // Open adjustment modal for the currently selected day
   const handleOpenAdjustModal = () => {
@@ -508,9 +619,8 @@ export default function MemberAttendanceCalendar({
 
           <button
             onClick={() => {
-              const today = new Date();
-              setCurrentDate(today);
-              setSelectedDateStr(today.toISOString().split('T')[0]);
+              setCurrentDate(new Date());
+              setSelectedDateStr(getStudioTodayDateStr());
             }}
             className="px-3.5 py-2 bg-white hover:bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#355E58] transition-colors cursor-pointer"
           >
@@ -570,12 +680,14 @@ export default function MemberAttendanceCalendar({
         <div className="flex items-center gap-3 overflow-x-auto pb-2 scrollbar-thin">
           {filteredTeamMembers.map((staff) => {
             const isSelected = selectedStaffId === staff.id;
+            const isSelSunday = new Date(`${selectedDateStr}T00:00:00`).getDay() === 0;
+            const dayResolved = resolveDayAttendance(staff.id, selectedDateStr, isSelSunday);
             return (
               <button
                 key={staff.id}
                 type="button"
                 onClick={() => setSelectedStaffId(staff.id)}
-                className={`flex items-center gap-3 p-3 rounded-2xl border transition-all shrink-0 cursor-pointer text-left min-w-[210px] ${
+                className={`flex items-center gap-3 p-3 rounded-2xl border transition-all shrink-0 cursor-pointer text-left min-w-[230px] ${
                   isSelected
                     ? 'bg-[#053229] text-[#E1D4C2] border-[#053229] shadow-md ring-2 ring-[#72B0AB]/40'
                     : 'bg-white text-[#053229] border-[#A78D78]/30 hover:border-[#053229]/40 hover:bg-[#FAF8F5]'
@@ -588,13 +700,26 @@ export default function MemberAttendanceCalendar({
                 >
                   {staff.full_name?.charAt(0) || 'S'}
                 </div>
-                <div className="truncate">
+                <div className="truncate flex-1 min-w-0">
                   <div className={`font-bold text-xs truncate ${isSelected ? 'text-[#E1D4C2]' : 'text-[#053229]'}`}>
                     {staff.full_name}
                   </div>
                   <div className={`text-[10px] font-mono truncate ${isSelected ? 'text-[#BCDDDC]' : 'text-[#A78D78]'}`}>
                     {staff.designation || 'Staff'} &bull; {staff.department.replace('_', ' ').toUpperCase()}
                   </div>
+                  {dayResolved.calendarBadge && (
+                    <span
+                      className={`mt-1 inline-block px-1.5 py-0.2 rounded text-[9px] font-mono font-bold ${
+                        dayResolved.leaveKind === 'pending'
+                          ? 'bg-amber-500 text-white'
+                          : dayResolved.leaveKind === 'approved'
+                          ? 'bg-teal-600 text-white'
+                          : 'bg-rose-600 text-white'
+                      }`}
+                    >
+                      {dayResolved.calendarBadge}
+                    </span>
+                  )}
                 </div>
               </button>
             );
@@ -616,15 +741,21 @@ export default function MemberAttendanceCalendar({
                 Monthly Attendance Log &bull; {monthName}
               </h3>
             </div>
-            <div className="flex items-center gap-2 text-[10px] font-mono">
+            <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono">
               <span className="inline-flex items-center gap-1">
                 <span className="w-2.5 h-2.5 rounded bg-[#053229] inline-block" /> Present (P)
               </span>
               <span className="inline-flex items-center gap-1">
-                <span className="w-2.5 h-2.5 rounded bg-sky-500 inline-block" /> Half Day (HD)
+                <span className="w-2.5 h-2.5 rounded bg-teal-700 inline-block" /> Approved Leave
               </span>
               <span className="inline-flex items-center gap-1">
-                <span className="w-2.5 h-2.5 rounded bg-amber-500 inline-block" /> Casual (CL)
+                <span className="w-2.5 h-2.5 rounded bg-amber-600 inline-block" /> On Leave - Pending
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded bg-red-600 inline-block" /> Absent
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded bg-sky-500 inline-block" /> Half Day (HD)
               </span>
               <span className="inline-flex items-center gap-1">
                 <span className="w-2.5 h-2.5 rounded bg-purple-600 inline-block" /> Overtime (OT)
@@ -648,7 +779,7 @@ export default function MemberAttendanceCalendar({
           <div className="grid grid-cols-7 divide-x divide-y divide-[#A78D78]/15 bg-white">
             {/* Empty padding slots for days before the 1st */}
             {Array.from({ length: firstDayOfWeek }).map((_, i) => (
-              <div key={`empty-${i}`} className="min-h-[92px] bg-zinc-50/50 p-2 opacity-30 cursor-not-allowed" />
+              <div key={`empty-${i}`} className="min-h-[96px] bg-zinc-50/50 p-2 opacity-30 cursor-not-allowed" />
             ))}
 
             {/* Days 1 to 31 */}
@@ -656,17 +787,23 @@ export default function MemberAttendanceCalendar({
               if (!selectedStaff) return null;
               const resolved = resolveDayAttendance(selectedStaff.id, day.dateStr, day.isSunday);
               const isSelected = selectedDateStr === day.dateStr;
-              const isToday = day.dateStr === new Date().toISOString().split('T')[0];
+              const isToday = day.dateStr === getStudioTodayDateStr();
 
               return (
                 <div
                   key={day.dayNum}
                   onClick={() => setSelectedDateStr(day.dateStr)}
-                  className={`min-h-[96px] p-2 flex flex-col justify-between transition-all cursor-pointer relative group ${
+                  className={`min-h-[100px] p-2 flex flex-col justify-between transition-all cursor-pointer relative group ${
                     isSelected
                       ? 'bg-[#FAF8F5] ring-2 ring-[#053229] z-10 shadow-xs'
                       : day.isSunday
                       ? 'bg-zinc-50/70 hover:bg-[#FAF8F5]'
+                      : resolved.leaveKind === 'pending'
+                      ? 'bg-amber-50/60 hover:bg-amber-50'
+                      : resolved.leaveKind === 'approved'
+                      ? 'bg-teal-50/60 hover:bg-teal-50'
+                      : resolved.tag === 'A'
+                      ? 'bg-rose-50/60 hover:bg-rose-50'
                       : 'hover:bg-[#FAF8F5]/60'
                   }`}
                 >
@@ -684,7 +821,7 @@ export default function MemberAttendanceCalendar({
                       {String(day.dayNum).padStart(2, '0')}
                     </span>
 
-                    {/* Status Tag: P, OFF, CL, OT */}
+                    {/* Status Tag: P, OFF, CL, PL, HD, OT, A */}
                     <span
                       className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold tracking-wider ${
                         resolved.badgeBg
@@ -694,12 +831,31 @@ export default function MemberAttendanceCalendar({
                     </span>
                   </div>
 
-                  {/* Punch Details */}
+                  {/* Punch Details & Leave / Absence Badges */}
                   <div className="space-y-0.5 text-[9px] font-mono leading-tight mt-1">
                     {day.isSunday ? (
                       <div className="text-zinc-400 font-bold uppercase text-[8px] py-1">Weekly Off</div>
-                    ) : resolved.tag === 'CL' ? (
-                      <div className="text-amber-800 font-bold text-[8px]">Casual Leave</div>
+                    ) : resolved.calendarBadge === 'Approved Leave' ? (
+                      <div className="space-y-0.5">
+                        <span className="inline-block px-1.5 py-0.5 rounded bg-teal-700 text-white font-bold text-[8px] tracking-tight">
+                          Approved Leave
+                        </span>
+                        <div className="text-teal-900 font-bold text-[8px] truncate">{resolved.label}</div>
+                      </div>
+                    ) : resolved.calendarBadge === 'On Leave - Pending' ? (
+                      <div className="space-y-0.5">
+                        <span className="inline-block px-1.5 py-0.5 rounded bg-amber-600 text-white font-bold text-[8px] tracking-tight">
+                          On Leave - Pending
+                        </span>
+                        <div className="text-amber-900 font-bold text-[8px] truncate">{resolved.stageLabel}</div>
+                      </div>
+                    ) : resolved.calendarBadge === 'Absent' ? (
+                      <div className="space-y-0.5">
+                        <span className="inline-block px-1.5 py-0.5 rounded bg-red-600 text-white font-bold text-[8px] tracking-tight">
+                          Absent
+                        </span>
+                        <div className="text-red-800 text-[8px] truncate">Marked Absent</div>
+                      </div>
                     ) : resolved.tag === 'HD' ? (
                       <div className="text-sky-800 font-bold text-[8px] truncate">{resolved.label}</div>
                     ) : (

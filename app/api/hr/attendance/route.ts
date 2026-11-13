@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { readCloudJson, writeCloudJson } from '@/lib/cloudStorage';
+import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
+import {
+  formatAttendanceTime,
+  normalizeAttendanceStatusCode,
+} from '@/lib/leaveWorkflow';
 
 export interface AttendanceRecord {
   id: string; // `${userId}_${dateStr}`
@@ -17,6 +22,21 @@ export interface AttendanceRecord {
 
 const STORAGE_KEY = 'member_attendance.json';
 
+function toDbStatusCode(status?: string): string {
+  switch ((status || '').toLowerCase()) {
+    case 'ot':
+      return 'OT';
+    case 'half_day':
+      return 'H';
+    case 'absent':
+      return 'A';
+    case 'leave':
+      return 'L';
+    default:
+      return 'P';
+  }
+}
+
 export async function readAllAttendanceRecords(): Promise<Record<string, AttendanceRecord>> {
   return readCloudJson<Record<string, AttendanceRecord>>(STORAGE_KEY, {});
 }
@@ -33,18 +53,61 @@ export async function GET(req: NextRequest) {
     const date = searchParams.get('date');   // e.g., '2026-10-27'
     const userId = searchParams.get('userId');
 
-    const allRecords = await readAllAttendanceRecords();
-    let records = Object.values(allRecords);
+    const supabaseAdmin = getSupabaseAdmin();
+    let dbQuery = supabaseAdmin
+      .from('attendance_records')
+      .select('id, user_id, work_date, clock_in, clock_out, status, is_late, system_remarks, updated_at');
 
-    if (month) {
-      records = records.filter((r) => r.date.startsWith(month));
+    if (month && /^\d{4}-\d{2}$/.test(month)) {
+      const [y, m] = month.split('-').map(Number);
+      const lastDay = new Date(y, m, 0).getDate();
+      dbQuery = dbQuery
+        .gte('work_date', `${month}-01`)
+        .lte('work_date', `${month}-${String(lastDay).padStart(2, '0')}`);
     }
     if (date) {
-      records = records.filter((r) => r.date === date);
+      dbQuery = dbQuery.eq('work_date', date);
     }
     if (userId) {
-      records = records.filter((r) => r.user_id === userId);
+      dbQuery = dbQuery.eq('user_id', userId);
     }
+
+    const [allCloudRecords, dbRes] = await Promise.all([
+      readAllAttendanceRecords(),
+      dbQuery,
+    ]);
+
+    // Merge Supabase public.attendance_records as base, overlaid with manual cloudStorage adjustments
+    const mergedMap: Record<string, AttendanceRecord> = {};
+
+    (dbRes.data || []).forEach((row: any) => {
+      const key = `${row.user_id}_${row.work_date}`;
+      mergedMap[key] = {
+        id: key,
+        user_id: row.user_id,
+        date: row.work_date,
+        status: normalizeAttendanceStatusCode(row.status),
+        check_in: formatAttendanceTime(row.clock_in) || undefined,
+        check_out: formatAttendanceTime(row.clock_out) || undefined,
+        location: 'Studio Headquarters',
+        notes: row.system_remarks || (row.is_late ? 'Late check-in recorded' : 'Verified via System Login Activity'),
+        updated_at: row.updated_at,
+      };
+    });
+
+    Object.values(allCloudRecords).forEach((r) => {
+      if (month && !r.date.startsWith(month)) return;
+      if (date && r.date !== date) return;
+      if (userId && r.user_id !== userId) return;
+      const key = `${r.user_id}_${r.date}`;
+      mergedMap[key] = {
+        ...mergedMap[key],
+        ...r,
+        id: key,
+      };
+    });
+
+    const records = Object.values(mergedMap);
 
     return NextResponse.json({
       success: true,
@@ -68,9 +131,9 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const allRecords = await readAllAttendanceRecords();
     const now = new Date().toISOString();
+    const supabaseAdmin = getSupabaseAdmin();
 
     if (Array.isArray(body.records)) {
-      // Bulk update
       for (const rec of body.records) {
         if (!rec.user_id || !rec.date) continue;
         const key = `${rec.user_id}_${rec.date}`;
@@ -86,7 +149,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true, count: body.records.length });
     }
 
-    // Single record update
     const { user_id, date, status, check_in, check_out, location, notes, project_id, updated_by } = body;
     if (!user_id || !date) {
       return NextResponse.json(
@@ -96,22 +158,60 @@ export async function POST(req: NextRequest) {
     }
 
     const key = `${user_id}_${date}`;
+    const existing = allRecords[key];
+    const resolvedStatus = (status || existing?.status || 'present') as AttendanceRecord['status'];
+    const isOff = resolvedStatus === 'absent' || resolvedStatus === 'leave' || resolvedStatus === 'holiday';
+
     const updated: AttendanceRecord = {
       id: key,
       user_id,
       date,
-      status: status || 'present',
-      check_in: check_in || allRecords[key]?.check_in || '09:30 AM',
-      check_out: check_out || allRecords[key]?.check_out || '06:30 PM',
-      location: location || allRecords[key]?.location || 'Studio',
-      project_id: project_id || allRecords[key]?.project_id,
-      notes: notes !== undefined ? notes : (allRecords[key]?.notes || ''),
+      status: resolvedStatus,
+      check_in: isOff ? '—' : (check_in || existing?.check_in || '09:30 AM'),
+      check_out: isOff ? '—' : (check_out || existing?.check_out || '06:30 PM'),
+      location: location || existing?.location || 'Studio',
+      project_id: project_id || existing?.project_id,
+      notes: notes !== undefined ? notes : (existing?.notes || ''),
       updated_at: now,
       updated_by: updated_by || 'hr_manager',
     };
 
     allRecords[key] = updated;
     await writeAllAttendanceRecords(allRecords);
+
+    // Sync status & remarks to public.attendance_records cleanly (non-blocking if DB row schema differs)
+    try {
+      const { data: existingDbRow } = await supabaseAdmin
+        .from('attendance_records')
+        .select('id')
+        .eq('user_id', user_id)
+        .eq('work_date', date)
+        .maybeSingle();
+
+      const dbStatus = toDbStatusCode(resolvedStatus);
+      if (existingDbRow?.id) {
+        await supabaseAdmin
+          .from('attendance_records')
+          .update({
+            status: dbStatus,
+            system_remarks: updated.notes || null,
+            updated_at: now,
+          })
+          .eq('id', existingDbRow.id);
+      } else {
+        await supabaseAdmin.from('attendance_records').insert({
+          user_id,
+          work_date: date,
+          status: dbStatus,
+          clock_in: isOff ? null : now,
+          clock_out: null,
+          system_remarks: updated.notes || null,
+          updated_at: now,
+        });
+      }
+    } catch (syncErr) {
+      console.warn('[API hr/attendance POST] DB sync notice:', syncErr);
+    }
 
     return NextResponse.json({
       success: true,

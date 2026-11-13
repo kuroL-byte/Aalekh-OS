@@ -6,6 +6,8 @@ import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabaseClient';
 import { useAuth, getDepartmentHome } from '@/context/AuthContext';
 import { studioToast } from '@/lib/toast';
+import { PENDING_LEAVE_STATUSES } from '@/lib/leaveWorkflow';
+import { isRouteAllowed } from '@/lib/rolePermissions';
 import {
   Table as TableIcon,
   Lock,
@@ -49,11 +51,13 @@ import {
   Bookmark,
   Star,
   FileSpreadsheet,
+  CalendarDays,
 } from 'lucide-react';
 import DailyTasksModal from '@/components/DailyTasksModal';
 import ProjectDetailsModal, { PipelineProjectData } from '@/components/ProjectDetailsModal';
 import CompanyProjectsModal from '@/components/CompanyProjectsModal';
 import ExecutiveNotificationCenter from '@/components/ExecutiveNotificationCenter';
+import CeoNotificationDrawer from '@/components/CeoNotificationDrawer';
 import LeaveDetailsModal, { LeaveRequestRecord } from '@/components/LeaveDetailsModal';
 import SaveViewModal from '@/components/SaveViewModal';
 import CsvUploader from '@/components/CsvUploader';
@@ -517,9 +521,10 @@ export default function CEODashboardMaster() {
         .from('leave_requests')
         .select(`
           id, user_id, leave_type, start_date, end_date, days_count, reason, status, created_at, reviewed_by,
+          designated_approver_id, delegated_person_id, delegation_verified,
           user:user_profiles!leave_requests_user_id_fkey(*)
         `)
-        .in('status', ['pending', 'hr_verified'])
+        .in('status', [...PENDING_LEAVE_STATUSES])
         .order('created_at', { ascending: false });
 
       if (error) {
@@ -539,47 +544,26 @@ export default function CEODashboardMaster() {
     userId: string
   ) => {
     try {
-      // 1. Update leave request in Supabase
-      const { error: reqError } = await supabase
-        .from('leave_requests')
-        .update({
-          status: decision,
-          reviewed_by: user?.id || null,
-        })
-        .eq('id', leaveId);
+      const res = await fetch('/api/hr/leave', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          leaveId,
+          action: decision === 'approved' ? 'ceo_approve' : 'reject',
+          actorId: user?.id,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Could not update leave request');
+      }
 
-      if (reqError) throw reqError;
-
-      // 2. If approved, deduct days from user_profiles.leaves_taken
-      if (decision === 'approved' && userId) {
-        const { data: userProf } = await supabase
-          .from('user_profiles')
-          .select('leaves_taken, full_name')
-          .eq('id', userId)
-          .maybeSingle();
-
-        const currentTaken = userProf?.leaves_taken || 0;
-        const newTaken = currentTaken + Number(daysCount);
-
-        let { error: profError } = await supabase
-          .from('user_profiles')
-          .update({ leaves_taken: newTaken })
-          .eq('id', userId);
-
-        if (profError && (profError as any).code === '22P02') {
-          const roundedTaken = Math.ceil(newTaken);
-          const fallbackRes = await supabase
-            .from('user_profiles')
-            .update({ leaves_taken: roundedTaken })
-            .eq('id', userId);
-          profError = fallbackRes.error;
-        }
-
-        if (profError) throw profError;
-
+      if (decision === 'approved') {
+        const targetLeave = pendingLeaves.find((l) => l.id === leaveId);
+        const staffName = targetLeave?.user?.full_name || targetLeave?.staff?.full_name || 'Staff';
         studioToast.success(
           'Leave Approved & Quota Deducted',
-          `Approved ${Number(daysCount) === 0.5 ? '0.5 day (Half Day)' : `${daysCount} ${daysCount === 1 ? 'day' : 'days'}`} for ${userProf?.full_name || 'Staff'}. Quota recorded.`
+          `Approved ${Number(daysCount) === 0.5 ? '0.5 day (Half Day)' : `${daysCount} ${daysCount === 1 ? 'day' : 'days'}`} for ${staffName}. Quota recorded.`
         );
       } else {
         studioToast.info('Leave Application Denied', 'The leave request was denied. No quota deducted.');
@@ -2628,71 +2612,38 @@ export default function CEODashboardMaster() {
 
                 <div className="space-y-1">
                   <span className="text-[9px] uppercase font-mono tracking-wider text-[#BCDDDC] px-2 block pt-1">
-                    Department Hubs
+                    Accessible Views
                   </span>
 
-                  <Link
-                    href="/dashboard"
-                    onClick={() => setIsStudioMenuOpen(false)}
-                    className="w-full px-3 py-2 rounded-xl text-xs font-bold bg-[#355E58] text-[#E1D4C2] border border-[#A78D78]/30 flex items-center gap-2.5 transition-all"
-                  >
-                    <LayoutDashboard className="w-4 h-4 text-[#72B0AB]" />
-                    <span>Executive Cockpit</span>
-                  </Link>
-
-                  <Link
-                    href="/architecture"
-                    onClick={() => setIsStudioMenuOpen(false)}
-                    className="w-full px-3 py-2 rounded-xl text-xs font-semibold hover:bg-[#355E58]/50 text-[#E1D4C2]/80 hover:text-[#E1D4C2] flex items-center gap-2.5 transition-all"
-                  >
-                    <Compass className="w-4 h-4 text-[#A78D78]" />
-                    <span>Architecture Hub</span>
-                  </Link>
-
-                  <Link
-                    href="/site"
-                    onClick={() => setIsStudioMenuOpen(false)}
-                    className="w-full px-3 py-2 rounded-xl text-xs font-semibold hover:bg-[#355E58]/50 text-[#E1D4C2]/80 hover:text-[#E1D4C2] flex items-center gap-2.5 transition-all"
-                  >
-                    <HardHat className="w-4 h-4 text-[#B89D47]" />
-                    <span>Civil & Site Operations</span>
-                  </Link>
-
-                  <Link
-                    href="/procurement"
-                    onClick={() => setIsStudioMenuOpen(false)}
-                    className="w-full px-3 py-2 rounded-xl text-xs font-semibold hover:bg-[#355E58]/50 text-[#E1D4C2]/80 hover:text-[#E1D4C2] flex items-center gap-2.5 transition-all"
-                  >
-                    <Truck className="w-4 h-4 text-[#72B0AB]" />
-                    <span>Procurement & Trades</span>
-                  </Link>
-
-                  <Link
-                    href="/hr"
-                    onClick={() => setIsStudioMenuOpen(false)}
-                    className="w-full px-3 py-2 rounded-xl text-xs font-semibold hover:bg-[#355E58]/50 text-[#E1D4C2]/80 hover:text-[#E1D4C2] flex items-center gap-2.5 transition-all"
-                  >
-                    <Users2 className="w-4 h-4 text-[#FE9179]" />
-                    <span>People & HR Governance</span>
-                  </Link>
-
-                  <Link
-                    href="/admin"
-                    onClick={() => setIsStudioMenuOpen(false)}
-                    className="w-full px-3 py-2 rounded-xl text-xs font-semibold hover:bg-[#355E58]/50 text-[#E1D4C2]/80 hover:text-[#E1D4C2] flex items-center gap-2.5 transition-all"
-                  >
-                    <Wallet className="w-4 h-4 text-[#72B0AB]" />
-                    <span>Office Admin &amp; Petty Cash</span>
-                  </Link>
-
-                  <Link
-                    href="/finance"
-                    onClick={() => setIsStudioMenuOpen(false)}
-                    className="w-full px-3 py-2 rounded-xl text-xs font-semibold hover:bg-[#355E58]/50 text-[#E1D4C2]/80 hover:text-[#E1D4C2] flex items-center gap-2.5 transition-all"
-                  >
-                    <Landmark className="w-4 h-4 text-[#BCDDDC]" />
-                    <span>Finance &amp; Treasury</span>
-                  </Link>
+                  {[
+                    { href: '/dashboard', label: 'Executive Cockpit', icon: LayoutDashboard, iconColor: 'text-[#72B0AB]', active: true },
+                    { href: '/calendar', label: 'Studio Calendar', icon: CalendarDays, iconColor: 'text-emerald-300', active: false },
+                    { href: '/architecture', label: 'Architecture Hub', icon: Compass, iconColor: 'text-[#A78D78]', active: false },
+                    { href: '/site', label: 'Civil & Site Operations', icon: HardHat, iconColor: 'text-[#B89D47]', active: false },
+                    { href: '/procurement', label: 'Procurement & Trades', icon: Truck, iconColor: 'text-[#72B0AB]', active: false },
+                    { href: '/hr', label: 'People & HR Governance', icon: Users2, iconColor: 'text-[#FE9179]', active: false },
+                    { href: '/admin', label: 'Office Admin & Petty Cash', icon: Wallet, iconColor: 'text-[#72B0AB]', active: false },
+                    { href: '/finance', label: 'Finance & Treasury', icon: Landmark, iconColor: 'text-[#BCDDDC]', active: false },
+                  ]
+                    .filter((hub) => isRouteAllowed(hub.href, user?.department || ''))
+                    .map((hub) => {
+                      const Icon = hub.icon;
+                      return (
+                        <Link
+                          key={hub.href}
+                          href={hub.href}
+                          onClick={() => setIsStudioMenuOpen(false)}
+                          className={`w-full px-3 py-2 rounded-xl text-xs flex items-center gap-2.5 transition-all ${
+                            hub.active
+                              ? 'font-bold bg-[#355E58] text-[#E1D4C2] border border-[#A78D78]/30'
+                              : 'font-semibold hover:bg-[#355E58]/50 text-[#E1D4C2]/80 hover:text-[#E1D4C2]'
+                          }`}
+                        >
+                          <Icon className={`w-4 h-4 ${hub.iconColor}`} />
+                          <span>{hub.label}</span>
+                        </Link>
+                      );
+                    })}
                 </div>
 
                 <div className="pt-2 border-t border-[#A78D78]/20 flex items-center justify-between px-1">
@@ -2735,7 +2686,16 @@ export default function CEODashboardMaster() {
             <span>Daily Tasks</span>
           </button>
 
-          {/* Executive Notifications Bell & Popover Center */}
+          {/* CEO Project Updates Bell & Drawer */}
+          <CeoNotificationDrawer
+            theme="light"
+            onSelectProjectId={(projectId) => {
+              const found = pipelineData.find((p) => p.id === projectId);
+              if (found) handleOpenProjectDetails(found);
+            }}
+          />
+
+          {/* Executive Leave Approval Bell & Popover Center */}
           <div className="relative">
             <button
               id="executive-notifications-bell"
@@ -2816,15 +2776,6 @@ export default function CEODashboardMaster() {
                 <span>Hide Ticket Size</span>
               </>
             )}
-          </button>
-
-          <button
-            onClick={() => setIsAddModalOpen(true)}
-            className="px-4 py-2 bg-[#053229] hover:bg-[#074337] active:scale-95 text-[#E1D4C2] border border-[#A78D78]/30 rounded-full text-xs font-bold flex items-center gap-2 transition-all shadow-xs cursor-pointer"
-            title="Open Commission Registrar Modal"
-          >
-            <Plus className="w-4 h-4 text-[#72B0AB]" />
-            <span>Add Project</span>
           </button>
         </div>
       </div>
@@ -4293,6 +4244,7 @@ export default function CEODashboardMaster() {
       <ProjectDetailsModal
         project={activeProjectForModal}
         isOpen={isProjectDetailsOpen}
+        hideValuation={!visibleColumnIds.includes('ticket_size') || isTicketSizeHidden}
         onClose={() => {
           setIsProjectDetailsOpen(false);
           setActiveProjectForModal(null);
@@ -4306,6 +4258,7 @@ export default function CEODashboardMaster() {
         companyName={activeCompanyForModal || ''}
         allProjects={pipelineData}
         isOpen={isCompanyModalOpen}
+        hideValuation={!visibleColumnIds.includes('ticket_size') || isTicketSizeHidden}
         onClose={() => {
           setIsCompanyModalOpen(false);
           setActiveCompanyForModal(null);

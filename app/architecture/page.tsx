@@ -27,6 +27,8 @@ import {
 import ProjectNotesModal from '@/components/ProjectNotesModal';
 import DailyTasksModal from '@/components/DailyTasksModal';
 import EmployeePersonalCalendar from '@/components/EmployeePersonalCalendar';
+import PrioritySelector from '@/components/PrioritySelector';
+import { CeoPriority, dispatchCeoUpdate } from '@/lib/ceoNotifications';
 import { filterProjectsForUser, isExecutiveRole } from '@/lib/projectAccess';
 
 interface Project {
@@ -105,6 +107,7 @@ export default function ArchitectureStudioMaster() {
   const [isGfcModalOpen, setIsGfcModalOpen] = useState(false);
   const [gfcUploading, setGfcUploading] = useState(false);
   const [gfcFile, setGfcFile] = useState<File | null>(null);
+  const [gfcPriority, setGfcPriority] = useState<CeoPriority>('High');
   const [gfcForm, setGfcForm] = useState({
     project_id: '',
     drawing_code: '',
@@ -118,6 +121,7 @@ export default function ArchitectureStudioMaster() {
   const [isConceptModalOpen, setIsConceptModalOpen] = useState(false);
   const [conceptUploading, setConceptUploading] = useState(false);
   const [conceptFile, setConceptFile] = useState<File | null>(null);
+  const [conceptPriority, setConceptPriority] = useState<CeoPriority>('Normal');
   const [conceptForm, setConceptForm] = useState({
     project_id: '',
     concept_title: '',
@@ -302,9 +306,19 @@ export default function ArchitectureStudioMaster() {
         console.warn('Sync to project-details warning:', extErr);
       }
 
+      await dispatchCeoUpdate({
+        projectId: gfcForm.project_id,
+        senderId: user?.id || null,
+        sourceModule: 'ARCHITECTURE',
+        title: `GFC Issued · ${gfcForm.drawing_code.trim()} (${gfcForm.version.trim()})`,
+        message: `${user?.full_name || 'Architect'} released GFC sheet "${gfcForm.drawing_title.trim()}" (${gfcForm.drawing_type}).`,
+        priority: gfcPriority,
+      });
+
       studioToast.success('Sheet Released', `Issued ${gfcForm.drawing_code} & updated Project Notes.`);
       setIsGfcModalOpen(false);
       setGfcFile(null);
+      setGfcPriority('High');
       loadAllStudioData();
     } catch (err: unknown) {
       const msg = (err as { message?: string })?.message || 'Upload error';
@@ -395,9 +409,20 @@ export default function ArchitectureStudioMaster() {
         console.warn('Sync to project-details warning:', extErr);
       }
 
+      await dispatchCeoUpdate({
+        projectId: conceptForm.project_id,
+        senderId: user?.id || null,
+        sourceModule: 'ARCHITECTURE',
+        title: `Concept Board Uploaded · Rev ${conceptForm.revision_round}`,
+        message: `${user?.full_name || 'Architect'} uploaded "${conceptForm.concept_title.trim()}". ${conceptForm.narrative_description.trim()}`.trim(),
+        priority: conceptPriority,
+        mediaUrls: [pubData.publicUrl],
+      });
+
       studioToast.success('Concept Saved', `Moodboard added & updated Project Notes.`);
       setIsConceptModalOpen(false);
       setConceptFile(null);
+      setConceptPriority('Normal');
       loadAllStudioData();
     } catch (err: unknown) {
       const msg = (err as { message?: string })?.message || 'Upload error';
@@ -994,6 +1019,13 @@ export default function ArchitectureStudioMaster() {
                 />
               </div>
 
+              <PrioritySelector
+                value={gfcPriority}
+                onChange={setGfcPriority}
+                compact
+                label="CEO Release Priority"
+              />
+
               <div>
                 <label className="text-[10px] font-mono font-bold text-[#355E58] uppercase block mb-1">Drawing Sheet (PDF)</label>
                 <input
@@ -1076,6 +1108,13 @@ export default function ArchitectureStudioMaster() {
                   className="w-full px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
                 />
               </div>
+
+              <PrioritySelector
+                value={conceptPriority}
+                onChange={setConceptPriority}
+                compact
+                label="CEO Review Priority"
+              />
 
               <div>
                 <label className="text-[10px] font-mono font-bold text-[#355E58] uppercase block mb-1">Concept Artwork / Moodboard</label>

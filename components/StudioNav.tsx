@@ -15,7 +15,16 @@ import { useTheme } from '@/context/ThemeContext';
 import { DailyTask } from '@/app/api/tasks/daily/route';
 import EmployeeNotificationCenter, {
   EmployeeLeaveNotification,
+  fetchUnifiedEmployeeNotifications,
+  markUnifiedNotificationsRead,
 } from '@/components/EmployeeNotificationCenter';
+import { isRouteAllowed } from '@/lib/rolePermissions';
+import {
+  isApprovedLeaveStatus,
+  isHRVerifiedStatus,
+  isPendingHRStatus,
+  isRejectedLeaveStatus,
+} from '@/lib/leaveWorkflow';
 import {
   Compass,
   HardHat,
@@ -47,6 +56,7 @@ interface NavItem {
 
 const ALL_NAV_ITEMS: NavItem[] = [
   { name: 'Executive Cockpit', href: '/dashboard', icon: LayoutDashboard, deptKey: 'ceo' },
+  { name: 'Studio Calendar', href: '/calendar', icon: CalendarDays, deptKey: 'all' },
   { name: 'Architecture', href: '/architecture', icon: Compass, deptKey: 'architecture' },
   { name: 'Civil & Site', href: '/site', icon: HardHat, deptKey: 'site_engineering' },
   { name: 'Procurement', href: '/procurement', icon: Truck, deptKey: 'procurement' },
@@ -131,42 +141,10 @@ export default function StudioNav() {
   const fetchUserNotifications = useCallback(async () => {
     if (!user?.id) return;
     try {
-      const { data, error } = await supabase
-        .from('leave_requests')
-        .select('id, leave_type, start_date, end_date, days_count, reason, status, created_at, reviewed_by')
-        .eq('user_id', user.id)
-        .order('created_at', { ascending: false });
-
-      if (error) {
-        console.error('Error fetching employee leave notifications:', error);
-        return;
-      }
-
-      if (data) {
-        let readIds: string[] = [];
-        try {
-          const stored = localStorage.getItem(`archemist_read_leaves_${user.id}`);
-          if (stored) {
-            readIds = JSON.parse(stored);
-          }
-        } catch {
-          readIds = [];
-        }
-
-        const mapped: EmployeeLeaveNotification[] = data.map((item) => {
-          // If pending, it's not an unread decision yet; if approved/rejected, it's unread unless in readIds
-          const isDecided = item.status === 'approved' || item.status === 'rejected';
-          const isRead = isDecided ? readIds.includes(item.id) : true;
-          return {
-            ...item,
-            isRead,
-          };
-        });
-
-        setNotifications(mapped);
-      }
+      const unified = await fetchUnifiedEmployeeNotifications(supabase, user.id);
+      setNotifications(unified);
     } catch (err) {
-      console.error('Failed to load employee leave notifications:', err);
+      console.error('Failed to load employee notifications:', err);
     }
   }, [user?.id, supabase]);
 
@@ -191,21 +169,26 @@ export default function StudioNav() {
 
           if (payload.eventType === 'UPDATE') {
             const newRecord = payload.new as any;
-            if (newRecord.status === 'approved') {
+            if (isApprovedLeaveStatus(newRecord.status)) {
               studioToast.success(
                 'Leave Approved by CEO!',
                 `Your ${newRecord.leave_type} for ${newRecord.days_count} ${
                   newRecord.days_count === 1 ? 'day' : 'days'
                 } was approved by the CEO. Quota recorded in your ledger.`
               );
-            } else if (newRecord.status === 'hr_verified') {
+            } else if (isHRVerifiedStatus(newRecord.status)) {
               studioToast.info(
                 'Leave Verified by HR',
                 `Your ${newRecord.leave_type} for ${newRecord.days_count} ${
                   newRecord.days_count === 1 ? 'day' : 'days'
                 } has been verified by HR and escalated to the CEO for final approval.`
               );
-            } else if (newRecord.status === 'rejected') {
+            } else if (isPendingHRStatus(newRecord.status)) {
+              studioToast.info(
+                'Designated Approver Signed Off',
+                `Your ${newRecord.leave_type} request passed Tier-1 sign-off and is now awaiting HR verification.`
+              );
+            } else if (isRejectedLeaveStatus(newRecord.status)) {
               studioToast.error(
                 'Leave Denied',
                 `Your ${newRecord.leave_type} request for ${newRecord.days_count} ${
@@ -225,12 +208,7 @@ export default function StudioNav() {
 
   const handleMarkAllAsRead = () => {
     if (!user?.id) return;
-    const allIds = notifications.map((n) => n.id);
-    try {
-      localStorage.setItem(`archemist_read_leaves_${user.id}`, JSON.stringify(allIds));
-    } catch {
-      // fallback
-    }
+    void markUnifiedNotificationsRead(user.id, notifications);
     setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
   };
 
@@ -253,12 +231,7 @@ export default function StudioNav() {
   const isSuperAdmin = userDept === 'super_admin';
   const isCEO = userDept === 'ceo' || isSuperAdmin;
 
-  const visibleNavItems = ALL_NAV_ITEMS.filter((item) => {
-    if (isSuperAdmin || isCEO) return true;
-    if (item.deptKey === userDept) return true;
-    if (userDept === 'hr' && item.deptKey === 'admin') return true;
-    return false;
-  });
+  const visibleNavItems = ALL_NAV_ITEMS.filter((item) => isRouteAllowed(item.href, userDept));
 
   const defaultLanding = getDepartmentHome(userDept);
   const unreadCount = notifications.filter((n) => !n.isRead).length;

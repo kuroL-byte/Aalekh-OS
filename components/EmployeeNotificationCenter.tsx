@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useEffect, useRef } from 'react';
+import { useRouter } from 'next/navigation';
+import { SupabaseClient } from '@supabase/supabase-js';
 import {
   Bell,
   X,
@@ -11,20 +13,119 @@ import {
   Sparkles,
   ExternalLink,
   ShieldCheck,
-  Check
+  Check,
+  AtSign
 } from 'lucide-react';
+
+import {
+  isApprovedLeaveStatus,
+  isRejectedLeaveStatus,
+} from '@/lib/leaveWorkflow';
+import { formatShortDate, StudioNotificationItem } from '@/lib/projectMilestones';
 
 export interface EmployeeLeaveNotification {
   id: string;
+  kind?: 'leave' | 'milestone_tag';
   leave_type: string;
   start_date: string;
   end_date: string;
   days_count: number;
   reason: string;
-  status: 'pending' | 'approved' | 'rejected' | string;
+  status: string;
   created_at: string;
   reviewed_by?: string | null;
+  title?: string;
+  message?: string;
+  project_id?: string | null;
+  project_name?: string | null;
+  review_date?: string | null;
   isRead?: boolean;
+}
+
+export async function fetchUnifiedEmployeeNotifications(
+  supabase: SupabaseClient,
+  userId: string
+): Promise<EmployeeLeaveNotification[]> {
+  let readIds: string[] = [];
+  try {
+    const stored = localStorage.getItem(`archemist_read_leaves_${userId}`);
+    if (stored) {
+      readIds = JSON.parse(stored);
+    }
+  } catch {
+    readIds = [];
+  }
+
+  const [leavesRes, studioRes] = await Promise.all([
+    supabase
+      .from('leave_requests')
+      .select(
+        'id, leave_type, start_date, end_date, days_count, reason, status, created_at, reviewed_by, designated_approver_id, delegated_person_id, delegation_verified'
+      )
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false }),
+    fetch(`/api/notifications?userId=${encodeURIComponent(userId)}`)
+      .then((r) => r.json())
+      .catch(() => ({ success: false, notifications: [] })),
+  ]);
+
+  const leaveNotifs: EmployeeLeaveNotification[] = (leavesRes.data || []).map((item: any) => {
+    const isDecided = isApprovedLeaveStatus(item.status) || isRejectedLeaveStatus(item.status);
+    const isRead = isDecided ? readIds.includes(item.id) : true;
+    return {
+      ...item,
+      kind: 'leave',
+      isRead,
+    };
+  });
+
+  const studioNotifs: EmployeeLeaveNotification[] = (
+    (studioRes?.notifications || []) as StudioNotificationItem[]
+  ).map((n) => ({
+    id: n.id,
+    kind: 'milestone_tag',
+    leave_type: 'Milestone Tag',
+    start_date: n.review_date || n.created_at.slice(0, 10),
+    end_date: n.review_date || n.created_at.slice(0, 10),
+    days_count: 1,
+    reason: n.message,
+    status: 'milestone_tag',
+    created_at: n.created_at,
+    title: n.title,
+    message: n.message,
+    project_id: n.project_id || null,
+    project_name: n.project_name || null,
+    review_date: n.review_date || null,
+    isRead: !!n.is_read,
+  }));
+
+  return [...studioNotifs, ...leaveNotifs].sort((a, b) =>
+    (b.created_at || '').localeCompare(a.created_at || '')
+  );
+}
+
+export async function markUnifiedNotificationsRead(
+  userId: string,
+  notifications: EmployeeLeaveNotification[]
+): Promise<void> {
+  const leaveIds = notifications.filter((n) => n.kind !== 'milestone_tag').map((n) => n.id);
+  try {
+    localStorage.setItem(`archemist_read_leaves_${userId}`, JSON.stringify(leaveIds));
+  } catch {
+    // non-fatal storage fallback
+  }
+
+  if (notifications.some((n) => n.kind === 'milestone_tag' && !n.isRead)) {
+    try {
+      await fetch('/api/notifications', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, markAll: true }),
+      });
+    } catch {
+      // non-fatal API fallback
+    }
+  }
 }
 
 interface EmployeeNotificationCenterProps {
@@ -42,6 +143,7 @@ export default function EmployeeNotificationCenter({
   onMarkAllAsRead,
   onOpenLeavePortal,
 }: EmployeeNotificationCenterProps) {
+  const router = useRouter();
   const panelRef = useRef<HTMLDivElement | null>(null);
 
   // Close on outside click
@@ -87,10 +189,10 @@ export default function EmployeeNotificationCenter({
           </div>
           <div>
             <h4 className="font-extrabold text-xs text-[#E1D4C2] tracking-wide">
-              Leave & Governance Notices
+              Studio &amp; Governance Notices
             </h4>
             <span className="text-[10px] font-mono text-[#BCDDDC]">
-              Executive CEO & HR Decisions
+              Task Tags, Review Dates &amp; Leaves
             </span>
           </div>
         </div>
@@ -127,8 +229,59 @@ export default function EmployeeNotificationCenter({
           </div>
         ) : (
           notifications.map((notif) => {
-            const isApproved = notif.status === 'approved';
-            const isRejected = notif.status === 'rejected';
+            if (notif.kind === 'milestone_tag') {
+              return (
+                <div
+                  key={notif.id}
+                  onClick={() => {
+                    router.push('/calendar');
+                    onClose();
+                  }}
+                  className={`p-3 rounded-xl border transition-all cursor-pointer ${
+                    !notif.isRead
+                      ? 'bg-[#355E58]/60 border-[#72B0AB]/50 shadow-xs'
+                      : 'bg-[#074337]/50 border-[#A78D78]/20 hover:bg-[#355E58]/30'
+                  }`}
+                >
+                  <div className="flex items-start gap-2.5">
+                    <div className="mt-0.5 shrink-0">
+                      <div className="p-1 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-400/30">
+                        <AtSign className="w-4 h-4" />
+                      </div>
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-bold text-xs text-[#E1D4C2] truncate">
+                          {notif.title || 'Project Task Tagged'}
+                        </span>
+                        {!notif.isRead && (
+                          <span className="w-2 h-2 rounded-full bg-[#FE9179] shrink-0 animate-pulse" />
+                        )}
+                      </div>
+                      <p className="text-[11px] text-[#E1D4C2]/80 mt-0.5 leading-snug">
+                        {notif.message || notif.reason}
+                      </p>
+                      <div className="flex items-center justify-between mt-2 pt-1.5 border-t border-[#A78D78]/20 text-[9px] font-mono text-[#BCDDDC]">
+                        <span>
+                          {notif.review_date
+                            ? `Review: ${formatShortDate(notif.review_date)} (Calendar Synced)`
+                            : 'Milestone Assignment'}
+                        </span>
+                        <span className="text-[#A78D78]">
+                          {new Date(notif.created_at).toLocaleDateString([], {
+                            month: 'short',
+                            day: 'numeric',
+                          })}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            }
+
+            const isApproved = isApprovedLeaveStatus(notif.status);
+            const isRejected = isRejectedLeaveStatus(notif.status);
 
             return (
               <div

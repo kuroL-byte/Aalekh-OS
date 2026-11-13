@@ -11,6 +11,10 @@ export interface UserProfile {
   department: 'super_admin' | 'ceo' | 'hr' | 'architecture' | 'site_engineering' | 'procurement' | string;
   designation?: string;
   role_title?: string;
+  can_approve_budget?: boolean;
+  can_advance_stage?: boolean;
+  can_release_gfc?: boolean;
+  can_log_blocker?: boolean;
 }
 
 interface AuthContextType {
@@ -100,6 +104,10 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
           department: resolvedDept,
           designation: data.designation,
           role_title: data.role_title,
+          can_approve_budget: Boolean(data.can_approve_budget),
+          can_advance_stage: Boolean(data.can_advance_stage),
+          can_release_gfc: Boolean(data.can_release_gfc),
+          can_log_blocker: Boolean(data.can_log_blocker),
         });
       } else {
         setUser({

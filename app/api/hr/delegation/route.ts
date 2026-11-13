@@ -1,16 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
+import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
+import { isMissingColumnOrSchemaError } from '@/lib/leaveServer';
 import { extractDelegationInfo, formatReasonWithDelegation, getCleanReason } from '@/lib/delegationUtils';
-
-const getSupabaseAdmin = () => {
-  return createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    {
-      auth: { autoRefreshToken: false, persistSession: false },
-    }
-  );
-};
 
 // GET /api/hr/delegation?userId=...
 export async function GET(req: NextRequest) {
@@ -24,33 +15,48 @@ export async function GET(req: NextRequest) {
 
     const supabase = getSupabaseAdmin();
 
-    // Fetch leave requests that might be delegated to this user
+    // Fetch leave requests including designated approver & delegated person columns
     const { data, error } = await supabase
       .from('leave_requests')
-      .select('id, user_id, leave_type, start_date, end_date, days_count, reason, status, created_at, user:user_profiles!leave_requests_user_id_fkey(full_name, department, designation, email)')
+      .select(
+        'id, user_id, leave_type, start_date, end_date, days_count, reason, status, created_at, designated_approver_id, delegated_person_id, delegation_verified, user:user_profiles!leave_requests_user_id_fkey(full_name, department, designation, email)'
+      )
       .order('created_at', { ascending: false });
 
     if (error) {
       return NextResponse.json({ success: false, error: error.message }, { status: 500 });
     }
 
-    // Filter to leaves delegated to this user
-    const delegatedToMe = (data || []).filter((item: any) => {
-      const info = extractDelegationInfo(item);
-      return info.delegated_to_id === userId;
-    }).map((item: any) => {
-      const info = extractDelegationInfo(item);
-      return {
-        ...item,
-        clean_reason: getCleanReason(item.reason),
-        delegation: info,
-      };
-    });
+    // Filter to leaves where this user is either the delegated colleague OR the designated approver
+    const assignedToMe = (data || [])
+      .filter((item: any) => {
+        const info = extractDelegationInfo(item);
+        return (
+          info.delegated_to_id === userId ||
+          item.delegated_person_id === userId ||
+          info.designated_approver_id === userId ||
+          item.designated_approver_id === userId
+        );
+      })
+      .map((item: any) => {
+        const info = extractDelegationInfo(item);
+        const isDelegatedColleague =
+          info.delegated_to_id === userId || item.delegated_person_id === userId;
+        const isDesignatedApprover =
+          info.designated_approver_id === userId || item.designated_approver_id === userId;
+        return {
+          ...item,
+          clean_reason: getCleanReason(item.reason),
+          delegation: info,
+          is_delegated_colleague: isDelegatedColleague,
+          is_designated_approver: isDesignatedApprover,
+        };
+      });
 
     return NextResponse.json({
       success: true,
-      records: delegatedToMe,
-      count: delegatedToMe.length,
+      records: assignedToMe,
+      count: assignedToMe.length,
     });
   } catch (err: unknown) {
     console.error('Error fetching delegations:', err);
@@ -107,12 +113,18 @@ export async function POST(req: NextRequest) {
       notes: currentInfo.delegation_notes || '',
       status: decision as 'accepted' | 'declined',
       acceptedAt: decision === 'accepted' ? now : null,
+      delegationVerified: Boolean(currentInfo.delegation_verified ?? leave.delegation_verified),
+      approverId: leave.designated_approver_id || currentInfo.designated_approver_id || null,
+      approverName: currentInfo.designated_approver_name || null,
+      approverApprovedAt: currentInfo.designated_approved_at || null,
+      approverNote: currentInfo.designated_approver_note || null,
     };
 
     const updatedReason = formatReasonWithDelegation(leave.reason, updatedDelegation);
 
-    // Try updating with direct columns first
-    let updatePayload: any = {
+    // Try updating with full columns first
+    const updatePayload = {
+      delegated_person_id: updatedDelegation.toId,
       delegated_to_id: updatedDelegation.toId,
       delegated_to_name: updatedDelegation.toName,
       delegation_notes: updatedDelegation.notes,
@@ -121,16 +133,19 @@ export async function POST(req: NextRequest) {
       reason: updatedReason,
     };
 
-    let { error: updateErr } = await supabase
+    const { error: updateErr } = await supabase
       .from('leave_requests')
       .update(updatePayload)
       .eq('id', leaveId);
 
-    // If direct columns don't exist yet, fallback to updating reason with tag
-    if (updateErr && (updateErr.code === 'PGRST204' || (updateErr as any).message?.includes('column'))) {
+    // Fallback to live core columns if optional columns don't exist yet
+    if (updateErr && isMissingColumnOrSchemaError(updateErr)) {
       const { error: fallbackErr } = await supabase
         .from('leave_requests')
-        .update({ reason: updatedReason })
+        .update({
+          delegated_person_id: updatedDelegation.toId,
+          reason: updatedReason,
+        })
         .eq('id', leaveId);
 
       if (fallbackErr) {

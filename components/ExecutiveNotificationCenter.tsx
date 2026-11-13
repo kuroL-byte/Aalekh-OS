@@ -15,6 +15,8 @@ import {
   UserCheck
 } from 'lucide-react';
 import { LeaveRequestRecord } from './LeaveDetailsModal';
+import { getLeaveStatusMeta } from '@/lib/leaveWorkflow';
+import { extractDelegationInfo, getCleanReason } from '@/lib/delegationUtils';
 
 interface ExecutiveNotificationCenterProps {
   isOpen: boolean;
@@ -149,15 +151,24 @@ export default function ExecutiveNotificationCenter({
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
-                    {req.status === 'hr_verified' ? (
-                      <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-cyan-50 text-cyan-800 border border-cyan-300 uppercase tracking-wider font-mono">
-                        HR Verified
-                      </span>
-                    ) : (
-                      <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 uppercase tracking-wider font-mono">
-                        Direct
-                      </span>
-                    )}
+                    {(() => {
+                      const meta = getLeaveStatusMeta(req.status);
+                      const del = extractDelegationInfo(req);
+                      return (
+                        <>
+                          {(req.delegation_verified || del.delegation_verified) && (
+                            <span className="px-1.5 py-0.5 rounded-md text-[9px] font-bold bg-teal-50 text-teal-800 border border-teal-200 uppercase font-mono">
+                              Verified
+                            </span>
+                          )}
+                          <span
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-bold border uppercase tracking-wider font-mono ${meta.pillClass}`}
+                          >
+                            {meta.shortLabel}
+                          </span>
+                        </>
+                      );
+                    })()}
                     <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-[#053229]/5 text-[#053229] border border-[#A78D78]/25 uppercase tracking-wider font-mono">
                       {Number(req.days_count) === 0.5 ? '0.5d (Half Day)' : `${req.days_count} ${req.days_count === 1 ? 'day' : 'days'}`}
                     </span>
@@ -174,7 +185,7 @@ export default function ExecutiveNotificationCenter({
                     <span>{req.leave_type}: {req.start_date} &rarr; {req.end_date}</span>
                   </div>
                   <p className="text-[11px] line-clamp-2 italic text-[#355E58]">
-                    &ldquo;{req.reason}&rdquo;
+                    &ldquo;{getCleanReason(req.reason) || req.reason}&rdquo;
                   </p>
                 </div>
 
