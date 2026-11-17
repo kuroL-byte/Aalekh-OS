@@ -23,8 +23,6 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronDown,
-  Sparkles,
-  Layers,
   X,
 } from 'lucide-react';
 
@@ -54,7 +52,7 @@ export const ERP_NAV_GROUPS: NavGroup[] = [
     title: 'Overview',
     items: [
       { name: 'Executive Cockpit', href: '/dashboard', icon: LayoutDashboard, badge: 'CEO', deptKey: 'ceo' },
-      { name: 'Portfolio Hub', href: '/projects', icon: FolderKanban, badge: 'CEO', badgeColor: 'bg-emerald-500/20 text-emerald-400', deptKey: 'ceo' },
+      { name: 'Portfolio Hub', href: '/projects', icon: FolderKanban, badge: 'CEO', badgeColor: 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-300', deptKey: 'ceo' },
     ],
   },
   {
@@ -106,14 +104,11 @@ export default function EnterpriseSidebar({
   onToggleCollapse,
   isMobileOpen,
   onCloseMobile,
-  activeTaskCount = 0,
-  unreadNotificationCount = 0,
 }: EnterpriseSidebarProps) {
   const pathname = usePathname();
   const { user } = useAuth();
   const isExec = isExecutiveRole(user?.department, user?.role_title, user?.designation);
 
-  // Group accordion state (expanded by default)
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
 
   const toggleGroup = (title: string) => {
@@ -124,19 +119,19 @@ export default function EnterpriseSidebar({
   const brandDestination = isExec ? '/dashboard' : getDepartmentHome(user?.department);
 
   const sidebarContent = (
-    <div className="flex flex-col h-full bg-[#053229] border-r border-[#A78D78]/25 text-[#E1D4C2] select-none">
+    <div className="flex flex-col h-full glass-card-static rounded-2xl overflow-hidden text-[#053229] dark:text-[#E1D4C2] select-none">
       {/* Brand Header */}
-      <div className="h-16 flex items-center justify-between px-4 border-b border-[#A78D78]/20 shrink-0">
+      <div className="h-16 flex items-center justify-between px-4 border-b border-[#053229]/10 dark:border-white/10 shrink-0">
         <Link href={brandDestination} className="flex items-center gap-2.5 overflow-hidden group">
-          <div className="w-8 h-8 rounded-xl bg-[#72B0AB] flex items-center justify-center text-[#053229] font-black text-sm shrink-0 shadow-xs transition-transform group-hover:scale-105">
+          <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#053229] via-[#094b3d] to-[#10b981] flex items-center justify-center text-[#E1D4C2] font-black text-sm shrink-0 skeuo-btn transition-transform group-hover:scale-105">
             A
           </div>
           {!isCollapsed && (
             <div className="flex flex-col truncate animate-in fade-in duration-200">
-              <span className="font-extrabold text-sm tracking-wider uppercase text-[#E1D4C2] leading-tight">
+              <span className="font-extrabold text-sm tracking-wider uppercase text-[#053229] dark:text-[#E1D4C2] leading-tight">
                 Archemist
               </span>
-              <span className="text-[9px] font-mono tracking-widest uppercase text-[#BCDDDC] leading-tight">
+              <span className="text-[9px] font-mono tracking-widest uppercase text-[#355E58] dark:text-[#72B0AB] leading-tight">
                 Studio OS 2.0
               </span>
             </div>
@@ -147,37 +142,33 @@ export default function EnterpriseSidebar({
         <button
           type="button"
           onClick={onCloseMobile}
-          className="md:hidden p-1.5 rounded-lg text-[#E1D4C2]/70 hover:text-white hover:bg-[#355E58] transition-colors"
+          className="md:hidden p-1.5 rounded-lg text-[#053229]/70 dark:text-[#E1D4C2]/70 hover:text-[#053229] dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
         >
           <X className="w-5 h-5" />
         </button>
       </div>
 
       {/* Navigation Groups List */}
-      <div className="flex-1 overflow-y-auto px-2.5 py-3 space-y-4 scrollbar-thin scrollbar-thumb-[#355E58]">
+      <div className="flex-1 overflow-y-auto px-2.5 py-3 space-y-4">
         {ERP_NAV_GROUPS.map((group) => {
-          // Filter items based on user role and permissions
           const visibleItems = group.items.filter((item) => {
-            // Portfolio Hub & Executive Cockpit & Pipeline Matrix are restricted to CEO & Executive leadership
             if (item.deptKey === 'ceo' || item.href === '/projects' || item.href === '/dashboard') {
               return isExec;
             }
             return true;
           });
 
-          // Skip empty groups
           if (visibleItems.length === 0) return null;
 
           const isGroupCollapsed = !!collapsedGroups[group.title];
 
           return (
             <div key={group.title} className="space-y-1">
-              {/* Group Title Header */}
               {!isCollapsed ? (
                 <button
                   type="button"
                   onClick={() => toggleGroup(group.title)}
-                  className="w-full flex items-center justify-between px-2 py-1 text-[10px] font-mono font-bold uppercase tracking-wider text-[#BCDDDC]/70 hover:text-[#BCDDDC] transition-colors cursor-pointer"
+                  className="w-full flex items-center justify-between px-2 py-1 text-[10px] font-mono font-bold uppercase tracking-wider text-[#355E58]/80 dark:text-[#BCDDDC]/60 hover:text-[#053229] dark:hover:text-[#BCDDDC] transition-colors cursor-pointer"
                 >
                   <span>{group.title}</span>
                   <ChevronDown
@@ -187,15 +178,13 @@ export default function EnterpriseSidebar({
                   />
                 </button>
               ) : (
-                <div className="h-px bg-[#A78D78]/20 my-2 mx-1" title={group.title} />
+                <div className="h-px bg-[#053229]/10 dark:bg-white/10 my-2 mx-1" title={group.title} />
               )}
 
-              {/* Group Items */}
               {(!isGroupCollapsed || isCollapsed) && (
-                <div className="space-y-0.5">
+                <div className="space-y-1">
                   {visibleItems.map((item, idx) => {
                     const Icon = item.icon;
-                    // Determine if active route
                     const isActive =
                       pathname === item.href ||
                       (item.href !== '/dashboard' && pathname.startsWith(item.href));
@@ -207,14 +196,16 @@ export default function EnterpriseSidebar({
                         onClick={onCloseMobile}
                         className={`group relative flex items-center gap-3 px-2.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
                           isActive
-                            ? 'bg-[#355E58] text-[#E1D4C2] border border-[#72B0AB]/40 shadow-xs'
-                            : 'text-[#E1D4C2]/75 hover:text-[#E1D4C2] hover:bg-[#355E58]/40 border border-transparent'
+                            ? 'bg-[#053229] text-[#E1D4C2] skeuo-btn dark:bg-gradient-to-r dark:from-[#10b981]/25 dark:to-transparent dark:text-white dark:border-l-2 dark:border-l-[#10b981] dark:shadow-[0_0_20px_rgba(16,185,129,0.16)]'
+                            : 'text-[#053229]/75 dark:text-[#E1D4C2]/75 hover:text-[#053229] dark:hover:text-white hover:bg-white/60 dark:hover:bg-white/5 border border-transparent'
                         } ${isCollapsed ? 'justify-center px-0' : ''}`}
                         title={isCollapsed ? `${group.title} • ${item.name}` : undefined}
                       >
                         <div
                           className={`shrink-0 transition-transform group-hover:scale-110 ${
-                            isActive ? 'text-[#72B0AB]' : 'text-[#A78D78] group-hover:text-[#BCDDDC]'
+                            isActive
+                              ? 'text-[#10b981] dark:text-[#10b981]'
+                              : 'text-[#355E58] dark:text-[#72B0AB]/80 group-hover:text-[#053229] dark:group-hover:text-[#10b981]'
                           }`}
                         >
                           <Icon className="w-4 h-4" />
@@ -225,8 +216,11 @@ export default function EnterpriseSidebar({
                             <span className="truncate">{item.name}</span>
                             {item.badge && (
                               <span
-                                className={`text-[9px] font-mono font-bold px-1.5 py-0.2 rounded-md uppercase border border-[#72B0AB]/30 ${
-                                  item.badgeColor || 'bg-[#72B0AB]/20 text-[#72B0AB]'
+                                className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded-md uppercase border ${
+                                  isActive
+                                    ? 'bg-[#10b981]/25 text-[#d1fae5] border-[#10b981]/40'
+                                    : item.badgeColor ||
+                                      'bg-[#053229]/10 text-[#053229] border-[#053229]/15 dark:bg-[#10b981]/20 dark:text-[#10b981] dark:border-[#10b981]/30'
                                 }`}
                               >
                                 {item.badge}
@@ -235,17 +229,13 @@ export default function EnterpriseSidebar({
                           </div>
                         )}
 
-                        {/* Collapsed Tooltip Pill */}
                         {isCollapsed && (
-                          <div className="absolute left-full ml-3 px-2.5 py-1 bg-[#091f1a] text-[#E1D4C2] border border-[#A78D78]/40 rounded-lg text-xs font-bold whitespace-nowrap opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity shadow-xl z-50">
-                            <div className="text-[9px] font-mono uppercase text-[#72B0AB]">{group.title}</div>
+                          <div className="absolute left-full ml-3 px-2.5 py-1.5 glass-panel rounded-xl text-xs font-bold whitespace-nowrap opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity shadow-xl z-50 text-[#053229] dark:text-[#E1D4C2]">
+                            <div className="text-[9px] font-mono uppercase text-[#10b981]">
+                              {group.title}
+                            </div>
                             <div>{item.name}</div>
                           </div>
-                        )}
-
-                        {/* Active Indicator Bar */}
-                        {isActive && (
-                          <span className="absolute left-0 top-1.5 bottom-1.5 w-1 rounded-r-full bg-[#72B0AB]" />
                         )}
                       </Link>
                     );
@@ -258,19 +248,19 @@ export default function EnterpriseSidebar({
       </div>
 
       {/* Bottom Controls / Collapse Toggle */}
-      <div className="p-3 border-t border-[#A78D78]/20 bg-[#04241d] shrink-0">
+      <div className="p-2.5 border-t border-[#053229]/10 dark:border-white/10 shrink-0">
         <button
           type="button"
           onClick={onToggleCollapse}
-          className="hidden md:flex w-full items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-[#E1D4C2]/80 hover:text-white hover:bg-[#355E58] border border-[#A78D78]/20 transition-all cursor-pointer"
+          className="hidden md:flex w-full items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-[#053229] dark:text-[#E1D4C2] skeuo-well hover:bg-white/60 dark:hover:bg-white/10 transition-all cursor-pointer"
           title={isCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar to Icon Rail'}
         >
           {isCollapsed ? (
-            <ChevronRight className="w-4 h-4 text-[#72B0AB]" />
+            <ChevronRight className="w-4 h-4 text-[#053229] dark:text-[#10b981]" />
           ) : (
             <>
-              <ChevronLeft className="w-4 h-4 text-[#72B0AB]" />
-              <span className="font-mono text-[11px] uppercase tracking-wider">Collapse Rail</span>
+              <ChevronLeft className="w-4 h-4 text-[#053229] dark:text-[#10b981]" />
+              <span className="font-mono text-[11px] uppercase tracking-wider">Collapse Dock</span>
             </>
           )}
         </button>
@@ -280,10 +270,10 @@ export default function EnterpriseSidebar({
 
   return (
     <>
-      {/* Desktop Persistent Sidebar */}
+      {/* Desktop Persistent Floating Glass Dock */}
       <aside
-        className={`hidden md:flex flex-col shrink-0 h-screen sticky top-0 z-30 transition-all duration-300 ease-in-out ${
-          isCollapsed ? 'w-[68px]' : 'w-64'
+        className={`hidden md:flex flex-col shrink-0 h-[calc(100vh-1.5rem)] sticky top-3 m-3 mr-0 z-30 transition-all duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          isCollapsed ? 'w-[72px]' : 'w-64'
         }`}
       >
         {sidebarContent}
@@ -291,8 +281,14 @@ export default function EnterpriseSidebar({
 
       {/* Mobile Drawer Backdrop & Sidebar */}
       {isMobileOpen && (
-        <div className="fixed inset-0 z-50 md:hidden bg-black/60 backdrop-blur-xs animate-in fade-in">
-          <div className="fixed inset-y-0 left-0 w-72 max-w-[85vw] shadow-2xl animate-in slide-in-from-left duration-200">
+        <div
+          onClick={onCloseMobile}
+          className="fixed inset-0 z-50 md:hidden bg-black/55 backdrop-blur-sm animate-in fade-in"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-y-3 left-3 w-72 max-w-[85vw] animate-in slide-in-from-left duration-200"
+          >
             {sidebarContent}
           </div>
         </div>

@@ -31,7 +31,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <body className={`${geistSans.variable} ${geistMono.variable} antialiased min-h-screen bg-slate-50 dark:bg-[#081210] text-[#053229] dark:text-[#E1D4C2] transition-colors duration-200`}>
+      <body className={`${geistSans.variable} ${geistMono.variable} antialiased min-h-screen bg-[#eef2f0] dark:bg-[#031410] text-[#053229] dark:text-[#E1D4C2] transition-colors duration-350 ease-[cubic-bezier(0.22,1,0.36,1)]`}>
         <AuthProvider>
           <ThemeProvider>
             <RouteGuard>

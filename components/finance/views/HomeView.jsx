@@ -2,6 +2,7 @@
 
 import { Sparkles, Layers, Landmark, ArrowUpRight, Briefcase, PieChart, FileText } from 'lucide-react';
 import { formatCurrency } from '@/lib/finance/finance';
+import { PortfolioCashflowAreaChart } from '@/components/finance/ProjectCharts';
 
 /**
  * @param {{ bankSummary: any, budgetSummary: any, projectsList?: any[], recentActivity?: any[], openTab: (id: string) => void }} props
@@ -55,26 +56,26 @@ export default function HomeView({
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
           {/* SECTION 1: Current Bank Balance */}
-          <div className="group relative rounded-2xl p-5 border border-[#A78D78]/25 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-[#053229] dark:hover:border-[#72B0AB] shadow-sm hover:shadow-md transition duration-200 flex flex-col justify-between">
+          <div className="group relative rounded-2xl p-5 glass-card flex flex-col justify-between">
             <div>
               <div className="flex items-center justify-between mb-3">
-                <div className="w-11 h-11 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 flex items-center justify-center border border-emerald-200 dark:border-emerald-800/40">
+                <div className="w-11 h-11 rounded-xl bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 flex items-center justify-center border border-emerald-400/35">
                   <Landmark className="w-5 h-5" />
                 </div>
-                <span className="inline-flex items-center text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300">
+                <span className="inline-flex items-center text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
                   Active Feed
                 </span>
               </div>
               <h4 className="font-bold text-[#053229] dark:text-white text-base">
                 Current Bank Balance
               </h4>
-              <p className="text-xs text-[#355E58] dark:text-slate-400 mt-1">
+              <p className="text-xs text-[#355E58] dark:text-[#BCDDDC]/75 mt-1">
                 Real-time bank accounts, liquidity positions, cash reserves, and multi-bank ledgers.
               </p>
 
               {/* Quick teaser metric */}
-              <div className="mt-4 pt-4 border-t border-[#A78D78]/20 dark:border-slate-800">
-                <div className="text-[11px] text-[#A78D78] dark:text-slate-500 uppercase tracking-wider font-semibold">
+              <div className="mt-4 pt-4 border-t border-[#053229]/10 dark:border-white/10">
+                <div className="text-[11px] text-[#355E58] dark:text-[#BCDDDC]/70 uppercase tracking-wider font-semibold">
                   Total Reserves (CBB)
                 </div>
                 <div className="text-xl font-bold font-mono text-[#053229] dark:text-white mt-0.5">
@@ -85,39 +86,39 @@ export default function HomeView({
 
             <button
               onClick={() => openTab('bank-balance', 'Current Bank Balance', 'landmark')}
-              className="mt-5 w-full py-2.5 px-4 rounded-xl text-xs font-semibold text-[#E1D4C2] bg-[#053229] hover:bg-[#355E58] flex items-center justify-center gap-2 transition shadow-sm cursor-pointer"
+              className="mt-5 w-full py-2.5 px-4 rounded-xl text-xs font-semibold text-[#E1D4C2] bg-[#053229] hover:bg-[#09473a] dark:bg-gradient-to-r dark:from-[#10b981] dark:to-[#0d9488] dark:text-[#031410] flex items-center justify-center gap-2 transition skeuo-btn cursor-pointer"
             >
               <span>Open Bank Balance Tab</span>
-              <ArrowUpRight className="w-4 h-4 text-[#72B0AB]" />
+              <ArrowUpRight className="w-4 h-4" />
             </button>
           </div>
 
           {/* SECTION 2: Projects */}
-          <div className="group relative rounded-2xl p-5 border border-[#A78D78]/25 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-[#053229] dark:hover:border-[#72B0AB] shadow-sm hover:shadow-md transition duration-200 flex flex-col justify-between">
+          <div className="group relative rounded-2xl p-5 glass-card flex flex-col justify-between">
             <div>
               <div className="flex items-center justify-between mb-3">
-                <div className="w-11 h-11 rounded-xl bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 flex items-center justify-center border border-blue-100 dark:border-blue-800/40">
+                <div className="w-11 h-11 rounded-xl bg-teal-500/15 text-teal-700 dark:text-teal-300 flex items-center justify-center border border-teal-400/35">
                   <Briefcase className="w-5 h-5" />
                 </div>
-                <span className="inline-flex items-center text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300">
+                <span className="inline-flex items-center text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full bg-teal-500/15 text-teal-700 dark:text-teal-300">
                   {projectsList.length} Workbooks
                 </span>
               </div>
               <h4 className="font-bold text-[#053229] dark:text-white text-base">Projects Ledger</h4>
-              <p className="text-xs text-[#355E58] dark:text-slate-400 mt-1">
+              <p className="text-xs text-[#355E58] dark:text-[#BCDDDC]/75 mt-1">
                 Croda, Keni &amp; Shelly expenditure, Material vs. Labour splits, and live Excel ingestion.
               </p>
 
               {/* Quick teaser metric */}
-              <div className="mt-4 pt-4 border-t border-[#A78D78]/20 dark:border-slate-800 space-y-2">
+              <div className="mt-4 pt-4 border-t border-[#053229]/10 dark:border-white/10 space-y-2">
                 <div>
-                  <div className="text-[10px] text-[#A78D78] uppercase tracking-wider font-semibold">
+                  <div className="text-[10px] text-[#355E58] dark:text-[#BCDDDC]/70 uppercase tracking-wider font-semibold">
                     Combined Income / Expense
                   </div>
                   <div className="text-sm font-bold font-mono text-emerald-700 dark:text-emerald-400 mt-0.5">
                     {formatCurrency(totalProjectIncome)}
                   </div>
-                  <div className="text-xs font-bold font-mono text-rose-600 dark:text-rose-400">
+                  <div className="text-xs font-bold font-mono text-amber-700 dark:text-amber-400">
                     -{formatCurrency(totalProjectExpense)}
                   </div>
                 </div>
@@ -126,46 +127,46 @@ export default function HomeView({
 
             <button
               onClick={() => openTab('projects', 'Projects', 'briefcase')}
-              className="mt-5 w-full py-2.5 px-4 rounded-xl text-xs font-semibold text-[#E1D4C2] bg-[#053229] hover:bg-[#355E58] flex items-center justify-center gap-2 transition shadow-sm cursor-pointer"
+              className="mt-5 w-full py-2.5 px-4 rounded-xl text-xs font-semibold text-[#E1D4C2] bg-[#053229] hover:bg-[#09473a] dark:bg-gradient-to-r dark:from-[#10b981] dark:to-[#0d9488] dark:text-[#031410] flex items-center justify-center gap-2 transition skeuo-btn cursor-pointer"
             >
               <span>Open Projects Tab</span>
-              <ArrowUpRight className="w-4 h-4 text-[#72B0AB]" />
+              <ArrowUpRight className="w-4 h-4" />
             </button>
           </div>
 
           {/* SECTION 3: Budget */}
-          <div className="group relative rounded-2xl p-5 border border-[#A78D78]/25 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-[#053229] dark:hover:border-[#72B0AB] shadow-sm hover:shadow-md transition duration-200 flex flex-col justify-between">
+          <div className="group relative rounded-2xl p-5 glass-card flex flex-col justify-between">
             <div>
               <div className="flex items-center justify-between mb-3">
-                <div className="w-11 h-11 rounded-xl bg-[#053229]/10 dark:bg-teal-950/60 text-[#053229] dark:text-[#72B0AB] flex items-center justify-center border border-[#053229]/20 dark:border-teal-800/50">
+                <div className="w-11 h-11 rounded-xl bg-[#053229]/10 dark:bg-emerald-500/15 text-[#053229] dark:text-emerald-300 flex items-center justify-center border border-[#053229]/20 dark:border-emerald-400/35">
                   <PieChart className="w-5 h-5" />
                 </div>
-                <span className="inline-flex items-center text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full bg-[#053229]/10 text-[#053229] dark:bg-teal-900/30 dark:text-[#72B0AB]">
+                <span className="inline-flex items-center text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full bg-[#053229]/10 text-[#053229] dark:bg-emerald-500/20 dark:text-emerald-300">
                   Active Module
                 </span>
               </div>
               <h4 className="font-bold text-[#053229] dark:text-white text-base">
                 Budget Tracker
               </h4>
-              <p className="text-xs text-[#355E58] dark:text-slate-400 mt-1">
+              <p className="text-xs text-[#355E58] dark:text-[#BCDDDC]/75 mt-1">
                 Track Upcoming Incomes and Upcoming Expenses by priority level and projected amounts.
               </p>
 
               {/* Quick teaser metric */}
-              <div className="mt-4 pt-4 border-t border-[#A78D78]/20 dark:border-slate-800 space-y-2.5">
+              <div className="mt-4 pt-4 border-t border-[#053229]/10 dark:border-white/10 space-y-2.5">
                 <div>
-                  <div className="text-[10px] text-[#A78D78] dark:text-slate-500 uppercase tracking-wider font-semibold">
+                  <div className="text-[10px] text-[#355E58] dark:text-[#BCDDDC]/70 uppercase tracking-wider font-semibold">
                     Upcoming Incomes Total
                   </div>
-                  <div className="text-base font-bold font-mono text-blue-600 dark:text-blue-400 mt-0.5">
+                  <div className="text-base font-bold font-mono text-emerald-700 dark:text-emerald-400 mt-0.5">
                     {formatCurrency(budgetSummary?.totalIncomes ?? 0)}
                   </div>
                 </div>
                 <div>
-                  <div className="text-[10px] text-[#A78D78] dark:text-slate-500 uppercase tracking-wider font-semibold">
+                  <div className="text-[10px] text-[#355E58] dark:text-[#BCDDDC]/70 uppercase tracking-wider font-semibold">
                     Upcoming Expenses Total
                   </div>
-                  <div className="text-base font-bold font-mono text-rose-600 dark:text-rose-400 mt-0.5">
+                  <div className="text-base font-bold font-mono text-amber-700 dark:text-amber-400 mt-0.5">
                     {formatCurrency(budgetSummary?.totalExpenses ?? 0)}
                   </div>
                 </div>
@@ -174,34 +175,34 @@ export default function HomeView({
 
             <button
               onClick={() => openTab('budget', 'Budget', 'pie-chart')}
-              className="mt-5 w-full py-2.5 px-4 rounded-xl text-xs font-semibold text-[#E1D4C2] bg-[#053229] hover:bg-[#355E58] flex items-center justify-center gap-2 transition shadow-sm cursor-pointer"
+              className="mt-5 w-full py-2.5 px-4 rounded-xl text-xs font-semibold text-[#E1D4C2] bg-[#053229] hover:bg-[#09473a] dark:bg-gradient-to-r dark:from-[#10b981] dark:to-[#0d9488] dark:text-[#031410] flex items-center justify-center gap-2 transition skeuo-btn cursor-pointer"
             >
               <span>Open Budget Tab</span>
-              <ArrowUpRight className="w-4 h-4 text-[#72B0AB]" />
+              <ArrowUpRight className="w-4 h-4" />
             </button>
           </div>
 
           {/* SECTION 4: Quotation */}
-          <div className="group relative rounded-2xl p-5 border border-[#A78D78]/25 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-[#053229] dark:hover:border-[#72B0AB] shadow-sm hover:shadow-md transition duration-200 flex flex-col justify-between">
+          <div className="group relative rounded-2xl p-5 glass-card flex flex-col justify-between">
             <div>
               <div className="flex items-center justify-between mb-3">
-                <div className="w-11 h-11 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 flex items-center justify-center border border-amber-100 dark:border-amber-800/40">
+                <div className="w-11 h-11 rounded-xl bg-amber-500/15 text-amber-700 dark:text-amber-300 flex items-center justify-center border border-amber-400/35">
                   <FileText className="w-5 h-5" />
                 </div>
-                <span className="inline-flex items-center text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">
+                <span className="inline-flex items-center text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-800 dark:text-amber-300">
                   Builder Ready
                 </span>
               </div>
               <h4 className="font-bold text-[#053229] dark:text-white text-base">
                 Quotation &amp; Custom Module
               </h4>
-              <p className="text-xs text-[#355E58] dark:text-slate-400 mt-1">
+              <p className="text-xs text-[#355E58] dark:text-[#BCDDDC]/75 mt-1">
                 Create, edit, and print outbound client quotations with execution and service cost breakdowns.
               </p>
 
               {/* Quick teaser metric */}
-              <div className="mt-4 pt-4 border-t border-[#A78D78]/20 dark:border-slate-800">
-                <div className="text-[11px] text-[#A78D78] dark:text-slate-500 uppercase tracking-wider font-semibold">
+              <div className="mt-4 pt-4 border-t border-[#053229]/10 dark:border-white/10">
+                <div className="text-[11px] text-[#355E58] dark:text-[#BCDDDC]/70 uppercase tracking-wider font-semibold">
                   Document Builder
                 </div>
                 <div className="text-sm font-bold font-mono text-[#053229] dark:text-white mt-0.5">
@@ -212,17 +213,20 @@ export default function HomeView({
 
             <button
               onClick={() => openTab('custom-module', 'Quotation', 'sliders')}
-              className="mt-5 w-full py-2.5 px-4 rounded-xl text-xs font-semibold text-[#E1D4C2] bg-[#053229] hover:bg-[#355E58] flex items-center justify-center gap-2 transition shadow-sm cursor-pointer"
+              className="mt-5 w-full py-2.5 px-4 rounded-xl text-xs font-semibold text-[#E1D4C2] bg-[#053229] hover:bg-[#09473a] dark:bg-gradient-to-r dark:from-[#10b981] dark:to-[#0d9488] dark:text-[#031410] flex items-center justify-center gap-2 transition skeuo-btn cursor-pointer"
             >
               <span>Open Quotation Tab</span>
-              <ArrowUpRight className="w-4 h-4 text-[#72B0AB]" />
+              <ArrowUpRight className="w-4 h-4" />
             </button>
           </div>
         </div>
       </div>
 
+      {/* RECHARTS AREA SPLINE: Portfolio Inflow vs Burn */}
+      <PortfolioCashflowAreaChart projectsList={projectsList} />
+
       {/* RECENT FINANCE LEDGER / ACTIVITY */}
-      <div className="rounded-2xl border border-[#A78D78]/25 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm">
+      <div className="glass-card-static rounded-2xl p-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
           <div>
             <h3 className="text-base font-bold text-[#053229] dark:text-white">

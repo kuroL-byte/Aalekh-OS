@@ -1073,25 +1073,25 @@ function FinanceHubContent() {
   ];
 
   return (
-    <div className="min-h-screen bg-[#FAF8F5] dark:bg-[#0a1210] text-[#053229] dark:text-[#E1D4C2] pb-16 transition-colors duration-200">
-      {/* Top Banner & Hub Identity */}
-      <div className="bg-[#053229] dark:bg-[#091513] text-[#E1D4C2] border-b border-[#A78D78]/30 px-4 sm:px-6 lg:px-8 py-6 shadow-md">
+    <div className="min-h-screen text-[#053229] dark:text-[#E1D4C2] pb-16 transition-colors duration-350">
+      {/* Top Banner & Hub Identity (Frosted Architectural Glass Header) */}
+      <div className="mx-3 sm:mx-6 lg:mx-8 mt-4 rounded-2xl glass-card px-4 sm:px-6 lg:px-8 py-5">
         <div className="w-full flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2.5">
-              <div className="p-2.5 rounded-2xl bg-[#72B0AB]/20 border border-[#72B0AB]/40 text-[#72B0AB]">
+              <div className="p-2.5 rounded-2xl bg-gradient-to-br from-[#053229] to-[#10b981] text-white skeuo-btn">
                 <Landmark className="w-6 h-6" />
               </div>
               <div>
                 <div className="flex items-center gap-2 flex-wrap">
-                  <h1 className="text-xl sm:text-2xl font-black tracking-tight text-[#E1D4C2]">
+                  <h1 className="text-xl sm:text-2xl font-black tracking-tight text-[#053229] dark:text-white">
                     Finance &amp; Commercial OS
                   </h1>
-                  <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-bold bg-[#72B0AB]/20 text-[#BCDDDC] border border-[#72B0AB]/30 uppercase">
+                  <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-bold bg-[#10b981]/15 text-emerald-800 dark:text-emerald-300 border border-[#10b981]/30 uppercase">
                     Live Supabase Synced
                   </span>
                 </div>
-                <p className="text-xs text-[#BCDDDC] font-mono mt-0.5">
+                <p className="text-xs text-[#355E58] dark:text-[#BCDDDC]/80 font-mono mt-0.5">
                   Archemist Commercial Engine &bull; CBB Treasury, Project Budgets (`project_budgets`), Invoices &amp; Quotations
                 </p>
               </div>
@@ -1103,28 +1103,28 @@ function FinanceHubContent() {
             <button
               type="button"
               onClick={() => setIsDailyTasksOpen(true)}
-              className="px-3.5 py-2 rounded-xl bg-[#355E58] hover:bg-[#487a72] text-[#E1D4C2] border border-[#A78D78]/40 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-xs"
+              className="px-3.5 py-2 rounded-xl bg-white/80 dark:bg-white/10 hover:bg-white dark:hover:bg-white/15 text-[#053229] dark:text-[#E1D4C2] border border-white/80 dark:border-white/15 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer skeuo-btn"
             >
-              <ListTodo className="w-3.5 h-3.5 text-[#72B0AB]" />
+              <ListTodo className="w-3.5 h-3.5 text-[#10b981]" />
               <span>Daily Tasks</span>
             </button>
 
             <button
               type="button"
               onClick={() => setIsLeaveModalOpen(true)}
-              className="px-3.5 py-2 rounded-xl bg-[#355E58] hover:bg-[#487a72] text-[#E1D4C2] border border-[#A78D78]/40 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-xs"
+              className="px-3.5 py-2 rounded-xl bg-white/80 dark:bg-white/10 hover:bg-white dark:hover:bg-white/15 text-[#053229] dark:text-[#E1D4C2] border border-white/80 dark:border-white/15 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer skeuo-btn"
             >
-              <CalendarDays className="w-3.5 h-3.5 text-[#72B0AB]" />
+              <CalendarDays className="w-3.5 h-3.5 text-[#10b981]" />
               <span>My Leaves</span>
             </button>
 
             <button
               type="button"
               onClick={() => setShowCalendar(!showCalendar)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-xs ${
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer skeuo-btn ${
                 showCalendar
-                  ? 'bg-[#72B0AB] text-[#053229] border border-[#72B0AB]'
-                  : 'bg-[#355E58] hover:bg-[#487a72] text-[#E1D4C2] border border-[#A78D78]/40'
+                  ? 'bg-[#053229] text-[#E1D4C2] dark:bg-[#10b981] dark:text-[#031410] border border-[#10b981]/40'
+                  : 'bg-white/80 dark:bg-white/10 hover:bg-white dark:hover:bg-white/15 text-[#053229] dark:text-[#E1D4C2] border border-white/80 dark:border-white/15'
               }`}
             >
               <CalendarDays className="w-3.5 h-3.5" />
@@ -1134,44 +1134,46 @@ function FinanceHubContent() {
             <button
               type="button"
               onClick={() => setIsSecurityModalOpen(true)}
-              className="px-3.5 py-2 rounded-xl border border-[#72B0AB]/30 text-xs font-bold text-[#E1D4C2] hover:bg-[#355E58]/50 transition-all flex items-center gap-1.5 cursor-pointer shadow-xs"
+              className="px-3.5 py-2 rounded-xl border border-white/80 dark:border-white/15 bg-white/75 dark:bg-white/10 text-xs font-bold text-[#053229] dark:text-[#E1D4C2] hover:bg-white dark:hover:bg-white/15 transition-all flex items-center gap-1.5 cursor-pointer skeuo-btn"
             >
-              <ShieldCheck className="w-3.5 h-3.5 text-[#72B0AB]" />
+              <ShieldCheck className="w-3.5 h-3.5 text-[#10b981]" />
               <span>Security</span>
             </button>
 
             <button
               type="button"
               onClick={openSettings}
-              className="px-3.5 py-2 rounded-xl border border-[#72B0AB]/30 text-xs font-bold text-[#E1D4C2] hover:bg-[#355E58]/50 transition-all flex items-center gap-1.5 cursor-pointer shadow-xs"
+              className="px-3.5 py-2 rounded-xl border border-white/80 dark:border-white/15 bg-white/75 dark:bg-white/10 text-xs font-bold text-[#053229] dark:text-[#E1D4C2] hover:bg-white dark:hover:bg-white/15 transition-all flex items-center gap-1.5 cursor-pointer skeuo-btn"
             >
-              <Palette className="w-3.5 h-3.5 text-[#72B0AB]" />
+              <Palette className="w-3.5 h-3.5 text-[#10b981]" />
               <span>Appearance</span>
             </button>
           </div>
         </div>
 
-        {/* Sub-Navigation Tabs Strip */}
-        <div className="mt-5 pt-4 border-t border-[#72B0AB]/20 flex items-center gap-2 overflow-x-auto pb-1">
-          {navTabs.map((tab) => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => switchTab(tab.id)}
-                className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shrink-0 cursor-pointer ${
-                  isActive
-                    ? 'bg-[#72B0AB] text-[#053229] shadow-sm'
-                    : 'bg-[#355E58]/50 text-[#E1D4C2] hover:bg-[#355E58] border border-[#A78D78]/20'
-                }`}
-              >
-                <Icon className="w-4 h-4" />
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
+        {/* Recessed Skeuomorphic Sub-Navigation Tabs Track (.skeuo-well) */}
+        <div className="mt-5 pt-4 border-t border-[#053229]/10 dark:border-white/10">
+          <div className="skeuo-well p-1.5 rounded-2xl flex items-center gap-1.5 overflow-x-auto">
+            {navTabs.map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => switchTab(tab.id)}
+                  className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shrink-0 cursor-pointer ${
+                    isActive
+                      ? 'bg-[#053229] text-[#E1D4C2] dark:bg-gradient-to-r dark:from-[#10b981] dark:to-[#0d9488] dark:text-[#031410] skeuo-btn'
+                      : 'text-[#355E58] dark:text-[#BCDDDC]/80 hover:text-[#053229] dark:hover:text-white hover:bg-white/50 dark:hover:bg-white/5'
+                  }`}
+                >
+                  <Icon className={`w-4 h-4 ${isActive ? 'text-[#10b981] dark:text-[#031410]' : ''}`} />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 

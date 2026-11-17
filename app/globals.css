@@ -2,19 +2,34 @@
 
 @custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *, .dark, .dark *));
 
-:root {
-  --background: #E1D4C2;
+:root,
+html[data-theme="light"] {
+  --background: #eef2f0;
   --foreground: #053229;
   --studio-primary: #053229;
   --studio-accent: #72B0AB;
   --studio-accent-hover: #5a948f;
   --studio-accent-light: rgba(114, 176, 171, 0.18);
-  --studio-surface: #FAF8F5;
-  --studio-card: #ffffff;
-  --studio-card-subtle: #fbf9f6;
-  --studio-border: rgba(167, 141, 120, 0.28);
+  --studio-surface: #eef2f0;
+  --studio-card: rgba(255, 255, 255, 0.78);
+  --studio-card-subtle: rgba(255, 255, 255, 0.56);
+  --studio-border: rgba(5, 50, 41, 0.12);
   --studio-text: #053229;
   --studio-text-muted: #355E58;
+
+  /* Frosted Studio Pearl Glass (light-glass) Tokens */
+  --glass-bg: rgba(255, 255, 255, 0.74);
+  --glass-bg-elevated: rgba(255, 255, 255, 0.88);
+  --glass-panel-bg: rgba(255, 255, 255, 0.86);
+  --glass-border: rgba(255, 255, 255, 0.85);
+  --glass-border-subtle: rgba(5, 50, 41, 0.1);
+  --glass-shadow: inset 0 1px 1px #ffffff, 0 10px 28px -6px rgba(5, 50, 41, 0.08);
+  --glass-shadow-hover: inset 0 1px 1px #ffffff, 0 16px 36px -8px rgba(5, 50, 41, 0.14);
+  --well-bg: rgba(5, 50, 41, 0.055);
+  --well-border: rgba(5, 50, 41, 0.1);
+  --well-shadow: inset 0 2px 5px rgba(5, 50, 41, 0.14), inset 0 -1px 0 rgba(255, 255, 255, 0.8);
+  --skeuo-btn-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 4px 12px -2px rgba(5, 50, 41, 0.22), 0 1px 2px rgba(0, 0, 0, 0.12);
+  --skeuo-btn-active: inset 0 2px 4px rgba(0, 0, 0, 0.24), 0 1px 2px rgba(255, 255, 255, 0.2);
 }
 
 /* Studio Color Accent Tokens */
@@ -42,18 +57,31 @@ html[data-accent="slate"] {
   --studio-accent-light: rgba(100, 116, 139, 0.2);
 }
 
-/* Dark Mode Theme Tokens ("Obsidian Atelier") */
+/* Dark Obsidian Emerald Glass (dark-glass - V32 Style) */
 html[data-theme="dark"],
 html.dark {
-  --background: #091311;
+  --background: #031410;
   --foreground: #E1D4C2;
   --studio-primary: #053229;
-  --studio-surface: #0e1916;
-  --studio-card: #142420;
-  --studio-card-subtle: #192d28;
-  --studio-border: rgba(114, 176, 171, 0.2);
+  --studio-surface: #041b16;
+  --studio-card: rgba(14, 34, 29, 0.72);
+  --studio-card-subtle: rgba(10, 26, 22, 0.82);
+  --studio-border: rgba(255, 255, 255, 0.12);
   --studio-text: #E1D4C2;
   --studio-text-muted: #BCDDDC;
+
+  --glass-bg: linear-gradient(135deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0.02) 100%);
+  --glass-bg-elevated: linear-gradient(135deg, rgba(255, 255, 255, 0.12) 0%, rgba(10, 32, 26, 0.78) 100%);
+  --glass-panel-bg: rgba(7, 26, 21, 0.86);
+  --glass-border: rgba(255, 255, 255, 0.12);
+  --glass-border-subtle: rgba(16, 185, 129, 0.22);
+  --glass-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.22), 0 16px 40px -12px rgba(0, 0, 0, 0.55);
+  --glass-shadow-hover: inset 0 1px 1px rgba(255, 255, 255, 0.28), 0 20px 44px -10px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(16, 185, 129, 0.25);
+  --well-bg: rgba(0, 0, 0, 0.34);
+  --well-border: rgba(255, 255, 255, 0.08);
+  --well-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.5), inset 0 -1px 0 rgba(255, 255, 255, 0.08);
+  --skeuo-btn-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 6px 16px -3px rgba(0, 0, 0, 0.6), 0 1px 2px rgba(0, 0, 0, 0.4);
+  --skeuo-btn-active: inset 0 2px 5px rgba(0, 0, 0, 0.55), 0 1px 1px rgba(255, 255, 255, 0.12);
   color-scheme: dark;
 }
 
@@ -81,7 +109,89 @@ body {
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-sans), system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  transition: background-color 0.25s ease, color 0.25s ease;
+  transition: background-color 350ms cubic-bezier(0.22, 1, 0.36, 1), color 350ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* ============================================================================
+   ARCHITECTURAL GLASSMORPHISM + TACTILE SKEUOMORPHIC UTILITIES
+   ============================================================================ */
+
+.glass-card {
+  background: var(--glass-bg);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+  transition:
+    transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    background 350ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.glass-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--glass-shadow-hover);
+}
+
+.glass-card-static {
+  background: var(--glass-bg);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+  transition:
+    background 350ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 350ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 350ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.glass-panel {
+  background: var(--glass-panel-bg);
+  backdrop-filter: blur(28px) saturate(185%);
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+  transition:
+    background 350ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 350ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.skeuo-btn {
+  box-shadow: var(--skeuo-btn-shadow);
+  transition:
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    background 250ms ease;
+}
+
+.skeuo-btn:active:not(:disabled) {
+  transform: scale(0.98);
+  box-shadow: var(--skeuo-btn-active);
+}
+
+.skeuo-well {
+  background: var(--well-bg);
+  border: 1px solid var(--well-border);
+  box-shadow: var(--well-shadow);
+  transition:
+    background 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 250ms ease,
+    box-shadow 250ms ease;
+}
+
+/* Ambient Float Motion for Background Glow Orbs */
+@keyframes floatAmbient {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(18px, -16px, 0) scale(1.06);
+  }
+}
+
+.ambient-orb {
+  animation: floatAmbient 18s ease-in-out infinite;
 }
 
 /* Dynamic Studio Accent Overrides */
@@ -108,7 +218,7 @@ body {
   background-color: var(--studio-accent-light) !important;
 }
 
-/* Dark Mode Global Page, Card, Text & Input Overrides */
+/* Dark Glass Theme Global Surface Harmonization */
 html[data-theme="dark"] body,
 html.dark body {
   background-color: var(--background) !important;
@@ -117,7 +227,7 @@ html.dark body {
 
 html[data-theme="dark"] .bg-\[\#FAF8F5\],
 html.dark .bg-\[\#FAF8F5\] {
-  background-color: var(--studio-surface) !important;
+  background-color: rgba(7, 29, 23, 0.72) !important;
 }
 
 html[data-theme="dark"] .bg-\[\#E1D4C2\],
@@ -133,12 +243,12 @@ html.dark .bg-white {
 
 html[data-theme="dark"] .hover\:bg-\[\#FAF8F5\]:hover,
 html.dark .hover\:bg-\[\#FAF8F5\]:hover {
-  background-color: var(--studio-card-subtle) !important;
+  background-color: rgba(16, 185, 129, 0.08) !important;
 }
 
 html[data-theme="dark"] .hover\:bg-zinc-50:hover,
 html.dark .hover\:bg-zinc-50:hover {
-  background-color: var(--studio-card-subtle) !important;
+  background-color: rgba(16, 185, 129, 0.08) !important;
 }
 
 html[data-theme="dark"] .text-\[\#053229\],
@@ -164,19 +274,19 @@ html.dark .border-\[\#A78D78\]\/40 {
   border-color: var(--studio-border) !important;
 }
 
-html[data-theme="dark"] input:not([type="checkbox"]):not([type="radio"]),
+html[data-theme="dark"] input:not([type="checkbox"]):not([type="radio"]):not(.bg-transparent),
 html[data-theme="dark"] select,
 html[data-theme="dark"] textarea,
-html.dark input:not([type="checkbox"]):not([type="radio"]),
+html.dark input:not([type="checkbox"]):not([type="radio"]):not(.bg-transparent),
 html.dark select,
 html.dark textarea {
-  background-color: var(--studio-card-subtle);
+  background-color: rgba(4, 18, 15, 0.72);
   color: var(--studio-text);
   border-color: var(--studio-border);
 }
 
 html[data-theme="dark"] select option,
 html.dark select option {
-  background-color: #142420;
+  background-color: #061c17;
   color: #E1D4C2;
 }

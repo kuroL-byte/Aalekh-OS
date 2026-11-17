@@ -119,13 +119,26 @@ export function getPriorityVisuals(
     };
   }
 
-  if (norm === 'Critical' || norm === 'Urgent') {
+  if (norm === 'Critical') {
     return {
       priority: norm,
-      cardClass: 'border-rose-500 ring-2 ring-rose-500/20 bg-rose-50/30 shadow-md',
+      cardClass:
+        'border-rose-500/70 ring-1 ring-rose-500/40 bg-rose-50/45 dark:bg-rose-950/30 shadow-[0_0_20px_rgba(239,68,68,0.28)] animate-pulse-slow',
       badgeClass: 'bg-rose-600 text-white border-rose-700 shadow-xs',
-      badgeLabel: norm === 'Critical' ? 'CRITICAL UPDATE' : 'URGENT UPDATE',
+      badgeLabel: 'CRITICAL UPDATE',
       dotClass: 'bg-rose-500 animate-ping',
+      pulse: true,
+    };
+  }
+
+  if (norm === 'Urgent') {
+    return {
+      priority: norm,
+      cardClass:
+        'border-amber-400/70 ring-1 ring-amber-400/35 bg-gradient-to-br from-rose-50/35 to-amber-50/40 dark:from-rose-950/20 dark:to-amber-950/25 shadow-[0_0_18px_rgba(245,158,11,0.24)]',
+      badgeClass: 'bg-gradient-to-r from-rose-500 to-amber-500 text-white border-amber-500/70 shadow-xs',
+      badgeLabel: 'URGENT UPDATE',
+      dotClass: 'bg-amber-500 animate-ping',
       pulse: true,
     };
   }
@@ -133,7 +146,7 @@ export function getPriorityVisuals(
   if (norm === 'High') {
     return {
       priority: norm,
-      cardClass: 'border-amber-500 ring-1 ring-amber-500/20 bg-amber-50/20 shadow-sm',
+      cardClass: 'border-amber-400/50 ring-1 ring-amber-400/20 bg-amber-50/25 dark:bg-amber-950/20 shadow-sm',
       badgeClass: 'bg-amber-500 text-white border-amber-600',
       badgeLabel: 'HIGH PRIORITY',
       dotClass: 'bg-amber-500',
@@ -143,8 +156,8 @@ export function getPriorityVisuals(
 
   return {
     priority: norm,
-    cardClass: 'border-[#053229] ring-1 ring-emerald-500/20 bg-emerald-50/15 shadow-xs',
-    badgeClass: 'bg-[#053229] text-[#E1D4C2] border-[#053229]',
+    cardClass: 'border-emerald-500/40 ring-1 ring-emerald-500/20 bg-emerald-50/20 dark:bg-emerald-950/20 shadow-xs',
+    badgeClass: 'bg-[#053229] text-[#E1D4C2] border-[#10b981]/35',
     badgeLabel: 'New Activity',
     dotClass: 'bg-emerald-500',
     pulse: false,

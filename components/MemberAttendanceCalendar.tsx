@@ -657,22 +657,22 @@ export default function MemberAttendanceCalendar({
     <div className="space-y-6 font-sans">
       
       {/* Month & Switcher Controls + LIVE IST CLOCK */}
-      <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-4 md:p-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="glass-card rounded-2xl p-4 md:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center gap-3 flex-wrap">
-          <div className="flex items-center bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl p-1 shadow-2xs">
+          <div className="flex items-center skeuo-well rounded-xl p-1">
             <button
               onClick={() => setCurrentDate(new Date(year, month - 1, 1))}
-              className="p-1.5 hover:bg-white text-[#053229] rounded-lg transition-colors cursor-pointer"
+              className="p-1.5 hover:bg-white dark:hover:bg-white/10 text-[#053229] dark:text-[#E1D4C2] rounded-lg transition-colors cursor-pointer"
               title="Previous Month"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
-            <span className="font-bold text-xs md:text-sm text-[#053229] px-3 font-mono min-w-[150px] text-center">
+            <span className="font-bold text-xs md:text-sm text-[#053229] dark:text-white px-3 font-mono min-w-[150px] text-center">
               {monthName}
             </span>
             <button
               onClick={() => setCurrentDate(new Date(year, month + 1, 1))}
-              className="p-1.5 hover:bg-white text-[#053229] rounded-lg transition-colors cursor-pointer"
+              className="p-1.5 hover:bg-white dark:hover:bg-white/10 text-[#053229] dark:text-[#E1D4C2] rounded-lg transition-colors cursor-pointer"
               title="Next Month"
             >
               <ChevronRight className="w-4 h-4" />
@@ -685,16 +685,16 @@ export default function MemberAttendanceCalendar({
               setCurrentDate(today);
               setSelectedDateStr(getISTNow().dateStr);
             }}
-            className="px-3.5 py-2 bg-white hover:bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#355E58] transition-colors cursor-pointer"
+            className="px-3.5 py-2 bg-white/80 dark:bg-white/10 hover:bg-white dark:hover:bg-white/15 border border-white/80 dark:border-white/15 rounded-xl text-xs font-bold text-[#053229] dark:text-[#E1D4C2] transition-colors cursor-pointer skeuo-btn"
           >
             Today
           </button>
 
           {/* Live Ticking 1-Second IST Clock */}
-          <div className="flex items-center gap-2 px-3 py-1.5 bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl font-mono text-xs">
-            <Clock className="w-3.5 h-3.5 text-[#72B0AB] animate-spin-slow" />
-            <span className="font-black text-[#053229] tracking-wider">{liveIST.timeStr}</span>
-            <span className="text-[10px] text-[#A78D78] uppercase font-bold">IST</span>
+          <div className="flex items-center gap-2 px-3 py-1.5 skeuo-well rounded-xl font-mono text-xs">
+            <Clock className="w-3.5 h-3.5 text-[#10b981] animate-spin-slow" />
+            <span className="font-black text-[#053229] dark:text-white tracking-wider">{liveIST.timeStr}</span>
+            <span className="text-[10px] text-[#355E58] dark:text-[#BCDDDC] uppercase font-bold">IST</span>
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping inline-block" />
           </div>
 
@@ -723,7 +723,7 @@ export default function MemberAttendanceCalendar({
       </div>
 
       {/* TEAM MEMBER DIRECTORY CAROUSEL (Positioned Above Calendar) */}
-      <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-5 shadow-xs space-y-3.5">
+      <div className="glass-card-static rounded-2xl p-5 space-y-3.5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Users2 className="w-4 h-4 text-[#72B0AB]" />

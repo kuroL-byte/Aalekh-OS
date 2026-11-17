@@ -109,12 +109,12 @@ export default function BankBalanceView({
         </div>
 
         {/* Metric 2: Base / Opening Amount */}
-        <div className="rounded-2xl border border-[#A78D78]/25 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col justify-between shadow-sm">
+        <div className="glass-card rounded-2xl p-5 flex flex-col justify-between">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-[#355E58] dark:text-slate-400">
+            <span className="text-xs font-semibold uppercase tracking-wider text-[#355E58] dark:text-[#BCDDDC]">
               Total Opening Amount
             </span>
-            <div className="w-9 h-9 rounded-lg bg-[#FAF8F5] dark:bg-slate-800 text-[#053229] dark:text-slate-300 flex items-center justify-center border border-[#A78D78]/20">
+            <div className="w-9 h-9 rounded-lg skeuo-well text-[#053229] dark:text-[#10b981] flex items-center justify-center">
               <Layers className="w-4 h-4" />
             </div>
           </div>
@@ -122,14 +122,14 @@ export default function BankBalanceView({
             <div className="text-2xl font-bold font-mono text-[#053229] dark:text-white">
               {formatCurrency(bankSummary.sumOpening)}
             </div>
-            <p className="text-[11px] text-[#A78D78] mt-1">Cumulative initial balance</p>
+            <p className="text-[11px] text-[#355E58] dark:text-[#BCDDDC]/70 mt-1">Cumulative initial balance</p>
           </div>
         </div>
 
         {/* Metric 3 & 4 Stack: Credits and Debits */}
         <div className="flex flex-col gap-4">
           {/* Total Credit */}
-          <div className="flex-1 rounded-2xl border border-[#A78D78]/25 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex items-center justify-between shadow-sm">
+          <div className="flex-1 glass-card rounded-2xl p-4 flex items-center justify-between">
             <div>
               <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
                 <ArrowDownLeft className="w-3.5 h-3.5" /> Total Credit (+)
@@ -138,22 +138,22 @@ export default function BankBalanceView({
                 {formatCurrency(bankSummary.sumCredit)}
               </div>
             </div>
-            <div className="w-9 h-9 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+            <div className="w-9 h-9 rounded-lg bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
               <TrendingUp className="w-4 h-4" />
             </div>
           </div>
 
           {/* Total Debit */}
-          <div className="flex-1 rounded-2xl border border-[#A78D78]/25 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex items-center justify-between shadow-sm">
+          <div className="flex-1 glass-card rounded-2xl p-4 flex items-center justify-between">
             <div>
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-rose-600 dark:text-rose-400 flex items-center gap-1">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-amber-600 dark:text-amber-400 flex items-center gap-1">
                 <ArrowUpRight className="w-3.5 h-3.5" /> Total Debit (-)
               </span>
-              <div className="text-xl font-bold font-mono text-rose-600 dark:text-rose-400 mt-1">
+              <div className="text-xl font-bold font-mono text-amber-600 dark:text-amber-400 mt-1">
                 {formatCurrency(bankSummary.sumDebit)}
               </div>
             </div>
-            <div className="w-9 h-9 rounded-lg bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 flex items-center justify-center">
+            <div className="w-9 h-9 rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center">
               <TrendingDown className="w-4 h-4" />
             </div>
           </div>
@@ -161,7 +161,7 @@ export default function BankBalanceView({
       </div>
 
       {/* FILTER, SEARCH & CONTROLS TOOLBAR */}
-      <div className="rounded-2xl border border-[#A78D78]/25 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm">
+      <div className="glass-card rounded-2xl p-4">
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 flex-1">
             {/* Search Text */}
@@ -218,7 +218,7 @@ export default function BankBalanceView({
       </div>
 
       {/* MAIN DATA TABLE */}
-      <div className="rounded-2xl border border-[#A78D78]/25 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm overflow-hidden">
+      <div className="glass-card-static rounded-2xl overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             {/* Table Header */}
@@ -365,28 +365,28 @@ export default function BankBalanceView({
         )}
       </div>
 
-      {/* GOOGLE PAY STYLE TRANSACTION HISTORY SECTION */}
-      <div className="rounded-2xl border border-[#A78D78]/25 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 shadow-sm space-y-5">
+      {/* TRANSACTION HISTORY SECTION */}
+      <div className="glass-card-static rounded-2xl p-5 sm:p-6 space-y-5">
         {/* Header & Filters */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-[#A78D78]/20 dark:border-slate-800">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-[#053229]/10 dark:border-white/10">
           <div>
             <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-xl bg-[#053229] text-[#72B0AB] flex items-center justify-center shadow-sm">
+              <div className="w-8 h-8 rounded-xl bg-[#053229] text-[#10b981] flex items-center justify-center skeuo-btn">
                 <History className="w-4 h-4" />
               </div>
               <h3 className="text-base font-bold text-[#053229] dark:text-white">
                 Transaction History
               </h3>
             </div>
-            <p className="text-xs text-[#355E58] dark:text-slate-400 mt-1">
+            <p className="text-xs text-[#355E58] dark:text-[#BCDDDC]/75 mt-1">
               Chronological activity feed across your approved bank accounts
             </p>
           </div>
 
           {/* Controls: Type Tabs & Bank Select */}
           <div className="flex flex-wrap items-center gap-2">
-            {/* Filter Pills */}
-            <div className="inline-flex p-1 rounded-xl bg-[#FAF8F5] dark:bg-slate-800 border border-[#A78D78]/20 text-xs font-semibold">
+            {/* Recessed Skeuomorphic Filter Pills */}
+            <div className="inline-flex p-1 rounded-xl skeuo-well text-xs font-semibold gap-1">
               {[
                 { key: 'ALL', label: 'All' },
                 { key: 'CREDIT', label: 'Credits (+)' },
@@ -397,8 +397,8 @@ export default function BankBalanceView({
                   onClick={() => setHistoryTypeFilter(pill.key)}
                   className={
                     historyTypeFilter === pill.key
-                      ? 'px-3 py-1.5 rounded-lg transition bg-[#053229] text-[#E1D4C2] shadow-sm font-semibold cursor-pointer'
-                      : 'px-3 py-1.5 rounded-lg transition text-[#355E58] dark:text-slate-400 hover:text-[#053229] dark:hover:text-white font-medium cursor-pointer'
+                      ? 'px-3 py-1.5 rounded-lg transition bg-[#053229] text-[#E1D4C2] dark:bg-[#10b981] dark:text-[#031410] skeuo-btn font-semibold cursor-pointer'
+                      : 'px-3 py-1.5 rounded-lg transition text-[#355E58] dark:text-[#BCDDDC]/80 hover:text-[#053229] dark:hover:text-white font-medium cursor-pointer'
                   }
                 >
                   {pill.label}

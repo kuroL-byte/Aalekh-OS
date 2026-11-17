@@ -18,7 +18,7 @@ import {
   IndianRupee,
   FileUp,
 } from 'lucide-react';
-import ProjectBlockCard from '@/components/finance/ProjectCharts';
+import ProjectBlockCard, { ProjectFinancialBarChart } from '@/components/finance/ProjectCharts';
 import { formatCurrency } from '@/lib/finance/finance';
 
 /**
@@ -279,7 +279,7 @@ export default function ProjectsView({
       </div>
 
       {/* PROJECT SELECTOR BAR (All CEO Dashboard + Excel Projects) */}
-      <div className="bg-white dark:bg-slate-900 border border-[#A78D78]/25 dark:border-slate-800 rounded-2xl p-4 shadow-sm space-y-3">
+      <div className="glass-card rounded-2xl p-4 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Building2 className="w-4 h-4 text-[#72B0AB]" />
@@ -335,7 +335,7 @@ export default function ProjectsView({
 
       {/* ACTIVE PROJECT LIVE SUPABASE WORKSPACE */}
       {activeProject && (
-        <div className="rounded-2xl border border-[#A78D78]/30 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 shadow-sm space-y-6">
+        <div className="glass-card-static rounded-2xl p-5 sm:p-6 space-y-6">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-[#A78D78]/20">
             <div>
               <div className="flex items-center gap-2 flex-wrap">
@@ -472,14 +472,14 @@ export default function ProjectsView({
           {/* 2. LINKED INVOICES & EXPENSES LEDGERS */}
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="inline-flex p-1 rounded-xl bg-[#FAF8F5] dark:bg-slate-800 border border-[#A78D78]/25 text-xs font-bold">
+              <div className="inline-flex p-1 rounded-xl skeuo-well text-xs font-bold gap-1">
                 <button
                   type="button"
                   onClick={() => setActiveLedgerTab('invoices')}
                   className={`px-3 py-1.5 rounded-lg transition cursor-pointer flex items-center gap-1.5 ${
                     activeLedgerTab === 'invoices'
-                      ? 'bg-[#053229] text-[#E1D4C2]'
-                      : 'text-[#355E58] hover:text-[#053229]'
+                      ? 'bg-[#053229] text-[#E1D4C2] dark:bg-[#10b981] dark:text-[#031410] skeuo-btn'
+                      : 'text-[#355E58] dark:text-[#BCDDDC] hover:text-[#053229] dark:hover:text-white'
                   }`}
                 >
                   <TrendingUp className="w-3.5 h-3.5 text-emerald-400" />
@@ -490,8 +490,8 @@ export default function ProjectsView({
                   onClick={() => setActiveLedgerTab('expenses')}
                   className={`px-3 py-1.5 rounded-lg transition cursor-pointer flex items-center gap-1.5 ${
                     activeLedgerTab === 'expenses'
-                      ? 'bg-[#053229] text-[#E1D4C2]'
-                      : 'text-[#355E58] hover:text-[#053229]'
+                      ? 'bg-[#053229] text-[#E1D4C2] dark:bg-[#10b981] dark:text-[#031410] skeuo-btn'
+                      : 'text-[#355E58] dark:text-[#BCDDDC] hover:text-[#053229] dark:hover:text-white'
                   }`}
                 >
                   <TrendingDown className="w-3.5 h-3.5 text-rose-400" />
@@ -732,6 +732,11 @@ export default function ProjectsView({
             </div>
           </div>
         </div>
+      )}
+
+      {/* Recharts Commission Comparison Bar Chart */}
+      {filteredProjects.length > 0 && (
+        <ProjectFinancialBarChart projects={filteredProjects} />
       )}
 
       {/* Multiple Projects Pie Charts Grid */}

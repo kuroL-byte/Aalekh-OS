@@ -411,11 +411,11 @@ export default function BudgetView({
 
       {/* CEO PROJECTS FILTER & PAYROLL STRIP */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <div className="lg:col-span-8 bg-white dark:bg-slate-900 border border-[#A78D78]/25 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="lg:col-span-8 glass-card rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <Building2 className="w-4 h-4 text-[#72B0AB] shrink-0" />
+            <Building2 className="w-4 h-4 text-[#10b981] shrink-0" />
             <div>
-              <span className="text-[10px] font-mono uppercase font-bold text-[#A78D78] block">
+              <span className="text-[10px] font-mono uppercase font-bold text-[#355E58] dark:text-[#BCDDDC]/70 block">
                 Filter Budget by CEO Commission / Seed Project
               </span>
               <span className="text-xs font-bold text-[#053229] dark:text-white">
@@ -432,7 +432,7 @@ export default function BudgetView({
               const match = projectsList.find((p) => p.name === val);
               if (match && onSelectProjectId) onSelectProjectId(match.id);
             }}
-            className="px-3 py-2 rounded-xl border border-[#A78D78]/30 bg-[#FAF8F5] dark:bg-slate-800 text-xs font-bold text-[#053229] dark:text-white outline-none cursor-pointer min-w-[220px]"
+            className="px-3 py-2 rounded-xl skeuo-well text-xs font-bold text-[#053229] dark:text-white outline-none cursor-pointer min-w-[220px]"
           >
             <option value="ALL">All Projects ({projectsList.length})</option>
             {projectsList.map((p) => (
@@ -443,13 +443,13 @@ export default function BudgetView({
           </select>
         </div>
 
-        <div className="lg:col-span-4 bg-white dark:bg-slate-900 border border-[#A78D78]/25 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex items-center justify-between">
+        <div className="lg:col-span-4 glass-card rounded-2xl p-4 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-[#053229]/10 text-[#053229] dark:text-[#72B0AB] flex items-center justify-center">
+            <div className="w-9 h-9 rounded-xl bg-[#10b981]/15 text-[#053229] dark:text-[#10b981] flex items-center justify-center">
               <Users2 className="w-4 h-4" />
             </div>
             <div>
-              <span className="text-[10px] font-mono uppercase font-bold text-[#A78D78] block">
+              <span className="text-[10px] font-mono uppercase font-bold text-[#355E58] dark:text-[#BCDDDC]/70 block">
                 Payroll Ledger (`payroll_records`)
               </span>
               <span className="text-sm font-black font-mono text-[#053229] dark:text-white">
@@ -457,7 +457,7 @@ export default function BudgetView({
               </span>
             </div>
           </div>
-          <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#FAF8F5] border border-[#A78D78]/25 text-[#355E58]">
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold skeuo-well text-[#355E58] dark:text-[#BCDDDC]">
             {payrollRecords.length} Staff
           </span>
         </div>
@@ -466,7 +466,7 @@ export default function BudgetView({
       {/* TWO TABLES SIDE BY SIDE: INCOME (LEFT) & EXPENSE (RIGHT) */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
         {/* ==================== TABLE 1 (LEFT): INCOME TABLE ==================== */}
-        <div className="rounded-2xl border border-[#A78D78]/25 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm overflow-hidden">
+        <div className="glass-card-static rounded-2xl overflow-hidden">
           <div className="px-5 py-4 border-b border-[#A78D78]/20 dark:border-slate-800 bg-[#FAF8F5] dark:bg-slate-800/50 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <span className="w-2.5 h-2.5 rounded-full bg-blue-600"></span>

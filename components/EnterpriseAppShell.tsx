@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useTransition } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { usePathname } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { createClient } from '@/lib/supabaseClient';
@@ -251,9 +251,39 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
   const activeDailyTasksCount = dailyTasks.filter((t) => !t.is_completed).length;
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-[#081210] flex flex-col antialiased">
-      <div className="flex flex-1 relative">
-        {/* Collapsible Enterprise Sidebar */}
+    <div className="min-h-screen bg-[#eef2f0] dark:bg-[#031410] flex flex-col antialiased relative overflow-x-clip transition-colors duration-350 ease-[cubic-bezier(0.22,1,0.36,1)]">
+      {/* Ambient Mesh Glow Orbs Behind Workspace */}
+      <div className="fixed inset-0 pointer-events-none overflow-hidden z-0" aria-hidden="true">
+        {/* Orb 1: Deep Pine / Forest Architectural Wash */}
+        <div
+          className="ambient-orb absolute -top-32 -left-24 w-[520px] h-[520px] rounded-full opacity-35 dark:opacity-80"
+          style={{
+            background: 'radial-gradient(circle, #053229 0%, transparent 72%)',
+            filter: 'blur(120px)',
+          }}
+        />
+        {/* Orb 2: Vivid Emerald Atmospheric Glow (18% opacity in Dark Obsidian Glass) */}
+        <div
+          className="ambient-orb absolute top-1/4 -right-24 w-[540px] h-[540px] rounded-full opacity-20 dark:opacity-[0.18]"
+          style={{
+            background: 'radial-gradient(circle, #10b981 0%, transparent 72%)',
+            filter: 'blur(120px)',
+            animationDelay: '-6s',
+          }}
+        />
+        {/* Orb 3: Warm Amber Studio Glow (10% opacity) */}
+        <div
+          className="ambient-orb absolute -bottom-32 left-1/3 w-[500px] h-[500px] rounded-full opacity-15 dark:opacity-[0.10]"
+          style={{
+            background: 'radial-gradient(circle, #f59e0b 0%, transparent 72%)',
+            filter: 'blur(120px)',
+            animationDelay: '-12s',
+          }}
+        />
+      </div>
+
+      <div className="flex flex-1 relative z-10">
+        {/* Floating Frosted-Glass Dock Sidebar */}
         <EnterpriseSidebar
           isCollapsed={isCollapsed}
           onToggleCollapse={handleToggleCollapse}
@@ -265,7 +295,7 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
 
         {/* Main Content Area */}
         <div className="flex-1 flex flex-col min-w-0">
-          {/* Top Header Bar */}
+          {/* Floating Glass Top Bar */}
           <EnterpriseHeader
             onToggleMobileMenu={() => setIsMobileOpen(true)}
             onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
@@ -324,11 +354,11 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
 
       {/* Employee Personal Attendance & Schedule Calendar Modal */}
       {isPersonalCalendarOpen && (
-        <div className="fixed inset-0 z-[115] bg-[#053229]/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 animate-in fade-in duration-150">
-          <div className="bg-white dark:bg-[#091513] border border-[#A78D78]/30 rounded-3xl w-full max-w-5xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150">
-            <div className="px-6 py-4 bg-gradient-to-r from-[#053229] to-[#074337] text-[#E1D4C2] flex items-center justify-between shrink-0 border-b border-[#A78D78]/20">
+        <div className="fixed inset-0 z-[115] bg-black/50 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 animate-in fade-in duration-150">
+          <div className="glass-panel rounded-3xl w-full max-w-5xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150">
+            <div className="px-6 py-4 bg-gradient-to-r from-[#053229] via-[#074337] to-[#053229] text-[#E1D4C2] flex items-center justify-between shrink-0 border-b border-white/15">
               <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-[#72B0AB]/20 border border-[#72B0AB]/40 text-[#72B0AB] flex items-center justify-center">
+                <div className="w-9 h-9 rounded-xl bg-[#10b981]/20 border border-[#10b981]/40 text-[#72B0AB] flex items-center justify-center skeuo-btn">
                   <CalendarDays className="w-5 h-5" />
                 </div>
                 <div>
@@ -339,7 +369,7 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
               <button
                 type="button"
                 onClick={() => setIsPersonalCalendarOpen(false)}
-                className="p-1.5 rounded-xl hover:bg-[#355E58]/50 text-[#E1D4C2] transition-colors cursor-pointer"
+                className="p-1.5 rounded-xl hover:bg-white/15 text-[#E1D4C2] transition-colors cursor-pointer skeuo-btn"
               >
                 <X className="w-5 h-5" />
               </button>

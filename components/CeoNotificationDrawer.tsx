@@ -218,25 +218,25 @@ export default function CeoNotificationDrawer({
         <div className="fixed inset-0 z-[95] flex justify-end">
           <div
             onClick={() => setIsOpen(false)}
-            className="fixed inset-0 bg-[#053229]/45 backdrop-blur-[2px] transition-opacity"
+            className="fixed inset-0 bg-black/45 backdrop-blur-md transition-opacity"
           />
 
-          <aside className="relative w-full max-w-lg bg-[#FAF8F5] text-[#053229] h-full shadow-2xl border-l border-[#A78D78]/30 flex flex-col z-10 animate-in slide-in-from-right duration-200">
+          <aside className="relative w-full max-w-lg glass-panel text-[#053229] dark:text-[#E1D4C2] h-full shadow-2xl border-l border-white/25 dark:border-white/15 flex flex-col z-10 animate-in slide-in-from-right duration-200">
             {/* Drawer Header */}
-            <div className="p-5 bg-[#053229] text-[#E1D4C2] border-b border-[#355E58]/40 flex items-center justify-between gap-3">
+            <div className="p-5 bg-gradient-to-r from-[#053229] via-[#074337] to-[#053229] text-[#E1D4C2] border-b border-white/15 flex items-center justify-between gap-3">
               <div>
                 <div className="flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-[#72B0AB]" />
+                  <Sparkles className="w-4 h-4 text-[#10b981]" />
                   <h2 className="text-base font-bold tracking-tight">CEO Project Updates</h2>
                 </div>
                 <p className="text-[11px] font-mono text-[#72B0AB] mt-0.5">
-                  Live DSR, Snag, Architecture, Procurement & Milestone alerts
+                  Live DSR, Snag, Architecture, Procurement &amp; Milestone alerts
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setIsOpen(false)}
-                className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-[#E1D4C2] cursor-pointer"
+                className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-[#E1D4C2] cursor-pointer skeuo-btn"
                 aria-label="Close notification center"
               >
                 <X className="w-5 h-5" />
@@ -244,15 +244,15 @@ export default function CeoNotificationDrawer({
             </div>
 
             {/* Filter & Mark All Bar */}
-            <div className="px-5 py-3 bg-white border-b border-[#A78D78]/20 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 bg-[#FAF8F5] p-1 rounded-xl border border-[#A78D78]/20">
+            <div className="px-5 py-3 border-b border-[#053229]/10 dark:border-white/10 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 skeuo-well p-1 rounded-xl">
                 <button
                   type="button"
                   onClick={() => setFilterMode('all')}
                   className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                     filterMode === 'all'
-                      ? 'bg-[#053229] text-[#E1D4C2]'
-                      : 'text-[#355E58] hover:text-[#053229]'
+                      ? 'bg-[#053229] text-[#E1D4C2] dark:bg-[#10b981] dark:text-[#031410] skeuo-btn'
+                      : 'text-[#355E58] dark:text-[#BCDDDC]/80 hover:text-[#053229] dark:hover:text-white'
                   }`}
                 >
                   All ({notifications.length})
@@ -262,8 +262,8 @@ export default function CeoNotificationDrawer({
                   onClick={() => setFilterMode('unread')}
                   className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                     filterMode === 'unread'
-                      ? 'bg-[#053229] text-[#E1D4C2]'
-                      : 'text-[#355E58] hover:text-[#053229]'
+                      ? 'bg-[#053229] text-[#E1D4C2] dark:bg-[#10b981] dark:text-[#031410] skeuo-btn'
+                      : 'text-[#355E58] dark:text-[#BCDDDC]/80 hover:text-[#053229] dark:hover:text-white'
                   }`}
                 >
                   Unread ({unreadCount})
@@ -274,9 +274,9 @@ export default function CeoNotificationDrawer({
                 type="button"
                 onClick={handleMarkAllRead}
                 disabled={unreadCount === 0 || busyId === 'ALL'}
-                className="px-3 py-1.5 rounded-xl border border-[#A78D78]/30 bg-white hover:bg-[#FAF8F5] disabled:opacity-40 text-xs font-bold text-[#053229] flex items-center gap-1.5 cursor-pointer"
+                className="px-3 py-1.5 rounded-xl border border-white/60 dark:border-white/15 bg-white/75 dark:bg-white/10 hover:bg-white dark:hover:bg-white/15 disabled:opacity-40 text-xs font-bold text-[#053229] dark:text-[#E1D4C2] flex items-center gap-1.5 cursor-pointer skeuo-btn"
               >
-                <CheckCheck className="w-3.5 h-3.5 text-[#72B0AB]" />
+                <CheckCheck className="w-3.5 h-3.5 text-[#10b981]" />
                 <span>Mark All Read</span>
               </button>
             </div>

@@ -2901,10 +2901,10 @@ export default function CEODashboardMaster() {
   }
 
   return (
-    <div className="min-h-screen bg-[#FAF8F5] text-[#1E293B] p-4 md:p-6 space-y-4 font-sans selection:bg-[#A78D78] selection:text-white select-none">
+    <div className="min-h-screen text-[#1E293B] dark:text-[#E1D4C2] p-4 md:p-6 space-y-4 font-sans selection:bg-[#10b981] selection:text-white select-none">
 
       {/* Top Banner with Dynamic Left-Hand "Archemist Studio OS" Dropdown Trigger */}
-      <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-4 md:p-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4 relative">
+      <div className="glass-card rounded-2xl p-4 md:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 relative">
 
         {/* Dynamic Left Brand Menu */}
         <div className="flex items-center gap-3.5" ref={studioMenuRef}>
@@ -3159,35 +3159,42 @@ export default function CEODashboardMaster() {
       */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
 
-        {/* 1st: Total Number of Projects */}
-        <div className="bg-white border border-[#A78D78]/25 rounded-xl p-3.5 shadow-xs flex flex-col justify-between">
-          <div>
+        {/* 1st: Primary Bento Card — Total Number of Projects (Metallic Emerald-to-Teal Gradient) */}
+        <div
+          className="relative overflow-hidden rounded-2xl p-4 bg-gradient-to-br from-[#053229] via-[#0b4f41] to-[#115e59] text-[#E1D4C2] border border-[#10b981]/35 shadow-xl flex flex-col justify-between transition-transform duration-200 hover:-translate-y-0.5"
+          style={{
+            boxShadow:
+              'inset 0 1px 1px rgba(255,255,255,0.25), 0 14px 34px -10px rgba(5,50,41,0.5)',
+          }}
+        >
+          <div className="relative z-10">
             <div className="flex items-center justify-between">
-              <span className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+              <span className="text-[10px] font-mono uppercase font-bold text-[#BCDDDC]">
                 Active Project Pipeline
               </span>
-              <span className="px-2 py-0.2 rounded-full text-[9px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 font-mono">
+              <span className="px-2 py-0.2 rounded-full text-[9px] font-bold bg-emerald-400/20 text-emerald-200 border border-emerald-400/35 font-mono">
                 {liveProjectsCount} Live in WIP
               </span>
             </div>
-            <div className="text-xl md:text-2xl font-black text-[#053229] mt-1">
+            <div className="text-xl md:text-2xl font-black text-white mt-1">
               {filteredPipeline.length}{' '}
-              <span className="text-xs font-semibold text-[#355E58]">Total Projects Tracked</span>
+              <span className="text-xs font-semibold text-[#BCDDDC]">Total Projects Tracked</span>
             </div>
           </div>
-          <div className="pt-1.5 border-t border-[#A78D78]/15 mt-2 flex items-center justify-between text-[10px] font-mono">
-            <span className="text-[#355E58] font-bold">Execution Status:</span>
-            <span className="font-extrabold text-[#053229]">
-              {liveProjectsCount} WIP • {filteredPipeline.filter(p => p.status === 'Lead').length} Leads
+          <div className="pt-1.5 border-t border-white/15 mt-2 flex items-center justify-between text-[10px] font-mono relative z-10">
+            <span className="text-[#BCDDDC] font-bold">Execution Status:</span>
+            <span className="font-extrabold text-white">
+              {liveProjectsCount} WIP &bull; {filteredPipeline.filter(p => p.status === 'Lead').length} Leads
             </span>
           </div>
+          <div className="absolute -right-8 -bottom-8 w-28 h-28 rounded-full bg-emerald-400/20 blur-2xl pointer-events-none" />
         </div>
 
         {/* 2nd: Lead Cashflow (This Month) */}
-        <div className="bg-white border border-[#A78D78]/25 rounded-xl p-3.5 shadow-xs flex flex-col justify-between">
+        <div className="glass-card rounded-2xl p-4 flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between">
-              <span className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+              <span className="text-[10px] font-mono uppercase font-bold text-[#355E58] dark:text-[#BCDDDC]">
                 Lead Cashflow
               </span>
               {isCashflowUnlocked ? (
@@ -3206,7 +3213,7 @@ export default function CEODashboardMaster() {
 
             <div className="mt-1">
               {isCashflowUnlocked ? (
-                <div className="text-xl md:text-2xl font-black text-emerald-800">
+                <div className="text-xl md:text-2xl font-black text-emerald-800 dark:text-emerald-300">
                   {formatINR(filteredLeadCashflow)}
                 </div>
               ) : (
@@ -3216,7 +3223,7 @@ export default function CEODashboardMaster() {
                   </span>
                   <button
                     onClick={() => setShowPinModal(true)}
-                    className="px-2 py-0.5 bg-[#053229] text-[#E1D4C2] rounded text-[11px] font-bold hover:bg-[#355E58] transition-all cursor-pointer"
+                    className="px-2.5 py-0.5 bg-[#053229] text-[#E1D4C2] rounded-lg text-[11px] font-bold hover:bg-[#355E58] transition-all cursor-pointer skeuo-btn"
                   >
                     Enter PIN
                   </button>
@@ -3233,7 +3240,7 @@ export default function CEODashboardMaster() {
         </div>
 
         {/* 3rd: Monthly Project Revenue (WIP) */}
-        <div className="bg-white border border-[#A78D78]/25 rounded-xl p-3.5 shadow-xs flex flex-col justify-between">
+        <div className="glass-card rounded-2xl p-4 flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-mono uppercase font-bold text-[#355E58]">

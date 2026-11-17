@@ -30,7 +30,9 @@ import {
   Plus,
   Compass,
   DollarSign,
-  IndianRupee
+  IndianRupee,
+  Play,
+  Square
 } from 'lucide-react';
 
 export interface PipelineProjectData {
@@ -90,6 +92,43 @@ export default function ProjectDetailsModal({
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [teamProfiles, setTeamProfiles] = useState<UserProfileOption[]>([]);
+
+  // Tactile Skeuomorphic Start/Stop Project Focus Timer
+  const [isTimerRunning, setIsTimerRunning] = useState(false);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+
+  useEffect(() => {
+    if (!isTimerRunning) return;
+    const interval = setInterval(() => {
+      setElapsedSeconds((prev) => prev + 1);
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [isTimerRunning]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setIsTimerRunning(false);
+    }
+  }, [isOpen]);
+
+  const formatElapsedClock = (secs: number) => {
+    const mins = Math.floor(secs / 60);
+    const rem = secs % 60;
+    return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+  };
+
+  const handleToggleProjectTimer = () => {
+    if (isTimerRunning) {
+      setIsTimerRunning(false);
+      studioToast.info(
+        'Focus Timer Stopped',
+        `Logged ${formatElapsedClock(elapsedSeconds)} for ${formData.project_name || 'Project'}.`
+      );
+    } else {
+      setIsTimerRunning(true);
+      studioToast.success('Focus Timer Started', `Tracking session on ${formData.project_name || 'Project'}.`);
+    }
+  };
 
   // Core Form Fields
   const [formData, setFormData] = useState<PipelineProjectData>({
@@ -342,19 +381,19 @@ export default function ProjectDetailsModal({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 bg-[#053229]/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 md:p-8 animate-in fade-in duration-150"
+      className="fixed inset-0 z-50 bg-black/45 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 md:p-8 animate-in fade-in duration-150"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-[#FAF8F5] border border-[#A78D78]/30 rounded-3xl w-full max-w-4xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150 text-[#053229]"
+        className="glass-panel rounded-3xl w-full max-w-4xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150 text-[#053229] dark:text-[#E1D4C2]"
       >
         {/* =========================================================
             HEADER BAR
         ========================================================= */}
-        <div className="bg-[#053229] text-[#E1D4C2] px-6 py-4.5 border-b border-[#A78D78]/30 flex items-center justify-between gap-4 shrink-0">
+        <div className="bg-gradient-to-r from-[#053229] via-[#09473a] to-[#053229] text-[#E1D4C2] px-6 py-4.5 border-b border-white/15 flex items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-3.5 min-w-0">
-            <div className="w-10 h-10 rounded-2xl bg-[#72B0AB] text-[#053229] font-black flex items-center justify-center text-base shadow-sm shrink-0">
-              <Compass className="w-5 h-5 text-[#053229]" />
+            <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-[#10b981] to-[#0d9488] text-white font-black flex items-center justify-center text-base skeuo-btn shrink-0">
+              <Compass className="w-5 h-5" />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
@@ -362,7 +401,7 @@ export default function ProjectDetailsModal({
                   {formData.company_name || 'Commission Details'} &bull; Archemist Studio OS
                 </span>
                 {canEdit ? (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#72B0AB]/20 text-[#72B0AB] border border-[#72B0AB]/40">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#10b981]/20 text-emerald-300 border border-[#10b981]/40">
                     <Unlock className="w-2.5 h-2.5" /> CEO / HR Full CRUD
                   </span>
                 ) : (
@@ -378,13 +417,43 @@ export default function ProjectDetailsModal({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {/* Tactile Skeuomorphic Start / Stop Timer Control */}
+            <div className="hidden md:flex items-center gap-1.5 px-2 py-1 rounded-xl bg-black/30 border border-white/15 shadow-[inset_0_2px_4px_rgba(0,0,0,0.4)]">
+              <Clock className={`w-3.5 h-3.5 ${isTimerRunning ? 'text-emerald-400 animate-pulse' : 'text-[#BCDDDC]/70'}`} />
+              <span className="font-mono text-xs font-bold text-white px-1">
+                {formatElapsedClock(elapsedSeconds)}
+              </span>
+              <button
+                type="button"
+                onClick={handleToggleProjectTimer}
+                className={`px-2.5 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1 cursor-pointer skeuo-btn ${
+                  isTimerRunning
+                    ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                    : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                }`}
+                title={isTimerRunning ? 'Stop Project Session Timer' : 'Start Project Session Timer'}
+              >
+                {isTimerRunning ? (
+                  <>
+                    <Square className="w-2.5 h-2.5 fill-current" />
+                    <span>Stop</span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="w-2.5 h-2.5 fill-current" />
+                    <span>Start</span>
+                  </>
+                )}
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={handleOpenInFinance}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white/10 hover:bg-white/20 text-[#E1D4C2] border border-white/15 font-bold text-xs rounded-xl transition-all active:scale-95 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white/10 hover:bg-white/20 text-[#E1D4C2] border border-white/20 font-bold text-xs rounded-xl transition-all skeuo-btn cursor-pointer"
               title="Open this project inside Archemist Finance OS"
             >
-              <IndianRupee className="w-3.5 h-3.5 text-[#72B0AB]" />
+              <IndianRupee className="w-3.5 h-3.5 text-[#10b981]" />
               <span>Open in Finance OS</span>
             </button>
 
@@ -393,7 +462,7 @@ export default function ProjectDetailsModal({
                 type="button"
                 onClick={handleSave}
                 disabled={saving}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-[#72B0AB] hover:bg-[#8ec2bd] text-[#053229] font-bold text-xs rounded-xl shadow-xs transition-all active:scale-95 cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-gradient-to-r from-[#10b981] to-[#0d9488] hover:brightness-110 text-white font-bold text-xs rounded-xl skeuo-btn cursor-pointer disabled:opacity-50"
               >
                 <Save className="w-3.5 h-3.5" />
                 <span>{saving ? 'Saving...' : 'Save Changes'}</span>
@@ -403,7 +472,7 @@ export default function ProjectDetailsModal({
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-[#E1D4C2] transition-colors cursor-pointer"
+              className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-[#E1D4C2] transition-colors cursor-pointer skeuo-btn"
               title="Close modal (Esc)"
             >
               <X className="w-5 h-5" />
@@ -412,17 +481,17 @@ export default function ProjectDetailsModal({
         </div>
 
         {/* =========================================================
-            NAVIGATION TABS
+            NAVIGATION TABS (.skeuo-well)
         ========================================================= */}
-        <div className="bg-white border-b border-[#A78D78]/20 px-6 py-2.5 flex items-center justify-between gap-3 overflow-x-auto shrink-0 select-none">
-          <div className="flex items-center gap-2">
+        <div className="border-b border-[#053229]/10 dark:border-white/10 px-6 py-2.5 flex items-center justify-between gap-3 overflow-x-auto shrink-0 select-none">
+          <div className="skeuo-well p-1 rounded-xl flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => setActiveTab('details')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
                 activeTab === 'details'
-                  ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
-                  : 'text-[#355E58] hover:bg-[#FAF8F5]'
+                  ? 'bg-[#053229] text-[#E1D4C2] dark:bg-[#10b981] dark:text-[#031410] skeuo-btn'
+                  : 'text-[#355E58] dark:text-[#BCDDDC]/80 hover:text-[#053229] dark:hover:text-white'
               }`}
             >
               <Building2 className="w-3.5 h-3.5" />
@@ -432,10 +501,10 @@ export default function ProjectDetailsModal({
             <button
               type="button"
               onClick={() => setActiveTab('scope')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
                 activeTab === 'scope'
-                  ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
-                  : 'text-[#355E58] hover:bg-[#FAF8F5]'
+                  ? 'bg-[#053229] text-[#E1D4C2] dark:bg-[#10b981] dark:text-[#031410] skeuo-btn'
+                  : 'text-[#355E58] dark:text-[#BCDDDC]/80 hover:text-[#053229] dark:hover:text-white'
               }`}
             >
               <FileText className="w-3.5 h-3.5" />
@@ -445,10 +514,10 @@ export default function ProjectDetailsModal({
             <button
               type="button"
               onClick={() => setActiveTab('intelligence')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
                 activeTab === 'intelligence'
-                  ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
-                  : 'text-[#355E58] hover:bg-[#FAF8F5]'
+                  ? 'bg-[#053229] text-[#E1D4C2] dark:bg-[#10b981] dark:text-[#031410] skeuo-btn'
+                  : 'text-[#355E58] dark:text-[#BCDDDC]/80 hover:text-[#053229] dark:hover:text-white'
               }`}
             >
               <StickyNote className="w-3.5 h-3.5" />
@@ -459,10 +528,10 @@ export default function ProjectDetailsModal({
               <button
                 type="button"
                 onClick={() => setActiveTab('permissions')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
                   activeTab === 'permissions'
-                    ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
-                    : 'text-[#355E58] hover:bg-[#FAF8F5]'
+                    ? 'bg-[#053229] text-[#E1D4C2] dark:bg-[#10b981] dark:text-[#031410] skeuo-btn'
+                    : 'text-[#355E58] dark:text-[#BCDDDC]/80 hover:text-[#053229] dark:hover:text-white'
                 }`}
               >
                 <Shield className="w-3.5 h-3.5" />
@@ -471,9 +540,9 @@ export default function ProjectDetailsModal({
             )}
           </div>
 
-          <div className="hidden sm:flex items-center gap-2 text-xs font-mono text-[#355E58]">
-            <span className="font-semibold text-[#053229]">Valuation:</span>
-            <span className="text-emerald-700 font-bold">{formatINR(formData.ticket_size)}</span>
+          <div className="hidden sm:flex items-center gap-2 text-xs font-mono text-[#355E58] dark:text-[#BCDDDC]">
+            <span className="font-semibold text-[#053229] dark:text-[#E1D4C2]">Valuation:</span>
+            <span className="text-emerald-700 dark:text-emerald-400 font-bold">{formatINR(formData.ticket_size)}</span>
           </div>
         </div>
 

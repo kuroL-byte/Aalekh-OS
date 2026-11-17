@@ -3,15 +3,17 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { createClient } from '@/lib/supabaseClient';
 import { useAuth } from '@/context/AuthContext';
-import { studioToast } from '@/lib/toast';
 
 export type ThemeMode = 'light' | 'dark';
+export type GlassThemeId = 'light-glass' | 'dark-glass';
 export type ColorTheme = 'classic' | 'emerald' | 'bronze' | 'slate';
 
 interface ThemeContextType {
   themeMode: ThemeMode;
+  glassTheme: GlassThemeId;
   colorTheme: ColorTheme;
   setThemeMode: (mode: ThemeMode) => Promise<void>;
+  toggleThemeMode: () => Promise<void>;
   setColorTheme: (theme: ColorTheme) => Promise<void>;
   previewTheme: (mode: ThemeMode, color: ColorTheme) => void;
   isSettingsModalOpen: boolean;
@@ -24,8 +26,10 @@ interface ThemeContextType {
 
 const ThemeContext = createContext<ThemeContextType>({
   themeMode: 'light',
+  glassTheme: 'light-glass',
   colorTheme: 'classic',
   setThemeMode: async () => {},
+  toggleThemeMode: async () => {},
   setColorTheme: async () => {},
   previewTheme: () => {},
   isSettingsModalOpen: false,
@@ -95,12 +99,13 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
   const [isAboutModalOpen, setIsAboutModalOpen] = useState(false);
 
-  // Apply attributes to DOM immediately
+  // Apply attributes to DOM immediately with smooth 350ms architectural glass transition
   const applyThemeToDom = useCallback((mode: ThemeMode, color: ColorTheme) => {
     if (typeof document === 'undefined') return;
 
     const root = document.documentElement;
     root.setAttribute('data-theme', mode);
+    root.setAttribute('data-glass-theme', mode === 'dark' ? 'dark-glass' : 'light-glass');
     root.setAttribute('data-accent', color);
 
     if (mode === 'dark') {
@@ -116,14 +121,14 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
       const savedMode = (localStorage.getItem('archemist_theme_mode') as ThemeMode) || 'light';
       const savedColor = (localStorage.getItem('archemist_color_theme') as ColorTheme) || 'classic';
 
-      if (['light', 'dark'].includes(savedMode)) {
-        setThemeModeState(savedMode);
-      }
-      if (['classic', 'emerald', 'bronze', 'slate'].includes(savedColor)) {
-        setColorThemeState(savedColor);
-      }
+      const validMode: ThemeMode = ['light', 'dark'].includes(savedMode) ? savedMode : 'light';
+      const validColor: ColorTheme = ['classic', 'emerald', 'bronze', 'slate'].includes(savedColor)
+        ? savedColor
+        : 'classic';
 
-      applyThemeToDom(savedMode, savedColor);
+      setThemeModeState(validMode);
+      setColorThemeState(validColor);
+      applyThemeToDom(validMode, validColor);
     } catch {
       // LocalStorage unavailable
     }
@@ -161,7 +166,6 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
           applyThemeToDom(finalMode, finalColor);
         }
       } catch (e) {
-        // Fallback gracefully
         console.warn('Theme preferences load notice:', e);
       }
     }
@@ -169,7 +173,7 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
     loadUserTheme();
   }, [user?.id, supabase, applyThemeToDom]);
 
-  // Set Theme Mode Handler
+  // Set Theme Mode Handler (`dark` => dark-glass, `light` => light-glass)
   const setThemeMode = async (mode: ThemeMode) => {
     setThemeModeState(mode);
     applyThemeToDom(mode, colorTheme);
@@ -180,7 +184,6 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
 
     const currentUserId = user?.id;
     if (currentUserId) {
-      // 1. Try Supabase user_profiles column update
       try {
         await supabase
           .from('user_profiles')
@@ -188,13 +191,18 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
           .eq('id', currentUserId);
       } catch {}
 
-      // 2. Also save to Supabase auth user metadata for cross-device sync
       try {
         await supabase.auth.updateUser({
           data: { theme_mode: mode },
         });
       } catch {}
     }
+  };
+
+  // 1-click Header Switcher between Dark Obsidian Emerald Glass and Frosted Studio Pearl Glass
+  const toggleThemeMode = async () => {
+    const next: ThemeMode = themeMode === 'dark' ? 'light' : 'dark';
+    await setThemeMode(next);
   };
 
   // Set Color Theme Handler
@@ -208,7 +216,6 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
 
     const currentUserId = user?.id;
     if (currentUserId) {
-      // 1. Try Supabase user_profiles column update
       try {
         await supabase
           .from('user_profiles')
@@ -216,7 +223,6 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
           .eq('id', currentUserId);
       } catch {}
 
-      // 2. Also save to Supabase auth user metadata
       try {
         await supabase.auth.updateUser({
           data: { color_theme: theme },
@@ -235,8 +241,10 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
     <ThemeContext.Provider
       value={{
         themeMode,
+        glassTheme: themeMode === 'dark' ? 'dark-glass' : 'light-glass',
         colorTheme,
         setThemeMode,
+        toggleThemeMode,
         setColorTheme,
         previewTheme: applyThemeToDom,
         isSettingsModalOpen,

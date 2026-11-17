@@ -2366,11 +2366,11 @@
     "user_id": "92cf907a-c972-44a6-989f-fa00b338ee81",
     "date": "2026-11-17",
     "status": "present",
-    "check_in": "12:14 PM",
+    "check_in": "12:37 PM",
     "check_out": "06:30 PM",
     "location": "Studio",
     "notes": "Late Remark: First login recorded after 10:15 AM",
-    "updated_at": "2026-11-17T06:43:44.539Z",
+    "updated_at": "2026-11-17T07:07:02.549Z",
     "updated_by": "hr_manager"
   },
   "c960b738-f9a3-42e3-8cb3-01be3580b6b4_2026-11-17": {
@@ -2404,15 +2404,27 @@
     "status": "half_day",
     "check_in": "11:28 AM",
     "clock_in": "11:28 AM",
-    "clock_out": "12:28 PM",
-    "check_out": "12:28 PM",
+    "clock_out": "02:19 PM",
+    "check_out": "02:19 PM",
     "is_late": true,
-    "system_remarks": "Logged out at 12:28 PM (TAB_CLOSED) - Departed before 02:00 PM - Converted to Half Day (H)",
+    "system_remarks": "Logged out at 02:19 PM (TAB_CLOSED) - Logged out between 02:00 PM and 06:30 PM without re-login within 1 hour - Converted to Half Day (H)",
     "location": "Studio",
-    "last_seen_at": "2026-11-17T06:58:19.778Z",
-    "updated_at": "2026-11-17T06:58:19.778Z",
+    "last_seen_at": "2026-11-17T08:49:50.377Z",
+    "updated_at": "2026-11-17T08:49:50.377Z",
     "updated_by": "studio_os_auth",
-    "last_logout_at": "2026-11-17T06:58:19.778Z",
+    "last_logout_at": "2026-11-17T08:49:50.377Z",
     "logout_reason": "TAB_CLOSED"
+  },
+  "7d1ff8cd-b66e-41e4-9ec3-2b0a78ccd48f_2026-11-17": {
+    "id": "7d1ff8cd-b66e-41e4-9ec3-2b0a78ccd48f_2026-11-17",
+    "user_id": "7d1ff8cd-b66e-41e4-9ec3-2b0a78ccd48f",
+    "date": "2026-11-17",
+    "status": "present",
+    "check_in": "02:01 PM",
+    "check_out": "06:30 PM",
+    "location": "Studio",
+    "notes": "Late Remark: First login recorded after 10:15 AM",
+    "updated_at": "2026-11-17T08:33:17.039Z",
+    "updated_by": "hr_manager"
   }
 }

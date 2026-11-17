@@ -1033,7 +1033,7 @@ export default function PeopleAndHRHub() {
     <div className="w-full p-4 md:p-6 lg:p-8 space-y-6 font-sans selection:bg-[#A78D78] selection:text-white">
       
       {/* Header Banner */}
-      <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-5 md:p-6 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="glass-card rounded-2xl p-5 md:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center gap-4">
           <div className="p-3.5 bg-[#053229] text-[#E1D4C2] rounded-2xl shadow-sm border border-[#72B0AB]/20">
             <Users2 className="w-7 h-7 text-[#72B0AB]" />
@@ -1151,16 +1151,16 @@ export default function PeopleAndHRHub() {
             setStatusFilter('all');
             setLocationFilter('all');
           }}
-          className="bg-white border border-[#A78D78]/25 rounded-2xl p-4 shadow-xs hover:border-[#72B0AB]/50 transition-all cursor-pointer group"
+          className="glass-card rounded-2xl p-4 cursor-pointer group"
         >
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#355E58]">
+            <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#355E58] dark:text-[#BCDDDC]">
               Total Studio Staff
             </span>
-            <Users2 className="w-4 h-4 text-[#72B0AB] group-hover:scale-110 transition-transform" />
+            <Users2 className="w-4 h-4 text-[#10b981] group-hover:scale-110 transition-transform" />
           </div>
-          <div className="text-2xl font-black text-[#053229] mt-1">{totalStaffCount} Personnel</div>
-          <p className="text-[11px] text-[#A78D78] mt-0.5 font-mono">
+          <div className="text-2xl font-black text-[#053229] dark:text-white mt-1">{totalStaffCount} Personnel</div>
+          <p className="text-[11px] text-[#355E58] dark:text-[#BCDDDC]/70 mt-0.5 font-mono">
             {activePersonnelCount} active &bull; {offboardedCount} offboarded
           </p>
         </div>
@@ -1168,20 +1168,20 @@ export default function PeopleAndHRHub() {
         {/* Active Personnel */}
         <div
           onClick={() => setStatusFilter(statusFilter === 'active' ? 'all' : 'active')}
-          className={`border rounded-2xl p-4 shadow-xs transition-all cursor-pointer group ${
+          className={`glass-card rounded-2xl p-4 transition-all cursor-pointer group ${
             statusFilter === 'active'
-              ? 'bg-emerald-50 border-emerald-400 ring-2 ring-emerald-200'
-              : 'bg-white border-[#A78D78]/25 hover:border-emerald-300'
+              ? 'ring-2 ring-emerald-500/60 shadow-[0_0_20px_rgba(16,185,129,0.22)]'
+              : ''
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#355E58]">
+            <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#355E58] dark:text-[#BCDDDC]">
               Active Personnel
             </span>
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 group-hover:scale-110 transition-transform" />
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 group-hover:scale-110 transition-transform" />
           </div>
-          <div className="text-2xl font-black text-emerald-800 mt-1">{activePersonnelCount} Active</div>
-          <p className="text-[11px] text-[#355E58] mt-0.5 font-mono">
+          <div className="text-2xl font-black text-emerald-800 dark:text-emerald-300 mt-1">{activePersonnelCount} Active</div>
+          <p className="text-[11px] text-[#355E58] dark:text-[#BCDDDC]/70 mt-0.5 font-mono">
             {confirmedCount} confirmed &bull; {probationCount} probation
           </p>
         </div>
@@ -1189,22 +1189,22 @@ export default function PeopleAndHRHub() {
         {/* Probation & Notice */}
         <div
           onClick={() => setStatusFilter(statusFilter === 'probation' ? 'all' : 'probation')}
-          className={`border rounded-2xl p-4 shadow-xs transition-all cursor-pointer group ${
+          className={`glass-card rounded-2xl p-4 transition-all cursor-pointer group ${
             statusFilter === 'probation'
-              ? 'bg-amber-50 border-amber-400 ring-2 ring-amber-200'
-              : 'bg-white border-[#A78D78]/25 hover:border-amber-300'
+              ? 'ring-2 ring-amber-400/70 shadow-[0_0_16px_rgba(245,158,11,0.22)]'
+              : ''
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#355E58]">
+            <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#355E58] dark:text-[#BCDDDC]">
               Probation &amp; Notice
             </span>
-            <Clock className="w-4 h-4 text-amber-600 group-hover:scale-110 transition-transform" />
+            <Clock className="w-4 h-4 text-amber-600 dark:text-amber-400 group-hover:scale-110 transition-transform" />
           </div>
-          <div className="text-2xl font-black text-[#053229] mt-1">
-            {probationCount} <span className="text-xs font-bold text-amber-700">Probation</span>
+          <div className="text-2xl font-black text-[#053229] dark:text-white mt-1">
+            {probationCount} <span className="text-xs font-bold text-amber-700 dark:text-amber-400">Probation</span>
           </div>
-          <p className="text-[11px] text-[#A78D78] mt-0.5 font-mono">
+          <p className="text-[11px] text-[#355E58] dark:text-[#BCDDDC]/70 mt-0.5 font-mono">
             {noticeCount} notice period &bull; {offboardedCount} resigned
           </p>
         </div>
@@ -1212,10 +1212,10 @@ export default function PeopleAndHRHub() {
         {/* Top KPI Card 4: MEMBER ATTENDANCE */}
         <div
           onClick={() => setActiveTab('attendance')}
-          className={`border rounded-2xl p-4 shadow-xs transition-all cursor-pointer group ${
+          className={`rounded-2xl p-4 transition-all cursor-pointer group ${
             activeTab === 'attendance'
-              ? 'bg-[#053229] text-[#E1D4C2] border-[#72B0AB]/50 ring-2 ring-[#72B0AB]/30 shadow-md'
-              : 'bg-white border-[#A78D78]/25 hover:border-[#72B0AB]/50'
+              ? 'bg-gradient-to-br from-[#053229] via-[#0b4f41] to-[#115e59] text-[#E1D4C2] border border-[#10b981]/40 shadow-[0_14px_34px_-10px_rgba(5,50,41,0.55)] ring-1 ring-[#10b981]/30'
+              : 'glass-card'
           }`}
         >
           <div className="flex items-center justify-between">
@@ -1249,8 +1249,8 @@ export default function PeopleAndHRHub() {
         </div>
       </div>
 
-      {/* Workforce Summary Distribution Bar (Matching Image 1) */}
-      <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-3.5 shadow-2xs space-y-2.5">
+      {/* Workforce Summary Distribution Bar */}
+      <div className="glass-card-static rounded-2xl p-3.5 space-y-2.5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
           <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#355E58] flex items-center gap-1.5">
             <Filter className="w-3.5 h-3.5 text-[#72B0AB]" />
@@ -1387,19 +1387,19 @@ export default function PeopleAndHRHub() {
         </div>
       </div>
 
-      {/* Tabs */}
-      <div className="flex items-center gap-2 border-b border-[#A78D78]/30 pb-3 overflow-x-auto">
+      {/* Recessed Skeuomorphic Tabs Track */}
+      <div className="skeuo-well p-1.5 rounded-2xl flex items-center gap-2 overflow-x-auto">
         <button
           onClick={() => setActiveTab('attendance')}
           className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${
             activeTab === 'attendance'
-              ? 'bg-[#053229] text-[#E1D4C2] shadow-xs ring-1 ring-[#72B0AB]/40'
-              : 'bg-white border border-[#A78D78]/30 text-[#355E58] hover:bg-[#FAF8F5]'
+              ? 'bg-[#053229] text-[#E1D4C2] dark:bg-[#10b981] dark:text-[#031410] skeuo-btn'
+              : 'text-[#355E58] dark:text-[#BCDDDC]/80 hover:text-[#053229] dark:hover:text-white hover:bg-white/50 dark:hover:bg-white/5'
           }`}
         >
-          <CalendarDays className="w-3.5 h-3.5 text-[#72B0AB]" />
+          <CalendarDays className="w-3.5 h-3.5 text-[#10b981]" />
           <span>Member Attendance {activeTab === 'attendance' ? '(Active)' : ''}</span>
-          <span className="ml-1 px-1.5 py-0.2 rounded-full text-[9px] font-mono font-bold bg-emerald-500/20 text-emerald-600 border border-emerald-500/30 flex items-center gap-1">
+          <span className="ml-1 px-1.5 py-0.2 rounded-full text-[9px] font-mono font-bold bg-emerald-500/20 text-emerald-700 dark:text-emerald-200 border border-emerald-500/30 flex items-center gap-1">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
             Live Log
           </span>
@@ -1409,8 +1409,8 @@ export default function PeopleAndHRHub() {
           onClick={() => setActiveTab('directory')}
           className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${
             activeTab === 'directory'
-              ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
-              : 'bg-white border border-[#A78D78]/30 text-[#355E58] hover:bg-[#FAF8F5]'
+              ? 'bg-[#053229] text-[#E1D4C2] dark:bg-[#10b981] dark:text-[#031410] skeuo-btn'
+              : 'text-[#355E58] dark:text-[#BCDDDC]/80 hover:text-[#053229] dark:hover:text-white hover:bg-white/50 dark:hover:bg-white/5'
           }`}
         >
           <Users2 className="w-3.5 h-3.5" />
@@ -1421,8 +1421,8 @@ export default function PeopleAndHRHub() {
           onClick={() => setActiveTab('leaves')}
           className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
             activeTab === 'leaves'
-              ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
-              : 'bg-white border border-[#A78D78]/30 text-[#355E58] hover:bg-[#FAF8F5]'
+              ? 'bg-[#053229] text-[#E1D4C2] dark:bg-[#10b981] dark:text-[#031410] skeuo-btn'
+              : 'text-[#355E58] dark:text-[#BCDDDC]/80 hover:text-[#053229] dark:hover:text-white hover:bg-white/50 dark:hover:bg-white/5'
           }`}
         >
           <CalendarDays className="w-3.5 h-3.5" />
@@ -1433,11 +1433,11 @@ export default function PeopleAndHRHub() {
           onClick={() => setActiveTab('projects')}
           className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${
             activeTab === 'projects'
-              ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
-              : 'bg-white border border-[#A78D78]/30 text-[#355E58] hover:bg-[#FAF8F5]'
+              ? 'bg-[#053229] text-[#E1D4C2] dark:bg-[#10b981] dark:text-[#031410] skeuo-btn'
+              : 'text-[#355E58] dark:text-[#BCDDDC]/80 hover:text-[#053229] dark:hover:text-white hover:bg-white/50 dark:hover:bg-white/5'
           }`}
         >
-          <FolderKanban className="w-3.5 h-3.5 text-[#72B0AB]" />
+          <FolderKanban className="w-3.5 h-3.5 text-[#10b981]" />
           <span>Project Notes &amp; Updates ({projectsList.length})</span>
           {projectsList.some((p) => p.has_blocker) && (
             <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" title="Active blockers flagged" />
@@ -1448,8 +1448,8 @@ export default function PeopleAndHRHub() {
           onClick={() => setActiveTab('meetings')}
           className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
             activeTab === 'meetings'
-              ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
-              : 'bg-white border border-[#A78D78]/30 text-[#355E58] hover:bg-[#FAF8F5]'
+              ? 'bg-[#053229] text-[#E1D4C2] dark:bg-[#10b981] dark:text-[#031410] skeuo-btn'
+              : 'text-[#355E58] dark:text-[#BCDDDC]/80 hover:text-[#053229] dark:hover:text-white hover:bg-white/50 dark:hover:bg-white/5'
           }`}
         >
           <Calendar className="w-3.5 h-3.5" />
