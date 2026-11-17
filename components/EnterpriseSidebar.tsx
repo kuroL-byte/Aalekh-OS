@@ -107,6 +107,8 @@ export default function EnterpriseSidebar({
 }: EnterpriseSidebarProps) {
   const pathname = usePathname();
   const { user } = useAuth();
+  const userDept = (user?.department || '').toLowerCase().trim();
+  const isFinanceDept = userDept === 'finance';
   const isExec = isExecutiveRole(user?.department, user?.role_title, user?.designation);
 
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
@@ -152,6 +154,9 @@ export default function EnterpriseSidebar({
       <div className="flex-1 overflow-y-auto px-2.5 py-3 space-y-4">
         {ERP_NAV_GROUPS.map((group) => {
           const visibleItems = group.items.filter((item) => {
+            if (item.deptKey === 'finance' || item.href === '/finance') {
+              return isFinanceDept;
+            }
             if (item.deptKey === 'ceo' || item.href === '/projects' || item.href === '/dashboard') {
               return isExec;
             }

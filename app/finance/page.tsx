@@ -63,13 +63,7 @@ const STORAGE_KEYS = {
   RECENT_ACTIVITY: 'archemist_finance_recent_activity_v1',
 };
 
-const ALLOWED_FINANCE_DEPARTMENTS = new Set([
-  'finance',
-  'hr',
-  'ceo',
-  'executive',
-  'super_admin',
-]);
+const ALLOWED_FINANCE_DEPARTMENTS = new Set(['finance']);
 
 function FinanceHubContent() {
   const { user, loading: authLoading } = useAuth();
@@ -83,12 +77,12 @@ function FinanceHubContent() {
   const userDept = (user?.department || '').toLowerCase().trim();
   const hasFinanceAccess = ALLOWED_FINANCE_DEPARTMENTS.has(userDept);
 
-  // Strict Page-Level Access Guard (accessible to finance, hr, executive/ceo, super_admin)
+  // Strict Page-Level Access Guard (accessible exclusively to Finance department)
   useEffect(() => {
     if (!authLoading && user && !hasFinanceAccess) {
       studioToast.error(
         'Access Restricted',
-        'Finance Hub is restricted to Finance, HR, Executive, and Super Admin roles.'
+        'Finance Dashboard is restricted exclusively to the Finance Department.'
       );
       router.replace(getDepartmentHome(user.department));
     }
@@ -1057,7 +1051,7 @@ function FinanceHubContent() {
         </div>
         <h2 className="text-xl font-black text-[#053229]">Access Restricted</h2>
         <p className="text-xs text-[#355E58] max-w-sm mt-1 mb-4">
-          Finance Hub is restricted exclusively to Finance, HR, Executive, and Super Admin roles. Redirecting...
+          Finance Hub is restricted exclusively to the Finance Department. Redirecting...
         </p>
         <div className="w-6 h-6 border-2 border-[#053229] border-t-transparent rounded-full animate-spin mx-auto" />
       </div>

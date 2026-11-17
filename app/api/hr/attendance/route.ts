@@ -124,16 +124,23 @@ export async function POST(req: NextRequest) {
     const supabaseAdmin = getSupabaseAdmin();
 
     if (Array.isArray(body.records)) {
-      // Bulk update
+      // Bulk update (HR adjusting multiple/all staff punches)
       const dbPayloads: any[] = [];
       for (const rec of body.records) {
         if (!rec.user_id || !rec.date) continue;
         const key = `${rec.user_id}_${rec.date}`;
-        const updatedRec = {
+        const updatedRec: AttendanceRecord = {
           ...allRecords[key],
           ...rec,
           id: key,
           status: rec.status || 'present',
+          check_in: rec.check_in !== undefined ? rec.check_in : (allRecords[key]?.check_in || '09:30 AM'),
+          check_out: rec.check_out !== undefined ? rec.check_out : (allRecords[key]?.check_out || '06:30 PM'),
+          location: rec.location || allRecords[key]?.location || 'Studio',
+          notes: rec.notes !== undefined ? rec.notes : (allRecords[key]?.notes || ''),
+          is_late: rec.is_late ?? allRecords[key]?.is_late ?? false,
+          system_remarks: rec.system_remarks || allRecords[key]?.system_remarks || '',
+          updated_by: rec.updated_by || body.updated_by || 'hr_manager',
           updated_at: now,
         };
         allRecords[key] = updatedRec;
@@ -141,11 +148,13 @@ export async function POST(req: NextRequest) {
           id: key,
           user_id: rec.user_id,
           work_date: rec.date,
-          status: (rec.status || 'present').toUpperCase(),
-          clock_in: rec.check_in,
-          clock_out: rec.check_out,
-          location: rec.location || 'Studio',
-          notes: rec.notes || '',
+          status: (updatedRec.status || 'present').toUpperCase(),
+          clock_in: updatedRec.check_in,
+          clock_out: updatedRec.check_out,
+          location: updatedRec.location,
+          notes: updatedRec.notes,
+          is_late: updatedRec.is_late,
+          system_remarks: updatedRec.system_remarks,
           updated_at: now,
         });
       }
@@ -159,7 +168,7 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      return NextResponse.json({ success: true, count: body.records.length });
+      return NextResponse.json({ success: true, count: dbPayloads.length, records: dbPayloads });
     }
 
     // Single record update
@@ -177,8 +186,8 @@ export async function POST(req: NextRequest) {
       user_id,
       date,
       status: status || 'present',
-      check_in: check_in || allRecords[key]?.check_in || '09:30 AM',
-      check_out: check_out || allRecords[key]?.check_out || '06:30 PM',
+      check_in: check_in !== undefined ? check_in : (allRecords[key]?.check_in || '09:30 AM'),
+      check_out: check_out !== undefined ? check_out : (allRecords[key]?.check_out || '06:30 PM'),
       location: location || allRecords[key]?.location || 'Studio',
       project_id: project_id || allRecords[key]?.project_id,
       notes: notes !== undefined ? notes : (allRecords[key]?.notes || ''),

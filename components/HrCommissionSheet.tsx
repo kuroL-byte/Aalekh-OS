@@ -1,0 +1,1178 @@
+'use client';
+
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createClient } from '@/lib/supabaseClient';
+import {
+  PROJECT_HIGHLIGHTS_EVENT,
+  ProjectHighlightMap,
+  getHighlightTheme,
+  getProjectHighlights,
+} from '@/lib/projectHighlights';
+
+interface ColumnDef {
+  id: string;
+  label: string;
+  minWidth: string;
+  align?: 'left' | 'center' | 'right';
+  locked?: boolean;
+  isCustom?: boolean;
+  type?: 'text' | 'number' | 'date';
+}
+
+interface SortRule {
+  columnId: string;
+  field?: string;
+  direction: 'asc' | 'desc';
+}
+
+const getRuleColumnId = (rule?: SortRule | null): string => rule?.columnId || rule?.field || '';
+
+const PRIORITY_WEIGHTS: Record<string, number> = {
+  critical: 40,
+  urgent: 30,
+  important: 20,
+  other: 10,
+};
+
+const PROBABILITY_WEIGHTS: Record<string, number> = {
+  high: 30,
+  medium: 20,
+  low: 10,
+};
+
+const STATUS_WEIGHTS: Record<string, number> = {
+  wip: 60,
+  lead: 50,
+  enq: 40,
+  ref: 30,
+  completed: 20,
+  shelfed: 10,
+};
+
+const TYPOLOGY_WEIGHTS: Record<string, number> = {
+  turnkey: 50,
+  'turn-key': 50,
+  epc: 40,
+  architectural: 30,
+  'self redev': 20,
+  'self-re-development': 20,
+  'self-re-dev': 20,
+  pmc: 10,
+};
+
+const DEFAULT_SORT_RULES: SortRule[] = [
+  { columnId: 'company_name', field: 'company_name', direction: 'asc' },
+];
+
+const ALL_TIE_BREAKER_COLUMNS: SortRule[] = [
+  { columnId: 'priority', field: 'priority', direction: 'desc' },
+  { columnId: 'probability', field: 'probability', direction: 'desc' },
+  { columnId: 'status', field: 'status', direction: 'desc' },
+  { columnId: 'ticket_size', field: 'ticket_size', direction: 'desc' },
+  { columnId: 'typology', field: 'typology', direction: 'desc' },
+  { columnId: 'company_name', field: 'company_name', direction: 'asc' },
+  { columnId: 'project_name', field: 'project_name', direction: 'asc' },
+  { columnId: 'project_owner', field: 'project_owner', direction: 'asc' },
+  { columnId: 'referred_by', field: 'referred_by', direction: 'asc' },
+  { columnId: 'team_value', field: 'team_value', direction: 'desc' },
+  { columnId: 'sr_no', field: 'sr_no', direction: 'asc' },
+  { columnId: 'created_at', field: 'created_at', direction: 'desc' },
+];
+import { formatISTTime } from '@/lib/shiftGovernance';
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  Building2,
+  Columns3,
+  Eye,
+  EyeOff,
+  FileSpreadsheet,
+  Filter,
+  Loader2,
+  Pin,
+  PinOff,
+  RotateCcw,
+  Search,
+  Table as TableIcon,
+  User,
+  X,
+} from 'lucide-react';
+
+interface SheetRow {
+  id: string;
+  company_name: string;
+  project_name: string;
+  referred_by: string;
+  probability: string;
+  priority: string;
+  status: string;
+  typology: string;
+  ticket_size: number;
+  project_owner: string;
+  team: string;
+  team_value: number;
+  sr_no?: string;
+  created_at: string;
+  last_updated_at?: string | null;
+  has_unread_ceo_update?: boolean;
+}
+
+interface SheetNote {
+  id: string;
+  project_id: string;
+  content: string;
+  author_name: string;
+  category?: string;
+  created_at: string;
+}
+
+const SHEET_DEFAULT_COLUMNS: ColumnDef[] = [
+  { id: 'company_name', label: 'Company Name', minWidth: '170px', align: 'left', locked: true },
+  { id: 'project_name', label: 'Project', minWidth: '260px', align: 'left', locked: true },
+  { id: 'sr_no', label: 'Sr. No.', minWidth: '90px', align: 'center' },
+  { id: 'referred_by', label: 'Referred by', minWidth: '160px', align: 'left' },
+  { id: 'probability', label: 'Probability', minWidth: '130px', align: 'center' },
+  { id: 'priority', label: 'Priority', minWidth: '130px', align: 'center' },
+  { id: 'status', label: 'Status', minWidth: '120px', align: 'center' },
+  { id: 'typology', label: 'Typology', minWidth: '150px', align: 'center' },
+  { id: 'ticket_size', label: 'Ticket Size', minWidth: '140px', align: 'right' },
+  { id: 'project_owner', label: 'Project Owner', minWidth: '130px', align: 'center' },
+  { id: 'team_value', label: 'Team', minWidth: '170px', align: 'left' },
+  { id: 'created_at', label: 'Date Added', minWidth: '130px', align: 'center' },
+];
+
+const INITIAL_SHEET_VISIBLE_COLS = [
+  'company_name',
+  'project_name',
+  'referred_by',
+  'probability',
+  'priority',
+  'status',
+  'typology',
+  'ticket_size',
+  'project_owner',
+  'team_value',
+];
+
+export default function HrCommissionSheet() {
+  const supabase = useMemo(() => createClient(), []);
+
+  const [rows, setRows] = useState<SheetRow[]>([]);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [columns, setColumns] = useState<ColumnDef[]>(SHEET_DEFAULT_COLUMNS);
+  const [visibleColumnIds, setVisibleColumnIds] = useState<string[]>(INITIAL_SHEET_VISIBLE_COLS);
+  const [customFieldValues, setCustomFieldValues] = useState<Record<string, string>>({});
+  const [isColumnLocked, setIsColumnLocked] = useState<boolean>(true);
+  const [isTicketSizeHidden, setIsTicketSizeHidden] = useState<boolean>(false);
+
+  const [sortRules, setSortRules] = useState<SortRule[]>(DEFAULT_SORT_RULES);
+  const [columnFilters, setColumnFilters] = useState<Record<string, string>>({});
+  const [isColumnMenuOpen, setIsColumnMenuOpen] = useState<boolean>(false);
+  const columnMenuRef = useRef<HTMLDivElement | null>(null);
+
+  const [highlights, setHighlights] = useState<ProjectHighlightMap>({});
+
+  // Viewable Project Drawer State
+  const [viewProject, setViewProject] = useState<SheetRow | null>(null);
+  const [viewNotes, setViewNotes] = useState<SheetNote[]>([]);
+  const [loadingViewNotes, setLoadingViewNotes] = useState<boolean>(false);
+
+  // Sync pastel highlights
+  useEffect(() => {
+    const syncHighlights = () => setHighlights(getProjectHighlights());
+    syncHighlights();
+    window.addEventListener(PROJECT_HIGHLIGHTS_EVENT, syncHighlights);
+    return () => window.removeEventListener(PROJECT_HIGHLIGHTS_EVENT, syncHighlights);
+  }, []);
+
+  // Sync custom columns / overrides from localStorage if present
+  useEffect(() => {
+    try {
+      const savedDeletedRaw = localStorage.getItem('ceo_matrix_deleted_columns');
+      const deletedSet = new Set<string>(savedDeletedRaw ? JSON.parse(savedDeletedRaw) : []);
+      const savedOverridesRaw = localStorage.getItem('ceo_matrix_column_overrides');
+      const overrides: Record<string, Partial<ColumnDef>> = savedOverridesRaw
+        ? JSON.parse(savedOverridesRaw)
+        : {};
+      const savedColsRaw = localStorage.getItem('ceo_matrix_custom_columns');
+      const customCols: ColumnDef[] = savedColsRaw ? JSON.parse(savedColsRaw) : [];
+
+      setColumns((prev) => {
+        const base = prev.filter((c) => !deletedSet.has(c.id));
+        const existingIds = new Set(base.map((c) => c.id));
+        const extra = Array.isArray(customCols)
+          ? customCols.filter((c) => !existingIds.has(c.id) && !deletedSet.has(c.id))
+          : [];
+        return [...base, ...extra].map((c) => (overrides[c.id] ? { ...c, ...overrides[c.id] } : c));
+      });
+
+      const savedVals = localStorage.getItem('ceo_matrix_custom_field_values');
+      if (savedVals) setCustomFieldValues(JSON.parse(savedVals));
+
+      const savedVisible = localStorage.getItem('ceo_matrix_visible_columns');
+      if (savedVisible) {
+        const parsed = JSON.parse(savedVisible);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setVisibleColumnIds(parsed.filter((id: string) => !deletedSet.has(id)));
+        }
+      }
+    } catch {
+      // ignore local storage errors
+    }
+  }, []);
+
+  // Close column menu outside click
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      if (columnMenuRef.current && !columnMenuRef.current.contains(e.target as Node)) {
+        setIsColumnMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
+
+  const fetchSheetData = async () => {
+    setLoading(true);
+    try {
+      const { data } = await supabase
+        .from('ceo_pipeline_projects')
+        .select('*')
+        .order('created_at', { ascending: true });
+
+      if (data) {
+        const enriched = data.map((d: any) => ({
+          ...d,
+          company_name:
+            d.company_name !== undefined && d.company_name !== null
+              ? d.company_name
+              : d.project_name?.includes('Croda')
+              ? 'Croda'
+              : d.project_name?.includes('MAN')
+              ? 'MAN Group'
+              : '',
+        }));
+        setRows(enriched as SheetRow[]);
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchSheetData();
+
+    const channel = supabase
+      .channel('hr_viewable_commission_sheet')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'ceo_pipeline_projects' },
+        () => {
+          fetchSheetData();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [supabase]);
+
+  // Fetch notes when inspecting a project in the viewable drawer
+  useEffect(() => {
+    if (!viewProject?.id) return;
+    let cancelled = false;
+    async function loadNotes() {
+      setLoadingViewNotes(true);
+      try {
+        const { data } = await supabase
+          .from('project_notes')
+          .select('*')
+          .eq('project_id', viewProject!.id)
+          .order('created_at', { ascending: false });
+        if (!cancelled) {
+          setViewNotes((data as SheetNote[]) || []);
+        }
+      } catch {
+        if (!cancelled) setViewNotes([]);
+      } finally {
+        if (!cancelled) setLoadingViewNotes(false);
+      }
+    }
+    loadNotes();
+    return () => {
+      cancelled = true;
+    };
+  }, [viewProject, supabase]);
+
+  const parseTeamMembers = (teamStr?: string): string[] => {
+    if (!teamStr) return [];
+    return teamStr
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+  };
+
+  const visibleColumns = useMemo(() => {
+    return columns.filter((col) => visibleColumnIds.includes(col.id));
+  }, [columns, visibleColumnIds]);
+
+  const uniqueValuesByCol = useMemo(() => {
+    const map: Record<string, string[]> = {};
+    ['probability', 'priority', 'status', 'typology', 'project_owner'].forEach((field) => {
+      const vals = Array.from(
+        new Set(rows.map((r) => String((r as any)[field] || '').trim()).filter(Boolean))
+      ).sort();
+      map[field] = vals;
+    });
+    const teamVals = Array.from(
+      new Set(rows.flatMap((r) => parseTeamMembers(r.team)))
+    ).sort();
+    map['team_value'] = teamVals;
+    return map;
+  }, [rows]);
+
+  const filteredRows = useMemo(() => {
+    return rows.filter((item) => {
+      for (const [colKey, termRaw] of Object.entries(columnFilters)) {
+        const term = termRaw.trim();
+        if (!term || term === '__ALL__') continue;
+
+        if (colKey === 'team_value') {
+          const members = parseTeamMembers(item.team);
+          if (!members.some((m) => m.toLowerCase() === term.toLowerCase())) {
+            return false;
+          }
+        } else if (
+          colKey === 'company_name' ||
+          colKey === 'project_name' ||
+          colKey === 'referred_by'
+        ) {
+          const val = String((item as any)[colKey] || '').toLowerCase();
+          if (!val.includes(term.toLowerCase())) return false;
+        } else {
+          const val = String(
+            (item as any)[colKey] ?? customFieldValues[`${item.id}_${colKey}`] ?? ''
+          ).trim();
+          if (val.toLowerCase() !== term.toLowerCase()) return false;
+        }
+      }
+      return true;
+    });
+  }, [rows, columnFilters, customFieldValues]);
+
+  const getSortWeightOrValue = (columnId: string, val: any): number | string => {
+    if (val === undefined || val === null) return '';
+    const str = String(val).trim();
+    if (!str) return '';
+    const lower = str.toLowerCase();
+    if (columnId === 'priority') return PRIORITY_WEIGHTS[lower] ?? 1;
+    if (columnId === 'probability') return PROBABILITY_WEIGHTS[lower] ?? 1;
+    if (columnId === 'status') return STATUS_WEIGHTS[lower] ?? 1;
+    if (columnId === 'typology') return TYPOLOGY_WEIGHTS[lower] ?? 1;
+    if (columnId === 'ticket_size' || columnId === 'team_value') {
+      return isNaN(Number(str)) ? 0 : Number(str);
+    }
+    if (columnId === 'created_at') return new Date(str).getTime() || 0;
+    return str;
+  };
+
+  const sortedRows = useMemo(() => {
+    const effectiveSortRules: SortRule[] = [
+      ...sortRules,
+      ...ALL_TIE_BREAKER_COLUMNS.filter(
+        (tb) => !sortRules.some((sr) => getRuleColumnId(sr) === tb.columnId)
+      ),
+    ];
+
+    return [...filteredRows].sort((a, b) => {
+      for (const rule of effectiveSortRules) {
+        const colId = getRuleColumnId(rule);
+        if (!colId) continue;
+
+        const rawA = (a as any)[colId] ?? customFieldValues[`${a.id}_${colId}`];
+        const rawB = (b as any)[colId] ?? customFieldValues[`${b.id}_${colId}`];
+
+        const isEmptyA = rawA === undefined || rawA === null || String(rawA).trim() === '';
+        const isEmptyB = rawB === undefined || rawB === null || String(rawB).trim() === '';
+
+        if (isEmptyA && !isEmptyB) return 1;
+        if (!isEmptyA && isEmptyB) return -1;
+        if (isEmptyA && isEmptyB) continue;
+
+        const valA = getSortWeightOrValue(colId, rawA);
+        const valB = getSortWeightOrValue(colId, rawB);
+
+        if (typeof valA === 'number' && typeof valB === 'number') {
+          if (valA !== valB) return rule.direction === 'desc' ? valB - valA : valA - valB;
+        } else {
+          const cmp = String(valA).localeCompare(String(valB), undefined, {
+            sensitivity: 'base',
+            numeric: true,
+          });
+          if (cmp !== 0) return rule.direction === 'desc' ? -cmp : cmp;
+        }
+      }
+      return 0;
+    });
+  }, [filteredRows, sortRules, customFieldValues]);
+
+  const handleToggleSort = (colId: string) => {
+    setSortRules((prev) => {
+      const current = prev[0];
+      const currentId = getRuleColumnId(current);
+      if (currentId === colId) {
+        return [
+          {
+            columnId: colId,
+            field: colId,
+            direction: current.direction === 'asc' ? 'desc' : 'asc',
+          },
+        ];
+      }
+      return [{ columnId: colId, field: colId, direction: 'asc' }];
+    });
+  };
+
+  const getColumnStickyStyle = (colId: string) => {
+    if (!isColumnLocked) return { isSticky: false, left: 0, isBorder: false };
+    const visibleIndex = visibleColumns.findIndex((c) => c.id === colId);
+    if (visibleIndex === -1) return { isSticky: false, left: 0, isBorder: false };
+
+    const isLockedCol = colId === 'company_name' || colId === 'project_name';
+    if (!isLockedCol) return { isSticky: false, left: 0, isBorder: false };
+
+    let leftOffset = 48;
+    for (let i = 0; i < visibleIndex; i++) {
+      const prevCol = visibleColumns[i];
+      if (prevCol.id === 'company_name' || prevCol.id === 'project_name') {
+        leftOffset += prevCol.id === 'company_name' ? 170 : 260;
+      }
+    }
+
+    const nextCol = visibleColumns[visibleIndex + 1];
+    const isLastLocked =
+      !nextCol || !(nextCol.id === 'company_name' || nextCol.id === 'project_name');
+
+    return { isSticky: true, left: leftOffset, isBorder: isLastLocked };
+  };
+
+  const formatINR = (val: number) =>
+    new Intl.NumberFormat('en-IN', {
+      style: 'currency',
+      currency: 'INR',
+      maximumFractionDigits: 0,
+    }).format(val || 0);
+
+  const getProbabilityBadge = (prob: string) => {
+    switch (prob) {
+      case 'High':
+        return 'bg-[#0f6b43] text-white border-transparent';
+      case 'Medium':
+        return 'bg-[#1b72e8] text-white border-transparent';
+      case 'Low':
+        return 'bg-[#d93025] text-white border-transparent';
+      default:
+        return 'bg-zinc-50 text-zinc-400 border-zinc-200';
+    }
+  };
+
+  const getPriorityBadge = (prio: string) => {
+    switch (prio) {
+      case 'Critical':
+        return 'bg-[#a50e0e] text-white';
+      case 'Urgent':
+        return 'bg-[#fce8e6] text-[#c5221f] border border-[#ea4335]/30 font-bold';
+      case 'Important':
+        return 'bg-[#fef7e0] text-[#b06000] border border-[#f9ab00]/40 font-bold';
+      case 'Other':
+        return 'bg-zinc-100 text-zinc-700 font-bold';
+      default:
+        return 'bg-zinc-50 text-zinc-400 border-zinc-200';
+    }
+  };
+
+  const getStatusBadge = (status: string) => {
+    switch (status) {
+      case 'Lead':
+        return 'bg-[#fef3d6] text-[#b06000] font-bold border border-[#f9ab00]/40';
+      case 'WIP':
+        return 'bg-[#e6f4ea] text-[#137333] font-bold border border-[#34a853]/40';
+      case 'ENQ':
+        return 'bg-[#f3e8fd] text-[#7627bb] font-bold border border-[#9334e6]/30';
+      case 'REF':
+        return 'bg-[#e0f2fe] text-[#0369a1] font-bold border border-[#0284c7]/30';
+      case 'Completed':
+        return 'bg-[#053229] text-[#E1D4C2] font-bold';
+      case 'Shelfed':
+        return 'bg-zinc-200 text-zinc-600 font-bold';
+      default:
+        return 'bg-zinc-50 text-zinc-400 border-zinc-200';
+    }
+  };
+
+  const getTypologyBadge = (typ: string) => {
+    switch (typ) {
+      case 'Turnkey':
+        return 'bg-[#e6f4ea] text-[#137333] border border-[#34a853]/30';
+      case 'EPC':
+        return 'bg-[#e8f0fe] text-[#1967d2] border border-[#4285f4]/30';
+      case 'Architectural':
+        return 'bg-[#f3e8fd] text-[#7627bb] border border-[#9334e6]/30';
+      case 'Self Redev':
+        return 'bg-[#fce8e6] text-[#c5221f] border border-[#ea4335]/30';
+      case 'PMC':
+        return 'bg-[#fef7e0] text-[#b06000] border border-[#f9ab00]/30';
+      default:
+        return 'bg-zinc-50 text-zinc-400 border-zinc-200';
+    }
+  };
+
+  const getOwnerBadge = (owner: string) => {
+    switch (owner) {
+      case 'Sarang':
+        return 'bg-[#0f6b43] text-white font-bold';
+      case 'Jayesh':
+        return 'bg-[#1a1a1a] text-white font-bold';
+      case 'Anagh':
+        return 'bg-[#355E58] text-[#E1D4C2] font-bold';
+      default:
+        return 'bg-zinc-100 text-zinc-600 border-zinc-200';
+    }
+  };
+
+  const hasFilters = Object.values(columnFilters).some((v) => v && v !== '__ALL__');
+
+  const renderCell = (row: SheetRow, colId: string) => {
+    switch (colId) {
+      case 'company_name':
+        return (
+          <span className="font-bold text-[#053229] truncate block">
+            {row.company_name || '—'}
+          </span>
+        );
+
+      case 'project_name':
+        return (
+          <button
+            type="button"
+            onClick={() => setViewProject(row)}
+            className="w-full text-left font-semibold text-[#053229] hover:text-emerald-700 hover:underline cursor-pointer truncate flex items-center justify-between gap-2"
+            title="Click to inspect project details"
+          >
+            <span className="truncate">{row.project_name || 'Untitled Commission'}</span>
+          </button>
+        );
+
+      case 'referred_by':
+        return <span className="text-[#355E58] truncate block">{row.referred_by || '—'}</span>;
+
+      case 'probability':
+        return (
+          <span
+            className={`inline-block px-3 py-1 rounded-full text-[11px] font-black border ${getProbabilityBadge(
+              row.probability
+            )}`}
+          >
+            {row.probability || '—'}
+          </span>
+        );
+
+      case 'priority':
+        return (
+          <span
+            className={`inline-block px-3 py-1 rounded-md text-[11px] font-black ${getPriorityBadge(
+              row.priority
+            )}`}
+          >
+            {row.priority || '—'}
+          </span>
+        );
+
+      case 'status':
+        return (
+          <span
+            className={`inline-block px-3 py-1 rounded-md text-[11px] font-black ${getStatusBadge(
+              row.status
+            )}`}
+          >
+            {row.status || '—'}
+          </span>
+        );
+
+      case 'typology':
+        return (
+          <span
+            className={`inline-block px-3 py-1 rounded-md text-[11px] font-black ${getTypologyBadge(
+              row.typology
+            )}`}
+          >
+            {row.typology || '—'}
+          </span>
+        );
+
+      case 'ticket_size':
+        return (
+          <span className="font-mono font-semibold text-[#053229] block text-right">
+            {isTicketSizeHidden ? '••••••••' : row.ticket_size ? formatINR(row.ticket_size) : '—'}
+          </span>
+        );
+
+      case 'project_owner':
+        return (
+          <span
+            className={`inline-block px-3 py-1 rounded-md text-[11px] font-black ${getOwnerBadge(
+              row.project_owner
+            )}`}
+          >
+            {row.project_owner || '—'}
+          </span>
+        );
+
+      case 'team_value': {
+        const members = parseTeamMembers(row.team);
+        const headcount = row.team_value || members.length;
+        return (
+          <div className="flex items-center gap-1.5">
+            <span
+              className={`w-5 h-5 shrink-0 rounded-full font-mono text-[10px] font-bold flex items-center justify-center ${
+                members.length > 0
+                  ? 'bg-[#053229] text-[#E1D4C2]'
+                  : 'bg-zinc-100 border border-zinc-200 text-zinc-400'
+              }`}
+            >
+              {headcount || 0}
+            </span>
+            <div className="flex items-center gap-1 flex-wrap min-w-0 max-w-[200px]">
+              {members.length === 0 ? (
+                <span className="text-[11px] text-zinc-400">—</span>
+              ) : (
+                <>
+                  {members.slice(0, 2).map((mem) => (
+                    <span
+                      key={mem}
+                      className="inline-flex items-center bg-[#FAF8F5] border border-[#A78D78]/30 text-[#053229] text-[10px] font-bold px-1.5 py-0.5 rounded-md truncate max-w-[85px]"
+                      title={mem}
+                    >
+                      {mem}
+                    </span>
+                  ))}
+                  {members.length > 2 && (
+                    <span
+                      className="text-[9px] font-mono font-bold text-[#355E58] bg-[#053229]/5 border border-[#A78D78]/20 px-1 py-0.5 rounded"
+                      title={members.slice(2).join(', ')}
+                    >
+                      +{members.length - 2}
+                    </span>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        );
+      }
+
+      case 'sr_no':
+        return <span className="font-mono font-bold text-zinc-700">{row.sr_no || '—'}</span>;
+
+      case 'created_at':
+        return (
+          <span className="font-mono text-[11px] text-zinc-500">
+            {row.created_at
+              ? new Date(row.created_at).toLocaleDateString('en-IN', {
+                  day: '2-digit',
+                  month: 'short',
+                  year: 'numeric',
+                })
+              : '—'}
+          </span>
+        );
+
+      default: {
+        const val = customFieldValues[`${row.id}_${colId}`];
+        return <span className="text-xs text-zinc-800">{val || '—'}</span>;
+      }
+    }
+  };
+
+  return (
+    <div className="space-y-4 animate-in fade-in duration-150">
+      {/* SHEET HEADER & TOOLBAR */}
+      <div className="glass-card rounded-2xl overflow-hidden">
+        <div className="bg-white/80 dark:bg-white/5 border-b border-[#053229]/10 dark:border-white/10 p-3.5 md:px-5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <TableIcon className="w-4 h-4 text-[#053229] dark:text-[#10b981]" />
+            <h2 className="text-sm font-bold text-[#053229] dark:text-white tracking-tight">
+              Master Commission Matrix
+            </h2>
+            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#053229] text-[#E1D4C2] dark:bg-[#10b981]/20 dark:text-[#10b981] border border-[#10b981]/30 flex items-center gap-1">
+              <FileSpreadsheet className="w-3 h-3" />
+              Viewable Sheet
+            </span>
+            <span className="text-[11px] font-mono text-[#355E58] dark:text-[#BCDDDC] bg-[#FAF8F5] dark:bg-white/10 px-2 py-0.5 rounded border border-[#A78D78]/20">
+              {sortedRows.length} Rows
+            </span>
+
+            {hasFilters && (
+              <button
+                type="button"
+                onClick={() => setColumnFilters({})}
+                className="text-[11px] text-red-600 font-bold hover:underline flex items-center gap-1 cursor-pointer ml-1"
+              >
+                <RotateCcw className="w-3 h-3" /> Reset Filters
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsTicketSizeHidden((p) => !p)}
+              className="px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border border-[#A78D78]/30 bg-white dark:bg-white/10 text-[#053229] dark:text-[#E1D4C2] hover:bg-[#FAF8F5] cursor-pointer skeuo-btn"
+            >
+              {isTicketSizeHidden ? (
+                <>
+                  <Eye className="w-3.5 h-3.5 text-[#10b981]" />
+                  <span>Show Ticket Size</span>
+                </>
+              ) : (
+                <>
+                  <EyeOff className="w-3.5 h-3.5 text-[#A78D78]" />
+                  <span>Hide Ticket Size</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsColumnLocked((p) => !p)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer border skeuo-btn ${
+                isColumnLocked
+                  ? 'bg-[#053229] text-[#E1D4C2] border-[#053229]'
+                  : 'bg-white text-[#355E58] border-[#A78D78]/30 hover:bg-[#FAF8F5]'
+              }`}
+              title={
+                isColumnLocked
+                  ? 'Frozen: Company Name & Project stay pinned horizontally'
+                  : 'Unpinned: All columns scroll together'
+              }
+            >
+              {isColumnLocked ? (
+                <>
+                  <Pin className="w-3.5 h-3.5 text-[#72B0AB]" />
+                  <span>Columns Pinned</span>
+                </>
+              ) : (
+                <>
+                  <PinOff className="w-3.5 h-3.5 text-[#A78D78]" />
+                  <span>Pin Columns</span>
+                </>
+              )}
+            </button>
+
+            {/* Columns Visibility Picker */}
+            <div className="relative" ref={columnMenuRef}>
+              <button
+                type="button"
+                onClick={() => setIsColumnMenuOpen((p) => !p)}
+                className="px-3 py-1.5 rounded-xl text-xs font-bold border border-[#A78D78]/30 bg-white dark:bg-white/10 text-[#053229] dark:text-[#E1D4C2] hover:bg-[#FAF8F5] flex items-center gap-1.5 cursor-pointer skeuo-btn"
+              >
+                <Columns3 className="w-3.5 h-3.5 text-[#72B0AB]" />
+                <span>
+                  Columns ({visibleColumnIds.length}/{columns.length})
+                </span>
+              </button>
+
+              {isColumnMenuOpen && (
+                <div className="absolute right-0 top-full mt-2 w-60 glass-panel rounded-2xl shadow-2xl z-50 p-3 space-y-2">
+                  <div className="text-[10px] font-mono uppercase font-bold text-[#355E58] dark:text-[#BCDDDC] border-b border-[#053229]/10 dark:border-white/10 pb-1.5">
+                    Toggle Visible Sheet Columns
+                  </div>
+                  <div className="max-h-60 overflow-y-auto space-y-1">
+                    {columns.map((col) => {
+                      const checked = visibleColumnIds.includes(col.id);
+                      const isLocked = col.id === 'company_name' || col.id === 'project_name';
+                      return (
+                        <label
+                          key={col.id}
+                          className="flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-xs font-semibold cursor-pointer"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            disabled={isLocked}
+                            onChange={() => {
+                              if (isLocked) return;
+                              setVisibleColumnIds((prev) =>
+                                checked ? prev.filter((i) => i !== col.id) : [...prev, col.id]
+                              );
+                            }}
+                            className="rounded border-zinc-300 text-[#053229]"
+                          />
+                          <span className="truncate">{col.label}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* SHEET GRID */}
+        {loading ? (
+          <div className="py-20 flex items-center justify-center gap-2 text-xs font-mono text-[#355E58]">
+            <Loader2 className="w-5 h-5 animate-spin text-[#10b981]" />
+            <span>Loading Master Commission Viewable Sheet...</span>
+          </div>
+        ) : (
+          <div className="overflow-x-auto max-h-[680px]">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead className="sticky top-0 z-30">
+                {/* Header Labels */}
+                <tr className="bg-[#FDF4C4] border-b border-[#A78D78]/30 text-[#053229] text-[11px] font-black uppercase tracking-wider select-none">
+                  <th
+                    style={{ width: '48px', minWidth: '48px', maxWidth: '48px' }}
+                    className="py-2.5 px-2 text-center border-r border-[#A78D78]/20 sticky left-0 z-30 bg-[#FDF4C4]"
+                  >
+                    #
+                  </th>
+                  {visibleColumns.map((colDef) => {
+                    const stickyStyle = getColumnStickyStyle(colDef.id);
+                    const activeRule = sortRules[0];
+                    const isSorted = getRuleColumnId(activeRule) === colDef.id;
+                    return (
+                      <th
+                        key={colDef.id}
+                        style={{
+                          minWidth: colDef.minWidth,
+                          ...(stickyStyle.isSticky
+                            ? {
+                                left: `${stickyStyle.left}px`,
+                                width:
+                                  colDef.id === 'company_name'
+                                    ? '170px'
+                                    : colDef.id === 'project_name'
+                                    ? '260px'
+                                    : colDef.minWidth,
+                              }
+                            : {}),
+                        }}
+                        className={`py-2.5 px-3 bg-[#FDF4C4] border-r border-[#A78D78]/15 ${
+                          stickyStyle.isSticky ? 'sticky z-30' : ''
+                        } ${
+                          stickyStyle.isBorder
+                            ? 'border-r-2 border-[#A78D78]/40 shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)]'
+                            : ''
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleToggleSort(colDef.id)}
+                          className="w-full flex items-center justify-between gap-1.5 cursor-pointer hover:text-[#355E58]"
+                        >
+                          <span className="truncate">{colDef.label}</span>
+                          {isSorted ? (
+                            activeRule.direction === 'asc' ? (
+                              <ArrowUp className="w-3 h-3 shrink-0 text-[#053229]" />
+                            ) : (
+                              <ArrowDown className="w-3 h-3 shrink-0 text-[#053229]" />
+                            )
+                          ) : (
+                            <ArrowUpDown className="w-3 h-3 shrink-0 opacity-35" />
+                          )}
+                        </button>
+                      </th>
+                    );
+                  })}
+                </tr>
+
+                {/* Quick Filter Row */}
+                <tr className="bg-[#FAF8F5] border-b border-[#A78D78]/25 text-[11px]">
+                  <th className="py-1.5 px-2 text-center border-r border-[#A78D78]/15 sticky left-0 z-30 bg-[#FAF8F5]">
+                    <Filter className="w-3 h-3 text-[#A78D78] mx-auto" />
+                  </th>
+                  {visibleColumns.map((colDef) => {
+                    const stickyStyle = getColumnStickyStyle(colDef.id);
+                    const val = columnFilters[colDef.id] || '';
+                    const isSelectCol = [
+                      'probability',
+                      'priority',
+                      'status',
+                      'typology',
+                      'project_owner',
+                      'team_value',
+                    ].includes(colDef.id);
+
+                    return (
+                      <th
+                        key={`filter-${colDef.id}`}
+                        style={{
+                          minWidth: colDef.minWidth,
+                          ...(stickyStyle.isSticky ? { left: `${stickyStyle.left}px` } : {}),
+                        }}
+                        className={`py-1.5 px-2 bg-[#FAF8F5] border-r border-[#A78D78]/15 font-normal ${
+                          stickyStyle.isSticky ? 'sticky z-30' : ''
+                        } ${stickyStyle.isBorder ? 'border-r-2 border-[#A78D78]/40' : ''}`}
+                      >
+                        {isSelectCol ? (
+                          <select
+                            value={val}
+                            onChange={(e) =>
+                              setColumnFilters((prev) => ({
+                                ...prev,
+                                [colDef.id]: e.target.value,
+                              }))
+                            }
+                            className="w-full px-2 py-1 rounded-lg border border-[#A78D78]/25 bg-white text-[11px] font-semibold text-[#053229] focus:outline-none cursor-pointer"
+                          >
+                            <option value="">All</option>
+                            {(uniqueValuesByCol[colDef.id] || []).map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            type="text"
+                            value={val}
+                            onChange={(e) =>
+                              setColumnFilters((prev) => ({
+                                ...prev,
+                                [colDef.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="Filter..."
+                            className="w-full px-2 py-1 rounded-lg border border-[#A78D78]/25 bg-white text-[11px] text-[#053229] focus:outline-none placeholder:text-zinc-400"
+                          />
+                        )}
+                      </th>
+                    );
+                  })}
+                </tr>
+              </thead>
+
+              <tbody className="divide-y divide-[#A78D78]/15 bg-white">
+                {sortedRows.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={visibleColumns.length + 1}
+                      className="py-12 text-center text-xs text-[#355E58]"
+                    >
+                      No project commissions match your current filter.
+                    </td>
+                  </tr>
+                ) : (
+                  sortedRows.map((row, rIdx) => {
+                    const hlId = highlights[String(row.id)] || 'none';
+                    const hlTheme = getHighlightTheme(hlId);
+                    const isHighlighted = hlId !== 'none';
+
+                    return (
+                      <tr
+                        key={row.id}
+                        style={isHighlighted ? { backgroundColor: hlTheme.rowBgHex } : undefined}
+                        className={`transition-colors group ${
+                          isHighlighted ? '' : 'hover:bg-[#FAF8F5]'
+                        }`}
+                      >
+                        <td
+                          style={{
+                            width: '48px',
+                            minWidth: '48px',
+                            maxWidth: '48px',
+                            ...(isHighlighted
+                              ? {
+                                  backgroundColor: hlTheme.stickyIndexBgHex,
+                                  color: hlTheme.badgeTextHex,
+                                  borderLeft: `3px solid ${hlTheme.accentHex}`,
+                                }
+                              : {}),
+                          }}
+                          className={`py-2 px-2 text-center border-r border-[#A78D78]/15 font-mono text-[11px] font-bold sticky left-0 z-20 ${
+                            isHighlighted
+                              ? ''
+                              : 'bg-[#FAF8F5] text-[#355E58] group-hover:bg-[#E1D4C2]/40'
+                          }`}
+                        >
+                          {rIdx + 1}
+                        </td>
+
+                        {visibleColumns.map((colDef) => {
+                          const stickyStyle = getColumnStickyStyle(colDef.id);
+                          return (
+                            <td
+                              key={colDef.id}
+                              style={{
+                                minWidth: colDef.minWidth,
+                                ...(isHighlighted ? { backgroundColor: hlTheme.rowBgHex } : {}),
+                                ...(stickyStyle.isSticky
+                                  ? {
+                                      left: `${stickyStyle.left}px`,
+                                      width:
+                                        colDef.id === 'company_name'
+                                          ? '170px'
+                                          : colDef.id === 'project_name'
+                                          ? '260px'
+                                          : colDef.minWidth,
+                                    }
+                                  : {}),
+                              }}
+                              className={`py-2 px-3 ${
+                                isHighlighted ? '' : 'bg-white group-hover:bg-[#FAF8F5]'
+                              } ${stickyStyle.isSticky ? 'sticky z-15' : ''} ${
+                                stickyStyle.isBorder
+                                  ? 'border-r-2 border-[#A78D78]/40 shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)]'
+                                  : ''
+                              } ${
+                                colDef.align === 'center'
+                                  ? 'text-center'
+                                  : colDef.align === 'right'
+                                  ? 'text-right'
+                                  : 'text-left'
+                              }`}
+                            >
+                              {renderCell(row, colDef.id)}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* VIEWABLE PROJECT SUMMARY SLIDE-OVER (No Editing Controls) */}
+      {viewProject && (
+        <div
+          onClick={() => setViewProject(null)}
+          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex justify-end animate-in fade-in duration-150"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg glass-panel h-full shadow-2xl flex flex-col border-l border-white/25 animate-in slide-in-from-right duration-200"
+          >
+            <div className="p-5 border-b border-[#053229]/10 dark:border-white/10 flex items-start justify-between gap-4 shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-10 rounded-xl bg-[#053229] text-[#BCDDDC] font-black text-xs font-mono flex items-center justify-center shrink-0">
+                  {viewProject.sr_no || 'PRJ'}
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-lg font-extrabold text-[#053229] dark:text-white leading-tight">
+                      {viewProject.project_name}
+                    </h3>
+                    <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-bold bg-[#053229]/10 text-[#053229] dark:bg-[#10b981]/20 dark:text-[#10b981]">
+                      Viewable Sheet
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#355E58] dark:text-[#BCDDDC]/80 mt-0.5 flex items-center gap-1">
+                    <Building2 className="w-3 h-3" />
+                    {viewProject.company_name || viewProject.referred_by || 'Client Commission'}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setViewProject(null)}
+                className="p-1.5 rounded-xl hover:bg-black/5 dark:hover:bg-white/10 text-slate-500 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
+              <div className="grid grid-cols-3 gap-3">
+                <div className="p-3 rounded-2xl skeuo-well">
+                  <span className="text-[10px] font-mono uppercase text-[#355E58] block">Value</span>
+                  <div className="text-sm font-black font-mono text-[#053229] dark:text-white mt-0.5">
+                    {isTicketSizeHidden ? '••••••••' : formatINR(viewProject.ticket_size)}
+                  </div>
+                </div>
+                <div className="p-3 rounded-2xl skeuo-well">
+                  <span className="text-[10px] font-mono uppercase text-[#355E58] block">Priority</span>
+                  <div className="text-xs font-extrabold text-[#053229] dark:text-white mt-1">
+                    {viewProject.priority || '—'}
+                  </div>
+                </div>
+                <div className="p-3 rounded-2xl skeuo-well">
+                  <span className="text-[10px] font-mono uppercase text-[#355E58] block">Status</span>
+                  <div className="text-xs font-extrabold text-emerald-700 dark:text-emerald-400 mt-1">
+                    {viewProject.status || '—'}
+                  </div>
+                </div>
+              </div>
+
+              <div className="glass-card rounded-2xl p-4 space-y-2">
+                <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#355E58] block">
+                  Commission Summary
+                </span>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Project Owner:</span>
+                  <strong className="text-[#053229] dark:text-white flex items-center gap-1">
+                    <User className="w-3 h-3 text-[#72B0AB]" />
+                    {viewProject.project_owner || '—'}
+                  </strong>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Typology:</span>
+                  <strong className="text-[#053229] dark:text-white">{viewProject.typology || '—'}</strong>
+                </div>
+                <div className="flex justify-between gap-4">
+                  <span className="text-slate-500 shrink-0">Assigned Team:</span>
+                  <strong className="text-[#053229] dark:text-white text-right">
+                    {viewProject.team || '—'}
+                  </strong>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#355E58]">
+                    Recorded Project Timeline ({viewNotes.length})
+                  </span>
+                </div>
+                {loadingViewNotes ? (
+                  <div className="py-6 text-center text-[#355E58] font-mono text-[11px]">
+                    Loading recorded timeline...
+                  </div>
+                ) : viewNotes.length === 0 ? (
+                  <div className="py-6 text-center text-slate-400 border border-dashed border-[#A78D78]/30 rounded-2xl">
+                    No timeline entries recorded for this commission.
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {viewNotes.map((n) => (
+                      <div
+                        key={n.id}
+                        className="p-3 rounded-2xl bg-white/80 dark:bg-white/5 border border-[#A78D78]/20 space-y-1"
+                      >
+                        <div className="flex items-center justify-between text-[11px]">
+                          <strong className="text-[#053229] dark:text-white">{n.author_name}</strong>
+                          <span className="text-[10px] font-mono text-slate-400">
+                            {formatISTTime(n.created_at, false)}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-700 dark:text-slate-300 whitespace-pre-wrap">
+                          {n.content}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

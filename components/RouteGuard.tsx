@@ -35,7 +35,12 @@ export default function RouteGuard({ children }: { children: React.ReactNode }) 
 
       const allowed = isRouteAllowed(pathname, user.department as any);
       if (!allowed) {
-        studioToast.error('Access Restricted', 'CEO Master Dashboard is restricted exclusively to Executive Leadership.');
+        studioToast.error(
+          'Access Restricted',
+          pathname.startsWith('/finance')
+            ? 'Finance Dashboard is restricted exclusively to the Finance Department.'
+            : 'CEO Master Dashboard is restricted exclusively to Executive Leadership.'
+        );
         router.replace(targetHome);
       }
     }

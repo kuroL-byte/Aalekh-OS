@@ -212,17 +212,21 @@ export default function CommandPalette({
           onClose();
         },
       },
-      {
-        id: 'nav-finance',
-        title: 'Finance & Contracts Hub',
-        subtitle: 'Commercial Invoicing, ARC Contracts & P&L',
-        category: 'Navigation',
-        icon: Landmark,
-        action: () => {
-          router.push('/finance');
-          onClose();
-        },
-      },
+      ...((user?.department || '').toLowerCase().trim() === 'finance'
+        ? [
+            {
+              id: 'nav-finance',
+              title: 'Finance & Contracts Hub',
+              subtitle: 'Commercial Invoicing, ARC Contracts & P&L',
+              category: 'Navigation' as const,
+              icon: Landmark,
+              action: () => {
+                router.push('/finance');
+                onClose();
+              },
+            },
+          ]
+        : []),
       {
         id: 'nav-admin',
         title: 'Admin & Operations',

@@ -88,10 +88,34 @@ export default function MemberAttendanceCalendar({
   const monthStr = `${year}-${String(month + 1).padStart(2, '0')}`;
   const monthName = currentDate.toLocaleString('default', { month: 'long', year: 'numeric' });
 
-  // Active staff filter
+  // Include all non-resigned studio personnel across all departments (CEO, Finance, HR, Architecture, Site, etc.)
   const activeStaff = useMemo(() => {
-    return staffList.filter((s) => s.is_active && s.employment_status !== 'resigned');
+    return staffList.filter((s) => s.employment_status !== 'resigned');
   }, [staffList]);
+
+  const deptOptions = useMemo(() => {
+    const set = new Set<string>([
+      'architecture',
+      'site_engineering',
+      'procurement',
+      'hr',
+      'design',
+      'finance',
+      'admin',
+      'ceo',
+      'executive',
+      'super_admin',
+    ]);
+    activeStaff.forEach((s) => {
+      if (s.department) set.add(s.department.toLowerCase().trim());
+    });
+    return Array.from(set);
+  }, [activeStaff]);
+
+  const canAdjustPunch = useMemo(() => {
+    const d = (currentDepartment || '').toLowerCase().trim();
+    return d === 'hr' || d === 'ceo' || d === 'executive' || d === 'super_admin' || !d;
+  }, [currentDepartment]);
 
   // Selected Team Member for Calendar Inspection
   const [selectedStaffId, setSelectedStaffId] = useState<string>(() => {
@@ -124,9 +148,12 @@ export default function MemberAttendanceCalendar({
   const [activeOnlineUsers, setActiveOnlineUsers] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(false);
 
-  // Quick Adjustment Modal for Selected Day
+  // Quick Adjustment Modal for Any Member & Date (single or studio-wide bulk)
   const [isAdjustModalOpen, setIsAdjustModalOpen] = useState(false);
   const [adjustSaving, setAdjustSaving] = useState(false);
+  const [adjustTargetUserId, setAdjustTargetUserId] = useState<string>('');
+  const [adjustDateStr, setAdjustDateStr] = useState<string>(() => getISTNow().dateStr);
+  const [applyToAllStaff, setApplyToAllStaff] = useState<boolean>(false);
   const [adjustForm, setAdjustForm] = useState({
     status: 'present' as AttendanceRecord['status'],
     check_in: '09:30 AM',
@@ -323,7 +350,14 @@ export default function MemberAttendanceCalendar({
     const isToday = dateStr === todayStr;
     const isOnlineNow = activeOnlineUsers.has(staffId);
 
-    if (leaveInfo) {
+    const isManualHrRecord = Boolean(
+      record &&
+        record.updated_by &&
+        record.updated_by !== 'studio_os_auth' &&
+        record.updated_by !== 'system'
+    );
+
+    if (leaveInfo && !isManualHrRecord) {
       const isHalf = leaveInfo.type.toLowerCase().includes('half');
       if (isHalf) {
         const isSecond = leaveInfo.type.toLowerCase().includes('second');
@@ -355,7 +389,7 @@ export default function MemberAttendanceCalendar({
       };
     }
 
-    if (isSunday) {
+    if (isSunday && !(record && (isManualHrRecord || (record.status && record.status !== 'holiday')))) {
       return {
         tag: 'OFF' as const,
         label: 'Weekly Off',
@@ -376,11 +410,46 @@ export default function MemberAttendanceCalendar({
       const normalizedCheckIn = rawInFormatted !== '—' ? rawInFormatted : '';
       const normalizedCheckOut = rawOutFormatted !== '—' ? rawOutFormatted : '';
 
+      const recStatus = (record.status || 'present').toLowerCase();
+
+      if (recStatus === 'holiday') {
+        return {
+          tag: 'OFF' as const,
+          label: 'Studio Holiday',
+          color: 'bg-zinc-100 text-zinc-600 border-zinc-200',
+          badgeBg: 'bg-zinc-300 text-zinc-700',
+          check_in: '—',
+          check_out: '—',
+          verified: true,
+          is_late: false,
+          is_online: false,
+          notes: record.notes || 'Weekly Off / Studio Holiday',
+        };
+      }
+
+      if (recStatus === 'leave') {
+        return {
+          tag: 'CL' as const,
+          label: 'Authorized Leave',
+          color: 'bg-amber-100 text-amber-900 border-amber-300',
+          badgeBg: 'bg-amber-500 text-white',
+          check_in: '—',
+          check_out: '—',
+          verified: true,
+          is_late: false,
+          is_online: false,
+          notes: record.notes || 'Authorized Leave',
+        };
+      }
+
       // Check late evaluation against 09:30:00 AM IST
-      const isLateArrival = record.is_late || (normalizedCheckIn ? evaluateShiftClockIn(normalizedCheckIn).isLate : false);
+      const isLateArrival =
+        recStatus === 'late' ||
+        Boolean(record.is_late) ||
+        (normalizedCheckIn ? evaluateShiftClockIn(normalizedCheckIn).isLate : false);
       const isCurrentlyOnline = isToday && (isOnlineNow || !normalizedCheckOut);
 
-      const isOt = record.status === 'ot' || (record.notes && record.notes.toLowerCase().includes('overtime'));
+      const isOt = recStatus === 'ot' || (record.notes && record.notes.toLowerCase().includes('overtime'));
       if (isOt) {
         return {
           tag: 'OT' as const,
@@ -396,7 +465,7 @@ export default function MemberAttendanceCalendar({
         };
       }
 
-      if (record.status === 'half_day') {
+      if (recStatus === 'half_day') {
         return {
           tag: 'HD' as const,
           label: 'Half Day',
@@ -411,7 +480,7 @@ export default function MemberAttendanceCalendar({
         };
       }
 
-      if (record.status === 'absent') {
+      if (recStatus === 'absent') {
         return {
           tag: 'A' as const,
           label: 'Absent',
@@ -423,6 +492,36 @@ export default function MemberAttendanceCalendar({
           is_late: false,
           is_online: false,
           notes: record.notes || 'Unexcused Absence',
+        };
+      }
+
+      if (recStatus === 'site') {
+        return {
+          tag: 'S' as const,
+          label: 'On-Site',
+          color: 'bg-teal-100 text-teal-950 border-teal-300',
+          badgeBg: 'bg-teal-600 text-white',
+          check_in: normalizedCheckIn || '09:30 AM',
+          check_out: normalizedCheckOut || (isCurrentlyOnline ? 'In Progress' : '06:30 PM'),
+          verified: true,
+          is_late: isLateArrival,
+          is_online: isCurrentlyOnline,
+          notes: record.notes || 'On-Site Commission Fieldwork',
+        };
+      }
+
+      if (recStatus === 'wfh') {
+        return {
+          tag: 'W' as const,
+          label: 'Work From Home',
+          color: 'bg-indigo-100 text-indigo-950 border-indigo-300',
+          badgeBg: 'bg-indigo-600 text-white',
+          check_in: normalizedCheckIn || '09:30 AM',
+          check_out: normalizedCheckOut || (isCurrentlyOnline ? 'In Progress' : '06:30 PM'),
+          verified: true,
+          is_late: isLateArrival,
+          is_online: isCurrentlyOnline,
+          notes: record.notes || 'Remote Session',
         };
       }
 
@@ -582,11 +681,15 @@ export default function MemberAttendanceCalendar({
     };
   }, [selectedStaff, selectedDateStr, attendanceRecords, approvedLeavesMap, liveIST]);
 
-  // Open adjustment modal for the currently selected day
-  const handleOpenAdjustModal = () => {
-    if (!selectedStaff) return;
-    const isSunday = new Date(selectedDateStr).getDay() === 0;
-    const resolved = resolveDayAttendance(selectedStaff.id, selectedDateStr, isSunday);
+  // Open adjustment modal for any staff member & selected date
+  const handleOpenAdjustModal = (targetStaffId?: string, targetDate?: string) => {
+    const resolvedStaff =
+      activeStaff.find((s) => s.id === (targetStaffId || selectedStaff?.id)) || selectedStaff;
+    if (!resolvedStaff) return;
+
+    const dStr = targetDate || selectedDateStr;
+    const isSunday = new Date(dStr).getDay() === 0;
+    const resolved = resolveDayAttendance(resolvedStaff.id, dStr, isSunday);
 
     let currentStatus: AttendanceRecord['status'] = 'present';
     if (resolved.tag === 'CL') currentStatus = 'leave';
@@ -594,37 +697,92 @@ export default function MemberAttendanceCalendar({
     else if (resolved.tag === 'HD') currentStatus = 'half_day';
     else if (resolved.tag === 'LATE') currentStatus = 'late';
     else if (resolved.tag === 'A') currentStatus = 'absent';
+    else if (resolved.tag === 'S') currentStatus = 'site';
+    else if (resolved.tag === 'W') currentStatus = 'wfh';
     else if (resolved.tag === 'OFF') currentStatus = 'holiday';
 
+    setAdjustTargetUserId(resolvedStaff.id);
+    setAdjustDateStr(dStr);
+    setApplyToAllStaff(false);
     setAdjustForm({
       status: currentStatus,
       check_in: resolved.check_in !== '—' ? resolved.check_in : '09:30 AM',
-      check_out: resolved.check_out !== '—' && resolved.check_out !== 'In Progress' ? resolved.check_out : '06:30 PM',
+      check_out:
+        resolved.check_out !== '—' && resolved.check_out !== 'In Progress'
+          ? resolved.check_out
+          : '06:30 PM',
       location: 'Studio Headquarters',
-      notes: resolved.notes || 'Verified by System Login Activity',
+      notes: resolved.notes || `Punch adjusted by ${currentUserName}`,
     });
     setIsAdjustModalOpen(true);
   };
 
-  // Submit manual adjustment
+  // Submit manual adjustment (single member OR all personnel on chosen date)
   const handleSaveAdjustment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedStaff) return;
+    const targetStaff =
+      activeStaff.find((s) => s.id === adjustTargetUserId) || selectedStaff;
+    if (!applyToAllStaff && !targetStaff) return;
 
     setAdjustSaving(true);
     try {
       const lateEval = evaluateShiftClockIn(adjustForm.check_in);
+      const isExplicitLate = adjustForm.status === 'late' ? true : lateEval.isLate;
+      const stampedBy = currentUserName || 'HR Manager';
+
+      if (applyToAllStaff) {
+        const records = activeStaff.map((staff) => ({
+          user_id: staff.id,
+          date: adjustDateStr,
+          status: adjustForm.status,
+          check_in: adjustForm.check_in,
+          check_out: adjustForm.check_out,
+          location: adjustForm.location,
+          notes: adjustForm.notes,
+          is_late: isExplicitLate,
+          system_remarks: lateEval.badgeLabel,
+          updated_by: stampedBy,
+        }));
+
+        const res = await fetch('/api/hr/attendance', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ records, updated_by: stampedBy }),
+        });
+
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.error || 'Failed to save bulk adjustment');
+
+        setAttendanceRecords((prev) => {
+          const next = { ...prev };
+          records.forEach((rec) => {
+            next[`${rec.user_id}_${rec.date}`] = {
+              id: `${rec.user_id}_${rec.date}`,
+              ...rec,
+            };
+          });
+          return next;
+        });
+
+        studioToast.success(
+          'All Studio Punches Updated',
+          `Adjusted attendance for ${records.length} personnel on ${adjustDateStr}.`
+        );
+        setIsAdjustModalOpen(false);
+        return;
+      }
+
       const payload = {
-        user_id: selectedStaff.id,
-        date: selectedDateStr,
+        user_id: targetStaff!.id,
+        date: adjustDateStr,
         status: adjustForm.status,
         check_in: adjustForm.check_in,
         check_out: adjustForm.check_out,
         location: adjustForm.location,
         notes: adjustForm.notes,
-        is_late: lateEval.isLate,
+        is_late: isExplicitLate,
         system_remarks: lateEval.badgeLabel,
-        updated_by: currentUserName,
+        updated_by: stampedBy,
       };
 
       const res = await fetch('/api/hr/attendance', {
@@ -636,13 +794,18 @@ export default function MemberAttendanceCalendar({
       const data = await res.json();
       if (!res.ok || !data.success) throw new Error(data.error || 'Failed to save');
 
-      const key = `${selectedStaff.id}_${selectedDateStr}`;
+      const key = `${targetStaff!.id}_${adjustDateStr}`;
       setAttendanceRecords((prev) => ({
         ...prev,
         [key]: data.record,
       }));
+      setSelectedStaffId(targetStaff!.id);
+      setSelectedDateStr(adjustDateStr);
 
-      studioToast.success('Punch Record Stamped', `Updated attendance for ${selectedStaff.full_name} on ${selectedDateStr}`);
+      studioToast.success(
+        'Punch Record Stamped',
+        `Updated attendance for ${targetStaff!.full_name} on ${adjustDateStr}`
+      );
       setIsAdjustModalOpen(false);
     } catch (err: unknown) {
       studioToast.error('Save Failed', err instanceof Error ? err.message : 'Error');
@@ -705,8 +868,19 @@ export default function MemberAttendanceCalendar({
           </div>
         </div>
 
-        {/* Member Focus Info & Real-Time Presence Indicator */}
+        {/* Member Focus Info & Real-Time Presence Indicator + Adjust Any Punch Button */}
         <div className="flex items-center gap-2 flex-wrap">
+          {canAdjustPunch && (
+            <button
+              type="button"
+              onClick={() => handleOpenAdjustModal()}
+              className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#053229] to-[#0b4f41] text-[#E1D4C2] text-xs font-bold flex items-center gap-1.5 skeuo-btn cursor-pointer"
+              title="Adjust attendance punch for any studio employee or all personnel"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 text-[#10b981]" />
+              <span>Adjust Any Punch</span>
+            </button>
+          )}
           <span className="text-[10px] font-mono text-[#A78D78] uppercase font-bold">Inspecting:</span>
           <span className="px-3 py-1 rounded-full text-xs font-bold bg-[#053229] text-[#E1D4C2] flex items-center gap-2 shadow-xs">
             {isStaffOnlineNow ? (
@@ -750,12 +924,12 @@ export default function MemberAttendanceCalendar({
               onChange={(e) => setDeptFilter(e.target.value)}
               className="px-2.5 py-1 bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none cursor-pointer"
             >
-              <option value="all">All Departments</option>
-              <option value="architecture">Architecture</option>
-              <option value="site_engineering">Civil &amp; Site</option>
-              <option value="procurement">Procurement</option>
-              <option value="hr">People &amp; HR</option>
-              <option value="design">Interior Design</option>
+              <option value="all">All Departments ({activeStaff.length})</option>
+              {deptOptions.map((deptKey) => (
+                <option key={deptKey} value={deptKey}>
+                  {deptKey.replace('_', ' ').toUpperCase()}
+                </option>
+              ))}
             </select>
           </div>
         </div>
@@ -1065,12 +1239,14 @@ export default function MemberAttendanceCalendar({
                 <h4 className="font-bold text-sm text-[#053229]">Selected Day Timestamp</h4>
                 <p className="text-[11px] text-[#A78D78] font-mono">{selectedDayInfo.formattedDate}</p>
               </div>
-              <button
-                onClick={handleOpenAdjustModal}
-                className="px-2.5 py-1 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-lg text-[10px] font-bold font-mono transition-colors cursor-pointer"
-              >
-                Adjust Punch
-              </button>
+              {canAdjustPunch && (
+                <button
+                  onClick={() => handleOpenAdjustModal()}
+                  className="px-2.5 py-1 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-lg text-[10px] font-bold font-mono transition-colors cursor-pointer skeuo-btn"
+                >
+                  Adjust Punch
+                </button>
+              )}
             </div>
 
             <div className="space-y-3 text-xs">
@@ -1215,15 +1391,17 @@ export default function MemberAttendanceCalendar({
         </div>
       </div>
 
-      {/* QUICK ADJUST MODAL */}
-      {isAdjustModalOpen && selectedStaff && (
-        <div className="fixed inset-0 z-50 bg-[#053229]/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-[#A78D78]/30 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            <div className="px-5 py-4 bg-[#053229] text-[#E1D4C2] flex items-center justify-between">
+      {/* QUICK ADJUST MODAL (Any Studio Employee / Bulk Date) */}
+      {isAdjustModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="glass-panel rounded-2xl w-full max-w-md shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            <div className="px-5 py-4 bg-gradient-to-r from-[#053229] to-[#09473a] text-[#E1D4C2] flex items-center justify-between">
               <div>
                 <h3 className="font-bold text-sm text-[#E1D4C2]">Adjust Member Punch</h3>
                 <p className="text-[11px] text-[#BCDDDC] font-mono">
-                  {selectedStaff.full_name} &bull; {selectedDateStr}
+                  {applyToAllStaff
+                    ? `All Studio Personnel (${activeStaff.length}) • ${adjustDateStr}`
+                    : `${(activeStaff.find((s) => s.id === adjustTargetUserId) || selectedStaff)?.full_name || 'Staff'} • ${adjustDateStr}`}
                 </p>
               </div>
               <button
@@ -1235,9 +1413,52 @@ export default function MemberAttendanceCalendar({
               </button>
             </div>
 
-            <form onSubmit={handleSaveAdjustment} className="p-5 space-y-4">
+            <form onSubmit={handleSaveAdjustment} className="p-5 space-y-3.5">
+              {/* Target Staff Member + Date Picker */}
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                <div className="sm:col-span-7">
+                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] dark:text-[#BCDDDC] block mb-1">
+                    Studio Employee
+                  </label>
+                  <select
+                    value={adjustTargetUserId}
+                    disabled={applyToAllStaff}
+                    onChange={(e) => setAdjustTargetUserId(e.target.value)}
+                    className="w-full px-2.5 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none cursor-pointer disabled:opacity-50"
+                  >
+                    {activeStaff.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.full_name} ({(s.department || 'staff').replace('_', ' ').toUpperCase()})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="sm:col-span-5">
+                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] dark:text-[#BCDDDC] block mb-1">
+                    Date
+                  </label>
+                  <input
+                    type="date"
+                    value={adjustDateStr}
+                    onChange={(e) => setAdjustDateStr(e.target.value)}
+                    className="w-full px-2.5 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-mono font-bold text-[#053229] bg-white focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 px-3 py-2 rounded-xl skeuo-well text-xs font-semibold text-[#053229] dark:text-[#E1D4C2] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={applyToAllStaff}
+                  onChange={(e) => setApplyToAllStaff(e.target.checked)}
+                  className="rounded border-[#A78D78]/40 text-[#053229] focus:ring-[#10b981]"
+                />
+                <span>Apply this punch adjustment to all {activeStaff.length} staff members on {adjustDateStr}</span>
+              </label>
+
               <div>
-                <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1.5">
+                <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] dark:text-[#BCDDDC] block mb-1.5">
                   Select Attendance Status
                 </label>
                 <select
