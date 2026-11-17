@@ -1,0 +1,17 @@
+[
+  {
+    "id": "notif-1794476391706-y8z56j",
+    "user_id": "92cf907a-c972-44a6-989f-fa00b338ee81",
+    "type": "milestone_tag",
+    "title": "Tagged on Production Office",
+    "message": "Anagh Kulkarni assigned: \"@Rohit Kadam\" (Review Date: Nov 18, 2026).",
+    "project_id": "2e247d24-f8a9-45ae-8541-d5adc9648a99",
+    "project_name": "Production Office",
+    "milestone_id": "ms-1794476388196-0kzdz",
+    "review_date": "2026-11-18",
+    "actor_id": "35d1b91a-cab6-4a8c-b745-17ae3340c8f3",
+    "actor_name": "Anagh Kulkarni",
+    "created_at": "2026-11-12T09:39:51.058Z",
+    "is_read": false
+  }
+]

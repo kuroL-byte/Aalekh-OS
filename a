@@ -1,0 +1,149 @@
+[35mapp/api/admin/csv-import/route.ts[m[36m:[m          allocated_[1;31mleave[ms_per_year: typeof row.allocated_[1;31mleave[ms_per_year === 'number' ? row.allocated_[1;31mleave[ms_per_year : 18,
+[35mapp/api/admin/csv-import/route.ts[m[36m:[m          paid_[1;31mleave[ms: typeof row.paid_[1;31mleave[ms === 'number' ? row.paid_[1;31mleave[ms : 0,
+[35mapp/api/hr/attendance/route.ts[m[36m:[m  status: 'present' | 'site' | 'wfh' | 'half_day' | '[1;31mleave[m' | 'absent' | 'holiday' | 'ot';
+[35mapp/api/hr/create-user/route.ts[m[36m:[m      allocated_[1;31mleave[ms_per_year,
+[35mapp/api/hr/create-user/route.ts[m[36m:[m        allocated_[1;31mleave[ms_per_year: Number(allocated_[1;31mleave[ms_per_year) || 18,
+[35mapp/api/hr/create-user/route.ts[m[36m:[m        [1;31mleave[ms_taken: 0,
+[35mapp/api/hr/create-user/route.ts[m[36m:[m      allocated_[1;31mleave[ms_per_year: Number(allocated_[1;31mleave[ms_per_year) || 18,
+[35mapp/api/hr/create-user/route.ts[m[36m:[m      [1;31mleave[ms_taken: 0,
+[35mapp/api/hr/delegation/route.ts[m[36m:[m    // Fetch [1;31mleave[m requests that might be delegated to this user
+[35mapp/api/hr/delegation/route.ts[m[36m:[m      .from('[1;31mleave[m_requests')
+[35mapp/api/hr/delegation/route.ts[m[36m:[m      .select('id, user_id, [1;31mleave[m_type, start_date, end_date, days_count, reason, status, created_at, user:user_profiles![1;31mleave[m_requests_user_id_fkey(full_name, department, designation, email)')
+[35mapp/api/hr/delegation/route.ts[m[36m:[m    // Filter to [1;31mleave[ms delegated to this user
+[35mapp/api/hr/delegation/route.ts[m[36m:[m// Body: { [1;31mleave[mId, decision: 'accepted' | 'declined', userId }
+[35mapp/api/hr/delegation/route.ts[m[36m:[m    const { [1;31mleave[mId, decision, userId } = body;
+[35mapp/api/hr/delegation/route.ts[m[36m:[m    if (![1;31mleave[mId || !decision) {
+[35mapp/api/hr/delegation/route.ts[m[36m:[m        { success: false, error: '[1;31mleave[mId and decision (accepted|declined) are required' },
+[35mapp/api/hr/delegation/route.ts[m[36m:[m    // 1. Fetch current [1;31mleave[m request
+[35mapp/api/hr/delegation/route.ts[m[36m:[m    const { data: [1;31mleave[m, error: fetchErr } = await supabase
+[35mapp/api/hr/delegation/route.ts[m[36m:[m      .from('[1;31mleave[m_requests')
+[35mapp/api/hr/delegation/route.ts[m[36m:[m      .eq('id', [1;31mleave[mId)
+[35mapp/api/hr/delegation/route.ts[m[36m:[m    if (fetchErr || ![1;31mleave[m) {
+[35mapp/api/hr/delegation/route.ts[m[36m:[m        { success: false, error: fetchErr?.message || '[1;31mLeave[m request not found' },
+[35mapp/api/hr/delegation/route.ts[m[36m:[m    const currentInfo = extractDelegationInfo([1;31mleave[m);
+[35mapp/api/hr/delegation/route.ts[m[36m:[m    const updatedReason = formatReasonWithDelegation([1;31mleave[m.reason, updatedDelegation);
+[35mapp/api/hr/delegation/route.ts[m[36m:[m      .from('[1;31mleave[m_requests')
+[35mapp/api/hr/delegation/route.ts[m[36m:[m      .eq('id', [1;31mleave[mId);
+[35mapp/api/hr/delegation/route.ts[m[36m:[m        .from('[1;31mleave[m_requests')
+[35mapp/api/hr/delegation/route.ts[m[36m:[m        .eq('id', [1;31mleave[mId);
+[35mapp/api/hr/delegation/route.ts[m[36m:[m      [1;31mleave[mId,
+[35mapp/api/hr/delete-leave/route.ts[m[36m:[m    const { [1;31mleave[mId, userId } = body;
+[35mapp/api/hr/delete-leave/route.ts[m[36m:[m    if (![1;31mleave[mId) {
+[35mapp/api/hr/delete-leave/route.ts[m[36m:[m        { success: false, error: '[1;31mLeave[m request ID is required' },
+[35mapp/api/hr/delete-leave/route.ts[m[36m:[m    // 1. Fetch current [1;31mleave[m request record
+[35mapp/api/hr/delete-leave/route.ts[m[36m:[m    const { data: [1;31mleave[m, error: fetchErr } = await supabaseAdmin
+[35mapp/api/hr/delete-leave/route.ts[m[36m:[m      .from('[1;31mleave[m_requests')
+[35mapp/api/hr/delete-leave/route.ts[m[36m:[m      .select('id, user_id, [1;31mleave[m_type, days_count, status, start_date, end_date')
+[35mapp/api/hr/delete-leave/route.ts[m[36m:[m      .eq('id', [1;31mleave[mId)
+[35mapp/api/hr/delete-leave/route.ts[m[36m:[m    if (![1;31mleave[m) {
+[35mapp/api/hr/delete-leave/route.ts[m[36m:[m        { success: false, error: '[1;31mLeave[m request not found or already deleted' },
+[35mapp/api/hr/delete-leave/route.ts[m[36m:[m    const targetUserId = [1;31mleave[m.user_id;
+[35mapp/api/hr/delete-leave/route.ts[m[36m:[m    // 2. If the [1;31mleave[m was approved, restore / refund the quota in user_profiles
+[35mapp/api/hr/delete-leave/route.ts[m[36m:[m    if ([1;31mleave[m.status === 'approved' && targetUserId) {
+[35mapp/api/hr/delete-leave/route.ts[m[36m:[m      const daysCount = Number([1;31mleave[m.days_count) || 0;
+[35mapp/api/hr/delete-leave/route.ts[m[36m:[m        .select('[1;31mleave[ms_taken')
+[35mapp/api/hr/delete-leave/route.ts[m[36m:[m      const currentTaken = userProf?.[1;31mleave[ms_taken ?? 0;
+[35mapp/api/hr/delete-leave/route.ts[m[36m:[m        .update({ [1;31mleave[ms_taken: newTaken })
+[35mapp/api/hr/delete-leave/route.ts[m[36m:[m          .update({ [1;31mleave[ms_taken: roundedTaken })
+[35mapp/api/hr/delete-leave/route.ts[m[36m:[m    // 3. Delete the [1;31mleave[m request from [1;31mleave[m_requests
+[35mapp/api/hr/delete-leave/route.ts[m[36m:[m      .from('[1;31mleave[m_requests')
+[35mapp/api/hr/delete-leave/route.ts[m[36m:[m      .eq('id', [1;31mleave[mId);
+[35mapp/api/hr/delete-leave/route.ts[m[36m:[m      [1;31mleave[mId,
+[35mapp/api/hr/delete-leave/route.ts[m[36m:[m          ? `[1;31mLeave[m cancelled and ${refundedDays} day(s) refunded to quota.`
+[35mapp/api/hr/delete-leave/route.ts[m[36m:[m          : '[1;31mLeave[m request deleted successfully.',
+[35mapp/api/hr/delete-leave/route.ts[m[36m:[m    console.error('API delete [1;31mleave[m error:', err);
+[35mapp/api/hr/delete-leave/route.ts[m[36m:[m      { success: false, error: (err as Error)?.message || 'Internal server error deleting [1;31mleave[m' },
+[35mapp/api/hr/delete-user/route.ts[m[36m:[m    // 1. Delete dependent [1;31mleave[m requests
+[35mapp/api/hr/delete-user/route.ts[m[36m:[m    await supabaseAdmin.from('[1;31mleave[m_requests').delete().eq('user_id', id);
+[35mapp/api/hr/employees/route.ts[m[36m:[m  allocated_[1;31mleave[ms_per_year?: number;
+[35mapp/api/hr/employees/route.ts[m[36m:[m  [1;31mleave[ms_taken?: number;
+[35mapp/api/hr/employees/route.ts[m[36m:[m        allocated_[1;31mleave[ms_per_year: prof.allocated_[1;31mleave[ms_per_year ?? ext.allocated_[1;31mleave[ms_per_year ?? 18,
+[35mapp/api/hr/employees/route.ts[m[36m:[m        [1;31mleave[ms_taken: prof.[1;31mleave[ms_taken ?? ext.[1;31mleave[ms_taken ?? 0,
+[35mapp/api/hr/employees/route.ts[m[36m:[m        allocated_[1;31mleave[ms_per_year: Number(body.allocated_[1;31mleave[ms_per_year) || 18,
+[35mapp/api/hr/employees/route.ts[m[36m:[m        [1;31mleave[ms_taken: body.[1;31mleave[ms_taken !== undefined ? Number(body.[1;31mleave[ms_taken) : undefined,
+[35mapp/architecture/page.tsx[m[36m:[mimport Apply[1;31mLeave[mModal from '@/components/Apply[1;31mLeave[mModal';
+[35mapp/architecture/page.tsx[m[36m:[m  const [is[1;31mLeave[mModalOpen, setIs[1;31mLeave[mModalOpen] = useState(false);
+[35mapp/architecture/page.tsx[m[36m:[m      // Update state immediately so item [1;31mleave[ms active queue
+[35mapp/architecture/page.tsx[m[36m:[m          {/* Department [1;31mLeave[m Option (Architects) */}
+[35mapp/architecture/page.tsx[m[36m:[m              onClick={() => setIs[1;31mLeave[mModalOpen(true)}
+[35mapp/architecture/page.tsx[m[36m:[m              <CalendarDays className="w-3.5 h-3.5 text-[#A78D78]" /> Apply [1;31mLeave[m
+[35mapp/architecture/page.tsx[m[36m:[m            onOpen[1;31mLeave[mModal={() => setIs[1;31mLeave[mModalOpen(true)}
+[35mapp/architecture/page.tsx[m[36m:[m      {/* [1;31mLeave[m Modal for Architects */}
+[35mapp/architecture/page.tsx[m[36m:[m      <Apply[1;31mLeave[mModal
+[35mapp/architecture/page.tsx[m[36m:[m        isOpen={is[1;31mLeave[mModalOpen}
+[35mapp/architecture/page.tsx[m[36m:[m        onClose={() => setIs[1;31mLeave[mModalOpen(false)}
+[35mapp/dashboard/page.tsx[m[36m:[mimport [1;31mLeave[mDetailsModal, { [1;31mLeave[mRequestRecord } from '@/components/[1;31mLeave[mDetailsModal';
+[35mapp/dashboard/page.tsx[m[36m:[m  // Executive Notifications & Staff [1;31mLeave[m Approvals (Exclusively CEO)
+[35mapp/dashboard/page.tsx[m[36m:[m  const [pending[1;31mLeave[ms, setPending[1;31mLeave[ms] = useState<[1;31mLeave[mRequestRecord[]>([]);
+[35mapp/dashboard/page.tsx[m[36m:[m  const [selected[1;31mLeave[mForModal, setSelected[1;31mLeave[mForModal] = useState<[1;31mLeave[mRequestRecord | null>(null);
+[35mapp/dashboard/page.tsx[m[36m:[m  const [is[1;31mLeave[mDetailsModalOpen, setIs[1;31mLeave[mDetailsModalOpen] = useState(false);
+[35mapp/dashboard/page.tsx[m[36m:[m      fetchPending[1;31mLeave[ms();
+[35mapp/dashboard/page.tsx[m[36m:[m      // Realtime subscription for instant [1;31mleave[m notifications on CEO dashboard
+[35mapp/dashboard/page.tsx[m[36m:[m      const [1;31mleave[msChannel = supabase
+[35mapp/dashboard/page.tsx[m[36m:[m        .channel('ceo-dashboard-[1;31mleave[ms-realtime')
+[35mapp/dashboard/page.tsx[m[36m:[m          { event: '*', schema: 'public', table: '[1;31mleave[m_requests' },
+[35mapp/dashboard/page.tsx[m[36m:[m            fetchPending[1;31mLeave[ms();
+[35mapp/dashboard/page.tsx[m[36m:[m        supabase.removeChannel([1;31mleave[msChannel);
+[35mapp/dashboard/page.tsx[m[36m:[m  async function fetchPending[1;31mLeave[ms() {
+[35mapp/dashboard/page.tsx[m[36m:[m        .from('[1;31mleave[m_requests')
+[35mapp/dashboard/page.tsx[m[36m:[m          id, user_id, [1;31mleave[m_type, start_date, end_date, days_count, reason, status, created_at, reviewed_by,
+[35mapp/dashboard/page.tsx[m[36m:[m          user:user_profiles![1;31mleave[m_requests_user_id_fkey(*)
+[35mapp/dashboard/page.tsx[m[36m:[m        console.error('Error fetching pending [1;31mleave[ms:', error);
+[35mapp/dashboard/page.tsx[m[36m:[m        setPending[1;31mLeave[ms(data as unknown as [1;31mLeave[mRequestRecord[]);
+[35mapp/dashboard/page.tsx[m[36m:[m      console.error('fetchPending[1;31mLeave[ms exception:', err);
+[35mapp/dashboard/page.tsx[m[36m:[m  const handle[1;31mLeave[mDecision = async (
+[35mapp/dashboard/page.tsx[m[36m:[m    [1;31mleave[mId: string,
+[35mapp/dashboard/page.tsx[m[36m:[m      // 1. Update [1;31mleave[m request in Supabase
+[35mapp/dashboard/page.tsx[m[36m:[m        .from('[1;31mleave[m_requests')
+[35mapp/dashboard/page.tsx[m[36m:[m        .eq('id', [1;31mleave[mId);
+[35mapp/dashboard/page.tsx[m[36m:[m      // 2. If approved, deduct days from user_profiles.[1;31mleave[ms_taken
+[35mapp/dashboard/page.tsx[m[36m:[m          .select('[1;31mleave[ms_taken, full_name')
+[35mapp/dashboard/page.tsx[m[36m:[m        const currentTaken = userProf?.[1;31mleave[ms_taken || 0;
+[35mapp/dashboard/page.tsx[m[36m:[m          .update({ [1;31mleave[ms_taken: newTaken })
+[35mapp/dashboard/page.tsx[m[36m:[m            .update({ [1;31mleave[ms_taken: roundedTaken })
+[35mapp/dashboard/page.tsx[m[36m:[m          '[1;31mLeave[m Approved & Quota Deducted',
+[35mapp/dashboard/page.tsx[m[36m:[m        studioToast.info('[1;31mLeave[m Application Denied', 'The [1;31mleave[m request was denied. No quota deducted.');
+[35mapp/dashboard/page.tsx[m[36m:[m      setPending[1;31mLeave[ms((prev) => prev.filter((l) => l.id !== [1;31mleave[mId));
+[35mapp/dashboard/page.tsx[m[36m:[m                  : pending[1;31mLeave[ms.length > 0
+[35mapp/dashboard/page.tsx[m[36m:[m              title="Executive [1;31mLeave[m Approval Requests & Notifications"
+[35mapp/dashboard/page.tsx[m[36m:[m              <Bell className={`w-3.5 h-3.5 ${pending[1;31mLeave[ms.length > 0 ? 'text-[#FE9179] animate-bounce' : 'text-[#355E58]'}`} />
+[35mapp/dashboard/page.tsx[m[36m:[m              <span>[1;31mLeave[ms</span>
+[35mapp/dashboard/page.tsx[m[36m:[m              {pending[1;31mLeave[ms.length > 0 ? (
+[35mapp/dashboard/page.tsx[m[36m:[m                  {pending[1;31mLeave[ms.length}
+[35mapp/dashboard/page.tsx[m[36m:[m              pending[1;31mLeave[ms={pending[1;31mLeave[ms}
+[35mapp/dashboard/page.tsx[m[36m:[m              onQuickApprove={([1;31mleave[m: [1;31mLeave[mRequestRecord) =>
+[35mapp/dashboard/page.tsx[m[36m:[m                handle[1;31mLeave[mDecision(
+[35mapp/dashboard/page.tsx[m[36m:[m                  [1;31mleave[m.id,
+[35mapp/dashboard/page.tsx[m[36m:[m                  [1;31mleave[m.days_count,
+[35mapp/dashboard/page.tsx[m[36m:[m                  [1;31mleave[m.user_id || [1;31mleave[m.user?.id || ''
+[35mapp/dashboard/page.tsx[m[36m:[m              onQuickDeny={([1;31mleave[m: [1;31mLeave[mRequestRecord) =>
+[35mapp/dashboard/page.tsx[m[36m:[m                handle[1;31mLeave[mDecision(
+[35mapp/dashboard/page.tsx[m[36m:[m                  [1;31mleave[m.id,
+[35mapp/dashboard/page.tsx[m[36m:[m                  [1;31mleave[m.days_count,
+[35mapp/dashboard/page.tsx[m[36m:[m                  [1;31mleave[m.user_id || [1;31mleave[m.user?.id || ''
+[35mapp/dashboard/page.tsx[m[36m:[m              onSelect[1;31mLeave[m={([1;31mleave[m: [1;31mLeave[mRequestRecord) => {
+[35mapp/dashboard/page.tsx[m[36m:[m                setSelected[1;31mLeave[mForModal([1;31mleave[m);
+[35mapp/dashboard/page.tsx[m[36m:[m                setIs[1;31mLeave[mDetailsModalOpen(true);
+[35mapp/dashboard/page.tsx[m[36m:[m      {/* [1;31mLeave[m Details / Full Dossier Modal for CEO */}
+[35mapp/dashboard/page.tsx[m[36m:[m      <[1;31mLeave[mDetailsModal
+[35mapp/dashboard/page.tsx[m[36m:[m        isOpen={is[1;31mLeave[mDetailsModalOpen}
+[35mapp/dashboard/page.tsx[m[36m:[m        [1;31mleave[m={selected[1;31mLeave[mForModal}
+[35mapp/dashboard/page.tsx[m[36m:[m          setIs[1;31mLeave[mDetailsModalOpen(false);
+[35mapp/dashboard/page.tsx[m[36m:[m          setSelected[1;31mLeave[mForModal(null);
+[35mapp/dashboard/page.tsx[m[36m:[m          fetchPending[1;31mLeave[ms();
+[35mapp/dashboard/page.tsx[m[36m:[m          setIs[1;31mLeave[mDetailsModalOpen(false);
+[35mapp/dashboard/page.tsx[m[36m:[m          setSelected[1;31mLeave[mForModal(null);
+[35mapp/dashboard/page.tsx[m[36m:[m          fetchPending[1;31mLeave[ms();
+[35mapp/dashboard/page.tsx[m[36m:[m        on[1;31mLeave[mDeleted={() => {
+[35mapp/dashboard/page.tsx[m[36m:[m          setIs[1;31mLeave[mDetailsModalOpen(false);
+[35mapp/dashboard/page.tsx[m[36m:[m          setSelected[1;31mLeave[mForModal(null);
+[35mapp/dashboard/page.tsx[m[36m:[m          fetchPending[1;31mLeave[ms();
+[35mapp/executive/page.tsx[m[36m:[m                Review one-click approvals ([1;31mLeave[m, Budget, Escalations), high-stake meeting prep notes, and critical executive tasks.
+[35mapp/finance/page.tsx[m[36m:[mimport Apply[1;31mLeave[mModal from '@/components/Apply[1;31mLeave[mModal';
+[35mapp/finance/page.tsx[m[36m:[m  const [is[1;31mLeave[mModalOpen, setIs[1;31mLeave[mModalOpen] = useState(false);
+[35mapp/finance/page.tsx[m[36m:[m              onClick={() => setIs[1;31mLeave[mModalOpen(true)}
+[35mapp/finance/page.tsx[m[36m:[m              title="Apply for [1;31mleave[m or view ledger"
+[35mapp/finance/page.tsx[m[36m:[m              <span>My [1;31mLeave[ms</span>
+[35mapp/finance/page.tsx[m[36m:[m              onOpen[1;31mLeave[mModal={() => setIs[1;31mLeave[mModalOpen(true)}
+[35mapp/finance/page.tsx[m[36m:[m                  Real-time salary calculation synced directly with the HR Member Attendance matrix, casual [1;31mleave[m balances, 
+[35mapp/finance/page.tsx[m[36m:[m                Finance Hub is operating in <str
