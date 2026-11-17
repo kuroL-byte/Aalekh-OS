@@ -1,14 +1,24 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { readCloudJson, writeCloudJson } from '@/lib/cloudStorage';
+import type {
+  MilestoneActivityLog,
+  ProjectMeetingItem,
+  ProjectMilestoneItem,
+} from '@/lib/projectMilestones';
 
 export interface ProjectExtendedDetails {
   id: string;
+  project_name?: string;
+  company_name?: string;
   principal_architect?: string;
   team_members?: string[];
   description?: string;
   notes?: string;
   next_steps?: string;
   meeting_notes?: string;
+  milestones?: ProjectMilestoneItem[];
+  milestone_logs?: MilestoneActivityLog[];
+  scheduled_meetings?: ProjectMeetingItem[];
   permissions?: {
     can_edit_users?: string[];
     can_view_users?: string[];
