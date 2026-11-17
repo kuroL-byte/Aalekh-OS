@@ -17,6 +17,11 @@ export default function PresenceGuardModal() {
   const [submitting, setSubmitting] = useState(false);
   const countdownIntervalRef = useRef<NodeJS.Timeout | null>(null);
 
+  // CEO login (`jayesh@archemist.com`) always logs login time normally,
+  // but is exempt from post-06:30 PM overtime popup & auto-logout restriction.
+  const isExemptCeoLogin =
+    (user?.email || '').toLowerCase().trim() === 'jayesh@archemist.com';
+
   // Helper to read persistent deadline from storage
   const getStoredDeadline = (): number | null => {
     if (typeof window === 'undefined') return null;
@@ -95,7 +100,7 @@ export default function PresenceGuardModal() {
 
   // Handler: User Leaves Now OR Auto-Timeout Expires -> DIRECT LOGOUT
   const handleAutoTimeout = async () => {
-    if (!user?.id) return;
+    if (!user?.id || isExemptCeoLogin) return;
     setSubmitting(true);
 
     const todayStr = new Date().toISOString().split('T')[0];
@@ -210,6 +215,15 @@ export default function PresenceGuardModal() {
   useEffect(() => {
     if (!user?.id) return;
 
+    if (isExemptCeoLogin) {
+      if (typeof window !== 'undefined') {
+        sessionStorage.removeItem('archemist_ot_deadline');
+        sessionStorage.removeItem('archemist_ot_current_slot');
+      }
+      setIsOpen(false);
+      return;
+    }
+
     const checkEveningPresence = () => {
       const now = new Date();
       const hours = now.getHours();
@@ -251,11 +265,11 @@ export default function PresenceGuardModal() {
     const interval = setInterval(checkEveningPresence, 15000);
 
     return () => clearInterval(interval);
-  }, [user?.id, isOpen]);
+  }, [user?.id, isOpen, isExemptCeoLogin]);
 
   // Countdown timer when modal is open
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && !isExemptCeoLogin) {
       countdownIntervalRef.current = setInterval(() => {
         const storedDeadline = getStoredDeadline();
         if (storedDeadline) {
@@ -283,9 +297,9 @@ export default function PresenceGuardModal() {
     return () => {
       if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
     };
-  }, [isOpen]);
+  }, [isOpen, isExemptCeoLogin]);
 
-  if (!isOpen) return null;
+  if (!isOpen || isExemptCeoLogin) return null;
 
   const minutesRemaining = Math.floor(countdown / 60);
   const secondsRemaining = countdown % 60;

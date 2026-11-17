@@ -169,9 +169,12 @@ export default function CeoNotificationDrawer({
   };
 
   const getProjectName = (n: CeoNotificationRecord) => {
-    if (!n.project) return 'Studio Project';
-    const title = n.project.project_name || n.project.name || 'Untitled Project';
-    return n.project.project_code ? `${n.project.project_code} · ${title}` : title;
+    if (n.project) {
+      const title = n.project.project_name || n.project.name || 'Untitled Project';
+      return n.project.project_code ? `${n.project.project_code} · ${title}` : title;
+    }
+    const rawName = (n as CeoNotificationRecord & { project_name?: string | null }).project_name;
+    return rawName || 'Studio Project';
   };
 
   const isDark = theme === 'dark';

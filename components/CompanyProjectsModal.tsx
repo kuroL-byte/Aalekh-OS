@@ -6,15 +6,21 @@ import {
   Building2,
   Briefcase,
   Search,
-  ArrowRight,
-  TrendingUp,
-  Clock,
-  Layers,
-  Sparkles,
   ChevronRight,
-  CheckCircle2
+  Palette
 } from 'lucide-react';
 import { PipelineProjectData } from './ProjectDetailsModal';
+import {
+  PROJECT_HIGHLIGHT_THEMES,
+  PROJECT_HIGHLIGHTS_EVENT,
+  ProjectHighlightMap,
+  ProjectHighlightThemeId,
+  getHighlightTheme,
+  getProjectHighlights,
+  setCompanyProjectsHighlight,
+  setProjectHighlight,
+} from '@/lib/projectHighlights';
+import { studioToast } from '@/lib/toast';
 
 interface CompanyProjectsModalProps {
   companyName: string;
@@ -32,6 +38,15 @@ export default function CompanyProjectsModal({
   onSelectProject,
 }: CompanyProjectsModalProps) {
   const [searchTerm, setSearchTerm] = useState('');
+  const [highlights, setHighlights] = useState<ProjectHighlightMap>({});
+
+  // Sync highlight colors whenever modal opens or changes happen globally
+  useEffect(() => {
+    const refreshHighlights = () => setHighlights(getProjectHighlights());
+    refreshHighlights();
+    window.addEventListener(PROJECT_HIGHLIGHTS_EVENT, refreshHighlights);
+    return () => window.removeEventListener(PROJECT_HIGHLIGHTS_EVENT, refreshHighlights);
+  }, [isOpen]);
 
   // Close on ESC key
   useEffect(() => {
@@ -88,6 +103,28 @@ export default function CompanyProjectsModal({
   const leadCount = useMemo(() => {
     return companyProjects.filter((p) => (p.status || '').toLowerCase() === 'lead').length;
   }, [companyProjects]);
+
+  const handleHighlightAllCompany = (themeId: ProjectHighlightThemeId) => {
+    const ids = companyProjects.map((p) => p.id);
+    if (ids.length === 0) return;
+    const nextMap = setCompanyProjectsHighlight(ids, themeId);
+    setHighlights({ ...nextMap });
+    const theme = getHighlightTheme(themeId);
+    studioToast.success(
+      themeId === 'none' ? 'Company Highlights Cleared' : `Company Theme: ${theme.label}`,
+      `Updated ${ids.length} project${ids.length > 1 ? 's' : ''} under ${companyName}.`
+    );
+  };
+
+  const handleHighlightSingleProject = (
+    e: React.MouseEvent,
+    prj: PipelineProjectData,
+    themeId: ProjectHighlightThemeId
+  ) => {
+    e.stopPropagation();
+    const nextMap = setProjectHighlight(prj.id, themeId);
+    setHighlights({ ...nextMap });
+  };
 
   if (!isOpen) return null;
 
@@ -208,23 +245,50 @@ export default function CompanyProjectsModal({
         </div>
 
         {/* =========================================================
-            SEARCH BAR & INSTRUCTION
+            SEARCH BAR & COMPANY HIGHLIGHT THEME BAR
         ========================================================= */}
-        <div className="bg-[#FAF8F5] px-6 py-3 border-b border-[#A78D78]/15 flex items-center justify-between gap-3 shrink-0">
-          <div className="relative flex-1 max-w-sm">
-            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" />
-            <input
-              type="text"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Filter company commissions..."
-              className="w-full pl-8 pr-3 py-1.5 bg-white border border-[#A78D78]/30 rounded-xl text-xs text-[#053229] focus:outline-none focus:ring-1 focus:ring-[#053229] placeholder:text-zinc-400 shadow-2xs"
-            />
+        <div className="bg-[#FAF8F5] px-6 py-3 border-b border-[#A78D78]/15 space-y-2.5 shrink-0">
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div className="relative flex-1 min-w-[200px] max-w-sm">
+              <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" />
+              <input
+                type="text"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="Filter company commissions..."
+                className="w-full pl-8 pr-3 py-1.5 bg-white border border-[#A78D78]/30 rounded-xl text-xs text-[#053229] focus:outline-none focus:ring-1 focus:ring-[#053229] placeholder:text-zinc-400 shadow-2xs"
+              />
+            </div>
+
+            <span className="text-[11px] text-[#355E58] font-mono hidden sm:inline">
+              Click any commission to open full project details
+            </span>
           </div>
 
-          <span className="text-[11px] text-[#355E58] font-mono hidden sm:inline">
-            Click any commission to open full project details
-          </span>
+          <div className="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-[#A78D78]/10">
+            <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#355E58] flex items-center gap-1.5">
+              <Palette className="w-3.5 h-3.5 text-[#053229]" />
+              Highlight All Company Commissions:
+            </span>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {PROJECT_HIGHLIGHT_THEMES.map((theme) => (
+                <button
+                  key={theme.id}
+                  type="button"
+                  onClick={() => handleHighlightAllCompany(theme.id)}
+                  title={`Apply ${theme.label} highlight to all ${companyProjects.length} company commissions`}
+                  className="flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border border-[#A78D78]/30 bg-white hover:border-[#053229] text-[#053229] transition-all cursor-pointer"
+                  style={theme.id !== 'none' ? { backgroundColor: theme.rowBgHex } : undefined}
+                >
+                  <span
+                    className="w-2.5 h-2.5 rounded-full border border-black/15 shrink-0"
+                    style={{ backgroundColor: theme.swatchHex }}
+                  />
+                  <span>{theme.id === 'none' ? 'Clear' : theme.label.replace('Pastel ', '')}</span>
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
 
         {/* =========================================================
@@ -241,12 +305,24 @@ export default function CompanyProjectsModal({
               </p>
             </div>
           ) : (
-            filteredList.map((prj) => (
+            filteredList.map((prj) => {
+              const prjThemeId = highlights[String(prj.id)] || 'none';
+              const prjTheme = getHighlightTheme(prjThemeId);
+              return (
               <div
                 key={prj.id}
                 onClick={() => {
                   onSelectProject(prj);
                 }}
+                style={
+                  prjThemeId !== 'none'
+                    ? {
+                        backgroundColor: prjTheme.rowBgHex,
+                        borderLeftWidth: '4px',
+                        borderLeftColor: prjTheme.accentHex,
+                      }
+                    : undefined
+                }
                 className="group bg-white hover:bg-[#FAF8F5] border border-[#A78D78]/25 hover:border-[#053229]/40 rounded-2xl p-4 transition-all duration-150 shadow-2xs hover:shadow-md cursor-pointer flex items-center justify-between gap-4"
               >
                 <div className="min-w-0 space-y-1.5 flex-1">
@@ -272,6 +348,31 @@ export default function CompanyProjectsModal({
                         {prj.typology}
                       </span>
                     )}
+
+                    {/* Per-project quick highlight swatches */}
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="inline-flex items-center gap-1 ml-1 px-1.5 py-0.5 rounded-full bg-white/80 border border-[#A78D78]/25"
+                      title="Highlight this project in Master Commission Matrix"
+                    >
+                      {PROJECT_HIGHLIGHT_THEMES.map((theme) => {
+                        const isPicked = prjThemeId === theme.id;
+                        return (
+                          <button
+                            key={theme.id}
+                            type="button"
+                            onClick={(e) => handleHighlightSingleProject(e, prj, theme.id)}
+                            title={theme.id === 'none' ? 'Clear highlight' : theme.label}
+                            className={`w-3.5 h-3.5 rounded-full border transition-transform cursor-pointer ${
+                              isPicked
+                                ? 'ring-2 ring-[#053229] scale-110 border-[#053229]'
+                                : 'border-black/20 hover:scale-110'
+                            }`}
+                            style={{ backgroundColor: theme.swatchHex }}
+                          />
+                        );
+                      })}
+                    </div>
                   </div>
 
                   <h3 className="font-bold text-sm text-[#053229] group-hover:text-emerald-950 transition-colors">
@@ -312,7 +413,8 @@ export default function CompanyProjectsModal({
                   </div>
                 </div>
               </div>
-            ))
+              );
+            })
           )}
         </div>
 

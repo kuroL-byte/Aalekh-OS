@@ -57,8 +57,6 @@ export default function RootLayout({
             <SpeedInsights />
           </ThemeProvider>
         </AuthProvider>
-        <Analytics />
-        <SpeedInsights />
       </body>
     </html>
   );

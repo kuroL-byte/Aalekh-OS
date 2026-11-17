@@ -22,7 +22,6 @@ import {
   X,
   Loader2,
   ChevronDown,
-  Calculator,
   GripHorizontal,
   ArrowUpCircle,
   Compass,
@@ -50,20 +49,30 @@ import {
   Star,
   FileSpreadsheet,
   Kanban,
+  Pencil,
+  Palette,
 } from 'lucide-react';
 import DailyTasksModal from '@/components/DailyTasksModal';
 import ProjectDetailsModal, { PipelineProjectData } from '@/components/ProjectDetailsModal';
 import CompanyProjectsModal from '@/components/CompanyProjectsModal';
 import ExecutiveNotificationCenter, { CeoFinanceNotificationItem } from '@/components/ExecutiveNotificationCenter';
+import CeoNotificationDrawer from '@/components/CeoNotificationDrawer';
 import LeaveDetailsModal, { LeaveRequestRecord } from '@/components/LeaveDetailsModal';
 import SaveViewModal from '@/components/SaveViewModal';
 import CsvUploader from '@/components/CsvUploader';
 import ProjectDossierDrawer, { ProjectDossierData } from '@/components/ProjectDossierDrawer';
+import CompanyAutocompleteInput, { CompanySuggestionOption } from '@/components/CompanyAutocompleteInput';
 import {
   SavedMatrixView,
   STORAGE_KEY_SAVED_VIEWS,
   STORAGE_KEY_ACTIVE_VIEW_ID,
 } from '@/lib/savedViews';
+import {
+  PROJECT_HIGHLIGHTS_EVENT,
+  ProjectHighlightMap,
+  getHighlightTheme,
+  getProjectHighlights,
+} from '@/lib/projectHighlights';
 
 export interface EmployeeOption {
   id: string;
@@ -216,6 +225,14 @@ export default function CEODashboardMaster() {
   const [isAddColumnModalOpen, setIsAddColumnModalOpen] = useState(false);
   const [newColumnName, setNewColumnName] = useState('');
   const [newColumnType, setNewColumnType] = useState<'text' | 'number' | 'date'>('text');
+  const [isEditColumnModalOpen, setIsEditColumnModalOpen] = useState(false);
+  const [editingColumn, setEditingColumn] = useState<{
+    id: string;
+    label: string;
+    type: 'text' | 'number' | 'date';
+    align: 'left' | 'center' | 'right';
+    isCustom: boolean;
+  } | null>(null);
 
   const [draggedColIndex, setDraggedColIndex] = useState<number | null>(null);
   const [dragOverColIndex, setDragOverColIndex] = useState<number | null>(null);
@@ -238,11 +255,39 @@ export default function CEODashboardMaster() {
   const [columnActiveFilters, setColumnActiveFilters] = useState<{ [key: string]: string[] }>({});
   const headerMenuRef = useRef<HTMLDivElement | null>(null);
 
-  // Multi-Row & Multi-Cell Range Selection
-  const [selectionAnchor, setSelectionAnchor] = useState<{ r: number; c: number } | null>(null);
-  const [selectedCells, setSelectedCells] = useState<{ [key: string]: boolean }>({});
-  const [selectedRowIndices, setSelectedRowIndices] = useState<number[]>([]);
-  const [isMouseDown, setIsMouseDown] = useState(false);
+  // Project Row Pastel Highlight Themes
+  const [projectHighlights, setProjectHighlights] = useState<ProjectHighlightMap>({});
+  const [pendingFocusRowId, setPendingFocusRowId] = useState<string | null>(null);
+  const [activeDraftRowId, setActiveDraftRowId] = useState<string | null>(null);
+
+  const hasRowMinIdentity = (row: Pick<PipelineProject, 'company_name' | 'project_name'>) =>
+    Boolean((row.company_name || '').trim() && (row.project_name || '').trim());
+
+  useEffect(() => {
+    const syncHighlights = () => setProjectHighlights(getProjectHighlights());
+    syncHighlights();
+    window.addEventListener(PROJECT_HIGHLIGHTS_EVENT, syncHighlights);
+    return () => window.removeEventListener(PROJECT_HIGHLIGHTS_EVENT, syncHighlights);
+  }, []);
+
+  // Deduplicated company name predictions from existing matrix commissions
+  const existingCompanySuggestions = useMemo<CompanySuggestionOption[]>(() => {
+    const counts = new Map<string, { name: string; count: number }>();
+    for (const row of pipelineData) {
+      const raw = (row.company_name || '').trim();
+      if (!raw) continue;
+      const key = raw.toLowerCase();
+      const existing = counts.get(key);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        counts.set(key, { name: raw, count: 1 });
+      }
+    }
+    return Array.from(counts.values()).sort(
+      (a, b) => b.count - a.count || a.name.localeCompare(b.name)
+    );
+  }, [pipelineData]);
 
   // Dynamic Studio Employee Staff Directory Roster
   const [employees, setEmployees] = useState<EmployeeOption[]>([]);
@@ -319,6 +364,7 @@ export default function CEODashboardMaster() {
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
 
   const handleSingleClickProject = (row: PipelineProject) => {
+    if (!hasRowMinIdentity(row)) return;
     setDrawerProject({
       id: row.id,
       project_code: row.sr_no || 'PRJ',
@@ -337,6 +383,7 @@ export default function CEODashboardMaster() {
   };
 
   const handleOpenProjectDetails = (row: PipelineProject) => {
+    if (!hasRowMinIdentity(row)) return;
     router.push(`/projects/${row.id}`);
   };
 
@@ -450,6 +497,10 @@ export default function CEODashboardMaster() {
         if (isAddModalOpen) setIsAddModalOpen(false);
         if (isColumnFilterOpen) setIsColumnFilterOpen(false);
         if (isAddColumnModalOpen) setIsAddColumnModalOpen(false);
+        if (isEditColumnModalOpen) {
+          setIsEditColumnModalOpen(false);
+          setEditingColumn(null);
+        }
         if (activeTeamPopoverRowId) setActiveTeamPopoverRowId(null);
       }
     };
@@ -460,18 +511,31 @@ export default function CEODashboardMaster() {
   // Hydrate local preferences for columns & custom fields on mount
   useEffect(() => {
     try {
+      const savedDeletedRaw = localStorage.getItem('ceo_matrix_deleted_columns');
+      const deletedSet = new Set<string>(
+        savedDeletedRaw ? (JSON.parse(savedDeletedRaw) as string[]) : []
+      );
+
+      const savedOverridesRaw = localStorage.getItem('ceo_matrix_column_overrides');
+      const overrides: Record<
+        string,
+        { label?: string; type?: 'text' | 'number' | 'date'; align?: 'left' | 'center' | 'right' }
+      > = savedOverridesRaw ? JSON.parse(savedOverridesRaw) : {};
+
       const savedCols = localStorage.getItem('ceo_matrix_custom_columns');
-      if (savedCols) {
-        const parsed = JSON.parse(savedCols);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setColumns((prev) => {
-            const existingIds = new Set(prev.map((c) => c.id));
-            const toAdd = parsed.filter((c: ColumnDef) => !existingIds.has(c.id));
-            return [...prev, ...toAdd];
-          });
-          setVisibleColumnIds((prev) => Array.from(new Set([...prev, ...parsed.map((c: ColumnDef) => c.id)])));
-        }
-      }
+      const customCols: ColumnDef[] = savedCols ? JSON.parse(savedCols) : [];
+
+      setColumns((prev) => {
+        const baseWithoutDeleted = prev.filter((c) => !deletedSet.has(c.id));
+        const existingIds = new Set(baseWithoutDeleted.map((c) => c.id));
+        const toAdd = Array.isArray(customCols)
+          ? customCols.filter((c: ColumnDef) => !existingIds.has(c.id) && !deletedSet.has(c.id))
+          : [];
+        return [...baseWithoutDeleted, ...toAdd].map((col) => {
+          const ov = overrides[col.id];
+          return ov ? { ...col, ...ov } : col;
+        });
+      });
 
       const savedVals = localStorage.getItem('ceo_matrix_custom_field_values');
       if (savedVals) {
@@ -487,8 +551,22 @@ export default function CEODashboardMaster() {
       if (savedVisible) {
         const parsed = JSON.parse(savedVisible);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          setVisibleColumnIds(parsed);
+          setVisibleColumnIds(parsed.filter((id: string) => !deletedSet.has(id)));
+          return;
         }
+      }
+
+      if (Array.isArray(customCols) && customCols.length > 0) {
+        setVisibleColumnIds((prev) =>
+          Array.from(
+            new Set([
+              ...prev.filter((id) => !deletedSet.has(id)),
+              ...customCols.map((c: ColumnDef) => c.id).filter((id) => !deletedSet.has(id)),
+            ])
+          )
+        );
+      } else if (deletedSet.size > 0) {
+        setVisibleColumnIds((prev) => prev.filter((id) => !deletedSet.has(id)));
       }
     } catch (e) {
       console.warn('Failed to hydrate local column preferences', e);
@@ -533,15 +611,6 @@ export default function CEODashboardMaster() {
 
     window.addEventListener('scroll', handleScroll, { passive: true });
     return () => window.removeEventListener('scroll', handleScroll);
-  }, []);
-
-  // Global mouse up for range dragging
-  useEffect(() => {
-    const handleMouseUp = () => {
-      setIsMouseDown(false);
-    };
-    window.addEventListener('mouseup', handleMouseUp);
-    return () => window.removeEventListener('mouseup', handleMouseUp);
   }, []);
 
   async function fetchPipeline() {
@@ -877,6 +946,9 @@ export default function CEODashboardMaster() {
   // Dynamic Filtering across all active columns (Combined AND condition with (Blanks) support)
   const filteredPipeline = useMemo(() => {
     return pipelineData.filter((item) => {
+      if (activeDraftRowId && item.id === activeDraftRowId) {
+        return true;
+      }
       for (const [colKey, selectedValues] of Object.entries(columnActiveFilters)) {
         if (!selectedValues || selectedValues.length === 0) continue;
 
@@ -931,7 +1003,7 @@ export default function CEODashboardMaster() {
       }
       return true;
     });
-  }, [pipelineData, columnActiveFilters, customFieldValues, employees]);
+  }, [pipelineData, columnActiveFilters, customFieldValues, employees, activeDraftRowId]);
 
   // Ordinal Weight and Value Extractor for Hierarchical Sorting
   const getSortWeightOrValue = (columnId: string, val: any): number | string => {
@@ -973,6 +1045,14 @@ export default function CEODashboardMaster() {
     ];
 
     return [...filteredPipeline].sort((a, b) => {
+      // Keep an active newly-created incomplete row anchored at the bottom while filling Company + Project Name
+      if (activeDraftRowId) {
+        const aIsDraft = a.id === activeDraftRowId && !hasRowMinIdentity(a);
+        const bIsDraft = b.id === activeDraftRowId && !hasRowMinIdentity(b);
+        if (aIsDraft && !bIsDraft) return 1;
+        if (!aIsDraft && bIsDraft) return -1;
+      }
+
       const unreadA = Boolean(a.has_unread_ceo_update);
       const unreadB = Boolean(b.has_unread_ceo_update);
       if (unreadA !== unreadB) {
@@ -1020,7 +1100,36 @@ export default function CEODashboardMaster() {
       }
       return 0;
     });
-  }, [filteredPipeline, sortRules, customFieldValues]);
+  }, [filteredPipeline, sortRules, customFieldValues, activeDraftRowId]);
+
+  // Clear active draft lock once both Company Name and Project Name are provided
+  useEffect(() => {
+    if (!activeDraftRowId) return;
+    const draftRow = pipelineData.find((p) => p.id === activeDraftRowId);
+    if (!draftRow || hasRowMinIdentity(draftRow)) {
+      setActiveDraftRowId(null);
+    }
+  }, [pipelineData, activeDraftRowId]);
+
+  // Auto-scroll and focus the newly appended blank row
+  useEffect(() => {
+    if (!pendingFocusRowId) return;
+    const rowEl = document.getElementById(`matrix-row-${pendingFocusRowId}`);
+    if (!rowEl) return;
+
+    rowEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const timer = window.setTimeout(() => {
+      const inputEl = document.querySelector<HTMLInputElement>(
+        `input[data-company-input="${pendingFocusRowId}"]`
+      );
+      if (inputEl) {
+        inputEl.focus({ preventScroll: true });
+      }
+      setPendingFocusRowId(null);
+    }, 180);
+
+    return () => window.clearTimeout(timer);
+  }, [pendingFocusRowId, sortedPipeline]);
 
   // Live Projects Count
   const liveProjectsCount = useMemo(() => {
@@ -1028,139 +1137,6 @@ export default function CEODashboardMaster() {
   }, [filteredPipeline]);
 
 
-
-  // Multi-Row & Multi-Cell Range Selection Handlers
-  const handleCellMouseDown = (r: number, c: number, e: React.MouseEvent) => {
-    setIsMouseDown(true);
-    setSelectionAnchor({ r, c });
-
-    if (e.shiftKey && selectionAnchor) {
-      const rMin = Math.min(selectionAnchor.r, r);
-      const rMax = Math.max(selectionAnchor.r, r);
-      const cMin = Math.min(selectionAnchor.c, c);
-      const cMax = Math.max(selectionAnchor.c, c);
-
-      const newMap: { [key: string]: boolean } = {};
-      const newRows: number[] = [];
-      for (let i = rMin; i <= rMax; i++) {
-        newRows.push(i);
-        for (let j = cMin; j <= cMax; j++) {
-          newMap[`${i}-${j}`] = true;
-        }
-      }
-      setSelectedCells(newMap);
-      setSelectedRowIndices(Array.from(new Set(newRows)));
-    } else if (e.ctrlKey || e.metaKey) {
-      setSelectedCells((prev) => ({
-        ...prev,
-        [`${r}-${c}`]: !prev[`${r}-${c}`],
-      }));
-    } else {
-      setSelectedCells({ [`${r}-${c}`]: true });
-      setSelectedRowIndices([r]);
-    }
-  };
-
-  const handleCellMouseEnter = (r: number, c: number) => {
-    if (!isMouseDown || !selectionAnchor) return;
-
-    const rMin = Math.min(selectionAnchor.r, r);
-    const rMax = Math.max(selectionAnchor.r, r);
-    const cMin = Math.min(selectionAnchor.c, c);
-    const cMax = Math.max(selectionAnchor.c, c);
-
-    const newMap: { [key: string]: boolean } = {};
-    const newRows: number[] = [];
-    for (let i = rMin; i <= rMax; i++) {
-      newRows.push(i);
-      for (let j = cMin; j <= cMax; j++) {
-        newMap[`${i}-${j}`] = true;
-      }
-    }
-    setSelectedCells(newMap);
-    setSelectedRowIndices(Array.from(new Set(newRows)));
-  };
-
-  const selectRow = (rIdx: number, e: React.MouseEvent) => {
-    if (e.shiftKey && selectedRowIndices.length > 0) {
-      const lastSelected = selectedRowIndices[selectedRowIndices.length - 1];
-      const rMin = Math.min(lastSelected, rIdx);
-      const rMax = Math.max(lastSelected, rIdx);
-
-      const newMap: { [key: string]: boolean } = {};
-      const rowList: number[] = [];
-      for (let r = rMin; r <= rMax; r++) {
-        rowList.push(r);
-        visibleColumns.forEach((_, cIdx) => {
-          newMap[`${r}-${cIdx}`] = true;
-        });
-      }
-      setSelectedCells(newMap);
-      setSelectedRowIndices(rowList);
-    } else if (e.ctrlKey || e.metaKey) {
-      const isAlreadySelected = selectedRowIndices.includes(rIdx);
-      const updatedRows = isAlreadySelected
-        ? selectedRowIndices.filter((x) => x !== rIdx)
-        : [...selectedRowIndices, rIdx];
-
-      const newMap: { [key: string]: boolean } = { ...selectedCells };
-      visibleColumns.forEach((_, cIdx) => {
-        if (isAlreadySelected) {
-          delete newMap[`${rIdx}-${cIdx}`];
-        } else {
-          newMap[`${rIdx}-${cIdx}`] = true;
-        }
-      });
-      setSelectedCells(newMap);
-      setSelectedRowIndices(updatedRows);
-    } else {
-      const newMap: { [key: string]: boolean } = {};
-      visibleColumns.forEach((_, cIdx) => {
-        newMap[`${rIdx}-${cIdx}`] = true;
-      });
-      setSelectedCells(newMap);
-      setSelectedRowIndices([rIdx]);
-    }
-  };
-
-  const selectedMetrics = useMemo(() => {
-    const keys = Object.keys(selectedCells).filter((k) => selectedCells[k]);
-    if (keys.length === 0) return null;
-
-    let sum = 0;
-    let numCount = 0;
-    let minVal = Infinity;
-    let maxVal = -Infinity;
-
-    keys.forEach((k) => {
-      const [rStr, cStr] = k.split('-');
-      const r = parseInt(rStr, 10);
-      const c = parseInt(cStr, 10);
-
-      const row = sortedPipeline[r];
-      const colDef = visibleColumns[c];
-      if (row && colDef) {
-        const rawVal = (row as any)[colDef.id] ?? customFieldValues[`${row.id}_${colDef.id}`];
-        const val = typeof rawVal === 'number' ? rawVal : Number(rawVal);
-        if (!isNaN(val) && rawVal !== '' && rawVal !== null && rawVal !== undefined) {
-          sum += val;
-          numCount++;
-          if (val < minVal) minVal = val;
-          if (val > maxVal) maxVal = val;
-        }
-      }
-    });
-
-    return {
-      sum,
-      average: numCount > 0 ? sum / numCount : 0,
-      min: minVal === Infinity ? 0 : minVal,
-      max: maxVal === -Infinity ? 0 : maxVal,
-      numCount,
-      totalCells: keys.length,
-      rowCount: selectedRowIndices.length,
-    };
-  }, [selectedCells, sortedPipeline, visibleColumns, selectedRowIndices, customFieldValues]);
 
   // Column Reorder (Drag & Drop)
   const handleColumnDrop = (targetColIdx: number) => {
@@ -1183,7 +1159,6 @@ export default function CEODashboardMaster() {
       updated.splice(targetGlobalIdx, 0, moved);
 
       setColumns(updated);
-      setSelectedCells({});
       studioToast.success('Column Reordered', `Moved "${moved.label}"`);
     }
 
@@ -1252,10 +1227,23 @@ export default function CEODashboardMaster() {
   };
 
   const handleResetDefaultColumns = () => {
-    setVisibleColumnIds(INITIAL_VISIBLE_COLUMNS);
     try {
-      localStorage.setItem('ceo_matrix_visible_columns', JSON.stringify(INITIAL_VISIBLE_COLUMNS));
-    } catch { }
+      localStorage.removeItem('ceo_matrix_deleted_columns');
+      localStorage.removeItem('ceo_matrix_column_overrides');
+      const savedCols = localStorage.getItem('ceo_matrix_custom_columns');
+      const customCols: ColumnDef[] = savedCols ? JSON.parse(savedCols) : [];
+      const restored = [...DEFAULT_COLUMNS, ...(Array.isArray(customCols) ? customCols : [])];
+      setColumns(restored);
+      const nextVisible = Array.from(
+        new Set([...INITIAL_VISIBLE_COLUMNS, ...(Array.isArray(customCols) ? customCols.map((c) => c.id) : [])])
+      );
+      setVisibleColumnIds(nextVisible);
+      localStorage.setItem('ceo_matrix_visible_columns', JSON.stringify(nextVisible));
+      studioToast.info('Columns Restored', 'Default matrix columns & names have been restored.');
+    } catch {
+      setColumns(DEFAULT_COLUMNS);
+      setVisibleColumnIds(INITIAL_VISIBLE_COLUMNS);
+    }
   };
 
   const toggleProjectLock = () => {
@@ -1311,7 +1299,13 @@ export default function CEODashboardMaster() {
     studioToast.success('Dynamic Column Added', `"${newCol.label}" is now visible in the matrix.`);
   };
 
-  const handleDeleteCustomColumn = (colId: string) => {
+  const handleDeleteColumn = (colId: string) => {
+    if (columns.length <= 1) {
+      studioToast.error('Cannot Remove', 'At least one column must remain in the matrix.');
+      return;
+    }
+
+    const targetCol = columns.find((c) => c.id === colId);
     setColumns((prev) => {
       const updated = prev.filter((c) => c.id !== colId);
       try {
@@ -1320,8 +1314,86 @@ export default function CEODashboardMaster() {
       } catch { }
       return updated;
     });
-    setVisibleColumnIds((prev) => prev.filter((id) => id !== colId));
-    studioToast.info('Column Removed', 'Custom dynamic column was deleted.');
+
+    setVisibleColumnIds((prev) => {
+      const next = prev.filter((id) => id !== colId);
+      try {
+        localStorage.setItem('ceo_matrix_visible_columns', JSON.stringify(next));
+      } catch { }
+      return next;
+    });
+
+    if (!targetCol?.isCustom) {
+      try {
+        const raw = localStorage.getItem('ceo_matrix_deleted_columns');
+        const deleted: string[] = raw ? JSON.parse(raw) : [];
+        if (!deleted.includes(colId)) {
+          localStorage.setItem('ceo_matrix_deleted_columns', JSON.stringify([...deleted, colId]));
+        }
+      } catch { }
+    }
+
+    setColumnActiveFilters((prev) => {
+      if (!prev[colId]) return prev;
+      const next = { ...prev };
+      delete next[colId];
+      return next;
+    });
+    setSortRules((prev) => prev.filter((r) => getRuleColumnId(r) !== colId));
+    setActiveHeaderMenu(null);
+    studioToast.info('Column Removed', `"${targetCol?.label || colId}" was removed from the matrix.`);
+  };
+
+  const handleOpenEditColumn = (col: ColumnDef) => {
+    setEditingColumn({
+      id: col.id,
+      label: col.label,
+      type: col.type || (['ticket_size', 'team_value', 'sr_no'].includes(col.id) ? 'number' : 'text'),
+      align: col.align || 'left',
+      isCustom: Boolean(col.isCustom),
+    });
+    setActiveHeaderMenu(null);
+    setIsColumnFilterOpen(false);
+    setIsEditColumnModalOpen(true);
+  };
+
+  const handleSaveColumnUpdate = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingColumn || !editingColumn.label.trim()) return;
+
+    const trimmedLabel = editingColumn.label.trim();
+    setColumns((prev) => {
+      const updated = prev.map((c) =>
+        c.id === editingColumn.id
+          ? {
+              ...c,
+              label: trimmedLabel,
+              align: editingColumn.align,
+              ...(c.isCustom ? { type: editingColumn.type } : {}),
+            }
+          : c
+      );
+
+      try {
+        const customOnly = updated.filter((c) => c.isCustom);
+        localStorage.setItem('ceo_matrix_custom_columns', JSON.stringify(customOnly));
+
+        const rawOverrides = localStorage.getItem('ceo_matrix_column_overrides');
+        const overrides = rawOverrides ? JSON.parse(rawOverrides) : {};
+        overrides[editingColumn.id] = {
+          label: trimmedLabel,
+          align: editingColumn.align,
+          ...(editingColumn.isCustom ? { type: editingColumn.type } : {}),
+        };
+        localStorage.setItem('ceo_matrix_column_overrides', JSON.stringify(overrides));
+      } catch { }
+
+      return updated;
+    });
+
+    studioToast.success('Column Updated', `Updated column header to "${trimmedLabel}".`);
+    setIsEditColumnModalOpen(false);
+    setEditingColumn(null);
   };
 
   const handleCustomFieldUpdate = (rowId: string, colId: string, val: string) => {
@@ -1370,8 +1442,6 @@ export default function CEODashboardMaster() {
     setColumnActiveFilters({});
     setActiveHeaderMenu(null);
     setHeaderSearchTerm('');
-    setSelectedCells({});
-    setSelectedRowIndices([]);
     studioToast.info('Filters Reset', 'Displaying all studio master commissions.');
   };
 
@@ -1782,11 +1852,19 @@ export default function CEODashboardMaster() {
 
       if (error) throw error;
 
-      if (data && data.length > 0) {
-        setPipelineData((prev) => [...prev, data[0] as PipelineProject]);
+      const createdRow = data && data.length > 0 ? (data[0] as PipelineProject) : null;
+      if (createdRow) {
+        setPipelineData((prev) => [...prev, createdRow]);
+        setActiveDraftRowId(createdRow.id);
       }
-      studioToast.success('Blank Row Added', `Blank row #${nextIdx} created. Click any cell to fill details.`);
+      studioToast.success(
+        'Blank Row Added',
+        `Row #${nextIdx} ready — enter Company Name & Project Name first.`
+      );
       await fetchPipeline();
+      if (createdRow) {
+        setPendingFocusRowId(createdRow.id);
+      }
     } catch (err: unknown) {
       const msg = (err as { message?: string })?.message || 'Failed to append row';
       studioToast.error('Failed to Append Row', msg);
@@ -2119,7 +2197,7 @@ export default function CEODashboardMaster() {
               </div>
             )}
 
-            <div className="pt-2 border-t border-zinc-100 flex items-center justify-between text-xs">
+            <div className="pt-2 border-t border-zinc-100 flex items-center justify-between text-xs gap-2">
               {hasFilter ? (
                 <button
                   type="button"
@@ -2139,6 +2217,27 @@ export default function CEODashboardMaster() {
                 Apply
               </button>
             </div>
+
+            {canManageCRUD && (
+              <div className="pt-2 border-t border-zinc-100 flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleOpenEditColumn(colDef)}
+                  className="flex-1 px-2.5 py-1.5 rounded-xl bg-zinc-50 hover:bg-zinc-100 border border-zinc-200 text-[#053229] font-bold text-[11px] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <Pencil className="w-3 h-3 text-[#72B0AB]" />
+                  <span>Edit Column</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDeleteColumn(colDef.id)}
+                  className="flex-1 px-2.5 py-1.5 rounded-xl bg-red-50 hover:bg-red-100 border border-red-200 text-red-700 font-bold text-[11px] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  <span>Delete Column</span>
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -2219,35 +2318,68 @@ export default function CEODashboardMaster() {
   };
 
   const renderCellContent = (row: PipelineProject, colId: SortField, rIdx: number) => {
+    const rowReady = hasRowMinIdentity(row);
+
     switch (colId) {
       case 'company_name': {
         return (
           <div
             onDoubleClick={(e) => {
+              if (!rowReady) return;
               e.stopPropagation();
               handleOpenCompanyProjects(row.company_name);
             }}
-            className="w-full flex items-center group/comp"
-            title={row.company_name ? `Double-click to view all projects for "${row.company_name}"` : 'Double-click to browse company portfolio'}
+            className="w-full flex items-center gap-1 group/comp"
+            title={
+              !rowReady
+                ? 'Required: Enter Company Name (type to see suggestions)'
+                : row.company_name
+                  ? `Click button or double-click to manage & highlight "${row.company_name}" projects`
+                  : 'Double-click to browse company portfolio'
+            }
           >
-            <input
-              type="text"
-              defaultValue={row.company_name || ''}
+            <CompanyAutocompleteInput
+              value={row.company_name || ''}
+              suggestions={existingCompanySuggestions}
               readOnly={!canManageCRUD}
-              placeholder="Company..."
+              dataRowId={row.id}
+              placeholder="Enter company..."
+              onClick={() => {
+                if (rowReady && !canManageCRUD && row.company_name) {
+                  handleOpenCompanyProjects(row.company_name);
+                }
+              }}
               onDoubleClick={(e) => {
+                if (!rowReady) return;
                 e.stopPropagation();
                 handleOpenCompanyProjects(row.company_name);
               }}
-              onBlur={(e) => {
-                if (canManageCRUD && e.target.value !== (row.company_name || '')) {
-                  handleInlineUpdate(row.id, 'company_name', e.target.value);
+              onCommit={(finalVal) => {
+                if (canManageCRUD && finalVal !== (row.company_name || '')) {
+                  handleInlineUpdate(row.id, 'company_name', finalVal);
                 }
               }}
-              className={`w-full min-w-0 bg-transparent font-bold text-[#053229] focus:outline-none rounded px-1.5 py-0.5 border border-transparent placeholder:text-zinc-300 placeholder:font-normal cursor-pointer ${
+              className={`w-full min-w-0 bg-transparent font-bold text-[#053229] focus:outline-none rounded px-1.5 py-0.5 border placeholder:text-zinc-400 placeholder:font-normal cursor-pointer ${
+                !rowReady
+                  ? 'border-amber-300/80 bg-amber-50/40 focus:bg-white'
+                  : 'border-transparent'
+              } ${
                 canManageCRUD ? 'focus:bg-amber-50/50 hover:border-zinc-200' : 'cursor-pointer select-none'
               }`}
             />
+            {rowReady && row.company_name && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleOpenCompanyProjects(row.company_name);
+                }}
+                title={`View & Highlight "${row.company_name}" projects`}
+                className="opacity-0 group-hover/comp:opacity-100 p-1 rounded-md hover:bg-[#053229] hover:text-[#E1D4C2] text-zinc-400 transition-all cursor-pointer shrink-0"
+              >
+                <Palette className="w-3.5 h-3.5 text-[#053229] group-hover/comp:text-[#053229] hover:text-[#E1D4C2]" />
+              </button>
+            )}
           </div>
         );
       }
@@ -2256,39 +2388,58 @@ export default function CEODashboardMaster() {
         return (
           <div
             onClick={(e) => {
+              if (!rowReady) return;
               e.stopPropagation();
               handleSingleClickProject(row);
             }}
             onDoubleClick={(e) => {
+              if (!rowReady) return;
               e.stopPropagation();
               handleOpenProjectDetails(row);
             }}
             className="w-full flex items-center group/prj"
-            title="Single-click for Project Dossier Drawer • Double-click for Full Scrum Page"
+            title={
+              rowReady
+                ? 'Single-click for Project Dossier Drawer • Double-click for Full Scrum Page'
+                : 'Required: Enter Project Name first to unlock row actions'
+            }
           >
             <input
               type="text"
               defaultValue={row.project_name || ''}
               readOnly={!canManageCRUD}
-              placeholder="Project name..."
+              placeholder="Enter project name..."
               onClick={(e) => {
                 e.stopPropagation();
-                handleSingleClickProject(row);
+                if (rowReady) {
+                  handleSingleClickProject(row);
+                }
               }}
               onDoubleClick={(e) => {
                 e.stopPropagation();
-                handleOpenProjectDetails(row);
+                if (rowReady) {
+                  handleOpenProjectDetails(row);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.currentTarget.blur();
+                }
               }}
               onBlur={(e) => {
                 if (canManageCRUD && e.target.value !== (row.project_name || '')) {
                   handleInlineUpdate(row.id, 'project_name', e.target.value);
                 }
               }}
-              className={`w-full bg-transparent font-semibold text-[#053229] focus:outline-none rounded px-1.5 py-0.5 border border-transparent placeholder:text-zinc-300 placeholder:font-normal cursor-pointer ${
+              className={`w-full bg-transparent font-semibold text-[#053229] focus:outline-none rounded px-1.5 py-0.5 border placeholder:text-zinc-400 placeholder:font-normal cursor-pointer ${
+                !rowReady
+                  ? 'border-amber-300/80 bg-amber-50/40 focus:bg-white'
+                  : 'border-transparent'
+              } ${
                 canManageCRUD ? 'focus:bg-amber-50/50 hover:border-zinc-200' : 'cursor-pointer select-none'
               }`}
             />
-            {row.has_unread_ceo_update && (
+            {rowReady && row.has_unread_ceo_update && (
               <span
                 className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 text-[9px] font-bold uppercase tracking-wider shrink-0 mr-1"
                 title="Updated recently from Finance OS"
@@ -2296,17 +2447,19 @@ export default function CEODashboardMaster() {
                 Finance Update
               </span>
             )}
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                router.push(`/projects/${row.id}`);
-              }}
-              title="Double-click or click to open Full Scrum Master & Analytics Dashboard"
-              className="opacity-0 group-hover/prj:opacity-100 p-1 rounded-md hover:bg-[#053229] hover:text-[#E1D4C2] text-zinc-400 transition-all cursor-pointer shrink-0 ml-1"
-            >
-              <Kanban className="w-3.5 h-3.5 text-[#053229] group-hover/prj:text-[#72B0AB]" />
-            </button>
+            {rowReady && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  router.push(`/projects/${row.id}`);
+                }}
+                title="Double-click or click to open Full Scrum Master & Analytics Dashboard"
+                className="opacity-0 group-hover/prj:opacity-100 p-1 rounded-md hover:bg-[#053229] hover:text-[#E1D4C2] text-zinc-400 transition-all cursor-pointer shrink-0 ml-1"
+              >
+                <Kanban className="w-3.5 h-3.5 text-[#053229] group-hover/prj:text-[#72B0AB]" />
+              </button>
+            )}
           </div>
         );
 
@@ -2898,6 +3051,19 @@ export default function CEODashboardMaster() {
             <span>Daily Tasks</span>
           </button>
 
+          {/* CEO Project Updates Bell & Drawer */}
+          <CeoNotificationDrawer
+            theme="light"
+            onSelectProjectId={(projectId) => {
+              const found = pipelineData.find((p) => p.id === projectId);
+              if (found) {
+                handleOpenProjectDetails(found);
+              } else {
+                router.push(`/projects/${projectId}`);
+              }
+            }}
+          />
+
           {/* Executive Notifications Bell & Popover Center */}
           <div className="relative">
             <button
@@ -2981,15 +3147,6 @@ export default function CEODashboardMaster() {
                 <span>Hide Ticket Size</span>
               </>
             )}
-          </button>
-
-          <button
-            onClick={() => setIsAddModalOpen(true)}
-            className="px-4 py-2 bg-[#053229] hover:bg-[#074337] active:scale-95 text-[#E1D4C2] border border-[#A78D78]/30 rounded-full text-xs font-bold flex items-center gap-2 transition-all shadow-xs cursor-pointer"
-            title="Open Commission Registrar Modal"
-          >
-            <Plus className="w-4 h-4 text-[#72B0AB]" />
-            <span>Add Project</span>
           </button>
         </div>
       </div>
@@ -3368,7 +3525,7 @@ export default function CEODashboardMaster() {
                               </span>
                             </label>
 
-                            <div className="flex items-center gap-1.5 shrink-0">
+                            <div className="flex items-center gap-1 shrink-0">
                               {col.locked && isProjectLocked && (
                                 <span title="Locked Column">
                                   <Pin className="w-3 h-3 text-[#72B0AB]" />
@@ -3379,15 +3536,25 @@ export default function CEODashboardMaster() {
                                   Custom
                                 </span>
                               )}
-                              {col.isCustom && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteCustomColumn(col.id)}
-                                  className="p-1 hover:bg-red-50 text-zinc-400 hover:text-red-600 rounded transition-colors cursor-pointer"
-                                  title="Delete dynamic column"
-                                >
-                                  <Trash2 className="w-3 h-3" />
-                                </button>
+                              {canManageCRUD && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenEditColumn(col)}
+                                    className="p-1 hover:bg-zinc-100 text-zinc-400 hover:text-[#053229] rounded transition-colors cursor-pointer"
+                                    title="Rename / edit column"
+                                  >
+                                    <Pencil className="w-3 h-3" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteColumn(col.id)}
+                                    className="p-1 hover:bg-red-50 text-zinc-400 hover:text-red-600 rounded transition-colors cursor-pointer"
+                                    title="Delete column from matrix"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </button>
+                                </>
                               )}
                             </div>
                           </div>
@@ -3637,52 +3804,80 @@ export default function CEODashboardMaster() {
                 ) : (
                   <>
                     {sortedPipeline.map((row, rIdx) => {
-                      const isRowSelected = selectedRowIndices.includes(rIdx);
                       const isPopoverRow = activeTeamPopoverRowId === row.id;
+                      const rowReady = hasRowMinIdentity(row);
+                      const rowHighlightId = projectHighlights[String(row.id)] || 'none';
+                      const rowTheme = getHighlightTheme(rowHighlightId);
+                      const isHighlighted = rowReady && rowHighlightId !== 'none';
 
                       return (
                         <tr
+                          id={`matrix-row-${row.id}`}
                           key={row.id}
+                          style={
+                            isHighlighted
+                              ? { backgroundColor: rowTheme.rowBgHex }
+                              : undefined
+                          }
                           className={`transition-all duration-150 group text-zinc-800 ${
-                            isRowSelected
-                              ? 'bg-[#72B0AB]/15'
-                              : 'hover:bg-[#FAF8F5]'
+                            isHighlighted ? '' : 'hover:bg-[#FAF8F5]'
                           } ${isPopoverRow ? 'relative z-40' : ''}`}
                         >
-                          {/* Numbered Row Index: Click selects row, Shift/Ctrl selects multiple rows */}
+                          {/* Numbered Row Index */}
                           <td
-                            onClick={(e) => selectRow(rIdx, e)}
-                            style={{ width: '48px', minWidth: '48px', maxWidth: '48px' }}
-                            className={`py-2 px-2 text-center border-r border-[#A78D78]/15 font-mono text-[11px] font-bold select-none cursor-pointer sticky left-0 z-20 ${
-                              isRowSelected
-                                ? 'bg-[#053229] text-[#E1D4C2]'
-                                : 'bg-[#FAF8F5] text-[#355E58] group-hover:bg-[#E1D4C2]/50'
+                            style={{
+                              width: '48px',
+                              minWidth: '48px',
+                              maxWidth: '48px',
+                              ...(isHighlighted
+                                ? {
+                                    backgroundColor: rowTheme.stickyIndexBgHex,
+                                    color: rowTheme.badgeTextHex,
+                                    borderLeft: `3px solid ${rowTheme.accentHex}`,
+                                  }
+                                : {}),
+                            }}
+                            className={`py-2 px-2 text-center border-r border-[#A78D78]/15 font-mono text-[11px] font-bold select-none sticky left-0 z-20 ${
+                              isHighlighted
+                                ? ''
+                                : !rowReady
+                                  ? 'bg-amber-50 text-amber-800'
+                                  : 'bg-[#FAF8F5] text-[#355E58] group-hover:bg-[#E1D4C2]/50'
                             }`}
-                            title="Click to select row • Shift-Click to select multiple rows"
+                            title={
+                              !rowReady
+                                ? 'Enter Company Name & Project Name to activate this row'
+                                : isHighlighted
+                                  ? `${rowTheme.label} highlight applied`
+                                  : `Row ${rIdx + 1}`
+                            }
                           >
                             {rIdx + 1}
                           </td>
 
-                          {/* Dynamic Rendered Columns with Sticky Support & Multi-Cell Drag Selection */}
-                          {visibleColumns.map((colDef, cIdx) => {
-                            const isSelected = selectedCells[`${rIdx}-${cIdx}`];
+                          {/* Dynamic Rendered Columns with Sticky Support & Pastel Row Highlights */}
+                          {visibleColumns.map((colDef) => {
                             const stickyStyle = getColumnStickyStyle(colDef.id);
                             const isPopoverCell = colDef.id === 'team_value' && isPopoverRow;
+                            const isIdentityCol =
+                              colDef.id === 'company_name' || colDef.id === 'project_name';
+                            const isCellLocked = !rowReady && !isIdentityCol;
 
                             // Opaque backgrounds so horizontally scrolled columns don't show underneath
-                            let cellBg = 'bg-white group-hover:bg-[#FAF8F5]';
-                            if (isSelected) {
-                              cellBg = 'bg-[#72B0AB]/20';
-                            } else if (isRowSelected) {
-                              cellBg = 'bg-[#72B0AB]/15';
-                            }
+                            const cellBg = isHighlighted
+                              ? ''
+                              : 'bg-white group-hover:bg-[#FAF8F5]';
 
                             return (
                               <td
                                 key={colDef.id}
-                                onMouseDown={(e) => handleCellMouseDown(rIdx, cIdx, e)}
-                                onMouseEnter={() => handleCellMouseEnter(rIdx, cIdx)}
+                                title={
+                                  isCellLocked
+                                    ? 'Fill Company Name & Project Name first'
+                                    : undefined
+                                }
                                 onDoubleClick={(e) => {
+                                  if (!rowReady) return;
                                   if (colDef.id === 'company_name') {
                                     e.stopPropagation();
                                     handleOpenCompanyProjects(row.company_name);
@@ -3693,6 +3888,9 @@ export default function CEODashboardMaster() {
                                 }}
                                 style={{
                                   minWidth: colDef.minWidth,
+                                  ...(isHighlighted
+                                    ? { backgroundColor: rowTheme.rowBgHex }
+                                    : {}),
                                   ...(stickyStyle.isSticky
                                     ? {
                                       left: `${stickyStyle.left}px`,
@@ -3714,7 +3912,6 @@ export default function CEODashboardMaster() {
                                 } ${stickyStyle.isBorder
                                   ? 'border-r-2 border-[#A78D78]/40 shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)]'
                                   : ''
-                                } ${isSelected ? 'ring-1 ring-inset ring-[#053229]' : ''
                                 } ${colDef.align === 'center'
                                   ? 'text-center'
                                   : colDef.align === 'right'
@@ -3722,7 +3919,15 @@ export default function CEODashboardMaster() {
                                     : 'text-left'
                                 }`}
                               >
-                                {renderCellContent(row, colDef.id, rIdx)}
+                                <div
+                                  className={
+                                    isCellLocked
+                                      ? 'pointer-events-none opacity-40 select-none'
+                                      : ''
+                                  }
+                                >
+                                  {renderCellContent(row, colDef.id, rIdx)}
+                                </div>
                               </td>
                             );
                           })}
@@ -3811,53 +4016,6 @@ export default function CEODashboardMaster() {
             </table>
           </div>
         )}
-
-        {/* Dynamic Calculation Strip */}
-        {selectedMetrics && (
-          <div className="bg-[#053229] text-[#E1D4C2] px-4 py-2 border-t border-[#A78D78]/30 flex flex-wrap items-center justify-between gap-3 text-xs font-mono shadow-inner select-none">
-            <div className="flex items-center gap-2">
-              <Calculator className="w-4 h-4 text-[#72B0AB]" />
-              <span className="font-bold text-[#BCDDDC]">
-                Selection ({selectedMetrics.rowCount} Rows Selected, {selectedMetrics.totalCells} Cells):
-              </span>
-            </div>
-
-            <div className="flex items-center gap-4 text-[11px]">
-              {selectedMetrics.numCount > 0 && (
-                <>
-                  <div>
-                    <span className="text-[#A78D78] uppercase text-[10px] mr-1">Sum:</span>
-                    <strong className="text-white text-xs">
-                      {isTicketSizeHidden ? '••••••••' : formatINR(selectedMetrics.sum)}
-                    </strong>
-                  </div>
-                  <div>
-                    <span className="text-[#A78D78] uppercase text-[10px] mr-1">Average:</span>
-                    <strong className="text-white">
-                      {isTicketSizeHidden ? '••••••••' : formatINR(selectedMetrics.average)}
-                    </strong>
-                  </div>
-                  <div>
-                    <span className="text-[#A78D78] uppercase text-[10px] mr-1">Min:</span>
-                    <strong className="text-[#BCDDDC]">
-                      {isTicketSizeHidden ? '••••••••' : formatINR(selectedMetrics.min)}
-                    </strong>
-                  </div>
-                  <div>
-                    <span className="text-[#A78D78] uppercase text-[10px] mr-1">Max:</span>
-                    <strong className="text-[#BCDDDC]">
-                      {isTicketSizeHidden ? '••••••••' : formatINR(selectedMetrics.max)}
-                    </strong>
-                  </div>
-                </>
-              )}
-              <div>
-                <span className="text-[#A78D78] uppercase text-[10px] mr-1">Count:</span>
-                <strong className="text-[#72B0AB]">{selectedMetrics.totalCells}</strong>
-              </div>
-            </div>
-          </div>
-        )}
       </div>
 
       {/* Subtle Scroll to Top Button */}
@@ -3917,13 +4075,13 @@ export default function CEODashboardMaster() {
                     <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
                       Company Name *
                     </label>
-                    <input
-                      type="text"
+                    <CompanyAutocompleteInput
                       required
-                      placeholder="e.g. Croda / MAN Group"
+                      placeholder="e.g. Croda / Dahej / MAN Group"
                       value={newProjectForm.company_name}
-                      onChange={(e) =>
-                        setNewProjectForm({ ...newProjectForm, company_name: e.target.value })
+                      suggestions={existingCompanySuggestions}
+                      onChange={(nextVal) =>
+                        setNewProjectForm({ ...newProjectForm, company_name: nextVal })
                       }
                       className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 bg-white rounded-xl text-xs font-semibold text-[#053229] focus:outline-none focus:ring-1 focus:ring-[#053229]"
                     />
@@ -4394,6 +4552,134 @@ export default function CEODashboardMaster() {
         </div>
       )}
 
+      {/* EDIT / UPDATE COLUMN MODAL */}
+      {isEditColumnModalOpen && editingColumn && (
+        <div className="fixed inset-0 z-50 bg-[#053229]/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-[#A78D78]/30 rounded-3xl w-full max-w-md p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-[#A78D78]/20 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-xl bg-[#053229] text-[#E1D4C2] flex items-center justify-center shadow-xs">
+                  <Pencil className="w-4 h-4 text-[#72B0AB]" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-[#053229] text-sm">Update Matrix Column</h3>
+                  <p className="text-[10px] text-zinc-500 font-mono">Rename, realign, or remove column</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsEditColumnModalOpen(false);
+                  setEditingColumn(null);
+                }}
+                className="text-[#355E58] hover:text-[#053229] p-1.5 rounded-lg hover:bg-zinc-100 transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveColumnUpdate} className="space-y-4">
+              <div>
+                <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
+                  Column Header Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  value={editingColumn.label}
+                  onChange={(e) =>
+                    setEditingColumn({ ...editingColumn, label: e.target.value })
+                  }
+                  className="w-full px-3.5 py-2.5 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none focus:ring-2 focus:ring-[#053229]/20"
+                />
+              </div>
+
+              <div>
+                <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
+                  Alignment
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {(['left', 'center', 'right'] as const).map((alignOpt) => (
+                    <button
+                      key={alignOpt}
+                      type="button"
+                      onClick={() => setEditingColumn({ ...editingColumn, align: alignOpt })}
+                      className={`py-2 px-3 rounded-xl border text-xs font-bold capitalize transition-all cursor-pointer ${
+                        editingColumn.align === alignOpt
+                          ? 'bg-[#053229] text-[#E1D4C2] border-[#053229] shadow-xs'
+                          : 'bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100'
+                      }`}
+                    >
+                      {alignOpt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {editingColumn.isCustom && (
+                <div>
+                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
+                    Data Type
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(['text', 'number', 'date'] as const).map((type) => (
+                      <button
+                        key={type}
+                        type="button"
+                        onClick={() => setEditingColumn({ ...editingColumn, type })}
+                        className={`py-2 px-3 rounded-xl border text-xs font-bold capitalize transition-all cursor-pointer ${
+                          editingColumn.type === type
+                            ? 'bg-[#053229] text-[#E1D4C2] border-[#053229] shadow-xs'
+                            : 'bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100'
+                        }`}
+                      >
+                        {type === 'text' ? '📝 Text' : type === 'number' ? '🔢 Number' : '📅 Date'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#A78D78]/15">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetId = editingColumn.id;
+                    setIsEditColumnModalOpen(false);
+                    setEditingColumn(null);
+                    handleDeleteColumn(targetId);
+                  }}
+                  className="px-3.5 py-2 bg-red-50 hover:bg-red-100 border border-red-200 text-red-700 rounded-full text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete Column</span>
+                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsEditColumnModalOpen(false);
+                      setEditingColumn(null);
+                    }}
+                    className="px-4 py-2 border border-[#A78D78]/30 rounded-full text-xs font-bold text-[#355E58] hover:bg-[#FAF8F5] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-5 py-2 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-full text-xs font-bold flex items-center gap-1.5 shadow-md cursor-pointer"
+                  >
+                    <Check className="w-3.5 h-3.5 text-[#72B0AB]" />
+                    <span>Save Column</span>
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* CEO PIN UNLOCK MODAL */}
       {showPinModal && (
         <div className="fixed inset-0 z-50 bg-[#053229]/60 backdrop-blur-xs flex items-center justify-center p-4">
@@ -4458,6 +4744,7 @@ export default function CEODashboardMaster() {
       <ProjectDetailsModal
         project={activeProjectForModal}
         isOpen={isProjectDetailsOpen}
+        existingCompanies={existingCompanySuggestions}
         onClose={() => {
           setIsProjectDetailsOpen(false);
           setActiveProjectForModal(null);

@@ -27,6 +27,8 @@ import ProjectNotesModal from '@/components/ProjectNotesModal';
 import DailyTasksModal from '@/components/DailyTasksModal';
 import EmployeePersonalCalendar from '@/components/EmployeePersonalCalendar';
 import QuotationPage from '@/components/finance/views/CustomModuleView';
+import PrioritySelector from '@/components/PrioritySelector';
+import { CeoPriority, dispatchCeoUpdate } from '@/lib/ceoNotifications';
 
 interface Project {
   id: string;
@@ -97,6 +99,7 @@ export default function CivilSiteMaster() {
   const [isDsrModalOpen, setIsDsrModalOpen] = useState(false);
   const [dsrUploading, setDsrUploading] = useState(false);
   const [dsrPhoto, setDsrPhoto] = useState<File | null>(null);
+  const [dsrPriority, setDsrPriority] = useState<CeoPriority>('Normal');
   const [dsrForm, setDsrForm] = useState({
     project_id: '',
     report_date: new Date().toISOString().split('T')[0],
@@ -264,9 +267,31 @@ export default function CivilSiteMaster() {
 
       if (insertErr) throw insertErr;
 
-      studioToast.success('DSR Logged', `Recorded report for ${dsrForm.report_date}`);
+      const totalLabor =
+        Number(dsrForm.labor_count_civil || 0) +
+        Number(dsrForm.labor_count_carpentry || 0) +
+        Number(dsrForm.labor_count_electrical || 0);
+      await dispatchCeoUpdate({
+        projectId: targetProjId,
+        senderId: user?.id || null,
+        sourceModule: 'SITE',
+        title: `Site DSR · ${dsrForm.report_date} (${totalLabor} workers)`,
+        message: `${user?.full_name || 'Site Engineer'}: ${dsrForm.work_completed_today.trim()}${
+          dsrForm.delays_or_impediments.trim()
+            ? ` | Delays: ${dsrForm.delays_or_impediments.trim()}`
+            : ''
+        }`,
+        priority: dsrPriority,
+        mediaUrls: photoUrls,
+      });
+
+      studioToast.success(
+        'DSR Logged',
+        `Recorded report for ${dsrForm.report_date} (${dsrPriority} priority)`
+      );
       setIsDsrModalOpen(false);
       setDsrPhoto(null);
+      setDsrPriority('Normal');
       loadSiteData();
     } catch (err: unknown) {
       studioToast.error('Submission Failed', err instanceof Error ? err.message : 'Error logging DSR');
@@ -316,6 +341,22 @@ export default function CivilSiteMaster() {
       });
 
       if (insertErr) throw insertErr;
+
+      const mappedPriority: CeoPriority =
+        snagForm.severity === 'critical'
+          ? 'Critical'
+          : snagForm.severity === 'moderate'
+          ? 'High'
+          : 'Normal';
+      await dispatchCeoUpdate({
+        projectId: targetProjId,
+        senderId: user?.id || null,
+        sourceModule: 'SITE_SNAG',
+        title: `Snag Flagged · ${loc} (${snagForm.severity.toUpperCase()})`,
+        message: `${user?.full_name || 'Site Engineer'} [${snagForm.trade_category}]: ${desc}`,
+        priority: mappedPriority,
+        mediaUrls: photoUrl ? [photoUrl] : [],
+      });
 
       studioToast.success('Snag Item Logged', `Defect logged in ${loc}`);
       setIsSnagModalOpen(false);
@@ -962,6 +1003,13 @@ export default function CivilSiteMaster() {
                   className="w-full mt-1 text-xs text-[#355E58] file:mr-3 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-[#053229] file:text-[#E1D4C2] cursor-pointer"
                 />
               </div>
+
+              <PrioritySelector
+                value={dsrPriority}
+                onChange={setDsrPriority}
+                theme="light"
+                label="CEO Alert Priority (Urgent/Critical bubbles project to top)"
+              />
 
               <div className="pt-3 flex items-center justify-end gap-2 border-t border-[#A78D78]/20">
                 <button

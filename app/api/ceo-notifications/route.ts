@@ -39,12 +39,27 @@ export async function GET(req: NextRequest) {
       query = query.eq('is_read', false);
     }
 
+    let notifications: any[] = [];
     const { data, error } = await query;
     if (error) {
-      throw new Error(error.message);
+      // Graceful fallback if optional FK columns or relations aren't in schema cache yet
+      let fallbackQuery = supabaseAdmin
+        .from('ceo_notifications')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(limit);
+      if (projectId) fallbackQuery = fallbackQuery.eq('project_id', projectId);
+      if (unreadOnly) fallbackQuery = fallbackQuery.eq('is_read', false);
+
+      const { data: fbData, error: fbErr } = await fallbackQuery;
+      if (fbErr) {
+        throw new Error(fbErr.message);
+      }
+      notifications = fbData || [];
+    } else {
+      notifications = data || [];
     }
 
-    const notifications = data || [];
     return NextResponse.json({
       success: true,
       notifications,
@@ -138,7 +153,20 @@ export async function POST(req: NextRequest) {
       .maybeSingle();
 
     if (projectErr) {
-      throw new Error(`projects update failed: ${projectErr.message}`);
+      console.warn('projects update notice:', projectErr.message);
+    }
+
+    // Also bubble matching row in ceo_pipeline_projects for CEO Cockpit matrix
+    try {
+      await supabaseAdmin
+        .from('ceo_pipeline_projects')
+        .update({
+          last_updated_at: nowIso,
+          has_unread_ceo_update: true,
+        })
+        .eq('id', projectId);
+    } catch {
+      // non-fatal
     }
 
     return NextResponse.json({

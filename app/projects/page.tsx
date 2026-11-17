@@ -1,11 +1,12 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { createClient } from '@/lib/supabaseClient';
 import { useAuth, getDepartmentHome } from '@/context/AuthContext';
 import { isExecutiveRole } from '@/lib/projectAccess';
 import { studioToast } from '@/lib/toast';
+import { dispatchCeoUpdate } from '@/lib/ceoNotifications';
 import {
   FolderKanban,
   Building2,
@@ -67,7 +68,7 @@ export interface ProjectNoteItem {
   created_at: string;
 }
 
-export default function ProjectsPortfolioHub() {
+function ProjectsPortfolioHubContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const urlProjectId = searchParams.get('project');
@@ -312,6 +313,16 @@ export default function ProjectsPortfolioHub() {
       } else if (data && data.length > 0) {
         setProjectNotes((prev) => [data[0], ...prev]);
       }
+
+      await dispatchCeoUpdate({
+        projectId: selectedProject.id,
+        senderId: user.id,
+        sourceModule: 'PROJECT_NOTE',
+        title: `Dossier Update · ${selectedProject.project_name || 'Commission'}`,
+        message: `${user.full_name || 'Team Member'}: ${newNoteContent.trim()}`,
+        priority: 'Normal',
+      });
+
       setNewNoteContent('');
       studioToast.success('Note Logged', 'Update broadcasted to project dossier timeline.');
     } catch (err) {
@@ -1369,6 +1380,20 @@ export default function ProjectsPortfolioHub() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function ProjectsPortfolioHub() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-[#FAF8F5] flex items-center justify-center text-xs font-mono text-[#355E58]">
+          Loading Portfolio Hub...
+        </div>
+      }
+    >
+      <ProjectsPortfolioHubContent />
+    </Suspense>
   );
 }
 

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, Suspense } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { useTheme } from '@/context/ThemeContext';
 import { getISTNow } from '@/lib/shiftGovernance';
@@ -93,7 +93,9 @@ export default function EnterpriseHeader({
           <Menu className="w-5 h-5" />
         </button>
 
-        <GlobalProjectSwitcher />
+        <Suspense fallback={null}>
+          <GlobalProjectSwitcher />
+        </Suspense>
       </div>
 
       {/* Center: Universal Search Bar with Ctrl+K shortcut */}

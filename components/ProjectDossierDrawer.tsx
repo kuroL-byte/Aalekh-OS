@@ -1,19 +1,34 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabaseClient';
 import { studioToast } from '@/lib/toast';
 import { formatISTTime } from '@/lib/shiftGovernance';
+import { dispatchCeoUpdate } from '@/lib/ceoNotifications';
+import {
+  PROJECT_HIGHLIGHT_THEMES,
+  PROJECT_HIGHLIGHTS_EVENT,
+  ProjectHighlightThemeId,
+  getHighlightTheme,
+  getProjectHighlights,
+  setProjectHighlight,
+} from '@/lib/projectHighlights';
 import {
   X,
   Send,
-  Building2,
   Calendar,
-  ExternalLink,
   Kanban,
-  Sparkles,
-  ArrowRight
+  ArrowRight,
+  Palette,
+  AtSign,
+  Plus,
+  Check,
+  Clock,
+  Tag,
+  FileText,
+  Users,
+  Trash2,
 } from 'lucide-react';
 
 export interface ProjectDossierData {
@@ -40,6 +55,34 @@ export interface ProjectNoteItem {
   created_at: string;
 }
 
+interface StudioEmployee {
+  id: string;
+  full_name: string;
+  email: string;
+  department?: string;
+  designation?: string;
+}
+
+type EntryMode = 'general' | 'meeting' | 'meeting_notes' | 'action_item';
+
+const ENTRY_MODES: { id: EntryMode; label: string; category: string }[] = [
+  { id: 'general', label: 'General Note', category: 'executive_update' },
+  { id: 'meeting', label: 'Schedule Meeting', category: 'meeting' },
+  { id: 'meeting_notes', label: 'Meeting Notes', category: 'meeting_notes' },
+  { id: 'action_item', label: 'Action Item', category: 'action_item' },
+];
+
+const DEFAULT_SUB_OPTIONS = [
+  'Design Review',
+  'Client Decision',
+  'Site Escalation',
+  'Billing / BOQ',
+  'Follow-up Required',
+  'Internal Sync',
+];
+
+const SUB_OPTIONS_STORAGE_KEY = 'archemist_dossier_suboptions_v1';
+
 interface ProjectDossierDrawerProps {
   isOpen: boolean;
   onClose: () => void;
@@ -52,12 +95,123 @@ export default function ProjectDossierDrawer({
   project,
 }: ProjectDossierDrawerProps) {
   const router = useRouter();
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const [notes, setNotes] = useState<ProjectNoteItem[]>([]);
   const [loadingNotes, setLoadingNotes] = useState<boolean>(false);
   const [newNoteContent, setNewNoteContent] = useState<string>('');
   const [isSubmittingNote, setIsSubmittingNote] = useState<boolean>(false);
+
+  // Highlight Theme State
+  const [activeHighlightId, setActiveHighlightId] = useState<ProjectHighlightThemeId>('none');
+
+  // Entry Mode & Meeting Fields
+  const [entryMode, setEntryMode] = useState<EntryMode>('general');
+  const [meetingTitle, setMeetingTitle] = useState<string>('');
+  const [meetingDate, setMeetingDate] = useState<string>(() =>
+    new Date().toISOString().slice(0, 10)
+  );
+  const [meetingTime, setMeetingTime] = useState<string>('11:00');
+
+  // Sub-Options as Selectable + Custom Addable Choices
+  const [availableSubOptions, setAvailableSubOptions] = useState<string[]>(DEFAULT_SUB_OPTIONS);
+  const [selectedSubOptions, setSelectedSubOptions] = useState<string[]>([]);
+  const [newSubOptionInput, setNewSubOptionInput] = useState<string>('');
+  const [showAddSubOption, setShowAddSubOption] = useState<boolean>(false);
+
+  // Employee Mentions (@Employee)
+  const [employees, setEmployees] = useState<StudioEmployee[]>([]);
+  const [mentionedEmployees, setMentionedEmployees] = useState<StudioEmployee[]>([]);
+  const [showMentionPicker, setShowMentionPicker] = useState<boolean>(false);
+  const [mentionSearch, setMentionSearch] = useState<string>('');
+
+  // Inline @mention autocomplete inside textarea
+  const [inlineMentionQuery, setInlineMentionQuery] = useState<string | null>(null);
+  const [inlineMentionIndex, setInlineMentionIndex] = useState<number>(0);
+
+  // Load saved custom sub-options on mount
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const saved = window.localStorage.getItem(SUB_OPTIONS_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setAvailableSubOptions(
+            Array.from(new Set([...DEFAULT_SUB_OPTIONS, ...parsed.map(String)]))
+          );
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  // Sync highlight theme when drawer opens or highlights change elsewhere
+  useEffect(() => {
+    if (!project?.id) return;
+    const syncHighlight = () => {
+      const map = getProjectHighlights();
+      setActiveHighlightId(map[String(project.id)] || 'none');
+    };
+    syncHighlight();
+    window.addEventListener(PROJECT_HIGHLIGHTS_EVENT, syncHighlight);
+    return () => window.removeEventListener(PROJECT_HIGHLIGHTS_EVENT, syncHighlight);
+  }, [project?.id, isOpen]);
+
+  // Fetch studio employees for @mentions
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+
+    async function loadEmployees() {
+      try {
+        const res = await fetch('/api/hr/employees');
+        const json = await res.json();
+        if (!cancelled && json?.success && Array.isArray(json.employees)) {
+          const activeList: StudioEmployee[] = json.employees
+            .filter((emp: any) => emp.is_active !== false && (emp.full_name || emp.email))
+            .map((emp: any) => ({
+              id: String(emp.id),
+              full_name: emp.full_name || emp.email?.split('@')[0] || 'Team Member',
+              email: emp.email || '',
+              department: emp.department || '',
+              designation: emp.designation || emp.role_title || '',
+            }));
+          setEmployees(activeList);
+          return;
+        }
+      } catch {
+        // fallback below
+      }
+
+      try {
+        const { data } = await supabase
+          .from('user_profiles')
+          .select('id, full_name, email, department, role_title')
+          .order('full_name', { ascending: true });
+        if (!cancelled && Array.isArray(data)) {
+          setEmployees(
+            data.map((prof: any) => ({
+              id: String(prof.id),
+              full_name: prof.full_name || prof.email?.split('@')[0] || 'Team Member',
+              email: prof.email || '',
+              department: prof.department || '',
+              designation: prof.role_title || '',
+            }))
+          );
+        }
+      } catch {
+        // ignore fallback failure
+      }
+    }
+
+    loadEmployees();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, supabase]);
 
   // Load project notes
   useEffect(() => {
@@ -75,7 +229,6 @@ export default function ProjectDossierDrawer({
         if (!error && data) {
           setNotes(data);
         } else {
-          // Fallback sample note matching screenshot
           setNotes([
             {
               id: 'note_default_1',
@@ -104,45 +257,381 @@ export default function ProjectDossierDrawer({
     fetchNotes();
   }, [isOpen, project, supabase]);
 
+  // Reset transient inputs when switching project
+  useEffect(() => {
+    if (!isOpen) return;
+    setInlineMentionQuery(null);
+    setShowMentionPicker(false);
+    setMentionSearch('');
+  }, [isOpen, project?.id]);
+
+  const activeTheme = getHighlightTheme(activeHighlightId);
+
+  const filteredInlineEmployees = useMemo(() => {
+    if (inlineMentionQuery === null) return [];
+    const q = inlineMentionQuery.toLowerCase();
+    return employees
+      .filter(
+        (e) =>
+          e.full_name.toLowerCase().includes(q) ||
+          (e.department || '').toLowerCase().includes(q) ||
+          (e.email || '').toLowerCase().includes(q)
+      )
+      .slice(0, 6);
+  }, [employees, inlineMentionQuery]);
+
+  const filteredPickerEmployees = useMemo(() => {
+    const q = mentionSearch.trim().toLowerCase();
+    if (!q) return employees;
+    return employees.filter(
+      (e) =>
+        e.full_name.toLowerCase().includes(q) ||
+        (e.department || '').toLowerCase().includes(q) ||
+        (e.email || '').toLowerCase().includes(q)
+    );
+  }, [employees, mentionSearch]);
+
   if (!isOpen || !project) return null;
+
+  const handleSelectHighlight = (themeId: ProjectHighlightThemeId) => {
+    setProjectHighlight(project.id, themeId);
+    setActiveHighlightId(themeId);
+    const chosen = getHighlightTheme(themeId);
+    studioToast.success(
+      themeId === 'none' ? 'Highlight Cleared' : `Highlighted: ${chosen.label}`,
+      `${project.project_name} updated in Master Commission Matrix.`
+    );
+  };
+
+  const toggleSubOption = (opt: string) => {
+    setSelectedSubOptions((prev) =>
+      prev.includes(opt) ? prev.filter((item) => item !== opt) : [...prev, opt]
+    );
+  };
+
+  const handleAddCustomSubOption = () => {
+    const cleaned = newSubOptionInput.trim();
+    if (!cleaned) return;
+    if (!availableSubOptions.some((o) => o.toLowerCase() === cleaned.toLowerCase())) {
+      const updated = [...availableSubOptions, cleaned];
+      setAvailableSubOptions(updated);
+      try {
+        window.localStorage.setItem(SUB_OPTIONS_STORAGE_KEY, JSON.stringify(updated));
+      } catch {
+        // ignore storage errors
+      }
+    }
+    if (!selectedSubOptions.includes(cleaned)) {
+      setSelectedSubOptions((prev) => [...prev, cleaned]);
+    }
+    setNewSubOptionInput('');
+    setShowAddSubOption(false);
+  };
+
+  const handleRemoveCustomSubOption = (opt: string) => {
+    if (DEFAULT_SUB_OPTIONS.includes(opt)) return;
+    const updated = availableSubOptions.filter((o) => o !== opt);
+    setAvailableSubOptions(updated);
+    setSelectedSubOptions((prev) => prev.filter((o) => o !== opt));
+    try {
+      window.localStorage.setItem(SUB_OPTIONS_STORAGE_KEY, JSON.stringify(updated));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const handleToggleEmployeeMention = (emp: StudioEmployee, insertTag = false) => {
+    const already = mentionedEmployees.some((m) => m.id === emp.id);
+    if (already && !insertTag) {
+      setMentionedEmployees((prev) => prev.filter((m) => m.id !== emp.id));
+      return;
+    }
+
+    if (!already) {
+      setMentionedEmployees((prev) => [...prev, emp]);
+    }
+
+    if (insertTag) {
+      const tag = `@${emp.full_name}`;
+      if (!newNoteContent.includes(tag)) {
+        setNewNoteContent((prev) => {
+          const spacer = prev && !prev.endsWith(' ') && !prev.endsWith('\n') ? ' ' : '';
+          return `${prev}${spacer}${tag} `;
+        });
+      }
+    }
+  };
+
+  const handleTextareaChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const val = e.target.value;
+    setNewNoteContent(val);
+
+    const cursor = e.target.selectionStart ?? val.length;
+    const textBeforeCursor = val.slice(0, cursor);
+    const match = textBeforeCursor.match(/(?:^|\s)@([A-Za-z0-9._\s]{0,28})$/);
+
+    if (match) {
+      setInlineMentionQuery(match[1].trimStart());
+      setInlineMentionIndex(0);
+    } else {
+      setInlineMentionQuery(null);
+    }
+  };
+
+  const handleInsertInlineMention = (emp: StudioEmployee) => {
+    const textarea = textareaRef.current;
+    const val = newNoteContent;
+    const cursor = textarea?.selectionStart ?? val.length;
+    const textBeforeCursor = val.slice(0, cursor);
+    const textAfterCursor = val.slice(cursor);
+
+    const replacedBefore = textBeforeCursor.replace(
+      /(^|\s)@([A-Za-z0-9._\s]{0,28})$/,
+      `$1@${emp.full_name} `
+    );
+
+    const nextText = `${replacedBefore}${textAfterCursor}`;
+    setNewNoteContent(nextText);
+    setInlineMentionQuery(null);
+
+    if (!mentionedEmployees.some((m) => m.id === emp.id)) {
+      setMentionedEmployees((prev) => [...prev, emp]);
+    }
+
+    requestAnimationFrame(() => {
+      if (textareaRef.current) {
+        textareaRef.current.focus();
+        textareaRef.current.setSelectionRange(replacedBefore.length, replacedBefore.length);
+      }
+    });
+  };
+
+  const handleTextareaKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (inlineMentionQuery === null || filteredInlineEmployees.length === 0) return;
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setInlineMentionIndex((prev) => (prev + 1) % filteredInlineEmployees.length);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setInlineMentionIndex(
+        (prev) => (prev - 1 + filteredInlineEmployees.length) % filteredInlineEmployees.length
+      );
+    } else if (e.key === 'Enter' || e.key === 'Tab') {
+      e.preventDefault();
+      handleInsertInlineMention(filteredInlineEmployees[inlineMentionIndex]);
+    } else if (e.key === 'Escape') {
+      setInlineMentionQuery(null);
+    }
+  };
 
   const handlePostNote = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newNoteContent.trim()) return;
+    const rawBody = newNoteContent.trim();
+    const isMeetingFlow = entryMode === 'meeting' || entryMode === 'meeting_notes';
+    if (!rawBody && !(isMeetingFlow && meetingTitle.trim())) return;
 
     setIsSubmittingNote(true);
     try {
       const { data: userRes } = await supabase.auth.getUser();
-      const authorEmail = userRes?.user?.email || 'CEO / Executive';
+      const actorId = userRes?.user?.id || null;
+      let authorName = userRes?.user?.email || 'CEO / Executive';
 
+      if (actorId) {
+        const currentEmp = employees.find((emp) => emp.id === actorId);
+        if (currentEmp?.full_name) {
+          authorName = currentEmp.full_name;
+        }
+      }
+
+      // Collect both explicitly tagged employees and any @Name typed directly in the text
+      const resolvedMentionMap = new Map<string, StudioEmployee>();
+      mentionedEmployees.forEach((emp) => resolvedMentionMap.set(emp.id, emp));
+      const lowerContent = `${meetingTitle} ${rawBody}`.toLowerCase();
+      employees.forEach((emp) => {
+        if (emp.full_name && lowerContent.includes(`@${emp.full_name.toLowerCase()}`)) {
+          resolvedMentionMap.set(emp.id, emp);
+        }
+      });
+      const finalMentions = Array.from(resolvedMentionMap.values());
+
+      const modeConfig = ENTRY_MODES.find((m) => m.id === entryMode) || ENTRY_MODES[0];
+      const headerParts: string[] = [];
+      if (entryMode !== 'general') {
+        headerParts.push(modeConfig.label);
+      }
+      if (selectedSubOptions.length > 0) {
+        headerParts.push(selectedSubOptions.join(', '));
+      }
+      if (isMeetingFlow && meetingDate) {
+        headerParts.push(`${meetingDate}${meetingTime ? ` · ${meetingTime}` : ''}`);
+      }
+
+      const lines: string[] = [];
+      if (headerParts.length > 0) {
+        lines.push(`[${headerParts.join(' · ')}]`);
+      }
+      if (isMeetingFlow && meetingTitle.trim()) {
+        lines.push(`Meeting: ${meetingTitle.trim()}`);
+      }
+      if (rawBody) {
+        lines.push(rawBody);
+      }
+      if (finalMentions.length > 0) {
+        const notAlreadyInline = finalMentions.filter(
+          (emp) => !rawBody.toLowerCase().includes(`@${emp.full_name.toLowerCase()}`)
+        );
+        if (notAlreadyInline.length > 0) {
+          lines.push(`Mentioned: ${notAlreadyInline.map((emp) => `@${emp.full_name}`).join(', ')}`);
+        }
+      }
+
+      const formattedContent = lines.join('\n');
+
+      // 1. Save into project_notes timeline
       const { data, error } = await supabase
         .from('project_notes')
         .insert({
           project_id: project.id,
-          content: newNoteContent.trim(),
-          author_name: authorEmail,
-          category: 'executive_update',
+          content: formattedContent,
+          author_name: authorName,
+          category: modeConfig.category,
         })
         .select();
 
       if (!error && data && data.length > 0) {
         setNotes((prev) => [data[0], ...prev]);
       } else {
-        // Fallback local note
         setNotes((prev) => [
           {
             id: `note_${Date.now()}`,
             project_id: project.id,
-            content: newNoteContent.trim(),
-            author_name: authorEmail,
+            content: formattedContent,
+            author_name: authorName,
+            category: modeConfig.category,
             created_at: new Date().toISOString(),
           },
           ...prev,
         ]);
       }
 
+      // 2. Sync Meeting / Meeting Notes into /api/project-details
+      if (isMeetingFlow) {
+        try {
+          const detailRes = await fetch(
+            `/api/project-details?projectId=${encodeURIComponent(project.id)}`
+          );
+          const detailJson = await detailRes.json();
+          const existingDetails = detailJson?.details || {};
+
+          const attendeeNames = finalMentions.map((m) => m.full_name);
+          const nextMeetingItem = {
+            id: `mtg_${Date.now()}`,
+            title: meetingTitle.trim() || `${project.project_name} ${modeConfig.label}`,
+            meeting_date: meetingDate || new Date().toISOString().slice(0, 10),
+            meeting_time: meetingTime || undefined,
+            attendees: attendeeNames,
+            notes: rawBody || undefined,
+            created_by_name: authorName,
+            created_at: new Date().toISOString(),
+          };
+
+          const existingMeetings = Array.isArray(existingDetails.scheduled_meetings)
+            ? existingDetails.scheduled_meetings
+            : [];
+
+          const updatedMeetingNotesBlock =
+            entryMode === 'meeting_notes' || rawBody
+              ? `${existingDetails.meeting_notes ? `${existingDetails.meeting_notes}\n\n` : ''}--- ${
+                  nextMeetingItem.title
+                } (${nextMeetingItem.meeting_date}${
+                  nextMeetingItem.meeting_time ? ` ${nextMeetingItem.meeting_time}` : ''
+                })${
+                  selectedSubOptions.length > 0 ? ` [${selectedSubOptions.join(', ')}]` : ''
+                } ---\n${
+                  attendeeNames.length > 0 ? `Attendees: ${attendeeNames.join(', ')}\n` : ''
+                }${rawBody}`
+              : existingDetails.meeting_notes || '';
+
+          await fetch('/api/project-details', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              projectId: project.id,
+              updatedBy: authorName,
+              details: {
+                scheduled_meetings:
+                  entryMode === 'meeting'
+                    ? [nextMeetingItem, ...existingMeetings]
+                    : existingMeetings,
+                meeting_notes: updatedMeetingNotesBlock,
+              },
+            }),
+          });
+        } catch (syncErr) {
+          console.warn('Non-blocking project-details meeting sync:', syncErr);
+        }
+      }
+
+      // 3. Notify mentioned employees via /api/notifications (plus calendar sync when meeting date exists)
+      if (finalMentions.length > 0) {
+        try {
+          await fetch('/api/notifications', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              userIds: finalMentions.map((m) => m.id),
+              type: entryMode === 'meeting' ? 'meeting_scheduled' : 'milestone_tag',
+              title:
+                entryMode === 'meeting'
+                  ? `Meeting Scheduled: ${meetingTitle.trim() || project.project_name}`
+                  : entryMode === 'meeting_notes'
+                  ? `Meeting Notes Tagged: ${project.project_name}`
+                  : `Mentioned in ${project.project_name}`,
+              message:
+                rawBody ||
+                `${authorName} tagged you in ${modeConfig.label} for ${project.project_name}`,
+              projectId: project.id,
+              projectName: project.project_name,
+              reviewDate: isMeetingFlow ? meetingDate : undefined,
+              actorId: actorId || undefined,
+              actorName: authorName,
+              syncDailyTask: entryMode === 'meeting' || Boolean(isMeetingFlow && meetingDate),
+              taskTitle:
+                isMeetingFlow
+                  ? `${meetingTitle.trim() || 'Meeting'}${meetingTime ? ` (${meetingTime})` : ''} — ${project.project_name}`
+                  : undefined,
+            }),
+          });
+        } catch (notifyErr) {
+          console.warn('Non-blocking mention notification failure:', notifyErr);
+        }
+      }
+
+      // 4. Broadcast executive update
+      dispatchCeoUpdate({
+        projectId: project.id,
+        senderId: actorId,
+        sourceModule: isMeetingFlow ? 'MEETING_DOSSIER' : 'PROJECT_DOSSIER',
+        title: `${project.project_name} · ${modeConfig.label}`,
+        message: formattedContent,
+        priority: selectedSubOptions.includes('Site Escalation') ? 'Urgent' : 'Normal',
+      });
+
       setNewNoteContent('');
-      studioToast.success('Note Posted', 'Added to project dossier timeline.');
+      setMeetingTitle('');
+      setMentionedEmployees([]);
+      setSelectedSubOptions([]);
+      setShowMentionPicker(false);
+
+      studioToast.success(
+        `${modeConfig.label} Recorded`,
+        finalMentions.length > 0
+          ? `Added to dossier & notified ${finalMentions.length} colleague${
+              finalMentions.length > 1 ? 's' : ''
+            }.`
+          : 'Added to project dossier timeline.'
+      );
     } catch {
       studioToast.error('Note Failed', 'Could not record update.');
     } finally {
@@ -158,19 +647,41 @@ export default function ProjectDossierDrawer({
   return (
     <div className="fixed inset-0 z-50 overflow-hidden bg-black/40 backdrop-blur-xs flex justify-end animate-in fade-in duration-200">
       <div className="w-full max-w-xl bg-white dark:bg-[#0c1815] h-full shadow-2xl flex flex-col border-l border-slate-200 dark:border-slate-800 animate-in slide-in-from-right duration-200">
-        
-        {/* HEADER BAR (Matches Screenshot) */}
-        <div className="p-5 border-b border-slate-100 dark:border-slate-800/80 flex items-start justify-between gap-4 shrink-0">
+        {/* HEADER BAR */}
+        <div
+          className="p-5 border-b border-slate-100 dark:border-slate-800/80 flex items-start justify-between gap-4 shrink-0 transition-colors"
+          style={
+            activeHighlightId !== 'none'
+              ? {
+                  backgroundColor: activeTheme.rowBgHex,
+                  borderBottomColor: `${activeTheme.accentHex}33`,
+                }
+              : undefined
+          }
+        >
           <div className="flex items-center gap-3">
-            {/* Project Code Badge */}
             <div className="w-12 h-10 rounded-xl bg-[#053229] border border-[#72B0AB]/40 text-[#BCDDDC] font-black text-xs font-mono flex items-center justify-center shrink-0">
               {project.project_code || 'PRJ'}
             </div>
             <div>
-              <h2 className="text-xl font-extrabold text-slate-900 dark:text-white leading-tight">
-                {project.project_name}
-              </h2>
-              <p className="text-xs text-slate-400 font-medium mt-0.5">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-xl font-extrabold text-slate-900 dark:text-white leading-tight">
+                  {project.project_name}
+                </h2>
+                {activeHighlightId !== 'none' && (
+                  <span
+                    className="px-2 py-0.5 rounded-full text-[10px] font-bold border"
+                    style={{
+                      backgroundColor: activeTheme.swatchHex,
+                      color: activeTheme.badgeTextHex,
+                      borderColor: `${activeTheme.accentHex}55`,
+                    }}
+                  >
+                    {activeTheme.label}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-slate-500 font-medium mt-0.5">
                 {project.company_name || project.client_name || 'Client Commission'}
               </p>
             </div>
@@ -179,20 +690,54 @@ export default function ProjectDossierDrawer({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100/80 dark:hover:bg-slate-800 transition-colors cursor-pointer"
             title="Close Drawer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
+        {/* ROW HIGHLIGHT THEME BAR */}
+        <div className="px-5 py-2.5 bg-slate-50/80 dark:bg-slate-900/70 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3 flex-wrap shrink-0">
+          <div className="flex items-center gap-1.5 text-[11px] font-mono font-bold uppercase tracking-wider text-slate-500">
+            <Palette className="w-3.5 h-3.5 text-[#053229]" />
+            <span>Highlight Theme</span>
+          </div>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {PROJECT_HIGHLIGHT_THEMES.map((theme) => {
+              const isSelected = activeHighlightId === theme.id;
+              return (
+                <button
+                  key={theme.id}
+                  type="button"
+                  onClick={() => handleSelectHighlight(theme.id)}
+                  title={theme.label}
+                  className={`flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-semibold border transition-all cursor-pointer ${
+                    isSelected
+                      ? 'ring-2 ring-[#053229] border-[#053229] text-slate-900 shadow-2xs scale-[1.03]'
+                      : 'border-slate-200 bg-white hover:border-slate-300 text-slate-600'
+                  }`}
+                  style={
+                    theme.id !== 'none'
+                      ? { backgroundColor: isSelected ? theme.swatchHex : theme.rowBgHex }
+                      : undefined
+                  }
+                >
+                  <span
+                    className="w-2.5 h-2.5 rounded-full border border-black/15 shrink-0"
+                    style={{ backgroundColor: theme.swatchHex }}
+                  />
+                  <span>{theme.id === 'none' ? 'None' : theme.label.replace('Pastel ', '')}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         {/* DRAWER BODY */}
         <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-6 text-xs">
-          
-          {/* TOP 3 STAT CARDS (Matches Screenshot) */}
+          {/* TOP 3 STAT CARDS */}
           <div className="grid grid-cols-3 gap-3">
-            
-            {/* Card 1: Contract Value */}
             <div className="p-3.5 rounded-2xl bg-slate-50/70 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800">
               <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400 block mb-1">
                 CONTRACT VALUE
@@ -202,7 +747,6 @@ export default function ProjectDossierDrawer({
               </div>
             </div>
 
-            {/* Card 2: Stage */}
             <div className="p-3.5 rounded-2xl bg-slate-50/70 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800">
               <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400 block mb-1">
                 STAGE
@@ -212,7 +756,6 @@ export default function ProjectDossierDrawer({
               </div>
             </div>
 
-            {/* Card 3: Status */}
             <div className="p-3.5 rounded-2xl bg-slate-50/70 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800">
               <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400 block mb-1">
                 STATUS
@@ -224,16 +767,14 @@ export default function ProjectDossierDrawer({
                 </span>
               </div>
             </div>
-
           </div>
 
-          {/* SECTION 2: QUICK CROSS-HUB WORKSPACES (Matches Screenshot) */}
+          {/* SECTION 2: QUICK CROSS-HUB WORKSPACES */}
           <div className="space-y-2">
             <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-slate-400 block">
               QUICK CROSS-HUB WORKSPACES
             </span>
             <div className="grid grid-cols-3 gap-2.5">
-              
               <button
                 type="button"
                 onClick={() => router.push(`/architecture?project=${encodeURIComponent(project.id)}`)}
@@ -272,11 +813,10 @@ export default function ProjectDossierDrawer({
                   ARC &amp; Invoicing
                 </span>
               </button>
-
             </div>
           </div>
 
-          {/* SECTION 3: ASSIGNMENT & LEADERSHIP (Matches Screenshot) */}
+          {/* SECTION 3: ASSIGNMENT & LEADERSHIP */}
           <div className="p-4 rounded-2xl bg-slate-50/70 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 space-y-2.5">
             <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-slate-400 block">
               ASSIGNMENT &amp; LEADERSHIP
@@ -301,62 +841,363 @@ export default function ProjectDossierDrawer({
             </div>
           </div>
 
-          {/* SECTION 4: PROJECT NOTES & TIMELINE (Matches Screenshot) */}
+          {/* SECTION 4: PROJECT NOTES, MEETINGS & TIMELINE */}
           <div className="space-y-3">
             <div className="flex items-center justify-between text-xs">
               <span className="font-mono font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                PROJECT NOTES &amp; TIMELINE
+                PROJECT NOTES, MEETINGS &amp; TIMELINE
               </span>
               <span className="text-[11px] font-mono text-slate-400 font-semibold">
                 {notes.length} Entries Recorded
               </span>
             </div>
 
-            {/* Note Post Form */}
-            <form onSubmit={handlePostNote} className="space-y-2.5">
-              <textarea
-                rows={3}
-                value={newNoteContent}
-                onChange={(e) => setNewNoteContent(e.target.value)}
-                placeholder="Broadcast an update or note to this commission dossier..."
-                className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3 text-xs focus:outline-none focus:border-[#053229] dark:focus:border-[#72B0AB] transition-colors resize-none placeholder:text-slate-400"
-              />
-              <div className="flex justify-end">
+            <form
+              onSubmit={handlePostNote}
+              className="space-y-3 p-3.5 rounded-2xl bg-slate-50/80 dark:bg-slate-900/50 border border-slate-200/80 dark:border-slate-800"
+            >
+              {/* Entry Mode Choice Pills */}
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {ENTRY_MODES.map((m) => {
+                  const active = entryMode === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setEntryMode(m.id)}
+                      className={`px-2.5 py-1 rounded-xl text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
+                        active
+                          ? 'bg-[#053229] text-[#E1D4C2] border-[#053229] shadow-2xs'
+                          : 'bg-white text-slate-600 border-slate-200 hover:border-[#053229]/40'
+                      }`}
+                    >
+                      {m.id === 'meeting' && <Calendar className="w-3 h-3" />}
+                      {m.id === 'meeting_notes' && <FileText className="w-3 h-3" />}
+                      <span>{m.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Meeting / Meeting Notes Structured Inputs */}
+              {(entryMode === 'meeting' || entryMode === 'meeting_notes') && (
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-0.5">
+                  <div className="sm:col-span-6">
+                    <input
+                      type="text"
+                      value={meetingTitle}
+                      onChange={(e) => setMeetingTitle(e.target.value)}
+                      placeholder={
+                        entryMode === 'meeting'
+                          ? 'Meeting topic (e.g., Client Review)'
+                          : 'Meeting title (optional)'
+                      }
+                      className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-2.5 py-1.5 text-xs focus:outline-none focus:border-[#053229]"
+                    />
+                  </div>
+                  <div className="sm:col-span-4 relative">
+                    <input
+                      type="date"
+                      value={meetingDate}
+                      onChange={(e) => setMeetingDate(e.target.value)}
+                      className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-2.5 py-1.5 text-xs focus:outline-none focus:border-[#053229]"
+                    />
+                  </div>
+                  <div className="sm:col-span-2 relative">
+                    <input
+                      type="time"
+                      value={meetingTime}
+                      onChange={(e) => setMeetingTime(e.target.value)}
+                      className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-2 py-1.5 text-xs focus:outline-none focus:border-[#053229]"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Sub-Options as Selectable + Custom Addable Choices */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
+                    <Tag className="w-3 h-3" />
+                    Sub-Options (Optional Choices)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddSubOption((prev) => !prev)}
+                    className="text-[10px] font-bold text-[#053229] hover:underline flex items-center gap-0.5 cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Add Sub-Option</span>
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {availableSubOptions.map((opt) => {
+                    const isPicked = selectedSubOptions.includes(opt);
+                    const isCustom = !DEFAULT_SUB_OPTIONS.includes(opt);
+                    return (
+                      <div
+                        key={opt}
+                        className={`inline-flex items-center rounded-lg border text-[10px] font-semibold transition-all ${
+                          isPicked
+                            ? 'bg-emerald-50 border-emerald-400 text-emerald-900'
+                            : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => toggleSubOption(opt)}
+                          className="px-2 py-0.5 flex items-center gap-1 cursor-pointer"
+                        >
+                          {isPicked && <Check className="w-2.5 h-2.5 text-emerald-700" />}
+                          <span>{opt}</span>
+                        </button>
+                        {isCustom && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveCustomSubOption(opt)}
+                            title="Remove custom sub-option"
+                            className="pr-1.5 text-slate-400 hover:text-rose-600 cursor-pointer"
+                          >
+                            <Trash2 className="w-2.5 h-2.5" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {showAddSubOption && (
+                  <div className="flex items-center gap-1.5 pt-1">
+                    <input
+                      type="text"
+                      value={newSubOptionInput}
+                      onChange={(e) => setNewSubOptionInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddCustomSubOption();
+                        }
+                      }}
+                      placeholder="New sub-option label (e.g., GFC Sign-off)..."
+                      className="flex-1 bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-[11px] focus:outline-none focus:border-[#053229]"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddCustomSubOption}
+                      className="px-2.5 py-1 rounded-lg bg-[#053229] text-[#E1D4C2] text-[11px] font-bold cursor-pointer"
+                    >
+                      Add
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Employee Mention Chips + Picker */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => setShowMentionPicker((prev) => !prev)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white border border-slate-200 hover:border-[#053229] text-[11px] font-bold text-[#053229] cursor-pointer transition-colors"
+                    >
+                      <AtSign className="w-3 h-3 text-[#52796F]" />
+                      <span>Mention Employee</span>
+                    </button>
+                    {mentionedEmployees.map((emp) => (
+                      <span
+                        key={emp.id}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#053229]/10 text-[#053229] border border-[#053229]/20 text-[10px] font-bold"
+                      >
+                        @{emp.full_name}
+                        <button
+                          type="button"
+                          onClick={() => handleToggleEmployeeMention(emp)}
+                          className="hover:text-rose-600 cursor-pointer"
+                          title="Remove mention"
+                        >
+                          <X className="w-2.5 h-2.5" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                  <span className="text-[10px] text-slate-400 font-mono">
+                    Type @ in box to tag
+                  </span>
+                </div>
+
+                {showMentionPicker && (
+                  <div className="p-2.5 rounded-xl bg-white border border-slate-200 shadow-sm space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-mono font-bold uppercase text-slate-500 flex items-center gap-1">
+                        <Users className="w-3 h-3" />
+                        Select Employees to Tag &amp; Notify
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowMentionPicker(false)}
+                        className="text-[10px] text-slate-400 hover:text-slate-700 cursor-pointer"
+                      >
+                        Done
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      value={mentionSearch}
+                      onChange={(e) => setMentionSearch(e.target.value)}
+                      placeholder="Search studio staff by name or dept..."
+                      className="w-full px-2.5 py-1 rounded-lg border border-slate-200 text-[11px] focus:outline-none focus:border-[#053229]"
+                    />
+                    <div className="max-h-36 overflow-y-auto flex flex-wrap gap-1.5">
+                      {filteredPickerEmployees.length === 0 ? (
+                        <span className="text-[11px] text-slate-400 px-1">
+                          No matching employees found.
+                        </span>
+                      ) : (
+                        filteredPickerEmployees.map((emp) => {
+                          const isMentioned = mentionedEmployees.some((m) => m.id === emp.id);
+                          return (
+                            <button
+                              key={emp.id}
+                              type="button"
+                              onClick={() => handleToggleEmployeeMention(emp, true)}
+                              className={`px-2 py-1 rounded-lg text-[11px] font-semibold border transition-all cursor-pointer flex items-center gap-1 ${
+                                isMentioned
+                                  ? 'bg-[#053229] text-[#E1D4C2] border-[#053229]'
+                                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                              }`}
+                            >
+                              {isMentioned && <Check className="w-3 h-3 text-[#72B0AB]" />}
+                              <span>{emp.full_name}</span>
+                              {emp.department && (
+                                <span className="text-[9px] opacity-70 uppercase">
+                                  ({emp.department})
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Note / Meeting Notes Textarea with inline @Autocomplete */}
+              <div className="relative">
+                <textarea
+                  ref={textareaRef}
+                  rows={3}
+                  value={newNoteContent}
+                  onChange={handleTextareaChange}
+                  onKeyDown={handleTextareaKeyDown}
+                  placeholder={
+                    entryMode === 'meeting'
+                      ? 'Agenda, room/link, and type @ to invite or mention employees...'
+                      : entryMode === 'meeting_notes'
+                      ? 'Record discussion points, decisions, and type @employee to assign follow-ups...'
+                      : 'Broadcast an update or type @employee to mention any team member...'
+                  }
+                  className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3 text-xs focus:outline-none focus:border-[#053229] dark:focus:border-[#72B0AB] transition-colors resize-none placeholder:text-slate-400"
+                />
+
+                {inlineMentionQuery !== null && filteredInlineEmployees.length > 0 && (
+                  <div className="absolute left-2 right-2 bottom-full mb-1 z-30 bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden">
+                    <div className="px-2.5 py-1 bg-slate-50 border-b border-slate-100 text-[10px] font-mono uppercase text-slate-400">
+                      Mention Employee
+                    </div>
+                    {filteredInlineEmployees.map((emp, idx) => (
+                      <button
+                        key={emp.id}
+                        type="button"
+                        onClick={() => handleInsertInlineMention(emp)}
+                        className={`w-full px-3 py-1.5 text-left text-xs flex items-center justify-between transition-colors cursor-pointer ${
+                          idx === inlineMentionIndex
+                            ? 'bg-[#053229]/10 text-[#053229] font-bold'
+                            : 'hover:bg-slate-50 text-slate-700'
+                        }`}
+                      >
+                        <span>@{emp.full_name}</span>
+                        <span className="text-[10px] font-mono text-slate-400 uppercase">
+                          {emp.department || emp.designation || 'Team'}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] text-slate-400 font-mono flex items-center gap-1">
+                  {entryMode === 'meeting' && (
+                    <>
+                      <Clock className="w-3 h-3" />
+                      Syncs to Studio Calendar for tagged staff
+                    </>
+                  )}
+                </span>
                 <button
                   type="submit"
-                  disabled={isSubmittingNote || !newNoteContent.trim()}
+                  disabled={
+                    isSubmittingNote ||
+                    (!newNoteContent.trim() &&
+                      !(
+                        (entryMode === 'meeting' || entryMode === 'meeting_notes') &&
+                        meetingTitle.trim()
+                      ))
+                  }
                   className="px-4 py-2 rounded-xl bg-[#52796F] hover:bg-[#355E58] text-white font-bold text-xs flex items-center gap-2 transition-all disabled:opacity-50 cursor-pointer shadow-xs"
                 >
                   <Send className="w-3.5 h-3.5" />
-                  <span>Post Note</span>
+                  <span>
+                    {entryMode === 'meeting'
+                      ? 'Schedule & Notify'
+                      : entryMode === 'meeting_notes'
+                      ? 'Post Meeting Notes'
+                      : entryMode === 'action_item'
+                      ? 'Post Action Item'
+                      : 'Post Note'}
+                  </span>
                 </button>
               </div>
             </form>
 
             {/* Chronological Notes Feed */}
             <div className="space-y-2.5 pt-2">
-              {notes.map((note) => (
-                <div
-                  key={note.id}
-                  className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 space-y-1.5 shadow-2xs"
-                >
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-bold text-slate-900 dark:text-slate-100">
-                      {note.author_name}
-                    </span>
-                    <span className="text-slate-400 font-mono text-[10px]">
-                      {formatISTTime(note.created_at, false)}
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed font-medium">
-                    {note.content}
-                  </p>
+              {loadingNotes && notes.length === 0 ? (
+                <div className="text-center py-4 text-slate-400 font-mono text-[11px]">
+                  Loading project timeline...
                 </div>
-              ))}
+              ) : (
+                notes.map((note) => (
+                  <div
+                    key={note.id}
+                    className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 space-y-1.5 shadow-2xs"
+                  >
+                    <div className="flex items-center justify-between text-[11px] gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-bold text-slate-900 dark:text-slate-100 truncate">
+                          {note.author_name}
+                        </span>
+                        {note.category && note.category !== 'executive_update' && (
+                          <span className="px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-600 font-mono text-[9px] uppercase">
+                            {note.category.replace('_', ' ')}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-slate-400 font-mono text-[10px] shrink-0">
+                        {formatISTTime(note.created_at, false)}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed font-medium whitespace-pre-wrap">
+                      {note.content}
+                    </p>
+                  </div>
+                ))
+              )}
             </div>
-
           </div>
-
         </div>
 
         {/* FOOTER CTA TO FULL SCRUM DASHBOARD */}
@@ -377,7 +1218,6 @@ export default function ProjectDossierDrawer({
             <ArrowRight className="w-4 h-4" />
           </button>
         </div>
-
       </div>
     </div>
   );

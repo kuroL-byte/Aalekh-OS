@@ -27,6 +27,8 @@ import {
 import ProjectNotesModal from '@/components/ProjectNotesModal';
 import DailyTasksModal from '@/components/DailyTasksModal';
 import EmployeePersonalCalendar from '@/components/EmployeePersonalCalendar';
+import PrioritySelector from '@/components/PrioritySelector';
+import { CeoPriority, dispatchCeoUpdate } from '@/lib/ceoNotifications';
 import { filterProjectsForUser, isExecutiveRole } from '@/lib/projectAccess';
 
 interface Project {
@@ -105,6 +107,7 @@ export default function ArchitectureStudioMaster() {
   const [isGfcModalOpen, setIsGfcModalOpen] = useState(false);
   const [gfcUploading, setGfcUploading] = useState(false);
   const [gfcFile, setGfcFile] = useState<File | null>(null);
+  const [gfcPriority, setGfcPriority] = useState<CeoPriority>('High');
   const [gfcForm, setGfcForm] = useState({
     project_id: '',
     drawing_code: '',
@@ -118,6 +121,7 @@ export default function ArchitectureStudioMaster() {
   const [isConceptModalOpen, setIsConceptModalOpen] = useState(false);
   const [conceptUploading, setConceptUploading] = useState(false);
   const [conceptFile, setConceptFile] = useState<File | null>(null);
+  const [conceptPriority, setConceptPriority] = useState<CeoPriority>('Normal');
   const [conceptForm, setConceptForm] = useState({
     project_id: '',
     concept_title: '',
@@ -302,9 +306,19 @@ export default function ArchitectureStudioMaster() {
         console.warn('Sync to project-details warning:', extErr);
       }
 
+      await dispatchCeoUpdate({
+        projectId: gfcForm.project_id,
+        senderId: user?.id || null,
+        sourceModule: 'ARCHITECTURE',
+        title: `GFC Released · ${gfcForm.drawing_code.trim()} (${gfcForm.version.trim()})`,
+        message: `${user?.full_name || 'Architect'} released GFC sheet "${gfcForm.drawing_title.trim()}" (${gfcForm.drawing_type}).`,
+        priority: gfcPriority,
+      });
+
       studioToast.success('Sheet Released', `Issued ${gfcForm.drawing_code} & updated Project Notes.`);
       setIsGfcModalOpen(false);
       setGfcFile(null);
+      setGfcPriority('High');
       loadAllStudioData();
     } catch (err: unknown) {
       const msg = (err as { message?: string })?.message || 'Upload error';
@@ -395,9 +409,20 @@ export default function ArchitectureStudioMaster() {
         console.warn('Sync to project-details warning:', extErr);
       }
 
+      await dispatchCeoUpdate({
+        projectId: conceptForm.project_id,
+        senderId: user?.id || null,
+        sourceModule: 'ARCHITECTURE',
+        title: `Concept Board · ${conceptForm.concept_title.trim()} (Rev ${conceptForm.revision_round})`,
+        message: `${user?.full_name || 'Architect'} uploaded design board (${conceptForm.status.replace('_', ' ')}).`,
+        priority: conceptPriority,
+        mediaUrls: [pubData.publicUrl],
+      });
+
       studioToast.success('Concept Saved', `Moodboard added & updated Project Notes.`);
       setIsConceptModalOpen(false);
       setConceptFile(null);
+      setConceptPriority('Normal');
       loadAllStudioData();
     } catch (err: unknown) {
       const msg = (err as { message?: string })?.message || 'Upload error';
@@ -1007,6 +1032,13 @@ export default function ArchitectureStudioMaster() {
                 />
               </div>
 
+              <PrioritySelector
+                value={gfcPriority}
+                onChange={setGfcPriority}
+                compact
+                label="CEO Release Priority"
+              />
+
               <div className="pt-3 flex items-center justify-end gap-2 border-t border-[#A78D78]/20">
                 <button
                   type="button"
@@ -1089,6 +1121,13 @@ export default function ArchitectureStudioMaster() {
                   className="w-full text-xs text-[#355E58] file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-[#053229] file:text-[#E1D4C2] cursor-pointer"
                 />
               </div>
+
+              <PrioritySelector
+                value={conceptPriority}
+                onChange={setConceptPriority}
+                compact
+                label="CEO Review Priority"
+              />
 
               <div className="pt-3 flex items-center justify-end gap-2 border-t border-[#A78D78]/20">
                 <button

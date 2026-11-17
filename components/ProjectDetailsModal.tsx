@@ -5,6 +5,8 @@ import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabaseClient';
 import { useAuth } from '@/context/AuthContext';
 import { studioToast } from '@/lib/toast';
+import { dispatchCeoUpdate } from '@/lib/ceoNotifications';
+import CompanyAutocompleteInput, { CompanySuggestionOption } from '@/components/CompanyAutocompleteInput';
 import {
   X,
   Building2,
@@ -60,6 +62,7 @@ export interface UserProfileOption {
 interface ProjectDetailsModalProps {
   project: PipelineProjectData | null;
   isOpen: boolean;
+  existingCompanies?: CompanySuggestionOption[];
   onClose: () => void;
   onProjectUpdated: (updatedProject: PipelineProjectData) => void;
   onProjectDeleted?: (projectId: string) => void;
@@ -68,6 +71,7 @@ interface ProjectDetailsModalProps {
 export default function ProjectDetailsModal({
   project,
   isOpen,
+  existingCompanies = [],
   onClose,
   onProjectUpdated,
   onProjectDeleted,
@@ -299,6 +303,16 @@ export default function ProjectDetailsModal({
       };
 
       onProjectUpdated(updatedObj);
+
+      await dispatchCeoUpdate({
+        projectId: project.id,
+        senderId: user?.id || null,
+        sourceModule: 'PROJECT_UPDATE',
+        title: `Project Updated · ${formData.project_name.trim()}`,
+        message: `${user?.full_name || user?.email || 'Leadership'} updated status (${formData.status}) & dossier specifications.`,
+        priority: formData.priority === 'Critical' || formData.priority === 'Urgent' ? formData.priority : 'Normal',
+      });
+
       studioToast.success('Project Saved', `"${formData.project_name}" updated successfully.`);
     } catch (err: any) {
       studioToast.error('Save Failed', err.message || 'Could not update project details.');
@@ -498,10 +512,10 @@ export default function ProjectDetailsModal({
                     Company / Client Name *
                   </label>
                   {canEdit ? (
-                    <input
-                      type="text"
+                    <CompanyAutocompleteInput
                       value={formData.company_name}
-                      onChange={(e) => setFormData({ ...formData, company_name: e.target.value })}
+                      suggestions={existingCompanies}
+                      onChange={(nextVal) => setFormData({ ...formData, company_name: nextVal })}
                       placeholder="e.g. Croda Chemicals Pvt Ltd"
                       className="w-full px-3.5 py-2.5 bg-white border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none focus:ring-1 focus:ring-[#053229] focus:border-[#053229] shadow-2xs"
                     />

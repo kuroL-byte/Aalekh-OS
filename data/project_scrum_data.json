@@ -421,5 +421,146 @@
       }
     ],
     "updatedAt": "2026-11-16T13:45:02.129Z"
+  },
+  "aa343dcb-199b-450b-b03f-33fed36ee11a": {
+    "projectId": "aa343dcb-199b-450b-b03f-33fed36ee11a",
+    "sprint": {
+      "sprintNumber": 4,
+      "sprintName": "Sprint 4: GFC Drawing Release & Structural Execution",
+      "sprintGoal": "Deliver 100% GFC structural drawings, resolve site MEP snags, and execute turnkey procurement approvals for croda example .",
+      "startDate": "2026-11-11",
+      "endDate": "2026-11-25",
+      "status": "active"
+    },
+    "tasks": [
+      {
+        "id": "task_aa343dcb-199b-450b-b03f-33fed36ee11a_1",
+        "projectId": "aa343dcb-199b-450b-b03f-33fed36ee11a",
+        "title": "Finalize Structural GFC Working Drawings (Floor 1-3)",
+        "description": "Coordinated structural details with MEP routing and civil engineering team.",
+        "category": "architecture",
+        "status": "in_progress",
+        "priority": "Critical",
+        "storyPoints": 5,
+        "assigneeName": "Sarang Pramodrao Alandkar",
+        "assigneeRole": "Lead Architect",
+        "dueDate": "2026-11-25",
+        "createdAt": "2026-11-13T06:54:05.724Z"
+      },
+      {
+        "id": "task_aa343dcb-199b-450b-b03f-33fed36ee11a_2",
+        "projectId": "aa343dcb-199b-450b-b03f-33fed36ee11a",
+        "title": "Daily Site Soil Compaction & Reinforcement Audit",
+        "description": "Conduct on-site inspection for concrete slab pour readiness.",
+        "category": "site",
+        "status": "in_progress",
+        "priority": "High",
+        "storyPoints": 3,
+        "assigneeName": "Pranil (Site Lead)",
+        "assigneeRole": "Site Engineer",
+        "dueDate": "2026-11-25",
+        "createdAt": "2026-11-14T06:54:05.724Z"
+      },
+      {
+        "id": "task_aa343dcb-199b-450b-b03f-33fed36ee11a_3",
+        "projectId": "aa343dcb-199b-450b-b03f-33fed36ee11a",
+        "title": "Municipal HVAC Ventilation NOC Clearance",
+        "description": "Awaiting revised fire safety endorsement from consultant.",
+        "category": "approvals",
+        "status": "blocked",
+        "priority": "Critical",
+        "storyPoints": 5,
+        "assigneeName": "Jayesh (Operations)",
+        "assigneeRole": "MD / Operations",
+        "dueDate": "2026-11-25",
+        "blockerReason": "Consultant review pending on fire-rated duct dampers",
+        "createdAt": "2026-11-12T06:54:05.724Z"
+      },
+      {
+        "id": "task_aa343dcb-199b-450b-b03f-33fed36ee11a_4",
+        "projectId": "aa343dcb-199b-450b-b03f-33fed36ee11a",
+        "title": "VRF Air Conditioning Vendor Comparison & BOQ Signoff",
+        "description": "Evaluate vendor comparative bids for high-efficiency inverter units.",
+        "category": "procurement",
+        "status": "review",
+        "priority": "High",
+        "storyPoints": 3,
+        "assigneeName": "Minit (Commercials)",
+        "assigneeRole": "Procurement Specialist",
+        "dueDate": "2026-11-25",
+        "createdAt": "2026-11-15T06:54:05.724Z"
+      },
+      {
+        "id": "task_aa343dcb-199b-450b-b03f-33fed36ee11a_5",
+        "projectId": "aa343dcb-199b-450b-b03f-33fed36ee11a",
+        "title": "Architectural Concept Renderings & Material Moodboard",
+        "description": "Complete 3D visual renders approved by client executive committee.",
+        "category": "architecture",
+        "status": "done",
+        "priority": "Normal",
+        "storyPoints": 5,
+        "assigneeName": "Sarang Pramodrao Alandkar",
+        "assigneeRole": "Lead Architect",
+        "dueDate": "2026-11-11",
+        "completedAt": "2026-11-15T06:54:05.724Z",
+        "createdAt": "2026-11-10T06:54:05.724Z"
+      },
+      {
+        "id": "task_aa343dcb-199b-450b-b03f-33fed36ee11a_6",
+        "projectId": "aa343dcb-199b-450b-b03f-33fed36ee11a",
+        "title": "Preliminary Site Survey & Topographical Mapping",
+        "description": "Verified site boundary lines, benchmark datum, and municipal setbacks.",
+        "category": "site",
+        "status": "done",
+        "priority": "Normal",
+        "storyPoints": 3,
+        "assigneeName": "Pranil (Site Lead)",
+        "assigneeRole": "Site Engineer",
+        "dueDate": "2026-11-11",
+        "completedAt": "2026-11-14T06:54:05.724Z",
+        "createdAt": "2026-11-09T06:54:05.724Z"
+      },
+      {
+        "id": "task_aa343dcb-199b-450b-b03f-33fed36ee11a_7",
+        "projectId": "aa343dcb-199b-450b-b03f-33fed36ee11a",
+        "title": "Custom Millwork & Carpentry Shop Drawings Review",
+        "description": "Detailed veneer and joinery drawings for boardroom and executive cabins.",
+        "category": "architecture",
+        "status": "backlog",
+        "priority": "Normal",
+        "storyPoints": 3,
+        "assigneeName": "Sakshi / Akash",
+        "assigneeRole": "Junior Architect",
+        "dueDate": "2026-11-25",
+        "createdAt": "2026-11-17T06:54:05.724Z"
+      },
+      {
+        "id": "task_aa343dcb-199b-450b-b03f-33fed36ee11a_8",
+        "projectId": "aa343dcb-199b-450b-b03f-33fed36ee11a",
+        "title": "Lighting Automation & Electrical Single-Line Diagram",
+        "description": "Electrical engineer load calculations for DG backup and solar tie-in.",
+        "category": "procurement",
+        "status": "backlog",
+        "priority": "High",
+        "storyPoints": 2,
+        "assigneeName": "Vinay (Engineering)",
+        "assigneeRole": "MEP Engineer",
+        "dueDate": "2026-11-25",
+        "createdAt": "2026-11-17T06:54:05.724Z"
+      }
+    ],
+    "blockers": [
+      {
+        "id": "blocker_aa343dcb-199b-450b-b03f-33fed36ee11a_1",
+        "projectId": "aa343dcb-199b-450b-b03f-33fed36ee11a",
+        "title": "Municipal HVAC Ventilation Fire Safety Endorsement Delayed",
+        "description": "External consultant delayed fire damper compliance drawing signoff. Basements 1 & 2 ceiling works on temporary hold.",
+        "severity": "L1 Critical",
+        "status": "active",
+        "loggedBy": "Jayesh (MD/CEO)",
+        "loggedAt": "2026-11-14T06:54:05.724Z"
+      }
+    ],
+    "updatedAt": "2026-11-17T06:54:05.724Z"
   }
 }
