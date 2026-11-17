@@ -4,18 +4,17 @@ import React, { createContext, useContext, useEffect, useState, useCallback } fr
 import { createClient } from '@/lib/supabaseClient';
 import { useAuth } from '@/context/AuthContext';
 
-export type ThemeMode = 'light' | 'dark';
-export type GlassThemeId = 'light-glass' | 'dark-glass';
+export type ThemeMode = 'midnight-glass' | 'frosted-light';
 export type ColorTheme = 'classic' | 'emerald' | 'bronze' | 'slate';
 
 interface ThemeContextType {
   themeMode: ThemeMode;
-  glassTheme: GlassThemeId;
+  isDarkMode: boolean;
   colorTheme: ColorTheme;
-  setThemeMode: (mode: ThemeMode) => Promise<void>;
+  setThemeMode: (mode: ThemeMode | 'light' | 'dark') => Promise<void>;
   toggleThemeMode: () => Promise<void>;
   setColorTheme: (theme: ColorTheme) => Promise<void>;
-  previewTheme: (mode: ThemeMode, color: ColorTheme) => void;
+  previewTheme: (mode: ThemeMode | 'light' | 'dark', color: ColorTheme) => void;
   isSettingsModalOpen: boolean;
   openSettings: () => void;
   closeSettings: () => void;
@@ -24,9 +23,14 @@ interface ThemeContextType {
   closeAbout: () => void;
 }
 
+function normalizeThemeMode(input?: string | null): ThemeMode {
+  if (input === 'frosted-light' || input === 'light') return 'frosted-light';
+  return 'midnight-glass';
+}
+
 const ThemeContext = createContext<ThemeContextType>({
-  themeMode: 'light',
-  glassTheme: 'light-glass',
+  themeMode: 'midnight-glass',
+  isDarkMode: true,
   colorTheme: 'classic',
   setThemeMode: async () => {},
   toggleThemeMode: async () => {},
@@ -53,26 +57,26 @@ export const COLOR_THEMES_CONFIG: Record<
   }
 > = {
   classic: {
-    name: 'Archemist Classic',
-    description: 'Heritage deep pine, architectural teal, and warm sand.',
-    primary: '#053229',
-    accent: '#72B0AB',
-    light: '#E1D4C2',
-    border: 'rgba(167, 141, 120, 0.35)',
-    badge: 'bg-[#053229] text-[#E1D4C2]',
+    name: 'Midnight Cobalt & Cyan',
+    description: 'Deep obsidian midnight canvas with electric sky-blue and studio emerald accents.',
+    primary: '#0f172a',
+    accent: '#38bdf8',
+    light: '#e0f2fe',
+    border: 'rgba(56, 189, 248, 0.35)',
+    badge: 'bg-[#0f172a] text-[#38bdf8]',
   },
   emerald: {
     name: 'Emerald Studio',
-    description: 'Vibrant botanical forest green and fresh mint accents.',
-    primary: '#064e3b',
+    description: 'Botanical deep forest pine with glowing emerald accents.',
+    primary: '#053229',
     accent: '#10b981',
     light: '#d1fae5',
     border: 'rgba(16, 185, 129, 0.35)',
-    badge: 'bg-[#064e3b] text-[#d1fae5]',
+    badge: 'bg-[#053229] text-[#d1fae5]',
   },
   bronze: {
     name: 'Warm Bronze',
-    description: 'Artisan rich bronze, atelier amber, and clay tan.',
+    description: 'Artisan rich bronze, atelier amber, and warm sandstone highlights.',
     primary: '#451a03',
     accent: '#d97706',
     light: '#fef3c7',
@@ -94,34 +98,34 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
   const { user } = useAuth();
   const supabase = createClient();
 
-  const [themeMode, setThemeModeState] = useState<ThemeMode>('light');
+  // Default Dark: Midnight Cobalt & Emerald Glass ('midnight-glass')
+  const [themeMode, setThemeModeState] = useState<ThemeMode>('midnight-glass');
   const [colorTheme, setColorThemeState] = useState<ColorTheme>('classic');
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
   const [isAboutModalOpen, setIsAboutModalOpen] = useState(false);
 
-  // Apply attributes to DOM immediately with smooth 350ms architectural glass transition
-  const applyThemeToDom = useCallback((mode: ThemeMode, color: ColorTheme) => {
+  const applyThemeToDom = useCallback((rawMode: ThemeMode | 'light' | 'dark', color: ColorTheme) => {
     if (typeof document === 'undefined') return;
 
+    const mode = normalizeThemeMode(rawMode);
     const root = document.documentElement;
     root.setAttribute('data-theme', mode);
-    root.setAttribute('data-glass-theme', mode === 'dark' ? 'dark-glass' : 'light-glass');
     root.setAttribute('data-accent', color);
 
-    if (mode === 'dark') {
+    if (mode === 'midnight-glass') {
       root.classList.add('dark');
     } else {
       root.classList.remove('dark');
     }
   }, []);
 
-  // 1. Initial Load from LocalStorage
+  // 1. Initial Load from LocalStorage (defaults to 'midnight-glass')
   useEffect(() => {
     try {
-      const savedMode = (localStorage.getItem('archemist_theme_mode') as ThemeMode) || 'light';
+      const savedModeRaw = localStorage.getItem('archemist_theme_mode');
       const savedColor = (localStorage.getItem('archemist_color_theme') as ColorTheme) || 'classic';
 
-      const validMode: ThemeMode = ['light', 'dark'].includes(savedMode) ? savedMode : 'light';
+      const validMode: ThemeMode = savedModeRaw ? normalizeThemeMode(savedModeRaw) : 'midnight-glass';
       const validColor: ColorTheme = ['classic', 'emerald', 'bronze', 'slate'].includes(savedColor)
         ? savedColor
         : 'classic';
@@ -130,7 +134,7 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
       setColorThemeState(validColor);
       applyThemeToDom(validMode, validColor);
     } catch {
-      // LocalStorage unavailable
+      applyThemeToDom('midnight-glass', 'classic');
     }
   }, [applyThemeToDom]);
 
@@ -148,7 +152,7 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
           .maybeSingle();
 
         if (data) {
-          const remoteMode = (data.theme_mode as ThemeMode) || null;
+          const remoteMode = data.theme_mode ? normalizeThemeMode(data.theme_mode) : null;
           const remoteColor = (data.color_theme as ColorTheme) || null;
 
           const finalMode = remoteMode || themeMode;
@@ -173,8 +177,9 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
     loadUserTheme();
   }, [user?.id, supabase, applyThemeToDom]);
 
-  // Set Theme Mode Handler (`dark` => dark-glass, `light` => light-glass)
-  const setThemeMode = async (mode: ThemeMode) => {
+  // Set Theme Mode Handler
+  const setThemeMode = async (rawMode: ThemeMode | 'light' | 'dark') => {
+    const mode = normalizeThemeMode(rawMode);
     setThemeModeState(mode);
     applyThemeToDom(mode, colorTheme);
 
@@ -199,9 +204,9 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
     }
   };
 
-  // 1-click Header Switcher between Dark Obsidian Emerald Glass and Frosted Studio Pearl Glass
+  // Toggle between 'midnight-glass' (Dark) and 'frosted-light' (Light)
   const toggleThemeMode = async () => {
-    const next: ThemeMode = themeMode === 'dark' ? 'light' : 'dark';
+    const next: ThemeMode = themeMode === 'midnight-glass' ? 'frosted-light' : 'midnight-glass';
     await setThemeMode(next);
   };
 
@@ -241,7 +246,7 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
     <ThemeContext.Provider
       value={{
         themeMode,
-        glassTheme: themeMode === 'dark' ? 'dark-glass' : 'light-glass',
+        isDarkMode: themeMode === 'midnight-glass',
         colorTheme,
         setThemeMode,
         toggleThemeMode,

@@ -6,7 +6,7 @@ import { createClient } from '@/lib/supabaseClient';
 import { useAuth, getDepartmentHome } from '@/context/AuthContext';
 import { isExecutiveRole } from '@/lib/projectAccess';
 import { studioToast } from '@/lib/toast';
-import { dispatchCeoUpdate } from '@/lib/ceoNotifications';
+import ProjectDossierDrawer, { ProjectDossierData } from '@/components/ProjectDossierDrawer';
 import {
   FolderKanban,
   Building2,
@@ -91,10 +91,6 @@ function ProjectsPortfolioHubContent() {
 
   // Slide-Over Dossier Drawer State
   const [selectedProject, setSelectedProject] = useState<EnterpriseProject | null>(null);
-  const [projectNotes, setProjectNotes] = useState<ProjectNoteItem[]>([]);
-  const [loadingNotes, setLoadingNotes] = useState<boolean>(false);
-  const [newNoteContent, setNewNoteContent] = useState<string>('');
-  const [isSubmittingNote, setIsSubmittingNote] = useState<boolean>(false);
 
   // New Commission Modal State
   const [isNewProjectModalOpen, setIsNewProjectModalOpen] = useState<boolean>(false);
@@ -249,88 +245,6 @@ function ProjectsPortfolioHubContent() {
       fetchAllProjects();
     }
   }, [authLoading, user, isExec, router, fetchAllProjects]);
-
-  // Fetch project notes when a project is selected for Dossier
-  const fetchNotesForProject = useCallback(
-    async (projectId: string) => {
-      setLoadingNotes(true);
-      try {
-        const { data, error } = await supabase
-          .from('project_notes')
-          .select('*')
-          .eq('project_id', projectId)
-          .order('created_at', { ascending: false });
-
-        if (!error && data) {
-          setProjectNotes(data);
-        } else {
-          setProjectNotes([]);
-        }
-      } catch (err) {
-        console.warn('Failed to load project notes:', err);
-      } finally {
-        setLoadingNotes(false);
-      }
-    },
-    [supabase]
-  );
-
-  useEffect(() => {
-    if (selectedProject) {
-      fetchNotesForProject(selectedProject.id);
-    } else {
-      setProjectNotes([]);
-    }
-  }, [selectedProject, fetchNotesForProject]);
-
-  // Handle Note Submission inside Dossier
-  const handleAddNote = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newNoteContent.trim() || !selectedProject || !user) return;
-
-    setIsSubmittingNote(true);
-    const payload = {
-      project_id: selectedProject.id,
-      content: newNoteContent.trim(),
-      author_id: user.id,
-      author_name: user.full_name || 'Team Member',
-      category: 'general_update',
-      created_at: new Date().toISOString(),
-    };
-
-    try {
-      const { data, error } = await supabase.from('project_notes').insert([payload]).select();
-
-      if (error) {
-        // Fallback optimistic display
-        setProjectNotes((prev) => [
-          {
-            id: crypto.randomUUID(),
-            ...payload,
-          },
-          ...prev,
-        ]);
-      } else if (data && data.length > 0) {
-        setProjectNotes((prev) => [data[0], ...prev]);
-      }
-
-      await dispatchCeoUpdate({
-        projectId: selectedProject.id,
-        senderId: user.id,
-        sourceModule: 'PROJECT_NOTE',
-        title: `Dossier Update · ${selectedProject.project_name || 'Commission'}`,
-        message: `${user.full_name || 'Team Member'}: ${newNoteContent.trim()}`,
-        priority: 'Normal',
-      });
-
-      setNewNoteContent('');
-      studioToast.success('Note Logged', 'Update broadcasted to project dossier timeline.');
-    } catch (err) {
-      console.warn('Note insertion fallback:', err);
-    } finally {
-      setIsSubmittingNote(false);
-    }
-  };
 
   // Handle New Commission Creation
   const handleCreateProject = async (e: React.FormEvent) => {
@@ -1039,184 +953,29 @@ function ProjectsPortfolioHubContent() {
         </div>
       )}
 
-      {/* 4. Slide-Over Project Dossier Drawer */}
-      {selectedProject && (
-        <div className="fixed inset-0 z-[110] bg-black/60 backdrop-blur-xs flex justify-end animate-in fade-in duration-200">
-          <div
-            className="w-full max-w-xl bg-white dark:bg-[#0c1815] h-full shadow-2xl flex flex-col overflow-hidden animate-in slide-in-from-right duration-250 border-l border-slate-200 dark:border-slate-800"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Drawer Header */}
-            <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50 dark:bg-[#081210]">
-              <div className="flex items-center gap-2.5 truncate">
-                <span className="px-2.5 py-1 rounded-lg font-mono font-bold text-xs bg-[#053229] text-[#E1D4C2]">
-                  {selectedProject.project_code}
-                </span>
-                <div className="truncate">
-                  <h2 className="font-extrabold text-base text-slate-900 dark:text-white truncate">
-                    {selectedProject.project_name}
-                  </h2>
-                  <span className="text-[11px] font-mono text-slate-400">
-                    {selectedProject.client_name || selectedProject.company_name}
-                  </span>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedProject(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Drawer Body */}
-            <div className="flex-1 overflow-y-auto p-5 space-y-6">
-              {/* Snapshot Metrics Grid */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
-                  <span className="text-[10px] font-mono uppercase text-slate-400">Contract Value</span>
-                  <div className="text-sm font-bold text-[#053229] dark:text-[#72B0AB] mt-0.5">
-                    {formatINR(selectedProject.ticket_size)}
-                  </div>
-                </div>
-                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
-                  <span className="text-[10px] font-mono uppercase text-slate-400">Stage</span>
-                  <div className="text-xs font-bold text-slate-800 dark:text-slate-200 truncate mt-0.5">
-                    {selectedProject.current_stage}
-                  </div>
-                </div>
-                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
-                  <span className="text-[10px] font-mono uppercase text-slate-400">Status</span>
-                  <div className="mt-1">{renderStatusBadge(selectedProject.status)}</div>
-                </div>
-              </div>
-
-              {/* Quick Workspace Navigation Buttons */}
-              <div>
-                <span className="text-xs font-mono uppercase tracking-wider text-slate-400 block mb-2 font-bold">
-                  Quick Cross-Hub Workspaces
-                </span>
-                <div className="grid grid-cols-3 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => router.push(`/architecture?project=${encodeURIComponent(selectedProject.id)}`)}
-                    className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-[#053229] text-left transition-all cursor-pointer"
-                  >
-                    <span className="block font-bold text-xs text-slate-800 dark:text-slate-200">Architecture</span>
-                    <span className="block text-[10px] font-mono text-slate-400 mt-0.5">Drawings & Specs</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => router.push(`/site?project=${encodeURIComponent(selectedProject.id)}`)}
-                    className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-[#053229] text-left transition-all cursor-pointer"
-                  >
-                    <span className="block font-bold text-xs text-slate-800 dark:text-slate-200">Civil & Site</span>
-                    <span className="block text-[10px] font-mono text-slate-400 mt-0.5">DSR & Snag List</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => router.push(`/finance?project=${encodeURIComponent(selectedProject.id)}`)}
-                    className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-[#053229] text-left transition-all cursor-pointer"
-                  >
-                    <span className="block font-bold text-xs text-slate-800 dark:text-slate-200">Financials</span>
-                    <span className="block text-[10px] font-mono text-slate-400 mt-0.5">ARC & Invoicing</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Key Personnel */}
-              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 space-y-2">
-                <span className="text-xs font-mono uppercase tracking-wider text-slate-400 block font-bold">
-                  Assignment & Leadership
-                </span>
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-500">Project Owner:</span>
-                  <span className="font-semibold text-slate-800 dark:text-slate-200">
-                    {selectedProject.project_owner || 'Design Lead'}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-500">Design & Ops Team:</span>
-                  <span className="font-semibold text-slate-800 dark:text-slate-200">
-                    {selectedProject.team || 'Architecture Studio'}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-500">Regional Site:</span>
-                  <span className="font-semibold text-slate-800 dark:text-slate-200">
-                    {selectedProject.location || 'Mumbai, Maharashtra'}
-                  </span>
-                </div>
-              </div>
-
-              {/* Notes & Updates Timeline Feed */}
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-mono uppercase tracking-wider text-slate-400 font-bold flex items-center gap-1.5">
-                    <MessageSquare className="w-3.5 h-3.5" />
-                    Project Notes & Timeline
-                  </span>
-                  <span className="text-[10px] font-mono text-slate-400">
-                    {projectNotes.length} Entries Recorded
-                  </span>
-                </div>
-
-                {/* Submit New Note */}
-                <form onSubmit={handleAddNote} className="space-y-2">
-                  <textarea
-                    rows={2}
-                    placeholder="Broadcast an update or note to this commission dossier..."
-                    value={newNoteContent}
-                    onChange={(e) => setNewNoteContent(e.target.value)}
-                    className="w-full bg-slate-50 dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100 p-3 rounded-xl border border-slate-200 dark:border-slate-700 focus:outline-none focus:border-[#053229]"
-                  />
-                  <div className="flex justify-end">
-                    <button
-                      type="submit"
-                      disabled={isSubmittingNote || !newNoteContent.trim()}
-                      className="px-3 py-1.5 rounded-lg bg-[#053229] text-[#E1D4C2] text-xs font-bold hover:bg-[#355E58] transition-colors disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Send className="w-3 h-3" />
-                      <span>{isSubmittingNote ? 'Posting...' : 'Post Note'}</span>
-                    </button>
-                  </div>
-                </form>
-
-                {/* Notes List */}
-                <div className="space-y-2 pt-2">
-                  {loadingNotes ? (
-                    <div className="py-6 text-center text-xs text-slate-400 font-mono">
-                      Loading notes feed...
-                    </div>
-                  ) : projectNotes.length === 0 ? (
-                    <div className="py-6 text-center text-xs text-slate-400 italic">
-                      No notes logged for this commission yet. Add the first update above.
-                    </div>
-                  ) : (
-                    projectNotes.map((note) => (
-                      <div
-                        key={note.id}
-                        className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 space-y-1"
-                      >
-                        <div className="flex items-center justify-between text-[10px] font-mono text-slate-400">
-                          <span className="font-bold text-slate-700 dark:text-slate-300">
-                            {note.author_name}
-                          </span>
-                          <span>{new Date(note.created_at).toLocaleDateString('en-IN')}</span>
-                        </div>
-                        <p className="text-xs text-slate-800 dark:text-slate-200 whitespace-pre-wrap">
-                          {note.content}
-                        </p>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* 4. Slide-Over Project Dossier Drawer (with Mentions, Meetings & Highlight Themes) */}
+      <ProjectDossierDrawer
+        isOpen={Boolean(selectedProject)}
+        onClose={() => setSelectedProject(null)}
+        project={
+          selectedProject
+            ? ({
+                id: selectedProject.id,
+                project_code: selectedProject.project_code,
+                project_name: selectedProject.project_name,
+                company_name: selectedProject.company_name,
+                client_name: selectedProject.client_name,
+                ticket_size: selectedProject.ticket_size,
+                current_stage: selectedProject.current_stage,
+                status: selectedProject.status,
+                project_owner: selectedProject.project_owner,
+                team: selectedProject.team,
+                location: selectedProject.location,
+                priority: selectedProject.priority,
+              } satisfies ProjectDossierData)
+            : null
+        }
+      />
 
       {/* 5. New Commission Modal */}
       {isNewProjectModalOpen && (

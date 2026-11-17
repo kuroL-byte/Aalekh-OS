@@ -5,6 +5,7 @@ import * as XLSX from 'xlsx';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { supabase } from '@/lib/supabaseClient';
 import { useAuth, getDepartmentHome } from '@/context/AuthContext';
+import { isExecutiveRole } from '@/lib/projectAccess';
 import { useTheme } from '@/context/ThemeContext';
 import { studioToast } from '@/lib/toast';
 import DailyTasksModal from '@/components/DailyTasksModal';
@@ -63,7 +64,7 @@ const STORAGE_KEYS = {
   RECENT_ACTIVITY: 'archemist_finance_recent_activity_v1',
 };
 
-const ALLOWED_FINANCE_DEPARTMENTS = new Set(['finance']);
+const ALLOWED_FINANCE_DEPARTMENTS = new Set(['finance', 'ceo', 'executive', 'super_admin']);
 
 function FinanceHubContent() {
   const { user, loading: authLoading } = useAuth();
@@ -75,14 +76,15 @@ function FinanceHubContent() {
   const urlTab = searchParams.get('tab');
 
   const userDept = (user?.department || '').toLowerCase().trim();
-  const hasFinanceAccess = ALLOWED_FINANCE_DEPARTMENTS.has(userDept);
+  const isExec = isExecutiveRole(user?.department, user?.role_title, user?.designation);
+  const hasFinanceAccess = ALLOWED_FINANCE_DEPARTMENTS.has(userDept) || isExec;
 
-  // Strict Page-Level Access Guard (accessible exclusively to Finance department)
+  // Strict Page-Level Access Guard (accessible to Finance department & Executive Leadership)
   useEffect(() => {
     if (!authLoading && user && !hasFinanceAccess) {
       studioToast.error(
         'Access Restricted',
-        'Finance Dashboard is restricted exclusively to the Finance Department.'
+        'Finance Dashboard is restricted to Executive Leadership and the Finance Department.'
       );
       router.replace(getDepartmentHome(user.department));
     }

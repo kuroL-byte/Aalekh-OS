@@ -121,19 +121,19 @@ export default function EnterpriseSidebar({
   const brandDestination = isExec ? '/dashboard' : getDepartmentHome(user?.department);
 
   const sidebarContent = (
-    <div className="flex flex-col h-full glass-card-static rounded-2xl overflow-hidden text-[#053229] dark:text-[#E1D4C2] select-none">
+    <div className="flex flex-col h-full glass-card-static rounded-2xl overflow-hidden text-[#0f172a] dark:text-[#e2e8f0] select-none">
       {/* Brand Header */}
-      <div className="h-16 flex items-center justify-between px-4 border-b border-[#053229]/10 dark:border-white/10 shrink-0">
+      <div className="h-16 flex items-center justify-between px-4 border-b border-slate-300/60 dark:border-slate-400/15 shrink-0">
         <Link href={brandDestination} className="flex items-center gap-2.5 overflow-hidden group">
-          <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#053229] via-[#094b3d] to-[#10b981] flex items-center justify-center text-[#E1D4C2] font-black text-sm shrink-0 skeuo-btn transition-transform group-hover:scale-105">
+          <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#053229] via-[#0ea5e9] to-[#10b981] dark:from-[#2563eb] dark:via-[#38bdf8] dark:to-[#10b981] flex items-center justify-center text-white font-black text-sm shrink-0 skeuo-btn shadow-[0_0_16px_rgba(56,189,248,0.28)] transition-transform group-hover:scale-105">
             A
           </div>
           {!isCollapsed && (
             <div className="flex flex-col truncate animate-in fade-in duration-200">
-              <span className="font-extrabold text-sm tracking-wider uppercase text-[#053229] dark:text-[#E1D4C2] leading-tight">
+              <span className="font-extrabold text-sm tracking-wider uppercase text-[#053229] dark:text-white leading-tight">
                 Archemist
               </span>
-              <span className="text-[9px] font-mono tracking-widest uppercase text-[#355E58] dark:text-[#72B0AB] leading-tight">
+              <span className="text-[9px] font-mono tracking-widest uppercase text-slate-500 dark:text-[#38bdf8]/85 leading-tight">
                 Studio OS 2.0
               </span>
             </div>
@@ -144,7 +144,7 @@ export default function EnterpriseSidebar({
         <button
           type="button"
           onClick={onCloseMobile}
-          className="md:hidden p-1.5 rounded-lg text-[#053229]/70 dark:text-[#E1D4C2]/70 hover:text-[#053229] dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
+          className="md:hidden p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
         >
           <X className="w-5 h-5" />
         </button>
@@ -155,7 +155,7 @@ export default function EnterpriseSidebar({
         {ERP_NAV_GROUPS.map((group) => {
           const visibleItems = group.items.filter((item) => {
             if (item.deptKey === 'finance' || item.href === '/finance') {
-              return isFinanceDept;
+              return isFinanceDept || isExec;
             }
             if (item.deptKey === 'ceo' || item.href === '/projects' || item.href === '/dashboard') {
               return isExec;
@@ -173,7 +173,7 @@ export default function EnterpriseSidebar({
                 <button
                   type="button"
                   onClick={() => toggleGroup(group.title)}
-                  className="w-full flex items-center justify-between px-2 py-1 text-[10px] font-mono font-bold uppercase tracking-wider text-[#355E58]/80 dark:text-[#BCDDDC]/60 hover:text-[#053229] dark:hover:text-[#BCDDDC] transition-colors cursor-pointer"
+                  className="w-full flex items-center justify-between px-2 py-1 text-[10px] font-mono font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 hover:text-[#053229] dark:hover:text-[#38bdf8] transition-colors cursor-pointer"
                 >
                   <span>{group.title}</span>
                   <ChevronDown
@@ -183,7 +183,7 @@ export default function EnterpriseSidebar({
                   />
                 </button>
               ) : (
-                <div className="h-px bg-[#053229]/10 dark:bg-white/10 my-2 mx-1" title={group.title} />
+                <div className="h-px bg-slate-300/60 dark:bg-slate-400/15 my-2 mx-1" title={group.title} />
               )}
 
               {(!isGroupCollapsed || isCollapsed) && (
@@ -201,16 +201,18 @@ export default function EnterpriseSidebar({
                         onClick={onCloseMobile}
                         className={`group relative flex items-center gap-3 px-2.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
                           isActive
-                            ? 'bg-[#053229] text-[#E1D4C2] skeuo-btn dark:bg-gradient-to-r dark:from-[#10b981]/25 dark:to-transparent dark:text-white dark:border-l-2 dark:border-l-[#10b981] dark:shadow-[0_0_20px_rgba(16,185,129,0.16)]'
-                            : 'text-[#053229]/75 dark:text-[#E1D4C2]/75 hover:text-[#053229] dark:hover:text-white hover:bg-white/60 dark:hover:bg-white/5 border border-transparent'
+                            ? 'bg-white/95 text-[#053229] skeuo-btn border border-white shadow-[0_6px_16px_-4px_rgba(15,23,42,0.12)] dark:bg-[#38bdf8]/15 dark:text-white dark:border-[#38bdf8]/40 dark:shadow-[0_0_16px_rgba(56,189,248,0.3)]'
+                            : 'text-slate-600 dark:text-slate-300/80 hover:text-slate-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-slate-800/45 border border-transparent'
                         } ${isCollapsed ? 'justify-center px-0' : ''}`}
                         title={isCollapsed ? `${group.title} • ${item.name}` : undefined}
                       >
                         <div
-                          className={`shrink-0 transition-transform group-hover:scale-110 ${
+                          className={`shrink-0 transition-all group-hover:scale-110 ${
+                            isCollapsed ? 'p-1.5 rounded-lg' : ''
+                          } ${
                             isActive
-                              ? 'text-[#10b981] dark:text-[#10b981]'
-                              : 'text-[#355E58] dark:text-[#72B0AB]/80 group-hover:text-[#053229] dark:group-hover:text-[#10b981]'
+                              ? 'text-[#053229] dark:text-[#38bdf8]'
+                              : 'text-slate-500 dark:text-slate-400 group-hover:text-[#053229] dark:group-hover:text-[#38bdf8]'
                           }`}
                         >
                           <Icon className="w-4 h-4" />
@@ -223,9 +225,9 @@ export default function EnterpriseSidebar({
                               <span
                                 className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded-md uppercase border ${
                                   isActive
-                                    ? 'bg-[#10b981]/25 text-[#d1fae5] border-[#10b981]/40'
+                                    ? 'bg-[#053229]/10 text-[#053229] border-[#053229]/20 dark:bg-[#38bdf8]/20 dark:text-[#38bdf8] dark:border-[#38bdf8]/40'
                                     : item.badgeColor ||
-                                      'bg-[#053229]/10 text-[#053229] border-[#053229]/15 dark:bg-[#10b981]/20 dark:text-[#10b981] dark:border-[#10b981]/30'
+                                      'bg-slate-900/5 text-slate-700 border-slate-900/10 dark:bg-[#10b981]/15 dark:text-[#10b981] dark:border-[#10b981]/30'
                                 }`}
                               >
                                 {item.badge}
@@ -235,8 +237,8 @@ export default function EnterpriseSidebar({
                         )}
 
                         {isCollapsed && (
-                          <div className="absolute left-full ml-3 px-2.5 py-1.5 glass-panel rounded-xl text-xs font-bold whitespace-nowrap opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity shadow-xl z-50 text-[#053229] dark:text-[#E1D4C2]">
-                            <div className="text-[9px] font-mono uppercase text-[#10b981]">
+                          <div className="absolute left-full ml-3 px-2.5 py-1.5 glass-panel rounded-xl text-xs font-bold whitespace-nowrap opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity shadow-xl z-50 text-slate-900 dark:text-white">
+                            <div className="text-[9px] font-mono uppercase text-[#053229] dark:text-[#38bdf8]">
                               {group.title}
                             </div>
                             <div>{item.name}</div>
@@ -253,18 +255,18 @@ export default function EnterpriseSidebar({
       </div>
 
       {/* Bottom Controls / Collapse Toggle */}
-      <div className="p-2.5 border-t border-[#053229]/10 dark:border-white/10 shrink-0">
+      <div className="p-2.5 border-t border-slate-300/60 dark:border-slate-400/15 shrink-0">
         <button
           type="button"
           onClick={onToggleCollapse}
-          className="hidden md:flex w-full items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-[#053229] dark:text-[#E1D4C2] skeuo-well hover:bg-white/60 dark:hover:bg-white/10 transition-all cursor-pointer"
+          className="hidden md:flex w-full items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 skeuo-well hover:bg-white/75 dark:hover:bg-slate-800/60 transition-all cursor-pointer"
           title={isCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar to Icon Rail'}
         >
           {isCollapsed ? (
-            <ChevronRight className="w-4 h-4 text-[#053229] dark:text-[#10b981]" />
+            <ChevronRight className="w-4 h-4 text-[#053229] dark:text-[#38bdf8]" />
           ) : (
             <>
-              <ChevronLeft className="w-4 h-4 text-[#053229] dark:text-[#10b981]" />
+              <ChevronLeft className="w-4 h-4 text-[#053229] dark:text-[#38bdf8]" />
               <span className="font-mono text-[11px] uppercase tracking-wider">Collapse Dock</span>
             </>
           )}

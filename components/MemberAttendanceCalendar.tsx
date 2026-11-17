@@ -26,11 +26,16 @@ import {
   SlidersHorizontal,
   ChevronDown,
   Radio,
-  Activity
+  Activity,
+  Plus,
+  Send,
+  ListTodo,
+  FileText,
 } from 'lucide-react';
 import { studioToast } from '@/lib/toast';
 import { StaffProfile } from '@/app/hr/page';
 import { LeaveRequestRecord } from '@/components/LeaveDetailsModal';
+import { extractDelegationInfo } from '@/lib/delegationUtils';
 import { createClient } from '@/lib/supabaseClient';
 import {
   getISTNow,
@@ -40,6 +45,15 @@ import {
   formatISTTime,
   SHIFT_CONFIG
 } from '@/lib/shiftGovernance';
+import {
+  CalendarIcsEventInput,
+  MonthYearSelector,
+  ThisWeekWorkloadChart,
+  formatShortDayHeader,
+  getMondayWeekDates,
+  shiftYmd,
+  syncCalendarIcs,
+} from '@/components/calendar/CalendarWorkspacePrimitives';
 
 export interface AttendanceRecord {
   id: string; // `${userId}_${dateStr}`
@@ -816,60 +830,234 @@ export default function MemberAttendanceCalendar({
 
   const isStaffOnlineNow = selectedStaff ? activeOnlineUsers.has(selectedStaff.id) : false;
 
+  const [viewMode, setViewMode] = useState<'month' | 'week' | 'list'>('month');
+  const [calFilter, setCalFilter] = useState<'all' | 'attendance' | 'leaves' | 'tasks'>('all');
+  const [staffTasks, setStaffTasks] = useState<{ id: string; task_date: string; title: string; priority: string; is_completed: boolean }[]>([]);
+  const [isQuickTaskOpen, setIsQuickTaskOpen] = useState(false);
+  const [quickTaskTitle, setQuickTaskTitle] = useState('');
+  const [quickTaskSaving, setQuickTaskSaving] = useState(false);
+
+  const fetchStaffTasks = useCallback(async () => {
+    if (!selectedStaff?.id) {
+      setStaffTasks([]);
+      return;
+    }
+    const startStr = `${monthStr}-01`;
+    const lastD = new Date(year, month + 1, 0).getDate();
+    const endStr = `${monthStr}-${String(lastD).padStart(2, '0')}`;
+    try {
+      const { data } = await supabase
+        .from('daily_tasks')
+        .select('id, task_date, title, priority, is_completed')
+        .eq('user_id', selectedStaff.id)
+        .gte('task_date', startStr)
+        .lte('task_date', endStr);
+      setStaffTasks(data || []);
+    } catch {
+      setStaffTasks([]);
+    }
+  }, [selectedStaff?.id, monthStr, year, month, supabase]);
+
+  useEffect(() => {
+    fetchStaffTasks();
+  }, [fetchStaffTasks]);
+
+  const handleSelectDate = (dStr: string) => {
+    setSelectedDateStr(dStr);
+    const [y, m] = dStr.split('-').map(Number);
+    if (y && m && (y !== year || m - 1 !== month)) {
+      setCurrentDate(new Date(y, m - 1, 1));
+    }
+  };
+
+  const handleSyncMemberIcs = () => {
+    if (!selectedStaff) return;
+    const events: CalendarIcsEventInput[] = daysArray
+      .filter((d) => !d.isSunday)
+      .map((d) => {
+        const res = resolveDayAttendance(selectedStaff.id, d.dateStr, d.isSunday);
+        return {
+          id: `${selectedStaff.id}-${d.dateStr}`,
+          date: d.dateStr,
+          title: `${selectedStaff.full_name}: ${res.label} (${res.check_in}–${res.check_out})`,
+          description: res.notes,
+        };
+      });
+    staffTasks.forEach((t) =>
+      events.push({ id: t.id, date: t.task_date, title: `Task: ${t.title}`, description: t.priority })
+    );
+    syncCalendarIcs(events, `${selectedStaff.full_name.toLowerCase().replace(/\s+/g, '-')}-${monthStr}`);
+  };
+
+  const handleQuickAddStaffTask = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickTaskTitle.trim() || !selectedStaff?.id) return;
+    setQuickTaskSaving(true);
+    try {
+      const res = await fetch('/api/tasks/daily', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId: selectedStaff.id,
+          title: quickTaskTitle.trim(),
+          priority: 'Normal',
+          task_date: selectedDateStr,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Failed to add task');
+      studioToast.success('Task Assigned', `Added "${quickTaskTitle.trim()}" for ${selectedStaff.full_name}`);
+      setQuickTaskTitle('');
+      setIsQuickTaskOpen(false);
+      await fetchStaffTasks();
+    } catch (err: unknown) {
+      studioToast.error('Save Failed', err instanceof Error ? err.message : 'Unable to save task');
+    } finally {
+      setQuickTaskSaving(false);
+    }
+  };
+
+  const weekDaysInput = useMemo(() => {
+    return getMondayWeekDates(selectedDateStr).map((wd) => {
+      const dObj = new Date(wd.dateStr);
+      const res = selectedStaff ? resolveDayAttendance(selectedStaff.id, wd.dateStr, dObj.getDay() === 0) : null;
+      const tCount = staffTasks.filter((t) => t.task_date === wd.dateStr).length;
+      const shiftPt = res && dObj.getDay() !== 0 && res.check_in !== '—' ? 1 : 0;
+      const isLeavePt = res && res.tag === 'CL' ? 1 : 0;
+      return {
+        dateStr: wd.dateStr,
+        shortLabel: wd.shortLabel,
+        count: tCount + shiftPt + isLeavePt,
+        isSelected: wd.dateStr === selectedDateStr,
+        isToday: wd.dateStr === liveIST.dateStr,
+      };
+    });
+  }, [selectedDateStr, selectedStaff, staffTasks, resolveDayAttendance, liveIST.dateStr]);
+
+  const selectedDayTasks = useMemo(
+    () => staffTasks.filter((t) => t.task_date === selectedDateStr),
+    [staffTasks, selectedDateStr]
+  );
+
+  const selectedDayLeave = useMemo(() => {
+    if (!selectedStaff) return null;
+    return leaveRequests.find(
+      (lr) => lr.user_id === selectedStaff.id && selectedDateStr >= lr.start_date && selectedDateStr <= lr.end_date
+    ) || null;
+  }, [leaveRequests, selectedStaff, selectedDateStr]);
+
+  const weekDatesForView = useMemo(() => {
+    const [y, m, d] = selectedDateStr.split('-').map(Number);
+    const base = new Date(y, (m || 1) - 1, d || 1);
+    const sun = new Date(base.getFullYear(), base.getMonth(), base.getDate() - base.getDay());
+    return Array.from({ length: 7 }).map((_, i) => {
+      const cur = new Date(sun.getFullYear(), sun.getMonth(), sun.getDate() + i);
+      return `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, '0')}-${String(cur.getDate()).padStart(2, '0')}`;
+    });
+  }, [selectedDateStr]);
+
   return (
     <div className="space-y-6 font-sans">
       
-      {/* Month & Switcher Controls + LIVE IST CLOCK */}
-      <div className="glass-card rounded-2xl p-4 md:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-center gap-3 flex-wrap">
+      {/* Month & Switcher Controls + View Modes + LIVE IST CLOCK */}
+      <div className="glass-card rounded-2xl p-4 md:p-5 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <MonthYearSelector
+            year={year}
+            monthIndex={month}
+            onChange={(ny, nm) => setCurrentDate(new Date(ny, nm, 1))}
+          />
+
           <div className="flex items-center skeuo-well rounded-xl p-1">
             <button
+              type="button"
               onClick={() => setCurrentDate(new Date(year, month - 1, 1))}
-              className="p-1.5 hover:bg-white dark:hover:bg-white/10 text-[#053229] dark:text-[#E1D4C2] rounded-lg transition-colors cursor-pointer"
+              className="p-1.5 hover:bg-white dark:hover:bg-white/10 text-slate-800 dark:text-white rounded-lg transition-colors cursor-pointer"
               title="Previous Month"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
-            <span className="font-bold text-xs md:text-sm text-[#053229] dark:text-white px-3 font-mono min-w-[150px] text-center">
-              {monthName}
-            </span>
             <button
+              type="button"
+              onClick={() => {
+                const today = new Date();
+                setCurrentDate(today);
+                setSelectedDateStr(getISTNow().dateStr);
+              }}
+              className="px-2.5 py-1 hover:bg-white/80 dark:hover:bg-white/10 rounded-lg text-xs font-bold text-slate-900 dark:text-white transition-colors cursor-pointer"
+            >
+              Today
+            </button>
+            <button
+              type="button"
               onClick={() => setCurrentDate(new Date(year, month + 1, 1))}
-              className="p-1.5 hover:bg-white dark:hover:bg-white/10 text-[#053229] dark:text-[#E1D4C2] rounded-lg transition-colors cursor-pointer"
+              className="p-1.5 hover:bg-white dark:hover:bg-white/10 text-slate-800 dark:text-white rounded-lg transition-colors cursor-pointer"
               title="Next Month"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
           </div>
 
-          <button
-            onClick={() => {
-              const today = new Date();
-              setCurrentDate(today);
-              setSelectedDateStr(getISTNow().dateStr);
-            }}
-            className="px-3.5 py-2 bg-white/80 dark:bg-white/10 hover:bg-white dark:hover:bg-white/15 border border-white/80 dark:border-white/15 rounded-xl text-xs font-bold text-[#053229] dark:text-[#E1D4C2] transition-colors cursor-pointer skeuo-btn"
-          >
-            Today
-          </button>
-
-          {/* Live Ticking 1-Second IST Clock */}
-          <div className="flex items-center gap-2 px-3 py-1.5 skeuo-well rounded-xl font-mono text-xs">
-            <Clock className="w-3.5 h-3.5 text-[#10b981] animate-spin-slow" />
-            <span className="font-black text-[#053229] dark:text-white tracking-wider">{liveIST.timeStr}</span>
-            <span className="text-[10px] text-[#355E58] dark:text-[#BCDDDC] uppercase font-bold">IST</span>
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping inline-block" />
+          <div className="inline-flex items-center p-1 rounded-full glass-pill-nav">
+            {(['month', 'week', 'list'] as const).map((vm) => (
+              <button
+                key={vm}
+                type="button"
+                onClick={() => setViewMode(vm)}
+                className={`px-3 py-1 rounded-full text-xs font-bold capitalize transition-all cursor-pointer ${
+                  viewMode === vm
+                    ? 'bg-white text-[#053229] shadow-xs dark:bg-[#38bdf8]/20 dark:text-white dark:border dark:border-[#38bdf8]/40'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {vm}
+              </button>
+            ))}
           </div>
 
-          {/* Strict Shift Boundaries Badge */}
-          <div className="hidden xl:flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 border border-emerald-200 rounded-xl text-[11px] font-mono text-emerald-900">
-            <span className="font-bold">Shift:</span>
-            <span>09:30 AM – 06:30 PM (9h 0m)</span>
+          {/* Filter Pills */}
+          <div className="flex flex-wrap items-center gap-1">
+            {(
+              [
+                { id: 'all', label: 'All Events' },
+                { id: 'attendance', label: 'Attendance & Shifts' },
+                { id: 'leaves', label: 'Leaves' },
+                { id: 'tasks', label: 'Tasks' },
+              ] as const
+            ).map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setCalFilter(f.id)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                  calFilter === f.id
+                    ? 'bg-[#053229] text-white dark:bg-[#38bdf8]/20 dark:border dark:border-[#38bdf8]/40'
+                    : 'skeuo-well text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
           </div>
         </div>
 
-        {/* Member Focus Info & Real-Time Presence Indicator + Adjust Any Punch Button */}
+        {/* Right Controls: Live IST + Sync ICS + Adjust Any Punch */}
         <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-2 px-3 py-1.5 skeuo-well rounded-xl font-mono text-xs">
+            <Clock className="w-3.5 h-3.5 text-[#10b981] animate-spin-slow" />
+            <span className="font-black text-slate-900 dark:text-white tracking-wider">{liveIST.timeStr}</span>
+            <span className="text-[10px] text-slate-500 dark:text-[#38bdf8] uppercase font-bold">IST</span>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleSyncMemberIcs}
+            className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#2563eb] via-[#0ea5e9] to-[#10b981] text-white text-xs font-bold flex items-center gap-1.5 skeuo-btn cursor-pointer"
+          >
+            <CalendarIcon className="w-3.5 h-3.5" />
+            <span>Sync Calendar / Export ICS</span>
+          </button>
+
           {canAdjustPunch && (
             <button
               type="button"
@@ -881,7 +1069,7 @@ export default function MemberAttendanceCalendar({
               <span>Adjust Any Punch</span>
             </button>
           )}
-          <span className="text-[10px] font-mono text-[#A78D78] uppercase font-bold">Inspecting:</span>
+
           <span className="px-3 py-1 rounded-full text-xs font-bold bg-[#053229] text-[#E1D4C2] flex items-center gap-2 shadow-xs">
             {isStaffOnlineNow ? (
               <span className="flex items-center gap-1.5 text-emerald-300">
@@ -981,23 +1169,87 @@ export default function MemberAttendanceCalendar({
         </div>
       </div>
 
+      {/* WEEKLY SESSION COMPLIANCE COHORT STRIP */}
+      {selectedStaff && daysArray.length > 0 && (
+        <div className="glass-card-static rounded-2xl p-4 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#38bdf8] shadow-[0_0_10px_rgba(56,189,248,0.65)]" />
+              <h4 className="text-xs font-black uppercase tracking-wider text-slate-900 dark:text-white">
+                Session Compliance Cohort Strip (09:30 AM – 06:30 PM)
+              </h4>
+            </div>
+            <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+              Weekly shift adherence intensity across {monthName}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+            {Array.from({ length: Math.ceil((firstDayOfWeek + daysArray.length) / 7) }).map((_, weekIdx) => {
+              const startSlot = weekIdx * 7 - firstDayOfWeek;
+              const endSlot = startSlot + 7;
+              const weekDays = daysArray.filter((_, idx) => idx >= startSlot && idx < endSlot && !daysArray[idx].isSunday);
+              const eligible = weekDays.length;
+              let compliantCount = 0;
+              let lateCount = 0;
+
+              weekDays.forEach((d) => {
+                const res = resolveDayAttendance(selectedStaff.id, d.dateStr, d.isSunday);
+                if (res.tag === 'P' || res.tag === 'OT' || res.tag === 'S' || res.tag === 'W') {
+                  compliantCount += 1;
+                } else if (res.tag === 'LATE' || res.tag === 'HD') {
+                  lateCount += 1;
+                  compliantCount += 0.5;
+                }
+              });
+
+              const pct = eligible > 0 ? Math.min(100, Math.round((compliantCount / eligible) * 100)) : 0;
+              const alpha = Number((0.1 + (pct / 100) * 0.52).toFixed(2));
+
+              return (
+                <div
+                  key={`cohort-wk-${weekIdx}`}
+                  className="cohort-cell rounded-xl p-2.5 border border-[#38bdf8]/25 flex flex-col justify-between gap-1"
+                  style={{ '--cohort-alpha': alpha } as React.CSSProperties}
+                >
+                  <div className="flex items-center justify-between text-[10px] font-mono font-bold text-slate-700 dark:text-slate-200">
+                    <span>Week {weekIdx + 1}</span>
+                    <span className="text-[#053229] dark:text-[#38bdf8] font-black">{pct}%</span>
+                  </div>
+                  <div className="h-1.5 rounded-full skeuo-well overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-[#38bdf8] to-[#10b981]"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                  <div className="text-[9px] font-mono text-slate-600 dark:text-slate-300 flex items-center justify-between">
+                    <span>{eligible} workdays</span>
+                    {lateCount > 0 && <span className="text-amber-600 dark:text-amber-300 font-bold">{lateCount} late</span>}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Main Grid: Left Calendar (7-8 cols) + Right Summary & Math & Inspector (4-5 cols) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         
         {/* LEFT SIDE: Full Monthly Calendar Grid (SUN through SAT) */}
-        <div className="lg:col-span-8 bg-white border border-[#A78D78]/25 rounded-2xl shadow-xs overflow-hidden">
+        <div className="lg:col-span-8 glass-card-static rounded-2xl overflow-hidden">
           
           {/* Calendar Top Bar */}
-          <div className="p-4 border-b border-[#A78D78]/20 flex items-center justify-between bg-[#FAF8F5]/80 flex-wrap gap-2">
+          <div className="p-4 border-b border-slate-300/60 dark:border-slate-400/15 flex items-center justify-between bg-white/40 dark:bg-slate-900/40 flex-wrap gap-2">
             <div className="flex items-center gap-2">
-              <CalendarDays className="w-4 h-4 text-[#72B0AB]" />
-              <h3 className="font-bold text-sm text-[#053229]">
-                Monthly Attendance Log &bull; {monthName}
+              <CalendarDays className="w-4 h-4 text-[#38bdf8]" />
+              <h3 className="font-bold text-sm text-slate-900 dark:text-white">
+                Monthly Attendance Cohort &amp; Log &bull; {monthName}
               </h3>
             </div>
-            <div className="flex items-center gap-2 text-[10px] font-mono flex-wrap">
+            <div className="flex items-center gap-2 text-[10px] font-mono flex-wrap text-slate-700 dark:text-slate-300">
               <span className="inline-flex items-center gap-1">
-                <span className="w-2.5 h-2.5 rounded bg-[#053229] inline-block" /> Present (P)
+                <span className="w-2.5 h-2.5 rounded bg-[#10b981] inline-block" /> Compliant (P)
               </span>
               <span className="inline-flex items-center gap-1">
                 <span className="w-2.5 h-2.5 rounded bg-amber-500 inline-block" /> LateIn (&gt;09:30)
@@ -1012,120 +1264,191 @@ export default function MemberAttendanceCalendar({
                 <span className="w-2.5 h-2.5 rounded bg-purple-600 inline-block" /> Overtime (OT)
               </span>
               <span className="inline-flex items-center gap-1">
-                <span className="w-2.5 h-2.5 rounded bg-zinc-300 inline-block" /> Off (Sun)
+                <span className="w-2.5 h-2.5 rounded bg-slate-400 inline-block" /> Off (Sun)
               </span>
             </div>
           </div>
 
-          {/* 7 Columns: SUN, MON, TUE, WED, THU, FRI, SAT */}
-          <div className="grid grid-cols-7 border-b border-[#A78D78]/20 bg-[#FAF8F5] text-center font-mono text-[10px] font-bold text-[#355E58] py-2.5">
-            {['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'].map((dayName, idx) => (
-              <div key={dayName} className={idx === 0 ? 'text-red-600 font-black' : ''}>
-                {dayName}
+          {viewMode === 'month' && (
+            <>
+              {/* 7 Columns: SUN, MON, TUE, WED, THU, FRI, SAT */}
+              <div className="grid grid-cols-7 border-b border-slate-300/60 dark:border-slate-400/15 bg-slate-100/60 dark:bg-slate-900/60 text-center font-mono text-[10px] font-bold text-slate-600 dark:text-slate-300 py-2.5">
+                {['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'].map((dayName, idx) => (
+                  <div key={dayName} className={idx === 0 ? 'text-rose-600 dark:text-rose-400 font-black' : ''}>
+                    {dayName}
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
 
-          {/* Calendar Day Grid */}
-          <div className="grid grid-cols-7 divide-x divide-y divide-[#A78D78]/15 bg-white">
-            {/* Empty padding slots for days before the 1st */}
-            {Array.from({ length: firstDayOfWeek }).map((_, i) => (
-              <div key={`empty-${i}`} className="min-h-[96px] bg-zinc-50/50 p-2 opacity-30 cursor-not-allowed" />
-            ))}
+              {/* Calendar Day Grid (Cohorts Heatmap Style) */}
+              <div className="grid grid-cols-7 gap-1 p-1.5 bg-slate-200/35 dark:bg-[#040711]/55">
+                {/* Empty padding slots for days before the 1st */}
+                {Array.from({ length: firstDayOfWeek }).map((_, i) => (
+                  <div key={`empty-${i}`} className="min-h-[96px] rounded-xl bg-slate-900/5 dark:bg-slate-900/20 p-2 opacity-25 cursor-not-allowed" />
+                ))}
 
-            {/* Days 1 to 31 */}
-            {daysArray.map((day) => {
-              if (!selectedStaff) return null;
-              const resolved = resolveDayAttendance(selectedStaff.id, day.dateStr, day.isSunday);
-              const isSelected = selectedDateStr === day.dateStr;
-              const isToday = day.dateStr === liveIST.dateStr;
+                {/* Days 1 to 31 */}
+                {daysArray.map((day) => {
+                  if (!selectedStaff) return null;
+                  const resolved = resolveDayAttendance(selectedStaff.id, day.dateStr, day.isSunday);
+                  const isSelected = selectedDateStr === day.dateStr;
+                  const isToday = day.dateStr === liveIST.dateStr;
+                  const dayTasks = staffTasks.filter((t) => t.task_date === day.dateStr);
 
-              return (
-                <div
-                  key={day.dayNum}
-                  onClick={() => setSelectedDateStr(day.dateStr)}
-                  className={`min-h-[102px] p-2 flex flex-col justify-between transition-all cursor-pointer relative group ${
-                    isSelected
-                      ? 'bg-[#FAF8F5] ring-2 ring-[#053229] z-10 shadow-xs'
-                      : day.isSunday
-                      ? 'bg-zinc-50/70 hover:bg-[#FAF8F5]'
-                      : 'hover:bg-[#FAF8F5]/60'
-                  }`}
-                >
-                  {/* Top Row: Date Number + Tag + Live Pulsing Online Chip */}
-                  <div className="flex items-center justify-between gap-1">
-                    <span
-                      className={`text-xs font-mono font-black ${
-                        isToday
-                          ? 'w-6 h-6 rounded-full bg-[#053229] text-[#E1D4C2] flex items-center justify-center shadow-xs'
+                  const dayProgress =
+                    resolved.check_in !== '—'
+                      ? calculateShiftProgress(
+                          resolved.check_in,
+                          resolved.check_out !== '—' && resolved.check_out !== 'In Progress'
+                            ? resolved.check_out
+                            : null
+                        ).progressPercent
+                      : 0;
+
+                  const isCompliantDay =
+                    !day.isSunday &&
+                    (resolved.tag === 'P' || resolved.tag === 'OT' || resolved.tag === 'S' || resolved.tag === 'W');
+                  const isAmberDay = !day.isSunday && (resolved.is_late || resolved.tag === 'CL' || resolved.tag === 'HD');
+                  const cohortAlpha = isCompliantDay
+                    ? Number((0.14 + (dayProgress / 100) * 0.44).toFixed(2))
+                    : undefined;
+
+                  return (
+                    <div
+                      key={day.dayNum}
+                      onClick={() => setSelectedDateStr(day.dateStr)}
+                      style={
+                        cohortAlpha !== undefined
+                          ? ({ '--cohort-alpha': cohortAlpha } as React.CSSProperties)
+                          : undefined
+                      }
+                      className={`min-h-[102px] p-2 rounded-xl flex flex-col justify-between transition-all cursor-pointer relative group border ${
+                        isCompliantDay ? 'cohort-cell border-[#38bdf8]/25' : ''
+                      } ${
+                        isSelected
+                          ? 'ring-2 ring-[#38bdf8] dark:ring-[#38bdf8] z-10 shadow-[0_0_16px_rgba(56,189,248,0.28)]'
                           : day.isSunday
-                          ? 'text-red-600'
-                          : 'text-[#053229]'
+                          ? 'bg-slate-100/50 dark:bg-slate-900/35 border-slate-300/40 dark:border-slate-800/60 opacity-75 hover:opacity-100'
+                          : isAmberDay
+                          ? 'bg-amber-500/15 dark:bg-amber-500/15 border-amber-400/35 hover:bg-amber-500/20'
+                          : !isCompliantDay
+                          ? 'bg-white/60 dark:bg-slate-900/45 border-slate-300/40 dark:border-slate-400/10 hover:bg-white/80 dark:hover:bg-slate-800/50'
+                          : ''
                       }`}
                     >
-                      {String(day.dayNum).padStart(2, '0')}
-                    </span>
-
-                    <div className="flex items-center gap-1">
-                      {/* Live Online Badge on Today's Cell */}
-                      {isToday && resolved.is_online && (
+                      {/* Top Row: Date Number + Tag + Live Pulsing Online Chip */}
+                      <div className="flex items-center justify-between gap-1">
                         <span
-                          className="w-2 h-2 rounded-full bg-emerald-500 animate-ping inline-block"
-                          title="🟢 Online Now"
-                        />
-                      )}
+                          className={`text-xs font-mono font-black ${
+                            isToday
+                              ? 'w-6 h-6 rounded-full bg-gradient-to-br from-[#2563eb] to-[#10b981] text-white flex items-center justify-center shadow-[0_0_12px_rgba(56,189,248,0.45)]'
+                              : day.isSunday
+                              ? 'text-rose-600 dark:text-rose-400'
+                              : 'text-slate-900 dark:text-white'
+                          }`}
+                        >
+                          {String(day.dayNum).padStart(2, '0')}
+                        </span>
 
-                      {/* Status Tag: P, LATE, OFF, CL, OT, HD */}
-                      <span
-                        className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold tracking-wider ${
-                          resolved.badgeBg
-                        }`}
-                      >
-                        {resolved.tag}
-                      </span>
+                        <div className="flex items-center gap-1">
+                          {isToday && resolved.is_online && (
+                            <span className="w-2 h-2 rounded-full bg-[#38bdf8] animate-ping inline-block" title="Online Now" />
+                          )}
+                          <span className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold tracking-wider ${resolved.badgeBg}`}>
+                            {resolved.tag}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Up to 2 Compact Pills */}
+                      <div className="space-y-0.5 text-[9px] font-mono leading-tight mt-1">
+                        {day.isSunday ? (
+                          <div className="text-slate-400 font-bold uppercase text-[8px] py-1">Weekly Off</div>
+                        ) : (
+                          <>
+                            {(calFilter === 'all' || calFilter === 'attendance' || calFilter === 'leaves') && (
+                              <div className="px-1 py-0.5 rounded bg-slate-900/5 dark:bg-slate-950/50 text-slate-700 dark:text-slate-200 truncate">
+                                {resolved.tag === 'CL'
+                                  ? 'Casual Leave'
+                                  : resolved.tag === 'HD'
+                                  ? resolved.label
+                                  : `${resolved.check_in} · ${resolved.check_out}`}
+                              </div>
+                            )}
+                            {(calFilter === 'all' || calFilter === 'tasks') && dayTasks.length > 0 && (
+                              <div className="px-1 py-0.5 rounded bg-[#38bdf8]/15 text-sky-900 dark:text-[#38bdf8] truncate">
+                                {dayTasks[0].title} {dayTasks.length > 1 ? `+${dayTasks.length - 1} more` : ''}
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </div>
                     </div>
-                  </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
 
-                  {/* Punch Details */}
-                  <div className="space-y-0.5 text-[9px] font-mono leading-tight mt-1">
-                    {day.isSunday ? (
-                      <div className="text-zinc-400 font-bold uppercase text-[8px] py-1">Weekly Off</div>
-                    ) : resolved.tag === 'CL' ? (
-                      <div className="text-amber-800 font-bold text-[8px]">Casual Leave</div>
-                    ) : resolved.tag === 'HD' ? (
-                      <div className="text-sky-800 font-bold text-[8px] truncate">{resolved.label}</div>
-                    ) : (
-                      <>
-                        <div className="text-[#355E58] truncate">
-                          In:{' '}
-                          <strong className={resolved.is_late ? 'text-amber-700 font-black' : 'text-[#053229]'}>
-                            {resolved.check_in}
-                          </strong>
-                        </div>
-                        <div className="text-[#355E58] truncate">
-                          Out:{' '}
-                          <strong className="text-[#053229]">
-                            {resolved.check_out}
-                          </strong>
-                        </div>
-                        {resolved.is_online && isToday ? (
-                          <div className="text-[8px] text-emerald-700 font-bold flex items-center gap-0.5 mt-0.5">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                            <span>🟢 Online Now</span>
-                          </div>
-                        ) : resolved.verified ? (
-                          <div className="text-[8px] text-emerald-700 font-bold flex items-center gap-0.5 mt-0.5">
-                            <ShieldCheck className="w-2.5 h-2.5 text-emerald-600 inline" />
-                            <span>Verified</span>
-                          </div>
-                        ) : null}
-                      </>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+          {viewMode === 'week' && selectedStaff && (
+            <div className="p-4 grid grid-cols-1 sm:grid-cols-7 gap-2">
+              {weekDatesForView.map((ds) => {
+                const isSun = new Date(ds).getDay() === 0;
+                const res = resolveDayAttendance(selectedStaff.id, ds, isSun);
+                const tCount = staffTasks.filter((t) => t.task_date === ds).length;
+                return (
+                  <button
+                    key={ds}
+                    type="button"
+                    onClick={() => handleSelectDate(ds)}
+                    className={`min-h-[210px] p-2.5 rounded-2xl border text-left flex flex-col justify-between gap-2 cursor-pointer ${
+                      ds === selectedDateStr ? 'glass-card border-[#38bdf8] ring-2 ring-[#38bdf8]/60' : 'glass-card'
+                    }`}
+                  >
+                    <div className="text-xs font-mono font-black text-slate-900 dark:text-white border-b border-slate-300/40 dark:border-slate-400/15 pb-1">
+                      {formatShortDayHeader(ds)}
+                    </div>
+                    <div className="text-[10px] font-mono text-slate-600 dark:text-slate-300 space-y-1">
+                      <div className="font-bold text-[#10b981]">{res.tag}</div>
+                      <div>In: {res.check_in}</div>
+                      <div>Out: {res.check_out}</div>
+                      <div>{tCount} task(s)</div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {viewMode === 'list' && selectedStaff && (
+            <div className="p-4 space-y-2 max-h-[540px] overflow-y-auto">
+              {daysArray.map((d) => {
+                const res = resolveDayAttendance(selectedStaff.id, d.dateStr, d.isSunday);
+                return (
+                  <button
+                    key={d.dateStr}
+                    type="button"
+                    onClick={() => setSelectedDateStr(d.dateStr)}
+                    className={`w-full text-left p-3 rounded-xl border flex items-center justify-between cursor-pointer ${
+                      d.dateStr === selectedDateStr ? 'glass-card border-[#38bdf8] ring-1 ring-[#38bdf8]' : 'glass-card'
+                    }`}
+                  >
+                    <div>
+                      <div className="text-xs font-bold text-slate-900 dark:text-white">
+                        {formatShortDayHeader(d.dateStr)}
+                      </div>
+                      <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                        {res.label} &bull; In: {res.check_in} &bull; Out: {res.check_out}
+                      </div>
+                    </div>
+                    <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold ${res.badgeBg}`}>
+                      {res.tag}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* RIGHT SIDE: Summary Card + Working Days Math Strip + Selected Day Timestamp */}
@@ -1232,22 +1555,129 @@ export default function MemberAttendanceCalendar({
             </p>
           </div>
 
-          {/* CARD 3: Selected Day Timestamp Inspector Card */}
-          <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-5 shadow-xs space-y-4">
-            <div className="flex items-center justify-between border-b border-[#A78D78]/20 pb-3">
+          {/* CARD 3: Selected Day Agenda & Timestamp Inspector */}
+          <div className="glass-card-static rounded-2xl p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-300/60 dark:border-slate-400/15 pb-3 gap-2">
               <div>
-                <h4 className="font-bold text-sm text-[#053229]">Selected Day Timestamp</h4>
-                <p className="text-[11px] text-[#A78D78] font-mono">{selectedDayInfo.formattedDate}</p>
+                <div className="text-[10px] font-mono uppercase font-bold text-[#38bdf8]">
+                  Selected Day Agenda
+                </div>
+                <h4 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
+                  <span>{formatShortDayHeader(selectedDateStr)}</span>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#38bdf8]/15 text-[#0284c7] dark:text-[#38bdf8] border border-[#38bdf8]/30">
+                    {selectedDayTasks.length + (selectedDayLeave ? 1 : 0) + (selectedDayInfo.resolved?.check_in !== '—' ? 1 : 0)}
+                  </span>
+                </h4>
               </div>
-              {canAdjustPunch && (
-                <button
-                  onClick={() => handleOpenAdjustModal()}
-                  className="px-2.5 py-1 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-lg text-[10px] font-bold font-mono transition-colors cursor-pointer skeuo-btn"
-                >
-                  Adjust Punch
-                </button>
-              )}
+
+              <div className="flex items-center gap-1.5">
+                <div className="inline-flex items-center gap-0.5 skeuo-well p-1 rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectDate(shiftYmd(selectedDateStr, -1))}
+                    className="p-1 rounded-lg hover:bg-white/80 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectDate(shiftYmd(selectedDateStr, 1))}
+                    className="p-1 rounded-lg hover:bg-white/80 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                  >
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {canAdjustPunch && (
+                  <button
+                    type="button"
+                    onClick={() => handleOpenAdjustModal()}
+                    className="px-2.5 py-1.5 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-xl text-[10px] font-bold font-mono transition-colors cursor-pointer skeuo-btn flex items-center gap-1"
+                    title="Open HR Session Dossier / Adjust Punch"
+                  >
+                    <FileText className="w-3 h-3 text-[#10b981]" />
+                    <span>HR Dossier</span>
+                  </button>
+                )}
+              </div>
             </div>
+
+            {selectedDayLeave && (
+              <div className="glass-card rounded-xl p-3 space-y-1 text-xs border border-amber-400/35">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-slate-900 dark:text-white">Leave Request</span>
+                  <span className="px-2 py-0.5 rounded text-[9px] font-mono font-bold uppercase bg-amber-500/20 text-amber-800 dark:text-amber-300">
+                    {selectedDayLeave.status}
+                  </span>
+                </div>
+                <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                  {selectedDayLeave.leave_type}
+                  {extractDelegationInfo(selectedDayLeave).delegated_to_name && (
+                    <span className="block font-mono text-[#38bdf8]">
+                      Cover: {extractDelegationInfo(selectedDayLeave).delegated_to_name}
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {selectedDayTasks.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-[10px] font-mono uppercase font-bold text-slate-500 dark:text-slate-400">
+                  Daily Tasks ({selectedDayTasks.length})
+                </div>
+                {selectedDayTasks.map((t) => (
+                  <div key={t.id} className="glass-card rounded-xl p-2 flex items-center justify-between text-xs">
+                    <span className={`truncate ${t.is_completed ? 'line-through text-slate-400' : 'text-slate-900 dark:text-white'}`}>
+                      {t.title}
+                    </span>
+                    <span className="text-[9px] font-mono px-1.5 py-0.5 rounded skeuo-well text-slate-600 dark:text-slate-300">
+                      {t.priority}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Inline Quick-Add Task */}
+            {!isQuickTaskOpen ? (
+              <button
+                type="button"
+                onClick={() => setIsQuickTaskOpen(true)}
+                className="w-full py-2 px-3 rounded-xl text-xs font-bold skeuo-well text-slate-700 dark:text-[#38bdf8] flex items-center justify-center gap-1.5 cursor-pointer border border-dashed border-slate-400/40"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add task for {selectedStaff?.full_name?.split(' ')[0] || 'member'} on {formatShortDayHeader(selectedDateStr)}</span>
+              </button>
+            ) : (
+              <form onSubmit={handleQuickAddStaffTask} className="p-2.5 rounded-xl skeuo-well space-y-2">
+                <input
+                  type="text"
+                  required
+                  value={quickTaskTitle}
+                  onChange={(e) => setQuickTaskTitle(e.target.value)}
+                  placeholder="Task description..."
+                  className="w-full px-3 py-1.5 rounded-lg bg-white/85 dark:bg-slate-900/75 border border-slate-300/60 dark:border-slate-400/20 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-[#38bdf8]"
+                />
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsQuickTaskOpen(false)}
+                    className="px-2.5 py-1 text-xs text-slate-500 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={quickTaskSaving}
+                    className="px-3 py-1 rounded-lg text-xs font-bold skeuo-btn bg-[#053229] text-white dark:bg-[#38bdf8]/25 dark:border dark:border-[#38bdf8]/40 flex items-center gap-1 cursor-pointer"
+                  >
+                    <Send className="w-3 h-3" />
+                    <span>{quickTaskSaving ? '...' : 'Assign'}</span>
+                  </button>
+                </div>
+              </form>
+            )}
 
             <div className="space-y-3 text-xs">
               {/* Personnel Summary */}
@@ -1332,6 +1762,11 @@ export default function MemberAttendanceCalendar({
             </div>
           </div>
 
+          <ThisWeekWorkloadChart
+            days={weekDaysInput}
+            onSelectDate={handleSelectDate}
+            subtitle="Member weekly shift & task intensity"
+          />
         </div>
       </div>
 

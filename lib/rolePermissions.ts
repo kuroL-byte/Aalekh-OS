@@ -32,20 +32,26 @@ export const ROUTE_PERMISSIONS: Record<string, Department[]> = {
   '/site': ['super_admin', 'ceo', 'executive', 'site_engineering'],
   '/procurement': ['super_admin', 'ceo', 'executive', 'procurement'],
   '/admin': ['super_admin', 'ceo', 'executive', 'hr', 'admin'],
-  '/finance': ['finance'],
+  '/finance': ['super_admin', 'ceo', 'executive', 'finance'],
 };
 
 export function isRouteAllowed(pathname: string, department: Department): boolean {
   const normalized = pathname === '/' ? '/' : pathname.replace(/\/+$/, '');
+  const normDept = (department || '').toLowerCase().trim() as Department;
   if (normalized === '/finance' || normalized.startsWith('/finance/')) {
-    return department === 'finance';
+    return (
+      normDept === 'finance' ||
+      normDept === 'ceo' ||
+      normDept === 'executive' ||
+      normDept === 'super_admin'
+    );
   }
-  if (department === 'super_admin') {
+  if (normDept === 'super_admin') {
     return true;
   }
   const allowedDepartments = ROUTE_PERMISSIONS[normalized];
   if (!allowedDepartments) {
     return true;
   }
-  return allowedDepartments.includes(department);
+  return allowedDepartments.includes(normDept);
 }

@@ -15,6 +15,7 @@ import {
   Users2,
 } from 'lucide-react';
 import { formatCurrency } from '@/lib/finance/finance';
+import { BudgetCohortMatrix } from '@/components/finance/ProjectCharts';
 import {
   BUDGET_PRIORITIES,
   INCOME_STATUS_OPTIONS,
@@ -1080,6 +1081,13 @@ export default function BudgetView({
           </div>
         </div>
       </div>
+
+      {/* Budget Allocation Burn Cohort Matrix */}
+      <BudgetCohortMatrix
+        projectsList={projectsList}
+        budgetIncomes={budgetIncomes}
+        budgetExpenses={budgetExpenses}
+      />
     </div>
   );
 }

@@ -2901,10 +2901,10 @@ export default function CEODashboardMaster() {
   }
 
   return (
-    <div className="min-h-screen text-[#1E293B] dark:text-[#E1D4C2] p-4 md:p-6 space-y-4 font-sans selection:bg-[#10b981] selection:text-white select-none">
+    <div className="min-h-screen bg-[#FAF8F5] text-[#1E293B] p-4 md:p-6 space-y-4 font-sans selection:bg-[#10b981] selection:text-white select-none rounded-2xl">
 
       {/* Top Banner with Dynamic Left-Hand "Archemist Studio OS" Dropdown Trigger */}
-      <div className="glass-card rounded-2xl p-4 md:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 relative">
+      <div className="bg-white border border-[#A78D78]/25 shadow-xs rounded-2xl p-4 md:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 relative">
 
         {/* Dynamic Left Brand Menu */}
         <div className="flex items-center gap-3.5" ref={studioMenuRef}>
@@ -3191,10 +3191,10 @@ export default function CEODashboardMaster() {
         </div>
 
         {/* 2nd: Lead Cashflow (This Month) */}
-        <div className="glass-card rounded-2xl p-4 flex flex-col justify-between">
+        <div className="bg-white border border-[#A78D78]/25 shadow-xs rounded-2xl p-4 flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between">
-              <span className="text-[10px] font-mono uppercase font-bold text-[#355E58] dark:text-[#BCDDDC]">
+              <span className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
                 Lead Cashflow
               </span>
               {isCashflowUnlocked ? (
@@ -3213,7 +3213,7 @@ export default function CEODashboardMaster() {
 
             <div className="mt-1">
               {isCashflowUnlocked ? (
-                <div className="text-xl md:text-2xl font-black text-emerald-800 dark:text-emerald-300">
+                <div className="text-xl md:text-2xl font-black text-emerald-800">
                   {formatINR(filteredLeadCashflow)}
                 </div>
               ) : (
@@ -3240,7 +3240,7 @@ export default function CEODashboardMaster() {
         </div>
 
         {/* 3rd: Monthly Project Revenue (WIP) */}
-        <div className="glass-card rounded-2xl p-4 flex flex-col justify-between">
+        <div className="bg-white border border-[#A78D78]/25 shadow-xs rounded-2xl p-4 flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-mono uppercase font-bold text-[#355E58]">

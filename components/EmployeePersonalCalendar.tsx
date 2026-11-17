@@ -3,37 +3,42 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { createClient } from '@/lib/supabaseClient';
 import { useAuth } from '@/context/AuthContext';
+import { studioToast } from '@/lib/toast';
 import {
-  Calendar as CalendarIcon,
-  ChevronLeft,
-  ChevronRight,
   Clock,
-  CheckCircle2,
   AlertTriangle,
   Shield,
-  FileText,
-  User,
-  Info,
   CalendarDays,
   ListTodo,
-  ExternalLink,
   Sparkles,
-  MapPin,
-  Check,
-  XCircle,
+  ChevronLeft,
+  ChevronRight,
+  Calendar as CalendarIcon,
+  Plus,
+  Send,
   Briefcase,
-  Radio
+  CheckCircle2,
 } from 'lucide-react';
-import { extractDelegationInfo, getCleanReason, DelegationInfo } from '@/lib/delegationUtils';
-import { DailyTask } from '@/app/api/tasks/daily/route';
+import { extractDelegationInfo, getCleanReason } from '@/lib/delegationUtils';
+import type { DailyTask } from '@/app/api/tasks/daily/route';
+import type { ProjectExtendedDetails } from '@/app/api/project-details/route';
+import type { ProjectMeetingItem, ProjectMilestoneItem } from '@/lib/projectMilestones';
 import {
   getISTNow,
   formatISTTime,
   evaluateShiftClockIn,
-  evaluateShiftClockOut,
   calculateShiftProgress,
-  SHIFT_CONFIG
+  SHIFT_CONFIG,
 } from '@/lib/shiftGovernance';
+import {
+  CalendarIcsEventInput,
+  MonthYearSelector,
+  ThisWeekWorkloadChart,
+  formatShortDayHeader,
+  getMondayWeekDates,
+  shiftYmd,
+  syncCalendarIcs,
+} from '@/components/calendar/CalendarWorkspacePrimitives';
 
 export interface DelegatedCoverageItem {
   leaveId: string;
@@ -71,10 +76,20 @@ export interface DayAttendanceStatus {
   notes?: string;
 }
 
+type PersonalFilterMode = 'all' | 'attendance' | 'leaves' | 'milestones' | 'meetings';
+type PersonalViewMode = 'month' | 'week' | 'list';
+
 interface EmployeePersonalCalendarProps {
   initialDate?: Date;
   onOpenDailyTasks?: () => void;
   onOpenLeaveModal?: () => void;
+}
+
+function toYmdFromDate(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
 }
 
 export default function EmployeePersonalCalendar({
@@ -83,7 +98,7 @@ export default function EmployeePersonalCalendar({
   onOpenLeaveModal,
 }: EmployeePersonalCalendarProps) {
   const { user } = useAuth();
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
 
   // 1-second live ticking clock in IST
   const [liveIST, setLiveIST] = useState(() => getISTNow());
@@ -95,7 +110,9 @@ export default function EmployeePersonalCalendar({
   }, []);
 
   const [currentDate, setCurrentDate] = useState<Date>(initialDate);
-  const [selectedDayStatus, setSelectedDayStatus] = useState<DayAttendanceStatus | null>(null);
+  const [selectedDateStr, setSelectedDateStr] = useState<string>(() => getISTNow().dateStr);
+  const [filterMode, setFilterMode] = useState<PersonalFilterMode>('all');
+  const [viewMode, setViewMode] = useState<PersonalViewMode>('month');
 
   // Data states
   const [loginHistory, setLoginHistory] = useState<{ event_type: string; created_at: string }[]>([]);
@@ -103,94 +120,95 @@ export default function EmployeePersonalCalendar({
   const [approvedLeaves, setApprovedLeaves] = useState<any[]>([]);
   const [delegatedCoverages, setDelegatedCoverages] = useState<DelegatedCoverageItem[]>([]);
   const [monthlyTasks, setMonthlyTasks] = useState<DailyTask[]>([]);
+  const [milestonesList, setMilestonesList] = useState<
+    { id: string; date: string; projectName: string; title: string; isCompleted: boolean }[]
+  >([]);
+  const [meetingsList, setMeetingsList] = useState<
+    { id: string; date: string; time?: string | null; projectName: string; title: string }[]
+  >([]);
   const [isUserOnline, setIsUserOnline] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
 
+  // Inline Quick-Add Composer in Sticky Right Inspector
+  const [isQuickAddOpen, setIsQuickAddOpen] = useState(false);
+  const [quickTitle, setQuickTitle] = useState('');
+  const [quickPriority, setQuickPriority] = useState<'Normal' | 'High' | 'Urgent'>('Normal');
+  const [quickSaving, setQuickSaving] = useState(false);
+
   const year = currentDate.getFullYear();
-  const month = currentDate.getMonth(); // 0-indexed
-  const monthName = currentDate.toLocaleString('default', { month: 'long', year: 'numeric' });
+  const month = currentDate.getMonth();
   const todayStr = liveIST.dateStr;
 
   const startOfMonthStr = `${year}-${String(month + 1).padStart(2, '0')}-01`;
   const lastDay = new Date(year, month + 1, 0).getDate();
   const endOfMonthStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
 
-  // Month navigation
-  const handlePrevMonth = () => {
-    setCurrentDate((prev) => new Date(prev.getFullYear(), prev.getMonth() - 1, 1));
-  };
-
-  const handleNextMonth = () => {
-    setCurrentDate((prev) => new Date(prev.getFullYear(), prev.getMonth() + 1, 1));
-  };
-
-  const handleCurrentMonth = () => {
-    setCurrentDate(new Date());
-  };
-
   // Fetch all calendar dependencies for the active user
   const fetchCalendarData = useCallback(async () => {
     if (!user?.id) return;
     setLoading(true);
     try {
-      // 1. Fetch attendance records from public.attendance_records
-      const { data: attData } = await supabase
-        .from('attendance_records')
-        .select('*')
-        .eq('user_id', user.id)
-        .gte('work_date', startOfMonthStr)
-        .lte('work_date', endOfMonthStr);
+      const [attRes, authRes, sessionRes, myLeavesRes, allLeavesRes, tasksRes, detailsRes] =
+        await Promise.all([
+          supabase
+            .from('attendance_records')
+            .select('*')
+            .eq('user_id', user.id)
+            .gte('work_date', startOfMonthStr)
+            .lte('work_date', endOfMonthStr),
+          supabase
+            .from('user_login_history')
+            .select('event_type, created_at')
+            .eq('user_id', user.id)
+            .gte('created_at', `${startOfMonthStr}T00:00:00Z`)
+            .lte('created_at', `${endOfMonthStr}T23:59:59Z`)
+            .order('created_at', { ascending: true }),
+          supabase
+            .from('user_session_logs')
+            .select('id, session_status')
+            .eq('user_id', user.id)
+            .eq('work_date', todayStr)
+            .eq('session_status', 'ACTIVE')
+            .maybeSingle(),
+          supabase
+            .from('leave_requests')
+            .select('*')
+            .eq('user_id', user.id)
+            .in('status', ['approved', 'hr_verified', 'pending'])
+            .lte('start_date', endOfMonthStr)
+            .gte('end_date', startOfMonthStr),
+          supabase
+            .from('leave_requests')
+            .select(
+              'id, user_id, leave_type, start_date, end_date, days_count, reason, status, created_at, user:user_profiles!leave_requests_user_id_fkey(full_name, department, designation, email)'
+            )
+            .lte('start_date', endOfMonthStr)
+            .gte('end_date', startOfMonthStr),
+          supabase
+            .from('daily_tasks')
+            .select('*')
+            .eq('user_id', user.id)
+            .gte('task_date', startOfMonthStr)
+            .lte('task_date', endOfMonthStr),
+          fetch('/api/project-details').then((r) => r.json()).catch(() => null),
+        ]);
 
       const attMap: Record<string, any> = {};
-      (attData || []).forEach((r: any) => {
+      (attRes.data || []).forEach((r: any) => {
         attMap[r.work_date] = r;
       });
       setDbAttendanceRecords(attMap);
-
-      // 2. Fetch user login/logout events for this month
-      const { data: authEvents } = await supabase
-        .from('user_login_history')
-        .select('event_type, created_at')
-        .eq('user_id', user.id)
-        .gte('created_at', `${startOfMonthStr}T00:00:00Z`)
-        .lte('created_at', `${endOfMonthStr}T23:59:59Z`)
-        .order('created_at', { ascending: true });
-
-      setLoginHistory(authEvents || []);
-
-      // 3. Check active session status for today
-      const { data: activeSession } = await supabase
-        .from('user_session_logs')
-        .select('id, session_status')
-        .eq('user_id', user.id)
-        .eq('work_date', todayStr)
-        .eq('session_status', 'ACTIVE')
-        .maybeSingle();
-
-      setIsUserOnline(Boolean(activeSession));
-
-      // 4. Fetch user's approved personal leaves
-      const { data: myLeaves } = await supabase
-        .from('leave_requests')
-        .select('*')
-        .eq('user_id', user.id)
-        .in('status', ['approved', 'hr_verified', 'pending'])
-        .lte('start_date', endOfMonthStr)
-        .gte('end_date', startOfMonthStr);
-
-      setApprovedLeaves(myLeaves || []);
-
-      // 5. Fetch delegated duties accepted by this employee
-      const { data: allLeaves } = await supabase
-        .from('leave_requests')
-        .select('id, user_id, leave_type, start_date, end_date, days_count, reason, status, created_at, user:user_profiles!leave_requests_user_id_fkey(full_name, department, designation, email)')
-        .lte('start_date', endOfMonthStr)
-        .gte('end_date', startOfMonthStr);
+      setLoginHistory(authRes.data || []);
+      setIsUserOnline(Boolean(sessionRes.data));
+      setApprovedLeaves(myLeavesRes.data || []);
 
       const coverages: DelegatedCoverageItem[] = [];
-      (allLeaves || []).forEach((item: any) => {
+      (allLeavesRes.data || []).forEach((item: any) => {
         const info = extractDelegationInfo(item);
-        if (info.delegated_to_id === user.id && (info.delegation_status === 'accepted' || item.status === 'approved')) {
+        if (
+          info.delegated_to_id === user.id &&
+          (info.delegation_status === 'accepted' || item.status === 'approved')
+        ) {
           coverages.push({
             leaveId: item.id,
             absentColleagueName: item.user?.full_name || 'Studio Colleague',
@@ -207,18 +225,40 @@ export default function EmployeePersonalCalendar({
           });
         }
       });
-
       setDelegatedCoverages(coverages);
+      setMonthlyTasks(tasksRes.data || []);
 
-      // 6. Fetch daily tasks for this user in this month
-      const { data: tasks } = await supabase
-        .from('daily_tasks')
-        .select('*')
-        .eq('user_id', user.id)
-        .gte('task_date', startOfMonthStr)
-        .lte('task_date', endOfMonthStr);
-
-      setMonthlyTasks(tasks || []);
+      if (detailsRes?.success && detailsRes.allDetails) {
+        const ms: { id: string; date: string; projectName: string; title: string; isCompleted: boolean }[] = [];
+        const mtgs: { id: string; date: string; time?: string | null; projectName: string; title: string }[] = [];
+        Object.entries(detailsRes.allDetails as Record<string, ProjectExtendedDetails>).forEach(
+          ([pid, det]) => {
+            const pName = det.project_name || `Project ${pid.slice(0, 6)}`;
+            (det.milestones || []).forEach((m: ProjectMilestoneItem) => {
+              if (!m.review_date) return;
+              ms.push({
+                id: `${pid}-${m.id}`,
+                date: m.review_date,
+                projectName: pName,
+                title: m.title,
+                isCompleted: Boolean(m.is_completed),
+              });
+            });
+            (det.scheduled_meetings || []).forEach((mtg: ProjectMeetingItem) => {
+              if (!mtg.meeting_date) return;
+              mtgs.push({
+                id: `${pid}-${mtg.id}`,
+                date: mtg.meeting_date,
+                time: mtg.meeting_time,
+                projectName: pName,
+                title: mtg.title,
+              });
+            });
+          }
+        );
+        setMilestonesList(ms);
+        setMeetingsList(mtgs);
+      }
     } catch (err) {
       console.warn('Failed to load employee personal calendar data:', err);
     } finally {
@@ -233,56 +273,44 @@ export default function EmployeePersonalCalendar({
   // Supabase Realtime CDC subscription for personal calendar
   useEffect(() => {
     if (!user?.id) return;
-
     const channel = supabase
       .channel(`personal_calendar_${user.id}`)
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'attendance_records', filter: `user_id=eq.${user.id}` },
-        () => {
-          fetchCalendarData();
-        }
+        () => fetchCalendarData()
       )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'user_session_logs', filter: `user_id=eq.${user.id}` },
-        () => {
-          fetchCalendarData();
-        }
+        () => fetchCalendarData()
       )
       .subscribe();
 
-    // 15-second heartbeat
-    const heartbeat = setInterval(() => {
-      fetchCalendarData();
-    }, 15000);
-
+    const heartbeat = setInterval(() => fetchCalendarData(), 15000);
     return () => {
       supabase.removeChannel(channel);
       clearInterval(heartbeat);
     };
   }, [user?.id, supabase, fetchCalendarData]);
 
-  // Map of daily tasks count: key = dateStr (YYYY-MM-DD)
   const tasksByDateMap = useMemo(() => {
-    const map = new Map<string, number>();
+    const map = new Map<string, DailyTask[]>();
     monthlyTasks.forEach((t) => {
-      const d = t.task_date;
-      if (d) {
-        map.set(d, (map.get(d) || 0) + 1);
-      }
+      if (!t.task_date) return;
+      const list = map.get(t.task_date) || [];
+      list.push(t);
+      map.set(t.task_date, list);
     });
     return map;
   }, [monthlyTasks]);
 
-  // Map of check-in and check-out by date: key = dateStr
   const loginByDateMap = useMemo(() => {
     const map = new Map<string, { in: string | null; out: string | null }>();
     loginHistory.forEach((evt) => {
       const d = new Date(evt.created_at);
       const dateKey = new Intl.DateTimeFormat('en-CA', { timeZone: SHIFT_CONFIG.TIMEZONE }).format(d);
       const timeStr = formatISTTime(d, false);
-
       const existing = map.get(dateKey) || { in: null, out: null };
       if (evt.event_type === 'LOGIN') {
         if (!existing.in) existing.in = timeStr;
@@ -294,31 +322,25 @@ export default function EmployeePersonalCalendar({
     return map;
   }, [loginHistory]);
 
-  // Compute status for a specific day
-  const resolveDay = useCallback(
-    (dayNum: number): DayAttendanceStatus => {
-      const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
-      const dayDate = new Date(year, month, dayNum);
+  const resolveDayByDateStr = useCallback(
+    (dateStr: string): DayAttendanceStatus => {
+      const parts = dateStr.split('-').map(Number);
+      const dayDate =
+        parts.length === 3 && !parts.some(Number.isNaN)
+          ? new Date(parts[0], parts[1] - 1, parts[2])
+          : new Date();
+      const dayNum = dayDate.getDate();
       const isSunday = dayDate.getDay() === 0;
       const isToday = dateStr === todayStr;
       const isPast = dateStr < todayStr;
       const isFuture = dateStr > todayStr;
 
-      // Check delegated duties covering an absent colleague
-      const covering = delegatedCoverages.find(
-        (c) => dateStr >= c.startDate && dateStr <= c.endDate
-      );
-
-      // Check personal leave
-      const myLeave = approvedLeaves.find(
-        (l) => dateStr >= l.start_date && dateStr <= l.end_date
-      );
-
+      const covering = delegatedCoverages.find((c) => dateStr >= c.startDate && dateStr <= c.endDate);
+      const myLeave = approvedLeaves.find((l) => dateStr >= l.start_date && dateStr <= l.end_date);
       const dbRecord = dbAttendanceRecords[dateStr];
       const loginRecord = loginByDateMap.get(dateStr);
-      const tasksCount = tasksByDateMap.get(dateStr) || 0;
+      const tasksCount = (tasksByDateMap.get(dateStr) || []).length;
 
-      // Determine effective clock-in and clock-out (normalized to IST time only for screen display)
       const rawIn = dbRecord?.clock_in || loginRecord?.in || null;
       const rawOut = dbRecord?.clock_out || loginRecord?.out || null;
       const formattedIn = rawIn ? formatISTTime(rawIn, false) : '—';
@@ -326,11 +348,9 @@ export default function EmployeePersonalCalendar({
       const effectiveIn = formattedIn !== '—' ? formattedIn : null;
       const effectiveOut = formattedOut !== '—' ? formattedOut : null;
 
-      // Late arrival evaluation against official 09:30:00 AM IST cutoff
       const lateEval = effectiveIn ? evaluateShiftClockIn(effectiveIn) : { isLate: false, minutesLate: 0 };
       const isLate = dbRecord?.is_late ?? lateEval.isLate;
 
-      // Case 1: Sunday (Weekly Off)
       if (isSunday) {
         return {
           dateStr,
@@ -343,8 +363,8 @@ export default function EmployeePersonalCalendar({
           checkOut: '—',
           statusTag: 'OFF',
           statusLabel: 'Weekly Off',
-          statusColor: 'bg-zinc-100 text-zinc-500 border-zinc-200',
-          badgeBg: 'bg-zinc-300 text-zinc-700',
+          statusColor: 'bg-slate-500/10 text-slate-500 border-slate-300/30',
+          badgeBg: 'bg-slate-500/30 text-slate-700 dark:text-slate-300',
           tasksCount,
           tasksMissingWarning: false,
           isOnlineNow: false,
@@ -354,9 +374,8 @@ export default function EmployeePersonalCalendar({
         };
       }
 
-      // Case 2: On Personal Leave
       if (myLeave) {
-        const isHalf = myLeave.leave_type.toLowerCase().includes('half');
+        const isHalf = String(myLeave.leave_type || '').toLowerCase().includes('half');
         return {
           dateStr,
           dayNumber: dayNum,
@@ -364,22 +383,21 @@ export default function EmployeePersonalCalendar({
           isPast,
           isFuture,
           isSunday: false,
-          checkIn: isHalf ? (effectiveIn || '09:30 AM') : '—',
-          checkOut: isHalf ? (effectiveOut || '01:30 PM') : '—',
+          checkIn: isHalf ? effectiveIn || '09:30 AM' : '—',
+          checkOut: isHalf ? effectiveOut || '01:30 PM' : '—',
           statusTag: 'LEAVE',
-          statusLabel: myLeave.leave_type,
-          statusColor: 'bg-amber-100 text-amber-900 border-amber-300',
+          statusLabel: myLeave.leave_type || 'Leave',
+          statusColor: 'bg-amber-500/15 text-amber-800 dark:text-amber-200 border-amber-400/35',
           badgeBg: 'bg-amber-500 text-white',
           tasksCount,
           tasksMissingWarning: false,
           isOnlineNow: false,
           isLate: false,
           delegatedCoverage: covering || null,
-          notes: `${myLeave.leave_type} (${myLeave.status})`,
+          notes: `${myLeave.leave_type || 'Leave'} (${myLeave.status})`,
         };
       }
 
-      // Case 3: Today
       if (isToday) {
         if (!effectiveIn) {
           return {
@@ -393,36 +411,19 @@ export default function EmployeePersonalCalendar({
             checkOut: '—',
             statusTag: 'AWAITING',
             statusLabel: 'Awaiting Login',
-            statusColor: 'bg-zinc-50 text-zinc-600 border-zinc-200',
-            badgeBg: 'bg-zinc-200 text-zinc-700',
+            statusColor: 'bg-slate-500/10 text-slate-600 dark:text-slate-300 border-slate-400/20',
+            badgeBg: 'bg-slate-500/25 text-slate-800 dark:text-slate-200',
             tasksCount,
             tasksMissingWarning: tasksCount === 0,
             isOnlineNow: false,
             isLate: false,
             delegatedCoverage: covering || null,
-            notes: 'Awaiting first sign-in today (Official Shift: 09:30 AM – 06:30 PM IST).',
+            notes: 'Awaiting sign-in today (Official Shift: 09:30 AM – 06:30 PM IST).',
           };
         }
 
         const todayTasksMissing = tasksCount === 0;
         const currentOnline = isUserOnline || !effectiveOut;
-
-        let tag: DayAttendanceStatus['statusTag'] = 'PRESENT';
-        let label = 'Present (Shift Active)';
-        let badgeBg = 'bg-emerald-600 text-white';
-        let color = 'bg-emerald-50 text-emerald-900 border-emerald-300';
-
-        if (isLate) {
-          tag = 'LATE';
-          label = `Late In (+${lateEval.minutesLate || 15}m)`;
-          badgeBg = 'bg-amber-500 text-white';
-          color = 'bg-amber-50 text-amber-900 border-amber-300';
-        } else if (todayTasksMissing) {
-          tag = 'PRESENT_WARN';
-          label = 'Present (Tasks Pending)';
-          badgeBg = 'bg-amber-500 text-white';
-          color = 'bg-amber-50 text-amber-900 border-amber-300';
-        }
 
         return {
           dateStr,
@@ -433,24 +434,25 @@ export default function EmployeePersonalCalendar({
           isSunday: false,
           checkIn: effectiveIn,
           checkOut: effectiveOut || (currentOnline ? 'In Progress' : '06:30 PM'),
-          statusTag: tag,
-          statusLabel: label,
-          statusColor: color,
-          badgeBg,
+          statusTag: isLate ? 'LATE' : todayTasksMissing ? 'PRESENT_WARN' : 'PRESENT',
+          statusLabel: isLate
+            ? `Late In (+${lateEval.minutesLate || 15}m)`
+            : todayTasksMissing
+            ? 'Present (Tasks Pending)'
+            : 'Present (Shift Active)',
+          statusColor: isLate || todayTasksMissing
+            ? 'bg-amber-500/15 text-amber-800 dark:text-amber-200 border-amber-400/35'
+            : 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border-emerald-400/35',
+          badgeBg: isLate || todayTasksMissing ? 'bg-amber-500 text-white' : 'bg-[#10b981] text-white',
           tasksCount,
           tasksMissingWarning: todayTasksMissing,
           isOnlineNow: currentOnline,
           isLate,
           delegatedCoverage: covering || null,
-          notes: isLate
-            ? `Late arrival after 09:30 AM IST. ${todayTasksMissing ? 'Daily tasks pending.' : 'Tasks logged.'}`
-            : todayTasksMissing
-            ? 'Attendance recorded (On-Time). Reminder: Please log your daily tasks before sign-out.'
-            : 'Logged in on-time and tasks active.',
+          notes: isLate ? 'Late arrival after 09:30 AM IST.' : 'Logged in on-time.',
         };
       }
 
-      // Case 4: Future Workday
       if (isFuture) {
         return {
           dateStr,
@@ -463,20 +465,18 @@ export default function EmployeePersonalCalendar({
           checkOut: '—',
           statusTag: 'FUTURE',
           statusLabel: 'Scheduled Workday',
-          statusColor: 'bg-white text-zinc-400 border-zinc-200',
-          badgeBg: 'bg-zinc-100 text-zinc-500',
-          tasksCount: 0,
+          statusColor: 'bg-white/60 dark:bg-slate-900/45 text-slate-500 border-slate-300/40 dark:border-slate-400/10',
+          badgeBg: 'bg-slate-400/20 text-slate-600 dark:text-slate-300',
+          tasksCount,
           tasksMissingWarning: false,
           isOnlineNow: false,
           isLate: false,
           delegatedCoverage: covering || null,
-          notes: 'Upcoming studio workday (09:30 AM – 06:30 PM)',
+          notes: 'Upcoming studio workday (09:30 AM – 06:30 PM IST)',
         };
       }
 
-      // Case 5: Past Workday
       const tasksMissing = tasksCount === 0;
-
       if (!effectiveIn) {
         return {
           dateStr,
@@ -489,60 +489,14 @@ export default function EmployeePersonalCalendar({
           checkOut: '—',
           statusTag: 'ABSENT',
           statusLabel: 'Unexcused Absence',
-          statusColor: 'bg-rose-50 text-rose-900 border-rose-300',
+          statusColor: 'bg-rose-500/15 text-rose-800 dark:text-rose-200 border-rose-400/35',
           badgeBg: 'bg-rose-600 text-white',
           tasksCount,
           tasksMissingWarning: false,
           isOnlineNow: false,
           isLate: false,
           delegatedCoverage: covering || null,
-          notes: 'Unexcused absence: No login recorded for this workday.',
-        };
-      }
-
-      if (isLate) {
-        return {
-          dateStr,
-          dayNumber: dayNum,
-          isToday: false,
-          isPast: true,
-          isFuture: false,
-          isSunday: false,
-          checkIn: effectiveIn,
-          checkOut: effectiveOut || '06:30 PM',
-          statusTag: 'LATE',
-          statusLabel: 'Late In',
-          statusColor: 'bg-amber-50 text-amber-900 border-amber-300',
-          badgeBg: 'bg-amber-500 text-white',
-          tasksCount,
-          tasksMissingWarning: tasksMissing,
-          isOnlineNow: false,
-          isLate: true,
-          delegatedCoverage: covering || null,
-          notes: `Arrived after 09:30 AM IST. ${tasksMissing ? 'Tasks pending.' : `${tasksCount} tasks logged.`}`,
-        };
-      }
-
-      if (tasksMissing) {
-        return {
-          dateStr,
-          dayNumber: dayNum,
-          isToday: false,
-          isPast: true,
-          isFuture: false,
-          isSunday: false,
-          checkIn: effectiveIn,
-          checkOut: effectiveOut || '06:30 PM',
-          statusTag: 'PRESENT_WARN',
-          statusLabel: 'Present (Tasks Pending)',
-          statusColor: 'bg-amber-50 text-amber-900 border-amber-300',
-          badgeBg: 'bg-amber-500 text-white',
-          tasksCount,
-          tasksMissingWarning: true,
-          isOnlineNow: false,
-          isLate: false,
-          delegatedCoverage: covering || null,
-          notes: 'Attendance recorded (Present). Advisory Warning: Daily tasks have not been logged for this workday.',
+          notes: 'No login recorded for this workday.',
         };
       }
 
@@ -555,539 +509,721 @@ export default function EmployeePersonalCalendar({
         isSunday: false,
         checkIn: effectiveIn,
         checkOut: effectiveOut || '06:30 PM',
-        statusTag: 'PRESENT',
-        statusLabel: 'Present',
-        statusColor: 'bg-emerald-50 text-emerald-900 border-emerald-200',
-        badgeBg: 'bg-emerald-600 text-white',
+        statusTag: isLate ? 'LATE' : tasksMissing ? 'PRESENT_WARN' : 'PRESENT',
+        statusLabel: isLate ? 'Late In' : tasksMissing ? 'Present (Tasks Pending)' : 'Present',
+        statusColor: isLate || tasksMissing
+          ? 'bg-amber-500/15 text-amber-800 dark:text-amber-200 border-amber-400/35'
+          : 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border-emerald-400/35',
+        badgeBg: isLate || tasksMissing ? 'bg-amber-500 text-white' : 'bg-[#10b981] text-white',
         tasksCount,
-        tasksMissingWarning: false,
+        tasksMissingWarning: tasksMissing,
         isOnlineNow: false,
-        isLate: false,
+        isLate,
         delegatedCoverage: covering || null,
-        notes: `Present (On-Time before 09:30 AM). ${tasksCount} daily tasks logged.`,
+        notes: isLate ? 'Arrived after 09:30 AM IST.' : 'Present (On-Time).',
       };
     },
-    [year, month, todayStr, delegatedCoverages, approvedLeaves, dbAttendanceRecords, loginByDateMap, tasksByDateMap, isUserOnline]
+    [todayStr, delegatedCoverages, approvedLeaves, dbAttendanceRecords, loginByDateMap, tasksByDateMap, isUserOnline]
   );
 
-  // Month summary metrics
-  const monthMetrics = useMemo(() => {
-    let presentCount = 0;
-    let lateCount = 0;
-    let missingTasksWarnings = 0;
-    let coverageDaysCount = 0;
-    let totalWorkdaysPassed = 0;
+  const selectedDayStatus = useMemo(
+    () => resolveDayByDateStr(selectedDateStr),
+    [resolveDayByDateStr, selectedDateStr]
+  );
 
-    for (let day = 1; day <= lastDay; day++) {
-      const status = resolveDay(day);
-      if (status.isPast || status.isToday) {
-        if (!status.isSunday && status.statusTag !== 'LEAVE') {
-          totalWorkdaysPassed++;
-        }
-        if (status.statusTag === 'PRESENT' || status.statusTag === 'PRESENT_WARN' || status.statusTag === 'LATE') {
-          presentCount++;
-        }
-        if (status.isLate) {
-          lateCount++;
-        }
-        if (status.tasksMissingWarning && status.checkIn !== '—' && (status.isPast || status.isToday)) {
-          missingTasksWarnings++;
-        }
-      }
-      if (status.delegatedCoverage) {
-        coverageDaysCount++;
-      }
-    }
+  const selectedDayTasks = useMemo(
+    () => tasksByDateMap.get(selectedDateStr) || [],
+    [tasksByDateMap, selectedDateStr]
+  );
 
-    return {
-      presentCount,
-      lateCount,
-      missingTasksWarnings,
-      coverageDaysCount,
-      totalWorkdaysPassed,
-    };
-  }, [lastDay, resolveDay]);
+  const selectedDayMilestones = useMemo(
+    () => milestonesList.filter((m) => m.date === selectedDateStr),
+    [milestonesList, selectedDateStr]
+  );
 
-  // Calendar Grid Building
-  const firstDayOfWeek = new Date(year, month, 1).getDay(); // 0 is Sunday
-  const daysInMonth = lastDay;
+  const selectedDayMeetings = useMemo(
+    () => meetingsList.filter((m) => m.date === selectedDateStr),
+    [meetingsList, selectedDateStr]
+  );
 
-  // Selected Day default to today
-  useEffect(() => {
-    const today = new Date();
-    if (today.getFullYear() === year && today.getMonth() === month) {
-      setSelectedDayStatus(resolveDay(today.getDate()));
-    } else {
-      setSelectedDayStatus(resolveDay(1));
-    }
-  }, [year, month, resolveDay]);
-
-  // Shift progress math for selected day
   const selectedDayProgress = useMemo(() => {
-    if (!selectedDayStatus) return { durationFormatted: '0h 0m', progressPercent: 0 };
     return calculateShiftProgress(
       selectedDayStatus.checkIn !== '—' ? selectedDayStatus.checkIn : null,
-      selectedDayStatus.checkOut !== '—' && selectedDayStatus.checkOut !== 'In Progress' ? selectedDayStatus.checkOut : null
+      selectedDayStatus.checkOut !== '—' && selectedDayStatus.checkOut !== 'In Progress'
+        ? selectedDayStatus.checkOut
+        : null
     );
   }, [selectedDayStatus]);
 
+  const monthMetrics = useMemo(() => {
+    let presentCount = 0;
+    let lateCount = 0;
+    let totalWorkdaysPassed = 0;
+    for (let d = 1; d <= lastDay; d++) {
+      const ds = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      const st = resolveDayByDateStr(ds);
+      if (st.isPast || st.isToday) {
+        if (!st.isSunday && st.statusTag !== 'LEAVE') totalWorkdaysPassed++;
+        if (st.statusTag === 'PRESENT' || st.statusTag === 'PRESENT_WARN' || st.statusTag === 'LATE') {
+          presentCount++;
+        }
+        if (st.isLate) lateCount++;
+      }
+    }
+    return { presentCount, lateCount, totalWorkdaysPassed };
+  }, [lastDay, year, month, resolveDayByDateStr]);
+
+  // "This week" workload bar chart inputs for selectedDateStr
+  const weekDaysInput = useMemo(() => {
+    return getMondayWeekDates(selectedDateStr).map((wd) => {
+      const st = resolveDayByDateStr(wd.dateStr);
+      const tCount = (tasksByDateMap.get(wd.dateStr) || []).length;
+      const mCount = milestonesList.filter((m) => m.date === wd.dateStr).length;
+      const mtgCount = meetingsList.filter((m) => m.date === wd.dateStr).length;
+      const shiftPoint =
+        st.statusTag === 'PRESENT' ||
+        st.statusTag === 'PRESENT_WARN' ||
+        st.statusTag === 'LATE' ||
+        st.statusTag === 'LEAVE'
+          ? 1
+          : 0;
+      return {
+        dateStr: wd.dateStr,
+        shortLabel: wd.shortLabel,
+        count: tCount + mCount + mtgCount + shiftPoint,
+        isSelected: wd.dateStr === selectedDateStr,
+        isToday: wd.dateStr === todayStr,
+      };
+    });
+  }, [selectedDateStr, todayStr, resolveDayByDateStr, tasksByDateMap, milestonesList, meetingsList]);
+
+  const handleSelectDate = (dateStr: string) => {
+    setSelectedDateStr(dateStr);
+    const [y, m] = dateStr.split('-').map(Number);
+    if (y && m && (y !== year || m - 1 !== month)) {
+      setCurrentDate(new Date(y, m - 1, 1));
+    }
+  };
+
+  const handleSyncIcs = () => {
+    const icsEvents: CalendarIcsEventInput[] = [];
+    for (let d = 1; d <= lastDay; d++) {
+      const ds = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      const st = resolveDayByDateStr(ds);
+      if (st.statusTag !== 'OFF' && st.statusTag !== 'FUTURE') {
+        icsEvents.push({
+          id: `shift-${ds}`,
+          date: ds,
+          title: `Shift: ${st.statusLabel} (${st.checkIn}–${st.checkOut})`,
+          description: st.notes,
+        });
+      }
+    }
+    monthlyTasks.forEach((t) =>
+      icsEvents.push({ id: t.id, date: t.task_date, title: `Task: ${t.title}`, description: t.priority })
+    );
+    milestonesList.forEach((m) =>
+      icsEvents.push({ id: m.id, date: m.date, title: `${m.projectName}: ${m.title}` })
+    );
+    meetingsList.forEach((mtg) =>
+      icsEvents.push({ id: mtg.id, date: mtg.date, title: `Meeting: ${mtg.title} (${mtg.projectName})` })
+    );
+    syncCalendarIcs(icsEvents, `my-studio-schedule-${year}-${String(month + 1).padStart(2, '0')}`);
+  };
+
+  const handleQuickAddTask = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickTitle.trim() || !user?.id) return;
+    setQuickSaving(true);
+    try {
+      const res = await fetch('/api/tasks/daily', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId: user.id,
+          title: quickTitle.trim(),
+          priority: quickPriority,
+          task_date: selectedDateStr,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Failed to add task');
+      studioToast.success('Task Logged', `Added "${quickTitle.trim()}" on ${formatShortDayHeader(selectedDateStr)}`);
+      setQuickTitle('');
+      setIsQuickAddOpen(false);
+      await fetchCalendarData();
+    } catch (err: unknown) {
+      studioToast.error('Save Failed', err instanceof Error ? err.message : 'Unable to add task');
+    } finally {
+      setQuickSaving(false);
+    }
+  };
+
+  const firstDayOfWeek = new Date(year, month, 1).getDay();
+
+  // Week View dates (Sun..Sat)
+  const weekDates = useMemo(() => {
+    const [y, m, d] = selectedDateStr.split('-').map(Number);
+    const base = new Date(y, (m || 1) - 1, d || 1);
+    const sun = new Date(base.getFullYear(), base.getMonth(), base.getDate() - base.getDay());
+    return Array.from({ length: 7 }).map((_, i) =>
+      toYmdFromDate(new Date(sun.getFullYear(), sun.getMonth(), sun.getDate() + i))
+    );
+  }, [selectedDateStr]);
+
+  const buildDayPills = (dateStr: string) => {
+    const st = resolveDayByDateStr(dateStr);
+    const tasks = tasksByDateMap.get(dateStr) || [];
+    const ms = milestonesList.filter((m) => m.date === dateStr);
+    const mtgs = meetingsList.filter((m) => m.date === dateStr);
+    const pills: { id: string; text: string; dot: string; cls: string }[] = [];
+
+    if ((filterMode === 'all' || filterMode === 'attendance') && !st.isSunday && st.statusTag !== 'FUTURE') {
+      pills.push({
+        id: `att-${dateStr}`,
+        text: st.checkIn !== '—' ? `${st.checkIn} • ${st.statusTag}` : st.statusLabel,
+        dot: st.isLate || st.statusTag === 'ABSENT' ? 'bg-amber-500' : 'bg-[#10b981]',
+        cls:
+          st.isLate || st.statusTag === 'ABSENT'
+            ? 'bg-amber-500/15 text-amber-800 dark:text-amber-200 border-amber-400/35'
+            : 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border-emerald-400/30',
+      });
+    }
+    if ((filterMode === 'all' || filterMode === 'leaves') && (st.statusTag === 'LEAVE' || st.delegatedCoverage)) {
+      pills.push({
+        id: `lv-${dateStr}`,
+        text: st.delegatedCoverage ? `Cover: ${st.delegatedCoverage.absentColleagueName}` : st.statusLabel,
+        dot: 'bg-rose-500',
+        cls: 'bg-rose-500/15 text-rose-800 dark:text-rose-200 border-rose-400/35',
+      });
+    }
+    if (filterMode === 'all' || filterMode === 'milestones') {
+      ms.forEach((m) =>
+        pills.push({
+          id: m.id,
+          text: `${m.projectName}: ${m.title}`,
+          dot: 'bg-[#38bdf8]',
+          cls: 'bg-[#38bdf8]/15 text-sky-900 dark:text-sky-200 border-[#38bdf8]/30',
+        })
+      );
+    }
+    if (filterMode === 'all' || filterMode === 'meetings') {
+      mtgs.forEach((m) =>
+        pills.push({
+          id: m.id,
+          text: m.title,
+          dot: 'bg-[#38bdf8]',
+          cls: 'bg-[#38bdf8]/15 text-sky-900 dark:text-sky-200 border-[#38bdf8]/30',
+        })
+      );
+      tasks.forEach((t) =>
+        pills.push({
+          id: t.id,
+          text: t.title,
+          dot: 'bg-[#10b981]',
+          cls: 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border-emerald-400/30',
+        })
+      );
+    }
+
+    const warm = st.isLate || st.statusTag === 'LEAVE' || st.statusTag === 'ABSENT' || Boolean(st.delegatedCoverage);
+    const cool = pills.length > 0 && !warm;
+    return { pills: pills.slice(0, 2), extraCount: Math.max(0, pills.length - 2), warm, cool };
+  };
+
+  const totalSelectedCount =
+    selectedDayTasks.length +
+    selectedDayMilestones.length +
+    selectedDayMeetings.length +
+    (selectedDayStatus.statusTag !== 'OFF' && selectedDayStatus.statusTag !== 'FUTURE' ? 1 : 0);
+
   return (
-    <div className="bg-white border border-[#A78D78]/25 rounded-3xl p-5 md:p-6 shadow-sm space-y-6">
-      {/* =========================================================
-          TOP BANNER: Personal Calendar Identity & Month Navigator
-      ========================================================= */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200">
+    <div className="glass-card-static rounded-3xl p-4 sm:p-6 space-y-5 text-slate-900 dark:text-slate-100">
+      {/* HEADER */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-300/60 dark:border-slate-400/15">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-2xl bg-[#053229] text-[#72B0AB] flex items-center justify-center font-bold shadow-xs shrink-0">
+          <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-[#2563eb] via-[#38bdf8] to-[#10b981] text-white flex items-center justify-center font-bold shadow-[0_0_16px_rgba(56,189,248,0.3)] shrink-0">
             <CalendarIcon className="w-5 h-5" />
           </div>
           <div>
             <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-lg font-black text-[#053229] tracking-tight">
+              <h2 className="text-lg font-black text-slate-900 dark:text-white tracking-tight">
                 My Attendance &amp; Shift Schedule
               </h2>
-              <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-bold bg-[#72B0AB]/20 text-[#053229] border border-[#72B0AB]/30 uppercase">
-                Shift: 09:30 AM &ndash; 06:30 PM
+              <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-bold bg-[#38bdf8]/15 text-[#0284c7] dark:text-[#38bdf8] border border-[#38bdf8]/30 uppercase">
+                09:30 AM – 06:30 PM ({monthMetrics.presentCount}/{monthMetrics.totalWorkdaysPassed} Present)
               </span>
               {isUserOnline && (
-                <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-black bg-emerald-500 text-white flex items-center gap-1 shadow-2xs">
+                <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-black bg-[#10b981] text-white flex items-center gap-1">
                   <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping" />
-                  <span>ONLINE NOW</span>
+                  <span>ONLINE</span>
                 </span>
               )}
             </div>
-            <p className="text-xs text-[#355E58] font-mono mt-0.5">
-              Strict 9h 0m workday tracking, real-time sign-in/out timestamps, and task compliance
+            <p className="text-xs text-slate-500 dark:text-slate-400 font-mono mt-0.5">
+              Live clock: {liveIST.timeStr} IST &bull; Select any day to inspect punches, tasks &amp; coverage
             </p>
           </div>
         </div>
 
-        {/* Live IST Clock & Month Navigation Strip */}
         <div className="flex items-center gap-2 flex-wrap">
-          {/* Live IST Clock Pill */}
-          <div className="flex items-center gap-2 px-3 py-1.5 bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl font-mono text-xs shadow-2xs">
-            <Clock className="w-3.5 h-3.5 text-[#72B0AB] animate-spin-slow" />
-            <span className="font-black text-[#053229]">{liveIST.timeStr}</span>
-            <span className="text-[10px] text-[#A78D78] font-bold">IST</span>
-          </div>
-
           <button
             type="button"
-            onClick={handleCurrentMonth}
-            className="px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-bold text-[#053229] transition-all cursor-pointer shadow-2xs"
+            onClick={handleSyncIcs}
+            className="px-3 py-1.5 rounded-xl text-xs font-bold skeuo-btn bg-gradient-to-r from-[#2563eb] via-[#0ea5e9] to-[#10b981] text-white border border-white/25 flex items-center gap-1.5 cursor-pointer"
           >
-            Today
+            <CalendarDays className="w-3.5 h-3.5" />
+            <span>Sync Calendar / Export ICS</span>
           </button>
-          <div className="flex items-center bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl p-0.5">
+          {onOpenDailyTasks && (
             <button
               type="button"
-              onClick={handlePrevMonth}
-              className="p-1.5 rounded-lg hover:bg-white text-[#053229] transition-all cursor-pointer"
-              title="Previous Month"
+              onClick={onOpenDailyTasks}
+              className="px-3 py-1.5 rounded-xl text-xs font-bold skeuo-btn bg-white/80 dark:bg-slate-800/80 text-slate-800 dark:text-slate-200 border border-slate-300/60 dark:border-slate-400/20 flex items-center gap-1.5 cursor-pointer"
+            >
+              <ListTodo className="w-3.5 h-3.5 text-[#10b981]" />
+              <span>Tasks Sheet</span>
+            </button>
+          )}
+          {onOpenLeaveModal && (
+            <button
+              type="button"
+              onClick={onOpenLeaveModal}
+              className="px-3 py-1.5 rounded-xl text-xs font-bold skeuo-btn bg-white/80 dark:bg-slate-800/80 text-slate-800 dark:text-slate-200 border border-slate-300/60 dark:border-slate-400/20 cursor-pointer"
+            >
+              Apply Leave
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* TOP CONTROL BAR */}
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <MonthYearSelector
+            year={year}
+            monthIndex={month}
+            onChange={(ny, nm) => setCurrentDate(new Date(ny, nm, 1))}
+          />
+
+          <div className="inline-flex items-center gap-1 skeuo-well p-1 rounded-xl">
+            <button
+              type="button"
+              onClick={() => setCurrentDate(new Date(year, month - 1, 1))}
+              className="p-1.5 rounded-lg hover:bg-white/80 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
-            <span className="px-3 py-1 text-xs font-mono font-bold text-[#053229] min-w-[130px] text-center">
-              {monthName}
-            </span>
             <button
               type="button"
-              onClick={handleNextMonth}
-              className="p-1.5 rounded-lg hover:bg-white text-[#053229] transition-all cursor-pointer"
-              title="Next Month"
+              onClick={() => {
+                setCurrentDate(new Date());
+                setSelectedDateStr(getISTNow().dateStr);
+              }}
+              className="px-2.5 py-1 rounded-lg text-xs font-bold text-slate-800 dark:text-white hover:bg-white/80 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              Today
+            </button>
+            <button
+              type="button"
+              onClick={() => setCurrentDate(new Date(year, month + 1, 1))}
+              className="p-1.5 rounded-lg hover:bg-white/80 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
           </div>
-        </div>
-      </div>
 
-      {/* =========================================================
-          KEY COMPLIANCE & SCHEDULE METRIC CARDS
-      ========================================================= */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        {/* Present Days */}
-        <div className="bg-[#FAF8F5] p-3.5 rounded-2xl border border-[#A78D78]/25 space-y-1">
-          <span className="text-[10px] font-mono uppercase font-bold text-[#355E58] block">
-            Workdays Present
-          </span>
-          <div className="text-xl font-black text-[#053229] flex items-baseline gap-1.5">
-            <span>{monthMetrics.presentCount}</span>
-            <span className="text-xs font-mono text-slate-500">/ {monthMetrics.totalWorkdaysPassed} passed</span>
-          </div>
-        </div>
-
-        {/* Late Arrival Remarks */}
-        <div className={`p-3.5 rounded-2xl border space-y-1 ${
-          monthMetrics.lateCount > 2
-            ? 'bg-rose-50 border-rose-300 text-rose-950'
-            : 'bg-[#FAF8F5] border-[#A78D78]/25 text-[#053229]'
-        }`}>
-          <span className={`text-[10px] font-mono uppercase font-bold flex items-center gap-1 ${
-            monthMetrics.lateCount > 2 ? 'text-rose-700' : 'text-[#355E58]'
-          }`}>
-            <AlertTriangle className="w-3 h-3" /> Late Remarks (&gt;09:30)
-          </span>
-          <div className="text-xl font-black flex items-baseline gap-1.5">
-            <span>{monthMetrics.lateCount}</span>
-            <span className="text-xs font-mono text-slate-500">/ 2 allowed</span>
-          </div>
-        </div>
-
-        {/* Delegated Coverage Days */}
-        <div className="bg-[#FAF8F5] p-3.5 rounded-2xl border border-[#A78D78]/25 space-y-1">
-          <span className="text-[10px] font-mono uppercase font-bold text-sky-800 flex items-center gap-1">
-            <Shield className="w-3 h-3 text-sky-600" /> Duties Covering
-          </span>
-          <div className="text-xl font-black text-sky-950">
-            {monthMetrics.coverageDaysCount}{' '}
-            <span className="text-xs font-semibold text-sky-700">Days</span>
-          </div>
-        </div>
-
-        {/* Quick Actions / Daily Tasks */}
-        <div className="bg-[#053229] text-[#E1D4C2] p-3.5 rounded-2xl border border-[#A78D78]/30 flex flex-col justify-between">
-          <span className="text-[10px] font-mono uppercase font-bold text-[#BCDDDC]">
-            Daily Tasks Sheet
-          </span>
-          <button
-            type="button"
-            onClick={onOpenDailyTasks}
-            className="mt-1 w-full py-1.5 bg-[#72B0AB] hover:bg-[#8ec2bd] text-[#053229] font-black text-xs rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
-          >
-            <ListTodo className="w-3.5 h-3.5 stroke-[2.5]" />
-            <span>Open Tasks Sheet</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Strict Shift Policy Advisory Banner */}
-      <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-2xl flex items-start gap-2.5 text-xs text-emerald-950">
-        <Sparkles className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
-        <div className="leading-relaxed">
-          <strong>Official Shift Window: 09:30 AM &ndash; 06:30 PM IST (9h 0m).</strong> Your system login stamps your first punch-in automatically. Sign-ins after 09:30:00 AM IST flag an Amber Late remark. If closing the browser tab, reopening within 60 minutes preserves session continuity; departures between 2:00 PM and 6:30 PM without return lock as a Half-Day.
-        </div>
-      </div>
-
-      {/* =========================================================
-          CALENDAR GRID & SELECTED DAY INSPECTOR
-      ========================================================= */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Calendar Grid (8 cols on lg) */}
-        <div className="lg:col-span-8 space-y-2">
-          {/* Days of Week Header */}
-          <div className="grid grid-cols-7 gap-1 text-center font-mono text-[11px] font-bold uppercase text-[#355E58] py-1 border-b border-slate-200">
-            <span className="text-rose-700">Sun</span>
-            <span>Mon</span>
-            <span>Tue</span>
-            <span>Wed</span>
-            <span>Thu</span>
-            <span>Fri</span>
-            <span>Sat</span>
-          </div>
-
-          {/* Days Grid */}
-          <div className="grid grid-cols-7 gap-1.5 pt-1">
-            {/* Blank leading slots */}
-            {Array.from({ length: firstDayOfWeek }).map((_, idx) => (
-              <div key={`blank-${idx}`} className="h-20 sm:h-24 bg-slate-50/50 rounded-2xl border border-transparent" />
+          <div className="flex flex-wrap items-center gap-1">
+            {(
+              [
+                { id: 'all', label: 'All Events' },
+                { id: 'attendance', label: 'Attendance & Shifts' },
+                { id: 'leaves', label: 'Leaves' },
+                { id: 'milestones', label: 'Project Deadlines & Milestones' },
+                { id: 'meetings', label: 'Meetings' },
+              ] as { id: PersonalFilterMode; label: string }[]
+            ).map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setFilterMode(f.id)}
+                className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold transition-all cursor-pointer ${
+                  filterMode === f.id
+                    ? 'bg-[#053229] text-white dark:bg-[#38bdf8]/20 dark:border dark:border-[#38bdf8]/40'
+                    : 'skeuo-well text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {f.label}
+              </button>
             ))}
+          </div>
+        </div>
 
-            {/* Days of current month */}
-            {Array.from({ length: daysInMonth }).map((_, idx) => {
-              const dayNum = idx + 1;
-              const dayStatus = resolveDay(dayNum);
-              const isSelected = selectedDayStatus?.dateStr === dayStatus.dateStr;
+        <div className="inline-flex items-center p-1 rounded-full glass-pill-nav self-start xl:self-auto shrink-0">
+          {(['month', 'week', 'list'] as PersonalViewMode[]).map((vm) => (
+            <button
+              key={vm}
+              type="button"
+              onClick={() => setViewMode(vm)}
+              className={`px-3.5 py-1 rounded-full text-xs font-bold capitalize transition-all cursor-pointer ${
+                viewMode === vm
+                  ? 'bg-white text-[#053229] shadow-xs dark:bg-[#38bdf8]/20 dark:text-white dark:border dark:border-[#38bdf8]/40'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              {vm}
+            </button>
+          ))}
+        </div>
+      </div>
 
-              return (
-                <button
-                  type="button"
-                  key={`day-${dayNum}`}
-                  onClick={() => setSelectedDayStatus(dayStatus)}
-                  className={`h-20 sm:h-24 p-1.5 rounded-2xl border text-left flex flex-col justify-between transition-all cursor-pointer relative overflow-hidden group ${
-                    isSelected
-                      ? 'ring-2 ring-[#053229] border-[#053229] shadow-md bg-white'
-                      : dayStatus.isToday
-                      ? 'border-[#72B0AB] bg-emerald-50/40 shadow-xs hover:border-[#053229]'
-                      : dayStatus.statusTag === 'LATE'
-                      ? 'border-amber-400 bg-amber-50/30 hover:border-amber-500'
-                      : dayStatus.statusTag === 'PRESENT_WARN'
-                      ? 'border-amber-300/80 bg-amber-50/25 hover:border-amber-400 hover:shadow-xs'
-                      : 'border-slate-200/80 bg-white hover:border-[#72B0AB]/60 hover:shadow-xs'
-                  }`}
-                >
-                  {/* Top Bar: Date Number & Badges */}
-                  <div className="flex items-center justify-between w-full">
-                    <span
-                      className={`text-xs font-mono font-black ${
-                        dayStatus.isToday
-                          ? 'w-6 h-6 rounded-lg bg-[#053229] text-[#72B0AB] flex items-center justify-center shadow-2xs'
-                          : dayStatus.isSunday
-                          ? 'text-rose-600'
-                          : 'text-[#053229]'
+      {/* 70% / 30% MASTER-DETAIL SPLIT WORKSPACE */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+        {/* LEFT PANE (~70%) */}
+        <div className="xl:col-span-8 glass-card-static rounded-2xl overflow-hidden">
+          {viewMode === 'month' && (
+            <>
+              <div className="grid grid-cols-7 border-b border-slate-300/60 dark:border-slate-400/15 bg-slate-100/70 dark:bg-slate-900/60 text-center font-mono text-[10px] font-bold uppercase text-slate-600 dark:text-slate-300 py-2">
+                {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d, idx) => (
+                  <div key={d} className={idx === 0 ? 'text-rose-600 dark:text-rose-400 font-black' : ''}>
+                    {d}
+                  </div>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-7 gap-1 p-1.5 bg-slate-200/35 dark:bg-[#040711]/55">
+                {Array.from({ length: firstDayOfWeek }).map((_, idx) => (
+                  <div key={`b-${idx}`} className="min-h-[96px] rounded-xl bg-slate-900/5 dark:bg-slate-900/20 opacity-25" />
+                ))}
+
+                {Array.from({ length: lastDay }).map((_, idx) => {
+                  const dayNum = idx + 1;
+                  const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
+                  const { pills, extraCount, warm, cool } = buildDayPills(dateStr);
+                  const isToday = dateStr === todayStr;
+                  const isSelected = dateStr === selectedDateStr;
+
+                  return (
+                    <button
+                      key={dateStr}
+                      type="button"
+                      onClick={() => setSelectedDateStr(dateStr)}
+                      className={`min-h-[98px] p-1.5 rounded-xl text-left flex flex-col justify-between transition-all cursor-pointer border ${
+                        isSelected
+                          ? 'bg-sky-500/15 dark:bg-[#38bdf8]/15 border-[#38bdf8] ring-2 ring-[#38bdf8]/65 shadow-[0_0_18px_rgba(56,189,248,0.28)] z-10'
+                          : warm
+                          ? 'bg-amber-500/12 border-amber-400/30 hover:bg-amber-500/18'
+                          : cool
+                          ? 'bg-[#38bdf8]/10 border-[#38bdf8]/25 hover:bg-[#38bdf8]/15'
+                          : 'bg-white/65 dark:bg-slate-900/45 border-slate-300/40 dark:border-slate-400/10 hover:bg-white/85 dark:hover:bg-slate-800/50'
                       }`}
                     >
-                      {dayNum}
-                    </span>
-
-                    <div className="flex items-center gap-1">
-                      {/* Live Online Dot */}
-                      {dayStatus.isToday && dayStatus.isOnlineNow && (
-                        <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping inline-block" title="🟢 Online Now" />
-                      )}
-
-                      {/* Duty Covering Pill */}
-                      {dayStatus.delegatedCoverage && (
+                      <div className="flex items-center justify-between w-full">
                         <span
-                          className="px-1.5 py-0.2 rounded-md bg-sky-100 text-sky-800 border border-sky-300 text-[9px] font-mono font-bold flex items-center gap-0.5"
-                          title={`Covering duties for ${dayStatus.delegatedCoverage.absentColleagueName}`}
+                          className={`text-xs font-mono font-black w-6 h-6 rounded-full flex items-center justify-center ${
+                            isToday
+                              ? 'bg-gradient-to-br from-[#2563eb] to-[#10b981] text-white'
+                              : isSelected
+                              ? 'text-[#053229] dark:text-[#38bdf8]'
+                              : 'text-slate-800 dark:text-slate-200'
+                          }`}
                         >
-                          <Shield className="w-2.5 h-2.5 text-sky-600" />
-                          <span className="hidden sm:inline">Covering</span>
+                          {dayNum}
                         </span>
-                      )}
-                    </div>
-                  </div>
+                        {extraCount > 0 && (
+                          <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-slate-900/10 dark:bg-slate-800 text-slate-700 dark:text-[#38bdf8]">
+                            +{extraCount} more
+                          </span>
+                        )}
+                      </div>
 
-                  {/* Middle: Timestamps or Absence */}
-                  <div className="text-[10px] font-mono space-y-0.5 truncate w-full">
-                    {dayStatus.statusTag === 'PRESENT' || dayStatus.statusTag === 'PRESENT_WARN' || dayStatus.statusTag === 'LATE' ? (
-                      <>
-                        <div className={`${dayStatus.isLate ? 'text-amber-800' : 'text-emerald-800'} truncate font-bold`}>
-                          In: {dayStatus.checkIn}
-                        </div>
-                        <div className="text-slate-500 truncate">
-                          Out: {dayStatus.checkOut}
-                        </div>
-                      </>
-                    ) : dayStatus.statusTag === 'AWAITING' ? (
-                      <div className="text-zinc-400 italic text-[9px] leading-tight">
-                        Awaiting check-in
+                      <div className="space-y-1 mt-1 w-full overflow-hidden">
+                        {pills.map((p) => (
+                          <div
+                            key={p.id}
+                            className={`px-1.5 py-0.5 rounded-md text-[9px] font-semibold border flex items-center gap-1 truncate ${p.cls}`}
+                          >
+                            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${p.dot}`} />
+                            <span className="truncate">{p.text}</span>
+                          </div>
+                        ))}
                       </div>
-                    ) : dayStatus.statusTag === 'ABSENT' ? (
-                      <div className="text-rose-700 font-bold flex items-center gap-1 text-[9px]">
-                        <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
-                        <span className="truncate">No Login</span>
-                      </div>
-                    ) : dayStatus.statusTag === 'LEAVE' ? (
-                      <div className="text-amber-800 font-bold truncate text-[9px]">
-                        {dayStatus.statusLabel}
-                      </div>
-                    ) : dayStatus.isSunday ? (
-                      <div className="text-zinc-400 text-[9px]">Studio Off</div>
-                    ) : (
-                      <div className="text-zinc-300 text-[9px]">—</div>
-                    )}
-                  </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
 
-                  {/* Bottom: Delegated Person Name Chip, Late Badge, or Tasks Count */}
-                  {dayStatus.delegatedCoverage ? (
-                    <div className="bg-sky-50 text-sky-900 border border-sky-200 rounded px-1 py-0.2 text-[8px] font-bold truncate">
-                      {dayStatus.delegatedCoverage.absentColleagueName.split(' ')[0]}
+          {viewMode === 'week' && (
+            <div className="p-4 grid grid-cols-1 sm:grid-cols-7 gap-2">
+              {weekDates.map((ds) => {
+                const st = resolveDayByDateStr(ds);
+                const isSelected = ds === selectedDateStr;
+                return (
+                  <button
+                    key={ds}
+                    type="button"
+                    onClick={() => handleSelectDate(ds)}
+                    className={`min-h-[210px] p-2.5 rounded-2xl border text-left flex flex-col justify-between gap-2 transition-all cursor-pointer ${
+                      isSelected ? 'glass-card border-[#38bdf8] ring-2 ring-[#38bdf8]/60' : 'glass-card'
+                    }`}
+                  >
+                    <div className="text-xs font-mono font-black text-slate-900 dark:text-white border-b border-slate-300/40 dark:border-slate-400/15 pb-1">
+                      {formatShortDayHeader(ds)}
                     </div>
-                  ) : dayStatus.isLate ? (
-                    <div className="bg-amber-100 text-amber-900 border border-amber-300 rounded px-1 py-0.2 text-[8px] font-mono font-bold truncate flex items-center gap-0.5">
-                      <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
-                      <span>Late (&gt;09:30)</span>
+                    <div className="text-[10px] font-mono text-slate-600 dark:text-slate-300 space-y-1">
+                      <div className="font-bold text-[#10b981]">{st.statusTag}</div>
+                      <div>In: {st.checkIn}</div>
+                      <div>Out: {st.checkOut}</div>
+                      <div>{(tasksByDateMap.get(ds) || []).length} tasks</div>
                     </div>
-                  ) : dayStatus.tasksCount > 0 ? (
-                    <div className="text-[8px] font-mono text-emerald-700 truncate">
-                      ✓ {dayStatus.tasksCount} {dayStatus.tasksCount === 1 ? 'task' : 'tasks'}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {viewMode === 'list' && (
+            <div className="p-4 space-y-2 max-h-[520px] overflow-y-auto">
+              {Array.from({ length: lastDay }).map((_, idx) => {
+                const ds = `${year}-${String(month + 1).padStart(2, '0')}-${String(idx + 1).padStart(2, '0')}`;
+                const st = resolveDayByDateStr(ds);
+                return (
+                  <button
+                    key={ds}
+                    type="button"
+                    onClick={() => setSelectedDateStr(ds)}
+                    className={`w-full text-left p-3 rounded-xl border flex items-center justify-between cursor-pointer ${
+                      ds === selectedDateStr ? 'glass-card border-[#38bdf8] ring-1 ring-[#38bdf8]' : 'glass-card'
+                    }`}
+                  >
+                    <div>
+                      <div className="text-xs font-bold text-slate-900 dark:text-white">
+                        {formatShortDayHeader(ds)}
+                      </div>
+                      <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                        {st.statusLabel} &bull; In: {st.checkIn} &bull; Out: {st.checkOut}
+                      </div>
                     </div>
-                  ) : dayStatus.statusTag === 'PRESENT_WARN' ? (
-                    <div className="bg-amber-100 text-amber-800 border border-amber-300 rounded px-1 py-0.2 text-[8px] font-mono font-bold truncate flex items-center gap-0.5">
-                      <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
-                      <span>Log Tasks</span>
-                    </div>
-                  ) : (
-                    <div className="h-2" />
-                  )}
-                </button>
-              );
-            })}
-          </div>
+                    <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold ${st.badgeBg}`}>
+                      {st.statusTag}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
-        {/* Selected Day Dossier Drawer (4 cols on lg) */}
-        <div className="lg:col-span-4 bg-[#FAF8F5] border border-[#A78D78]/30 rounded-3xl p-5 space-y-4">
-          <div className="flex items-center justify-between pb-3 border-b border-[#A78D78]/20">
-            <div>
-              <span className="text-[10px] font-mono uppercase font-bold text-[#355E58] block">
-                Selected Date Dossier
-              </span>
-              <h3 className="text-base font-black text-[#053229]">
-                {selectedDayStatus?.dateStr
-                  ? new Date(selectedDayStatus.dateStr + 'T00:00:00').toLocaleDateString('en-US', {
-                      weekday: 'short',
-                      month: 'short',
-                      day: 'numeric',
-                      year: 'numeric',
-                    })
-                  : 'Select a Date'}
-              </h3>
+        {/* RIGHT PANE (~30% STICKY INSPECTOR + THIS WEEK WORKLOAD CHART) */}
+        <div className="xl:col-span-4 space-y-4 sticky top-4">
+          <div className="glass-card-static rounded-2xl p-4 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-300/60 dark:border-slate-400/15 pb-3">
+              <div>
+                <div className="text-[10px] font-mono uppercase tracking-wider text-slate-500 dark:text-[#38bdf8] font-bold">
+                  Selected Day Agenda
+                </div>
+                <h3 className="text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
+                  <span>{formatShortDayHeader(selectedDateStr)}</span>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#38bdf8]/15 text-[#0284c7] dark:text-[#38bdf8] border border-[#38bdf8]/30">
+                    {totalSelectedCount}
+                  </span>
+                </h3>
+              </div>
+
+              <div className="inline-flex items-center gap-1 skeuo-well p-1 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => handleSelectDate(shiftYmd(selectedDateStr, -1))}
+                  className="p-1.5 rounded-lg hover:bg-white/80 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectDate(shiftYmd(selectedDateStr, 1))}
+                  className="p-1.5 rounded-lg hover:bg-white/80 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
-            {selectedDayStatus && (
-              <span
-                className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase border ${selectedDayStatus.statusColor}`}
-              >
-                {selectedDayStatus.statusLabel}
-              </span>
-            )}
-          </div>
 
-          {selectedDayStatus && (
-            <div className="space-y-4 text-xs">
-              {/* Check-In / Check-Out Timestamps Box */}
-              <div className="bg-white p-4 rounded-2xl border border-[#A78D78]/20 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-mono uppercase font-bold text-[#355E58] block">
-                    Studio Access Timestamps
-                  </span>
-                  <span className="text-[10px] font-mono text-[#A78D78]">
-                    Shift: 09:30 AM &ndash; 06:30 PM
-                  </span>
-                </div>
-                <div className="grid grid-cols-2 gap-2 text-center">
-                  <div className="bg-[#FAF8F5] p-2.5 rounded-xl border border-slate-200">
-                    <span className="text-[9px] font-mono text-slate-500 block uppercase">First Clock-In</span>
-                    <strong className={`text-xs font-mono font-black ${
-                      selectedDayStatus.isLate ? 'text-amber-800' : 'text-[#053229]'
-                    }`}>
-                      {selectedDayStatus.checkIn}
-                    </strong>
-                    <span className="text-[8px] font-mono text-[#A78D78] block">
-                      {selectedDayStatus.isLate ? 'Late Arrival' : 'Standard In'}
+            {loading ? (
+              <div className="py-6 text-center text-xs font-mono text-slate-500">Synchronizing shift logs...</div>
+            ) : (
+              <div className="space-y-3 max-h-[340px] overflow-y-auto pr-1">
+                {/* Attendance & Shift Card */}
+                <div className="glass-card rounded-xl p-3 space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5 text-[#38bdf8]" />
+                      Shift Log
+                    </span>
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${selectedDayStatus.badgeBg}`}>
+                      {selectedDayStatus.checkIn} {selectedDayStatus.isOnlineNow ? '- Online Now' : selectedDayStatus.statusLabel}
                     </span>
                   </div>
-                  <div className="bg-[#FAF8F5] p-2.5 rounded-xl border border-slate-200">
-                    <span className="text-[9px] font-mono text-slate-500 block uppercase">Last Clock-Out</span>
-                    <strong className="text-xs font-mono font-black text-[#053229]">
-                      {selectedDayStatus.checkOut}
-                    </strong>
-                    <span className="text-[8px] font-mono text-[#A78D78] block">
-                      {selectedDayStatus.checkOut === 'In Progress' ? '🟢 Online' : 'Standard Out'}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Live Shift Progress Bar */}
-                {selectedDayStatus.checkIn !== '—' && (
-                  <div className="pt-2 border-t border-slate-100 space-y-1">
-                    <div className="flex items-center justify-between text-[10px] font-mono">
-                      <span className="text-[#355E58]">Work Duration:</span>
-                      <strong className="text-[#053229]">
-                        {selectedDayProgress.durationFormatted} / 9h 0m ({selectedDayProgress.progressPercent}%)
-                      </strong>
+                  <div className="grid grid-cols-2 gap-2 text-[11px] font-mono text-slate-600 dark:text-slate-300">
+                    <div className="p-2 rounded-lg skeuo-well">
+                      In: <strong className="text-slate-900 dark:text-white">{selectedDayStatus.checkIn}</strong>
                     </div>
-                    <div className="w-full h-1.5 rounded-full bg-zinc-100 overflow-hidden">
+                    <div className="p-2 rounded-lg skeuo-well">
+                      Out: <strong className="text-slate-900 dark:text-white">{selectedDayStatus.checkOut}</strong>
+                    </div>
+                  </div>
+                  <div className="space-y-1 text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                    <div className="flex justify-between">
+                      <span>9h Shift Progress</span>
+                      <span className="font-bold text-[#10b981]">{selectedDayProgress.durationFormatted}</span>
+                    </div>
+                    <div className="h-1.5 rounded-full skeuo-well overflow-hidden">
                       <div
-                        className="h-full bg-gradient-to-r from-[#053229] to-[#72B0AB] rounded-full transition-all duration-300"
+                        className="h-full rounded-full bg-gradient-to-r from-[#38bdf8] to-[#10b981]"
                         style={{ width: `${selectedDayProgress.progressPercent}%` }}
                       />
                     </div>
                   </div>
-                )}
-              </div>
+                </div>
 
-              {/* Delegated Coverage Card (If covering for an absent colleague) */}
-              {selectedDayStatus.delegatedCoverage ? (
-                <div className="bg-sky-50 border border-sky-300 rounded-2xl p-4 space-y-2.5">
-                  <div className="flex items-center gap-2 text-sky-950 font-bold">
-                    <Shield className="w-4 h-4 text-sky-700 shrink-0" />
-                    <span>Delegated Handover Duty Active</span>
-                  </div>
-
-                  <div className="space-y-1 text-sky-900 text-xs">
-                    <div>
-                      Colleague on Leave:{' '}
-                      <strong className="text-sky-950 font-extrabold">
-                        {selectedDayStatus.delegatedCoverage.absentColleagueName}
-                      </strong>{' '}
-                      ({selectedDayStatus.delegatedCoverage.absentColleagueDepartment || 'Studio'})
+                {/* Delegated Coverage */}
+                {selectedDayStatus.delegatedCoverage && (
+                  <div className="glass-card rounded-xl p-3 border border-sky-400/35 space-y-1 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                        <Shield className="w-3.5 h-3.5 text-[#38bdf8]" />
+                        Covering: {selectedDayStatus.delegatedCoverage.absentColleagueName}
+                      </span>
+                      <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-[#38bdf8]/15 text-[#38bdf8]">
+                        {selectedDayStatus.delegatedCoverage.status}
+                      </span>
                     </div>
-                    <div>
-                      Absence Period: {selectedDayStatus.delegatedCoverage.startDate} to{' '}
-                      {selectedDayStatus.delegatedCoverage.endDate} ({selectedDayStatus.delegatedCoverage.daysCount}d)
-                    </div>
-                    <div>
-                      Leave Category: <em>{selectedDayStatus.delegatedCoverage.leaveType}</em>
-                    </div>
-                  </div>
-
-                  {/* Handover Responsibilities */}
-                  <div className="p-3 bg-white border border-sky-200 rounded-xl space-y-1">
-                    <span className="text-[10px] font-mono uppercase font-bold text-sky-800 block">
-                      Handover Plan / Delegated Duties
-                    </span>
-                    <p className="text-[11px] text-slate-700 whitespace-pre-wrap leading-relaxed">
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
                       {selectedDayStatus.delegatedCoverage.delegationNotes}
                     </p>
                   </div>
-                </div>
-              ) : (
-                <div className="p-3 bg-white border border-slate-200 rounded-2xl text-[11px] text-slate-500 flex items-center gap-2">
-                  <Info className="w-4 h-4 text-slate-400 shrink-0" />
-                  <span>No colleague has delegated tasks to you for this date.</span>
-                </div>
-              )}
+                )}
 
-              {/* Tasks Compliance Status */}
-              <div className="bg-white p-4 rounded-2xl border border-[#A78D78]/20 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
-                    Daily Tasks Compliance
-                  </span>
-                  <span className="font-mono text-xs font-bold text-[#053229]">
-                    {selectedDayStatus.tasksCount} Logged
-                  </span>
-                </div>
-
-                {selectedDayStatus.tasksMissingWarning ? (
-                  <div className="p-2.5 bg-amber-50 border border-amber-300 rounded-xl text-amber-950 text-[11px] flex items-start gap-2">
-                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                    <span>
-                      <strong>Compliance Warning:</strong> No daily tasks logged for this date. Your sign-in attendance remains recorded; please log your daily tasks for team visibility.
+                {/* Milestones & Meetings */}
+                {selectedDayMilestones.map((m) => (
+                  <div key={m.id} className="glass-card rounded-xl p-3 flex items-center justify-between gap-2 text-xs">
+                    <div className="min-w-0">
+                      <div className="font-bold text-slate-900 dark:text-white truncate">{m.projectName}</div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{m.title}</div>
+                    </div>
+                    <span className={`px-2 py-0.5 rounded-full text-[9px] font-mono font-bold shrink-0 ${m.isCompleted ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300' : 'bg-amber-500/20 text-amber-800 dark:text-amber-300'}`}>
+                      {m.isCompleted ? 'On Track' : 'Deadline'}
                     </span>
                   </div>
-                ) : selectedDayStatus.statusTag === 'ABSENT' ? (
-                  <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-rose-900 text-[11px] flex items-start gap-2">
-                    <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                    <span>No studio sign-in or daily tasks recorded for this workday.</span>
+                ))}
+
+                {selectedDayMeetings.map((mtg) => (
+                  <div key={mtg.id} className="glass-card rounded-xl p-3 text-xs space-y-0.5">
+                    <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                      <Briefcase className="w-3.5 h-3.5 text-[#38bdf8]" />
+                      <span>{mtg.title}</span>
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                      {mtg.projectName} {mtg.time ? `• ${mtg.time}` : ''}
+                    </div>
                   </div>
-                ) : selectedDayStatus.tasksCount > 0 ? (
-                  <div className="p-2 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-900 text-[11px] flex items-center gap-2">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    <span>Tasks submitted and logged for studio visibility.</span>
+                ))}
+
+                {/* Daily Tasks */}
+                {selectedDayTasks.map((t) => (
+                  <div key={t.id} className="glass-card rounded-xl p-2.5 flex items-center justify-between gap-2 text-xs">
+                    <span className={`truncate font-medium ${t.is_completed ? 'line-through text-slate-400' : 'text-slate-900 dark:text-white'}`}>
+                      {t.title}
+                    </span>
+                    <span className="text-[9px] font-mono px-1.5 py-0.5 rounded skeuo-well text-slate-700 dark:text-slate-300 shrink-0">
+                      {t.priority}
+                    </span>
                   </div>
-                ) : (
-                  <div className="p-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-600 text-[11px] flex items-center gap-2">
-                    <Info className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                    <span>No task entries expected ({selectedDayStatus.statusLabel}).</span>
+                ))}
+
+                {selectedDayStatus.tasksMissingWarning && (
+                  <div className="p-2.5 rounded-xl bg-amber-500/15 border border-amber-400/35 text-[11px] text-amber-800 dark:text-amber-200 flex items-center gap-2">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span>0 daily tasks logged on this workday.</span>
                   </div>
                 )}
-              </div>
 
-              {/* Quick Actions Strip */}
-              <div className="flex items-center gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={onOpenDailyTasks}
-                  className="flex-1 py-2 rounded-xl bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
-                >
-                  <ListTodo className="w-3.5 h-3.5 text-[#72B0AB]" />
-                  <span>Log Tasks</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onOpenLeaveModal}
-                  className="flex-1 py-2 rounded-xl border border-[#A78D78]/40 hover:bg-white text-xs font-bold text-[#053229] transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
-                >
-                  <CalendarDays className="w-3.5 h-3.5 text-[#72B0AB]" />
-                  <span>Apply Leave</span>
-                </button>
+                {selectedDayTasks.length === 0 &&
+                  selectedDayMilestones.length === 0 &&
+                  selectedDayMeetings.length === 0 &&
+                  selectedDayStatus.statusTag === 'FUTURE' && (
+                    <div className="p-3 rounded-xl skeuo-well text-center text-xs text-slate-500 dark:text-slate-400 flex items-center justify-center gap-1.5">
+                      <CheckCircle2 className="w-4 h-4 text-[#10b981]" />
+                      <span>Upcoming studio workday</span>
+                    </div>
+                  )}
               </div>
-            </div>
-          )}
+            )}
+
+            {/* Inline Quick-Add Task */}
+            {!isQuickAddOpen ? (
+              <button
+                type="button"
+                onClick={() => setIsQuickAddOpen(true)}
+                className="w-full py-2 px-3 rounded-xl text-xs font-bold skeuo-well text-slate-700 dark:text-[#38bdf8] flex items-center justify-center gap-1.5 cursor-pointer border border-dashed border-slate-400/40"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add task on {formatShortDayHeader(selectedDateStr)}</span>
+              </button>
+            ) : (
+              <form onSubmit={handleQuickAddTask} className="p-3 rounded-xl skeuo-well space-y-2">
+                <input
+                  type="text"
+                  required
+                  value={quickTitle}
+                  onChange={(e) => setQuickTitle(e.target.value)}
+                  placeholder="Task title..."
+                  className="w-full px-3 py-1.5 rounded-lg bg-white/85 dark:bg-slate-900/75 border border-slate-300/60 dark:border-slate-400/20 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-[#38bdf8]"
+                />
+                <div className="flex items-center gap-2">
+                  <select
+                    value={quickPriority}
+                    onChange={(e) => setQuickPriority(e.target.value as 'Normal' | 'High' | 'Urgent')}
+                    className="flex-1 px-2 py-1.5 rounded-lg bg-white/85 dark:bg-slate-900/75 border border-slate-300/60 dark:border-slate-400/20 text-xs text-slate-900 dark:text-white"
+                  >
+                    <option value="Normal">Normal</option>
+                    <option value="High">High</option>
+                    <option value="Urgent">Urgent</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => setIsQuickAddOpen(false)}
+                    className="px-2.5 py-1.5 text-xs text-slate-500 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={quickSaving}
+                    className="px-3 py-1.5 rounded-lg text-xs font-bold skeuo-btn bg-[#053229] text-white dark:bg-[#38bdf8]/25 dark:border dark:border-[#38bdf8]/40 flex items-center gap-1 cursor-pointer"
+                  >
+                    <Send className="w-3 h-3" />
+                    <span>{quickSaving ? '...' : 'Save'}</span>
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+
+          <ThisWeekWorkloadChart
+            days={weekDaysInput}
+            onSelectDate={handleSelectDate}
+            subtitle="Personal shift & task activity"
+          />
+        </div>
+      </div>
+
+      {/* Policy Footer */}
+      <div className="p-3 rounded-2xl glass-card flex items-start gap-2.5 text-xs text-slate-600 dark:text-slate-300">
+        <Sparkles className="w-4 h-4 text-[#38bdf8] shrink-0 mt-0.5" />
+        <div>
+          <strong>Official Shift Window: 09:30 AM – 06:30 PM IST (9h 0m).</strong> Late check-ins past 09:30:00 AM IST trigger an Amber Late remark. Re-opening the workspace within 60 minutes preserves session continuity.
         </div>
       </div>
     </div>

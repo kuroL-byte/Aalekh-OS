@@ -30,10 +30,16 @@ export interface MinimalProject {
   [key: string]: any;
 }
 
+import type { ProjectMilestoneItem, ProjectMeetingItem } from '@/lib/projectMilestones';
+
 export interface ProjectExtendedDetails {
   id: string;
+  project_name?: string | null;
+  company_name?: string | null;
   principal_architect?: string | null;
   team_members?: string[] | null;
+  milestones?: ProjectMilestoneItem[] | null;
+  scheduled_meetings?: ProjectMeetingItem[] | null;
   permissions?: {
     can_edit_users?: string[] | null;
     can_view_users?: string[] | null;

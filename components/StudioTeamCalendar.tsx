@@ -1,16 +1,18 @@
 'use client';
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import Link from 'next/link';
 import { createClient } from '@/lib/supabaseClient';
 import { useAuth } from '@/context/AuthContext';
+import { studioToast } from '@/lib/toast';
+import { extractDelegationInfo } from '@/lib/delegationUtils';
 import {
   formatShortDate,
-  isUserTaggedInMilestone,
   ProjectMeetingItem,
   ProjectMilestoneItem,
   TaggedColleague,
 } from '@/lib/projectMilestones';
-import { ProjectExtendedDetails } from '@/app/api/project-details/route';
+import type { ProjectExtendedDetails } from '@/app/api/project-details/route';
 import {
   getStudioTodayDateStr,
   isApprovedLeaveStatus,
@@ -21,24 +23,47 @@ import {
   CalendarDays,
   ChevronLeft,
   ChevronRight,
-  Users2,
-  ListTodo,
+  Clock,
   Sparkles,
   AtSign,
-  AlertCircle,
   CheckCircle2,
-  Clock,
   RefreshCw,
-  Filter,
+  Plus,
+  Send,
+  Calendar as CalendarIcon,
+  Shield,
+  Briefcase,
+  ListTodo,
+  Users2,
+  ArrowUpRight,
 } from 'lucide-react';
+import {
+  CalendarIcsEventInput,
+  MonthYearSelector,
+  ThisWeekWorkloadChart,
+  formatShortDayHeader,
+  getMondayWeekDates,
+  shiftYmd,
+  syncCalendarIcs,
+} from '@/components/calendar/CalendarWorkspacePrimitives';
 
-type CalendarFilterMode = 'all' | 'reviews' | 'tasks_meetings' | 'absences' | 'tagged_to_me';
+type CalendarFilterMode = 'all' | 'attendance' | 'leaves' | 'milestones' | 'meetings';
+type CalendarViewMode = 'month' | 'week' | 'list';
 
 interface ProfileMini {
   id: string;
   full_name: string;
   department: string;
   email: string;
+}
+
+interface ProjectSummaryRow {
+  id: string;
+  project_name?: string | null;
+  name?: string | null;
+  company_name?: string | null;
+  status?: string | null;
+  deadline?: string | null;
 }
 
 interface LeaveRow {
@@ -50,6 +75,7 @@ interface LeaveRow {
   start_date: string;
   end_date: string;
   status: string;
+  reason?: string | null;
 }
 
 interface AttendanceRow {
@@ -57,6 +83,10 @@ interface AttendanceRow {
   user_id: string;
   work_date: string;
   status: string;
+  check_in?: string | null;
+  check_out?: string | null;
+  is_late?: boolean;
+  is_online?: boolean;
 }
 
 interface DailyTaskRow {
@@ -76,6 +106,7 @@ interface CalendarReviewEvent {
   companyName?: string;
   title: string;
   isCompleted: boolean;
+  statusTag: 'At Risk' | 'Deadline' | 'On Track';
   taggedUsers: TaggedColleague[];
 }
 
@@ -88,14 +119,28 @@ interface CalendarMeetingEvent {
   title: string;
 }
 
-interface CalendarAbsenceEvent {
+interface CalendarLeaveEvent {
   id: string;
   date: string;
   userId: string;
   userName: string;
   department: string;
-  kind: 'approved_leave' | 'pending_leave' | 'absent';
-  label: string;
+  leaveType: string;
+  coverName: string | null;
+  stageLabel: 'PENDING_DESIGNATED' | 'PENDING_HR' | 'APPROVED';
+}
+
+interface CalendarAttendanceEvent {
+  id: string;
+  date: string;
+  userId: string;
+  userName: string;
+  department: string;
+  status: string;
+  checkIn: string;
+  checkOut: string;
+  isLate: boolean;
+  isOnline: boolean;
 }
 
 interface CalendarTaskEvent {
@@ -108,6 +153,13 @@ interface CalendarTaskEvent {
   isCompleted: boolean;
 }
 
+interface CompactPillItem {
+  id: string;
+  label: string;
+  dotColor: string;
+  chipClass: string;
+}
+
 function toYMD(year: number, monthIndex: number, day: number): string {
   const m = String(monthIndex + 1).padStart(2, '0');
   const d = String(day).padStart(2, '0');
@@ -116,7 +168,7 @@ function toYMD(year: number, monthIndex: number, day: number): string {
 
 export default function StudioTeamCalendar() {
   const { user } = useAuth();
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
 
   const todayStr = getStudioTodayDateStr();
   const [currentMonth, setCurrentMonth] = useState<Date>(() => {
@@ -125,14 +177,26 @@ export default function StudioTeamCalendar() {
   });
   const [selectedDate, setSelectedDate] = useState<string>(todayStr);
   const [filterMode, setFilterMode] = useState<CalendarFilterMode>('all');
+  const [viewMode, setViewMode] = useState<CalendarViewMode>('month');
   const [loading, setLoading] = useState(true);
 
   const [profiles, setProfiles] = useState<ProfileMini[]>([]);
+  const [projectsList, setProjectsList] = useState<ProjectSummaryRow[]>([]);
+  const [projectDetailsMap, setProjectDetailsMap] = useState<Record<string, ProjectExtendedDetails>>({});
   const [leaveRows, setLeaveRows] = useState<LeaveRow[]>([]);
   const [attendanceRows, setAttendanceRows] = useState<AttendanceRow[]>([]);
   const [taskRows, setTaskRows] = useState<DailyTaskRow[]>([]);
   const [reviewEvents, setReviewEvents] = useState<CalendarReviewEvent[]>([]);
   const [meetingEvents, setMeetingEvents] = useState<CalendarMeetingEvent[]>([]);
+
+  // Inline Quick-Add Composer State in Sticky Right Inspector
+  const [isQuickAddOpen, setIsQuickAddOpen] = useState(false);
+  const [quickAddType, setQuickAddType] = useState<'task' | 'meeting'>('task');
+  const [quickTitle, setQuickTitle] = useState('');
+  const [quickPriority, setQuickPriority] = useState<'Normal' | 'High' | 'Urgent'>('Normal');
+  const [quickProjectId, setQuickProjectId] = useState('');
+  const [quickTime, setQuickTime] = useState('11:00 AM');
+  const [quickSaving, setQuickSaving] = useState(false);
 
   const fetchStudioCalendarData = useCallback(async () => {
     setLoading(true);
@@ -141,11 +205,12 @@ export default function StudioTeamCalendar() {
       const daysInMonth = new Date(currentMonth.getFullYear(), currentMonth.getMonth() + 1, 0).getDate();
       const monthEnd = toYMD(currentMonth.getFullYear(), currentMonth.getMonth(), daysInMonth);
 
-      const [profilesRes, leavesRes, attRes, tasksRes, detailsRes] = await Promise.all([
+      const [profilesRes, projRes, leavesRes, attRes, tasksRes, detailsRes] = await Promise.all([
         supabase.from('user_profiles').select('id, full_name, department, email'),
+        supabase.from('projects').select('id, project_name, name, company_name, status, deadline'),
         supabase
           .from('leave_requests')
-          .select('id, user_id, user_name, department, leave_type, start_date, end_date, status')
+          .select('id, user_id, user_name, department, leave_type, start_date, end_date, status, reason')
           .lte('start_date', monthEnd)
           .gte('end_date', monthStart),
         fetch(`/api/hr/attendance?month=${monthStart.slice(0, 7)}`).then((r) => r.json()).catch(() => null),
@@ -158,71 +223,132 @@ export default function StudioTeamCalendar() {
       ]);
 
       if (profilesRes.data) setProfiles(profilesRes.data as ProfileMini[]);
+      if (projRes.data) {
+        const list = projRes.data as ProjectSummaryRow[];
+        setProjectsList(list);
+        if (!quickProjectId && list[0]?.id) {
+          setQuickProjectId(list[0].id);
+        }
+      }
       if (leavesRes.data) setLeaveRows(leavesRes.data as LeaveRow[]);
+
       if (attRes?.records) {
         setAttendanceRows(
           attRes.records.map((r: any) => ({
             id: r.id,
             user_id: r.user_id,
             work_date: r.date,
-            status: r.status,
+            status: r.status || 'present',
+            check_in: r.check_in || null,
+            check_out: r.check_out || null,
+            is_late: Boolean(r.is_late),
+            is_online: Boolean(r.is_online),
           }))
         );
       } else {
-        // Fallback to direct DB select if API fails
         const { data: dbAtt } = await supabase
           .from('attendance_records')
-          .select('id, user_id, work_date, status')
+          .select('id, user_id, work_date, status, check_in, check_out')
           .gte('work_date', monthStart)
           .lte('work_date', monthEnd);
-        if (dbAtt) setAttendanceRows(dbAtt as AttendanceRow[]);
+        if (dbAtt) {
+          setAttendanceRows(
+            dbAtt.map((r: any) => ({
+              id: r.id,
+              user_id: r.user_id,
+              work_date: r.work_date,
+              status: r.status || 'present',
+              check_in: r.check_in || null,
+              check_out: r.check_out || null,
+              is_late: String(r.status || '').toLowerCase().includes('late'),
+              is_online: false,
+            }))
+          );
+        }
       }
+
       if (tasksRes.data) setTaskRows(tasksRes.data as DailyTaskRow[]);
 
+      const reviews: CalendarReviewEvent[] = [];
+      const meetings: CalendarMeetingEvent[] = [];
+
       if (detailsRes?.success && detailsRes.allDetails) {
-        const reviews: CalendarReviewEvent[] = [];
-        const meetings: CalendarMeetingEvent[] = [];
+        const allDetails = detailsRes.allDetails as Record<string, ProjectExtendedDetails>;
+        setProjectDetailsMap(allDetails);
 
-        Object.entries(detailsRes.allDetails as Record<string, ProjectExtendedDetails>).forEach(
-          ([projectId, proj]) => {
-            const projectLabel = proj.project_name || `Project ${projectId.slice(0, 6)}`;
-            (proj.milestones || []).forEach((m: ProjectMilestoneItem) => {
-              if (!m.review_date) return;
-              reviews.push({
-                id: `${projectId}-${m.id}`,
-                date: m.review_date,
-                projectId,
-                projectName: projectLabel,
-                companyName: proj.company_name,
-                title: m.title,
-                isCompleted: !!m.is_completed,
-                taggedUsers: m.tagged_users || [],
-              });
+        Object.entries(allDetails).forEach(([projectId, proj]) => {
+          const projectLabel = proj.project_name || `Project ${projectId.slice(0, 6)}`;
+          (proj.milestones || []).forEach((m: ProjectMilestoneItem) => {
+            if (!m.review_date) return;
+            const statusTag: CalendarReviewEvent['statusTag'] = m.is_completed
+              ? 'On Track'
+              : m.review_date < todayStr
+              ? 'At Risk'
+              : m.review_date === todayStr
+              ? 'Deadline'
+              : 'On Track';
+
+            reviews.push({
+              id: `${projectId}-${m.id}`,
+              date: m.review_date,
+              projectId,
+              projectName: projectLabel,
+              companyName: proj.company_name,
+              title: m.title,
+              isCompleted: Boolean(m.is_completed),
+              statusTag,
+              taggedUsers: m.tagged_users || [],
             });
+          });
 
-            (proj.scheduled_meetings || []).forEach((mtg: ProjectMeetingItem) => {
-              if (!mtg.meeting_date) return;
-              meetings.push({
-                id: `${projectId}-${mtg.id}`,
-                date: mtg.meeting_date,
-                time: mtg.meeting_time,
-                projectId,
-                projectName: projectLabel,
-                title: mtg.title,
-              });
+          (proj.scheduled_meetings || []).forEach((mtg: ProjectMeetingItem) => {
+            if (!mtg.meeting_date) return;
+            meetings.push({
+              id: `${projectId}-${mtg.id}`,
+              date: mtg.meeting_date,
+              time: mtg.meeting_time,
+              projectId,
+              projectName: projectLabel,
+              title: mtg.title,
             });
-          }
-        );
-
-        setReviewEvents(reviews);
-        setMeetingEvents(meetings);
+          });
+        });
       }
+
+      // Include project deadlines from `projects` table if present
+      (projRes.data || []).forEach((p: ProjectSummaryRow) => {
+        if (!p.deadline) return;
+        const dStr = String(p.deadline).slice(0, 10);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dStr)) return;
+        const pName = p.project_name || p.name || `Project ${p.id.slice(0, 6)}`;
+        const isDone = String(p.status || '').toLowerCase().includes('complet');
+        const statusTag: CalendarReviewEvent['statusTag'] = isDone
+          ? 'On Track'
+          : dStr < todayStr
+          ? 'At Risk'
+          : 'Deadline';
+
+        reviews.push({
+          id: `proj-deadline-${p.id}`,
+          date: dStr,
+          projectId: p.id,
+          projectName: pName,
+          companyName: p.company_name || undefined,
+          title: `Commission Target Deadline (${p.status || 'Active'})`,
+          isCompleted: isDone,
+          statusTag,
+          taggedUsers: [],
+        });
+      });
+
+      setReviewEvents(reviews);
+      setMeetingEvents(meetings);
     } catch (err) {
       console.error('Failed loading studio calendar:', err);
     } finally {
       setLoading(false);
     }
-  }, [currentMonth, supabase]);
+  }, [currentMonth, supabase, todayStr, quickProjectId]);
 
   useEffect(() => {
     fetchStudioCalendarData();
@@ -236,85 +362,41 @@ export default function StudioTeamCalendar() {
     return map;
   }, [profiles]);
 
-  // Review Radar Banner: Reviews Today or Next Review
-  const reviewsToday = useMemo(
-    () => reviewEvents.filter((r) => r.date === todayStr && !r.isCompleted),
-    [reviewEvents, todayStr]
-  );
+  const year = currentMonth.getFullYear();
+  const monthIndex = currentMonth.getMonth();
+  const firstDayOfWeek = new Date(year, monthIndex, 1).getDay();
+  const totalDays = new Date(year, monthIndex + 1, 0).getDate();
 
-  const meetingsToday = useMemo(
-    () => meetingEvents.filter((m) => m.date === todayStr),
-    [meetingEvents, todayStr]
-  );
+  // Index all events cleanly by date (YYYY-MM-DD) for the active month AND selected week
+  const buildBucketForDate = useCallback(
+    (dateStr: string) => {
+      const reviews =
+        filterMode === 'all' || filterMode === 'milestones'
+          ? reviewEvents.filter((r) => r.date === dateStr)
+          : [];
 
-  const nextUpcomingReview = useMemo(() => {
-    const future = reviewEvents
-      .filter((r) => r.date > todayStr && !r.isCompleted)
-      .sort((a, b) => a.date.localeCompare(b.date));
-    return future[0] || null;
-  }, [reviewEvents, todayStr]);
+      const meetings =
+        filterMode === 'all' || filterMode === 'meetings'
+          ? meetingEvents.filter((m) => m.date === dateStr)
+          : [];
 
-  // Build per-date index for the visible month
-  const dayDataMap = useMemo(() => {
-    const year = currentMonth.getFullYear();
-    const month = currentMonth.getMonth();
-    const daysInMonth = new Date(year, month + 1, 0).getDate();
+      const tasks =
+        filterMode === 'all' || filterMode === 'meetings'
+          ? taskRows
+              .filter((t) => t.task_date === dateStr)
+              .map((t) => ({
+                id: t.id,
+                date: t.task_date,
+                userId: t.user_id,
+                userName: profileMap[t.user_id]?.full_name || 'Team Member',
+                title: t.title,
+                priority: t.priority,
+                isCompleted: t.is_completed,
+              }))
+          : [];
 
-    const map: Record<
-      string,
-      {
-        reviews: CalendarReviewEvent[];
-        meetings: CalendarMeetingEvent[];
-        absences: CalendarAbsenceEvent[];
-        tasks: CalendarTaskEvent[];
-      }
-    > = {};
-
-    for (let d = 1; d <= daysInMonth; d++) {
-      const dateStr = toYMD(year, month, d);
-      map[dateStr] = { reviews: [], meetings: [], absences: [], tasks: [] };
-    }
-
-    reviewEvents.forEach((rev) => {
-      if (!map[rev.date]) return;
-      if (filterMode === 'tagged_to_me' && !isUserTaggedInMilestone({ tagged_users: rev.taggedUsers, title: rev.title }, user?.id, user?.full_name)) {
-        return;
-      }
-      if (filterMode === 'all' || filterMode === 'reviews' || filterMode === 'tagged_to_me') {
-        map[rev.date].reviews.push(rev);
-      }
-    });
-
-    meetingEvents.forEach((mtg) => {
-      if (!map[mtg.date]) return;
-      if (filterMode === 'all' || filterMode === 'tasks_meetings') {
-        map[mtg.date].meetings.push(mtg);
-      }
-    });
-
-    taskRows.forEach((task) => {
-      if (!map[task.task_date]) return;
-      if (filterMode === 'tagged_to_me' && task.user_id !== user?.id) return;
-      if (filterMode === 'all' || filterMode === 'tasks_meetings' || filterMode === 'tagged_to_me') {
-        const owner = profileMap[task.user_id];
-        map[task.task_date].tasks.push({
-          id: task.id,
-          date: task.task_date,
-          userId: task.user_id,
-          userName: owner?.full_name || 'Team Member',
-          title: task.title,
-          priority: task.priority,
-          isCompleted: task.is_completed,
-        });
-      }
-    });
-
-    if (filterMode === 'all' || filterMode === 'absences') {
-      // Index leaves by day
-      for (let d = 1; d <= daysInMonth; d++) {
-        const dateStr = toYMD(year, month, d);
-        const seenUserIds = new Set<string>();
-
+      const leaves: CalendarLeaveEvent[] = [];
+      if (filterMode === 'all' || filterMode === 'leaves') {
         leaveRows.forEach((lr) => {
           if (isRejectedLeaveStatus(lr.status)) return;
           if (dateStr >= lr.start_date && dateStr <= lr.end_date) {
@@ -323,531 +405,880 @@ export default function StudioTeamCalendar() {
             const pending = isActivePendingLeaveStatus(lr.status);
             if (!approved && !pending) return;
 
-            seenUserIds.add(lr.user_id);
-            map[dateStr].absences.push({
+            const delegation = extractDelegationInfo(lr);
+            const stageLabel: CalendarLeaveEvent['stageLabel'] = approved
+              ? 'APPROVED'
+              : delegation.delegation_status === 'pending' && delegation.delegated_to_id
+              ? 'PENDING_DESIGNATED'
+              : 'PENDING_HR';
+
+            leaves.push({
               id: `${lr.id}-${dateStr}`,
               date: dateStr,
               userId: lr.user_id,
               userName: lr.user_name || prof?.full_name || 'Employee',
               department: lr.department || prof?.department || 'studio',
-              kind: approved ? 'approved_leave' : 'pending_leave',
-              label: approved ? 'Approved Leave' : 'On Leave - Pending',
-            });
-          }
-        });
-
-        attendanceRows.forEach((att) => {
-          if (att.work_date !== dateStr) return;
-          const st = (att.status || '').toLowerCase();
-          if (st.includes('absent') && !seenUserIds.has(att.user_id)) {
-            const prof = profileMap[att.user_id];
-            map[dateStr].absences.push({
-              id: `${att.id}-${dateStr}`,
-              date: dateStr,
-              userId: att.user_id,
-              userName: prof?.full_name || 'Employee',
-              department: prof?.department || 'studio',
-              kind: 'absent',
-              label: 'Absent',
+              leaveType: lr.leave_type || 'Leave',
+              coverName: delegation.delegated_to_name || null,
+              stageLabel,
             });
           }
         });
       }
+
+      const attendance: CalendarAttendanceEvent[] = [];
+      if (filterMode === 'all' || filterMode === 'attendance') {
+        attendanceRows
+          .filter((att) => att.work_date === dateStr)
+          .forEach((att) => {
+            const prof = profileMap[att.user_id];
+            attendance.push({
+              id: `${att.id}-${dateStr}`,
+              date: dateStr,
+              userId: att.user_id,
+              userName: prof?.full_name || 'Staff Member',
+              department: prof?.department || 'studio',
+              status: att.status,
+              checkIn: att.check_in || '09:30 AM',
+              checkOut: att.check_out || (att.is_online ? 'Online Now' : '06:30 PM'),
+              isLate: Boolean(att.is_late),
+              isOnline: Boolean(att.is_online),
+            });
+          });
+      }
+
+      const totalCount =
+        reviews.length + meetings.length + tasks.length + leaves.length + attendance.length;
+
+      return { reviews, meetings, tasks, leaves, attendance, totalCount };
+    },
+    [filterMode, reviewEvents, meetingEvents, taskRows, leaveRows, attendanceRows, profileMap]
+  );
+
+  const selectedDayBucket = useMemo(
+    () => buildBucketForDate(selectedDate),
+    [buildBucketForDate, selectedDate]
+  );
+
+  // Build "This week" workload chart inputs around `selectedDate`
+  const weekDaysInput = useMemo(() => {
+    return getMondayWeekDates(selectedDate).map((wd) => {
+      const b = buildBucketForDate(wd.dateStr);
+      return {
+        dateStr: wd.dateStr,
+        shortLabel: wd.shortLabel,
+        count: b.totalCount,
+        isSelected: wd.dateStr === selectedDate,
+        isToday: wd.dateStr === todayStr,
+      };
+    });
+  }, [selectedDate, todayStr, buildBucketForDate]);
+
+  // Helper to jump month when selecting a date in another month
+  const handleSelectDate = (dateStr: string) => {
+    setSelectedDate(dateStr);
+    const [y, m] = dateStr.split('-').map(Number);
+    if (y && m && (y !== year || m - 1 !== monthIndex)) {
+      setCurrentMonth(new Date(y, m - 1, 1));
+    }
+  };
+
+  // Export ICS for visible month items
+  const handleSyncIcs = () => {
+    const icsEvents: CalendarIcsEventInput[] = [];
+    for (let d = 1; d <= totalDays; d++) {
+      const dateStr = toYMD(year, monthIndex, d);
+      const b = buildBucketForDate(dateStr);
+      b.reviews.forEach((r) =>
+        icsEvents.push({
+          id: r.id,
+          date: dateStr,
+          title: `${r.projectName}: ${r.title}`,
+          description: `Status: ${r.statusTag}`,
+        })
+      );
+      b.meetings.forEach((m) =>
+        icsEvents.push({
+          id: m.id,
+          date: dateStr,
+          title: `Meeting: ${m.title} (${m.projectName})`,
+          description: m.time ? `Time: ${m.time}` : undefined,
+        })
+      );
+      b.leaves.forEach((l) =>
+        icsEvents.push({
+          id: l.id,
+          date: dateStr,
+          title: `Leave: ${l.userName} (${l.stageLabel})`,
+          description: l.coverName ? `Covered by: ${l.coverName}` : undefined,
+        })
+      );
+      b.tasks.forEach((t) =>
+        icsEvents.push({
+          id: t.id,
+          date: dateStr,
+          title: `Task: ${t.title}`,
+          description: `${t.userName} • ${t.priority}`,
+        })
+      );
+    }
+    syncCalendarIcs(icsEvents, `archemist-studio-${year}-${String(monthIndex + 1).padStart(2, '0')}`);
+  };
+
+  // Inline Quick-Add handler
+  const handleQuickAddSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickTitle.trim() || !user?.id) return;
+    setQuickSaving(true);
+    try {
+      if (quickAddType === 'task') {
+        const res = await fetch('/api/tasks/daily', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            userId: user.id,
+            title: quickTitle.trim(),
+            priority: quickPriority,
+            task_date: selectedDate,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.error || 'Failed to add task');
+        studioToast.success('Task Scheduled', `Added "${quickTitle.trim()}" on ${formatShortDayHeader(selectedDate)}`);
+      } else {
+        const targetProject =
+          projectsList.find((p) => p.id === quickProjectId) || projectsList[0];
+        if (!targetProject) {
+          throw new Error('Select a studio project first to attach the meeting.');
+        }
+        const existing = projectDetailsMap[targetProject.id] || { id: targetProject.id };
+        const newMtg: ProjectMeetingItem = {
+          id: `mtg-${Date.now()}`,
+          title: quickTitle.trim(),
+          meeting_date: selectedDate,
+          meeting_time: quickTime.trim() || '11:00 AM',
+          created_by_name: user.full_name || user.email || 'Studio User',
+          created_at: new Date().toISOString(),
+        };
+        const nextMeetings = [...(existing.scheduled_meetings || []), newMtg];
+
+        const res = await fetch('/api/project-details', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            projectId: targetProject.id,
+            details: {
+              ...existing,
+              project_name: existing.project_name || targetProject.project_name || targetProject.name || 'Commission',
+              company_name: existing.company_name || targetProject.company_name || undefined,
+              scheduled_meetings: nextMeetings,
+            },
+            updatedBy: user.full_name || user.email || 'Studio User',
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.error || 'Failed to schedule meeting');
+        studioToast.success('Meeting Scheduled', `Scheduled "${quickTitle.trim()}" on ${formatShortDayHeader(selectedDate)}`);
+      }
+
+      setQuickTitle('');
+      setIsQuickAddOpen(false);
+      await fetchStudioCalendarData();
+    } catch (err: unknown) {
+      studioToast.error('Quick-Add Failed', err instanceof Error ? err.message : 'Unable to save item');
+    } finally {
+      setQuickSaving(false);
+    }
+  };
+
+  // List of compact pills for a cell (capped at 2 pills + +X more)
+  const buildCellPills = (dateStr: string): { pills: CompactPillItem[]; extraCount: number; tint: 'warm' | 'cool' | 'none' } => {
+    const b = buildBucketForDate(dateStr);
+    const items: CompactPillItem[] = [];
+
+    b.reviews.forEach((r) => {
+      items.push({
+        id: r.id,
+        label: r.projectName,
+        dotColor: r.statusTag === 'At Risk' ? 'bg-rose-500' : r.statusTag === 'Deadline' ? 'bg-amber-400' : 'bg-[#10b981]',
+        chipClass:
+          r.statusTag === 'At Risk'
+            ? 'bg-rose-500/15 text-rose-700 dark:text-rose-200 border-rose-400/35'
+            : r.statusTag === 'Deadline'
+            ? 'bg-amber-500/15 text-amber-800 dark:text-amber-200 border-amber-400/35'
+            : 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border-emerald-400/30',
+      });
+    });
+
+    b.meetings.forEach((m) => {
+      items.push({
+        id: m.id,
+        label: m.title,
+        dotColor: 'bg-[#38bdf8]',
+        chipClass: 'bg-[#38bdf8]/15 text-sky-900 dark:text-sky-200 border-[#38bdf8]/30',
+      });
+    });
+
+    b.leaves.forEach((l) => {
+      items.push({
+        id: l.id,
+        label: `${l.userName.split(' ')[0]} • ${l.stageLabel === 'APPROVED' ? 'Leave' : 'Pending'}`,
+        dotColor: l.stageLabel === 'APPROVED' ? 'bg-rose-500' : 'bg-amber-500',
+        chipClass:
+          l.stageLabel === 'APPROVED'
+            ? 'bg-rose-500/15 text-rose-800 dark:text-rose-200 border-rose-400/35'
+            : 'bg-amber-500/15 text-amber-800 dark:text-amber-200 border-amber-400/35',
+      });
+    });
+
+    b.tasks.forEach((t) => {
+      items.push({
+        id: t.id,
+        label: t.title,
+        dotColor: 'bg-[#10b981]',
+        chipClass: 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border-emerald-400/30',
+      });
+    });
+
+    if (b.attendance.length > 0) {
+      const lateCount = b.attendance.filter((a) => a.isLate).length;
+      items.push({
+        id: `att-${dateStr}`,
+        label: lateCount > 0 ? `${b.attendance.length} Punches (${lateCount} Late)` : `${b.attendance.length} Punches`,
+        dotColor: lateCount > 0 ? 'bg-amber-500' : 'bg-[#10b981]',
+        chipClass:
+          lateCount > 0
+            ? 'bg-amber-500/15 text-amber-800 dark:text-amber-200 border-amber-400/35'
+            : 'bg-[#38bdf8]/12 text-sky-900 dark:text-sky-200 border-[#38bdf8]/25',
+      });
     }
 
-    return map;
-  }, [currentMonth, reviewEvents, meetingEvents, taskRows, leaveRows, attendanceRows, filterMode, user?.id, user?.full_name, profileMap]);
+    const hasWarm =
+      b.reviews.some((r) => !r.isCompleted && (r.statusTag === 'At Risk' || r.statusTag === 'Deadline')) ||
+      b.leaves.length > 0 ||
+      b.attendance.some((a) => a.isLate);
+    const hasCool = items.length > 0 && !hasWarm;
 
-  // Calendar Grid cells
-  const year = currentMonth.getFullYear();
-  const monthIndex = currentMonth.getMonth();
-  const firstDayOfWeek = new Date(year, monthIndex, 1).getDay(); // 0 = Sun
-  const totalDays = new Date(year, monthIndex + 1, 0).getDate();
-
-  const selectedDayBucket = dayDataMap[selectedDate] || {
-    reviews: [],
-    meetings: [],
-    absences: [],
-    tasks: [],
+    return {
+      pills: items.slice(0, 2),
+      extraCount: Math.max(0, items.length - 2),
+      tint: hasWarm ? 'warm' : hasCool ? 'cool' : 'none',
+    };
   };
 
-  const monthTitle = currentMonth.toLocaleDateString('en-IN', {
-    month: 'long',
-    year: 'numeric',
-  });
-
-  const shiftMonth = (delta: number) => {
-    const next = new Date(year, monthIndex + delta, 1);
-    setCurrentMonth(next);
-  };
+  // Current week dates for Week View (Sun..Sat containing selectedDate)
+  const sunWeekDates = useMemo(() => {
+    const [y, m, d] = selectedDate.split('-').map(Number);
+    const base = new Date(y, (m || 1) - 1, d || 1);
+    const sun = new Date(base.getFullYear(), base.getMonth(), base.getDate() - base.getDay());
+    return Array.from({ length: 7 }).map((_, idx) => {
+      const cur = new Date(sun.getFullYear(), sun.getMonth(), sun.getDate() + idx);
+      return toYMD(cur.getFullYear(), cur.getMonth(), cur.getDate());
+    });
+  }, [selectedDate]);
 
   return (
-    <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
-      {/* Header & Review Radar */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 text-[#355E58] text-xs font-mono uppercase tracking-wider">
-            <CalendarDays className="w-4 h-4 text-[#053229]" />
-            <span>Studio-Wide Operations Calendar</span>
+    <div className="w-full max-w-[1540px] mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5">
+      {/* TOP WORKSPACE HEADER */}
+      <div className="glass-card rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-slate-600 dark:text-[#38bdf8]">
+            <CalendarDays className="w-4 h-4 text-[#10b981]" />
+            <span>Studio Master-Detail Calendar</span>
           </div>
-          <h1 className="text-2xl font-extrabold text-[#053229] mt-0.5">
-            Absences, Project Reviews, Tasks &amp; Meetings
+          <h1 className="text-xl sm:text-2xl font-black tracking-tight text-slate-900 dark:text-white">
+            Team Shifts, Milestones, Leaves &amp; Agenda
           </h1>
-          <p className="text-xs text-[#355E58] mt-1">
-            Visible to all studio teams — track who is absent, scheduled stakeholder meetings, tagged tasks, and project review dates.
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Click any day cell to inspect studio telemetry, leave coverage, and weekly workload in real time
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={fetchStudioCalendarData}
-          disabled={loading}
-          className="self-start lg:self-auto px-3.5 py-2 bg-white border border-[#A78D78]/30 hover:border-[#053229]/40 rounded-xl text-xs font-bold text-[#053229] flex items-center gap-2 shadow-2xs cursor-pointer"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-          <span>Refresh Calendar</span>
-        </button>
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <button
+            type="button"
+            onClick={handleSyncIcs}
+            className="px-3.5 py-2 rounded-xl text-xs font-bold skeuo-btn bg-gradient-to-r from-[#2563eb] via-[#0ea5e9] to-[#10b981] text-white border border-white/25 shadow-[0_0_16px_rgba(56,189,248,0.28)] flex items-center gap-1.5 cursor-pointer"
+          >
+            <CalendarIcon className="w-3.5 h-3.5" />
+            <span>Sync Calendar / Export ICS</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={fetchStudioCalendarData}
+            disabled={loading}
+            className="px-3 py-2 rounded-xl text-xs font-bold skeuo-btn bg-white/80 dark:bg-slate-800/75 border border-slate-300/60 dark:border-slate-400/20 text-slate-800 dark:text-slate-200 flex items-center gap-1.5 cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 text-[#38bdf8] ${loading ? 'animate-spin' : ''}`} />
+            <span>Refresh</span>
+          </button>
+        </div>
       </div>
 
-      {/* Review Today / Next Review Radar Banner */}
-      <div
-        className={`rounded-2xl border p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-xs ${
-          reviewsToday.length > 0 || meetingsToday.length > 0
-            ? 'bg-amber-50 border-amber-300 text-amber-950'
-            : 'bg-white border-[#A78D78]/25 text-[#053229]'
-        }`}
-      >
-        <div className="flex items-start gap-3">
-          <div
-            className={`p-2.5 rounded-xl shrink-0 ${
-              reviewsToday.length > 0 || meetingsToday.length > 0
-                ? 'bg-amber-200/80 text-amber-900'
-                : 'bg-[#053229]/10 text-[#053229]'
-            }`}
-          >
-            <Sparkles className="w-5 h-5" />
+      {/* TOP CONTROL BAR */}
+      <div className="glass-card-static rounded-2xl p-3.5 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+        {/* Left: Month/Year Selector, < Today >, Filter Pills */}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <MonthYearSelector
+            year={year}
+            monthIndex={monthIndex}
+            onChange={(ny, nm) => setCurrentMonth(new Date(ny, nm, 1))}
+          />
+
+          <div className="inline-flex items-center gap-1 skeuo-well p-1 rounded-xl">
+            <button
+              type="button"
+              onClick={() => setCurrentMonth(new Date(year, monthIndex - 1, 1))}
+              className="p-1.5 rounded-lg hover:bg-white/80 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+              title="Previous Month"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const [ty, tm] = todayStr.split('-').map(Number);
+                setCurrentMonth(new Date(ty, (tm || 1) - 1, 1));
+                setSelectedDate(todayStr);
+              }}
+              className="px-2.5 py-1 rounded-lg text-xs font-bold text-slate-800 dark:text-white hover:bg-white/80 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              Today
+            </button>
+            <button
+              type="button"
+              onClick={() => setCurrentMonth(new Date(year, monthIndex + 1, 1))}
+              className="p-1.5 rounded-lg hover:bg-white/80 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+              title="Next Month"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
           </div>
-          <div className="space-y-1">
-            {reviewsToday.length > 0 || meetingsToday.length > 0 ? (
-              <>
-                <div className="text-xs font-extrabold uppercase tracking-wider text-amber-900">
-                  Review / Meeting Today ({formatShortDate(todayStr)})
-                </div>
-                <div className="text-sm font-bold">
-                  {reviewsToday.length} active project review{reviewsToday.length === 1 ? '' : 's'}
-                  {meetingsToday.length > 0 ? ` · ${meetingsToday.length} stakeholder meeting(s)` : ''} scheduled today.
-                </div>
-                <div className="flex flex-wrap gap-2 pt-1">
-                  {reviewsToday.map((r) => (
-                    <span
-                      key={r.id}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-xs font-semibold text-[#053229]"
-                    >
-                      <span className="font-bold">{r.projectName}:</span> {r.title}
-                      {r.taggedUsers.length > 0 && (
-                        <span className="text-[10px] font-mono text-amber-800">
-                          (@{r.taggedUsers.map((u) => u.full_name.split(' ')[0]).join(', @')})
-                        </span>
-                      )}
-                    </span>
-                  ))}
-                  {meetingsToday.map((m) => (
-                    <span
-                      key={m.id}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-purple-50 border border-purple-200 text-xs font-semibold text-purple-900"
-                    >
-                      {m.projectName}: {m.title}
-                      {m.time ? ` (${m.time})` : ''}
-                    </span>
-                  ))}
-                </div>
-              </>
-            ) : nextUpcomingReview ? (
-              <>
-                <div className="text-xs font-extrabold uppercase tracking-wider text-[#355E58]">
-                  No Review Today · Next Scheduled Review
-                </div>
-                <div className="text-sm font-bold text-[#053229]">
-                  {formatShortDate(nextUpcomingReview.date)} — {nextUpcomingReview.projectName}: {nextUpcomingReview.title}
-                </div>
-                {nextUpcomingReview.taggedUsers.length > 0 && (
-                  <div className="text-xs text-[#355E58] flex flex-wrap items-center gap-1.5">
-                    <span>Tagged:</span>
-                    {nextUpcomingReview.taggedUsers.map((t) => (
-                      <span
-                        key={t.id}
-                        className="px-2 py-0.5 rounded-full bg-[#FAF8F5] border border-[#A78D78]/25 text-[11px] font-semibold"
-                      >
-                        @{t.full_name}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </>
-            ) : (
-              <>
-                <div className="text-xs font-extrabold uppercase tracking-wider text-[#355E58]">
-                  Project Review Radar
-                </div>
-                <div className="text-sm font-semibold text-[#053229]">
-                  No upcoming milestone reviews scheduled yet. Tag @colleagues with a Review Date inside any CEO Pipeline project to populate this radar.
-                </div>
-              </>
-            )}
+
+          <div className="flex flex-wrap items-center gap-1">
+            {(
+              [
+                { id: 'all', label: 'All Events' },
+                { id: 'attendance', label: 'Attendance & Shifts' },
+                { id: 'leaves', label: 'Leaves' },
+                { id: 'milestones', label: 'Project Deadlines & Milestones' },
+                { id: 'meetings', label: 'Meetings' },
+              ] as { id: CalendarFilterMode; label: string }[]
+            ).map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setFilterMode(f.id)}
+                className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold transition-all cursor-pointer ${
+                  filterMode === f.id
+                    ? 'bg-[#053229] text-white dark:bg-[#38bdf8]/20 dark:text-white dark:border dark:border-[#38bdf8]/40 shadow-xs'
+                    : 'skeuo-well text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            const targetDate =
-              reviewsToday.length > 0 || meetingsToday.length > 0
-                ? todayStr
-                : nextUpcomingReview?.date || todayStr;
-            const [ty, tm] = targetDate.split('-').map(Number);
-            if (ty && tm) setCurrentMonth(new Date(ty, tm - 1, 1));
-            setSelectedDate(targetDate);
-          }}
-          className="px-3.5 py-2 bg-[#053229] text-[#E1D4C2] rounded-xl text-xs font-bold hover:bg-[#355E58] transition-colors shrink-0 cursor-pointer"
-        >
-          Jump to {reviewsToday.length > 0 || meetingsToday.length > 0 ? 'Today' : nextUpcomingReview ? 'Next Review' : 'Today'}
-        </button>
-      </div>
-
-      {/* Filter Pills + Month Stepper */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white border border-[#A78D78]/25 rounded-2xl p-3.5 shadow-2xs">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[10px] font-mono uppercase tracking-wider text-[#355E58] mr-1 flex items-center gap-1">
-            <Filter className="w-3 h-3" /> Filter:
-          </span>
-          {(
-            [
-              { id: 'all', label: 'All Events' },
-              { id: 'reviews', label: 'Reviews' },
-              { id: 'tasks_meetings', label: 'Tasks & Meetings' },
-              { id: 'absences', label: 'Absences & Leaves' },
-              { id: 'tagged_to_me', label: 'Tagged To Me' },
-            ] as { id: CalendarFilterMode; label: string }[]
-          ).map((tab) => (
+        {/* Right: Segmented View Switcher in recessed .glass-pill-nav */}
+        <div className="inline-flex items-center p-1 rounded-full glass-pill-nav self-start xl:self-auto shrink-0">
+          {(['month', 'week', 'list'] as CalendarViewMode[]).map((vm) => (
             <button
-              key={tab.id}
+              key={vm}
               type="button"
-              onClick={() => setFilterMode(tab.id)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                filterMode === tab.id
-                  ? 'bg-[#053229] text-[#E1D4C2]'
-                  : 'bg-[#FAF8F5] text-[#355E58] hover:bg-[#F2EDE4]'
+              onClick={() => setViewMode(vm)}
+              className={`px-3.5 py-1 rounded-full text-xs font-bold capitalize transition-all cursor-pointer ${
+                viewMode === vm
+                  ? 'bg-white text-[#053229] shadow-xs dark:bg-[#38bdf8]/20 dark:text-white dark:border dark:border-[#38bdf8]/40'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              {tab.label}
+              {vm}
             </button>
           ))}
         </div>
-
-        <div className="flex items-center gap-2 self-end md:self-auto">
-          <button
-            type="button"
-            onClick={() => shiftMonth(-1)}
-            className="p-2 rounded-xl bg-[#FAF8F5] border border-[#A78D78]/25 hover:bg-[#F2EDE4] text-[#053229] cursor-pointer"
-          >
-            <ChevronLeft className="w-4 h-4" />
-          </button>
-          <div className="min-w-[140px] text-center text-sm font-extrabold text-[#053229]">
-            {monthTitle}
-          </div>
-          <button
-            type="button"
-            onClick={() => shiftMonth(1)}
-            className="p-2 rounded-xl bg-[#FAF8F5] border border-[#A78D78]/25 hover:bg-[#F2EDE4] text-[#053229] cursor-pointer"
-          >
-            <ChevronRight className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const [y, m] = todayStr.split('-').map(Number);
-              setCurrentMonth(new Date(y, m - 1, 1));
-              setSelectedDate(todayStr);
-            }}
-            className="px-3 py-1.5 rounded-xl bg-[#FAF8F5] border border-[#A78D78]/30 text-xs font-bold text-[#053229] hover:bg-[#F2EDE4] cursor-pointer"
-          >
-            Today
-          </button>
-        </div>
       </div>
 
-      {/* Main Grid + Selected Date Breakdown Drawer */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-        {/* Monthly Calendar Grid */}
-        <div className="xl:col-span-8 bg-white border border-[#A78D78]/25 rounded-2xl overflow-hidden shadow-xs">
-          <div className="grid grid-cols-7 bg-[#053229] text-[#E1D4C2] text-[10px] font-mono uppercase tracking-wider">
-            {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day) => (
-              <div key={day} className="py-2.5 text-center font-bold border-r border-[#355E58]/40 last:border-r-0">
-                {day}
+      {/* MASTER-DETAIL SPLIT-SCREEN (70% LEFT / 30% STICKY RIGHT INSPECTOR) */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+        {/* LEFT PANE (~70% / 8 cols) */}
+        <div className="xl:col-span-8 glass-card-static rounded-2xl overflow-hidden">
+          {viewMode === 'month' && (
+            <>
+              <div className="grid grid-cols-7 border-b border-slate-300/60 dark:border-slate-400/15 bg-slate-100/70 dark:bg-slate-900/60 text-center font-mono text-[10px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 py-2.5">
+                {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d, idx) => (
+                  <div key={d} className={idx === 0 ? 'text-rose-600 dark:text-rose-400 font-black' : ''}>
+                    {d}
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
 
-          <div className="grid grid-cols-7 divide-x divide-y divide-[#A78D78]/15">
-            {Array.from({ length: firstDayOfWeek }).map((_, idx) => (
-              <div key={`empty-${idx}`} className="min-h-[104px] bg-[#FAF8F5]/50" />
-            ))}
+              <div className="grid grid-cols-7 gap-1 p-1.5 bg-slate-200/35 dark:bg-[#040711]/55">
+                {Array.from({ length: firstDayOfWeek }).map((_, idx) => (
+                  <div key={`empty-${idx}`} className="min-h-[104px] rounded-xl bg-slate-900/5 dark:bg-slate-900/20 opacity-25" />
+                ))}
 
-            {Array.from({ length: totalDays }).map((_, idx) => {
-              const dayNum = idx + 1;
-              const dateStr = toYMD(year, monthIndex, dayNum);
-              const bucket = dayDataMap[dateStr] || {
-                reviews: [],
-                meetings: [],
-                absences: [],
-                tasks: [],
-              };
-              const isToday = dateStr === todayStr;
-              const isSelected = dateStr === selectedDate;
-              const hasReview = bucket.reviews.some((r) => !r.isCompleted);
+                {Array.from({ length: totalDays }).map((_, idx) => {
+                  const dayNum = idx + 1;
+                  const dateStr = toYMD(year, monthIndex, dayNum);
+                  const { pills, extraCount, tint } = buildCellPills(dateStr);
+                  const isToday = dateStr === todayStr;
+                  const isSelected = dateStr === selectedDate;
 
-              return (
-                <button
-                  key={dateStr}
-                  type="button"
-                  onClick={() => setSelectedDate(dateStr)}
-                  className={`min-h-[108px] p-2 text-left flex flex-col justify-between transition-all cursor-pointer ${
-                    isSelected
-                      ? 'bg-[#053229]/5 ring-2 ring-inset ring-[#053229]'
-                      : isToday
-                      ? 'bg-amber-50/40 hover:bg-amber-50/70'
-                      : 'bg-white hover:bg-[#FAF8F5]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between w-full">
-                    <span
-                      className={`text-xs font-extrabold w-6 h-6 rounded-full flex items-center justify-center ${
-                        isToday
-                          ? 'bg-[#053229] text-[#E1D4C2]'
-                          : isSelected
-                          ? 'bg-[#355E58] text-white'
-                          : 'text-[#053229]'
+                  return (
+                    <button
+                      key={dateStr}
+                      type="button"
+                      onClick={() => setSelectedDate(dateStr)}
+                      className={`min-h-[108px] p-2 rounded-xl text-left flex flex-col justify-between transition-all cursor-pointer border ${
+                        isSelected
+                          ? 'bg-sky-500/15 dark:bg-[#38bdf8]/15 border-[#38bdf8] ring-2 ring-[#38bdf8]/65 shadow-[0_0_20px_rgba(56,189,248,0.28)] z-10'
+                          : tint === 'warm'
+                          ? 'bg-amber-500/12 dark:bg-amber-500/12 border-amber-400/30 hover:bg-amber-500/18'
+                          : tint === 'cool'
+                          ? 'bg-[#38bdf8]/10 dark:bg-[#38bdf8]/10 border-[#38bdf8]/25 hover:bg-[#38bdf8]/15'
+                          : 'bg-white/65 dark:bg-slate-900/45 border-slate-300/40 dark:border-slate-400/10 hover:bg-white/85 dark:hover:bg-slate-800/50'
                       }`}
                     >
-                      {dayNum}
-                    </span>
-
-                    {hasReview && (
-                      <span
-                        className="w-2 h-2 rounded-full bg-sky-500 animate-pulse"
-                        title="Milestone Review Scheduled"
-                      />
-                    )}
-                  </div>
-
-                  <div className="space-y-1 mt-1.5 w-full overflow-hidden">
-                    {bucket.reviews.slice(0, 1).map((r) => (
-                      <div
-                        key={r.id}
-                        className={`px-1.5 py-0.5 rounded text-[9px] font-bold truncate border ${
-                          r.isCompleted
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200 line-through'
-                            : 'bg-sky-50 text-sky-900 border-sky-200'
-                        }`}
-                      >
-                        Review: {r.projectName}
-                      </div>
-                    ))}
-
-                    {bucket.absences.slice(0, 2).map((abs) => (
-                      <div
-                        key={abs.id}
-                        className={`px-1.5 py-0.5 rounded text-[9px] font-semibold truncate border ${
-                          abs.kind === 'approved_leave'
-                            ? 'bg-rose-50 text-rose-800 border-rose-200'
-                            : abs.kind === 'pending_leave'
-                            ? 'bg-amber-50 text-amber-800 border-amber-200'
-                            : 'bg-zinc-100 text-zinc-800 border-zinc-300'
-                        }`}
-                      >
-                        {abs.userName.split(' ')[0]} · {abs.label}
-                      </div>
-                    ))}
-
-                    {bucket.meetings.slice(0, 1).map((m) => (
-                      <div
-                        key={m.id}
-                        className="px-1.5 py-0.5 rounded text-[9px] font-semibold truncate bg-purple-50 text-purple-900 border border-purple-200"
-                      >
-                        Mtg: {m.title}
-                      </div>
-                    ))}
-
-                    {bucket.tasks.length > 0 && (
-                      <div className="px-1.5 py-0.5 rounded text-[9px] font-mono font-semibold truncate bg-emerald-50/70 text-emerald-900 border border-emerald-200/70">
-                        {bucket.tasks.length} task{bucket.tasks.length === 1 ? '' : 's'}
-                      </div>
-                    )}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Selected Day Breakdown Drawer */}
-        <div className="xl:col-span-4 bg-white border border-[#A78D78]/25 rounded-2xl p-5 space-y-5 shadow-xs sticky top-6">
-          <div className="flex items-center justify-between border-b border-[#A78D78]/20 pb-3">
-            <div>
-              <div className="text-[10px] font-mono uppercase tracking-wider text-[#355E58]">
-                Selected Date Dossier
-              </div>
-              <h2 className="text-base font-extrabold text-[#053229]">
-                {formatShortDate(selectedDate)}
-                {selectedDate === todayStr && (
-                  <span className="ml-2 text-[10px] font-mono uppercase px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
-                    Today
-                  </span>
-                )}
-              </h2>
-            </div>
-          </div>
-
-          {/* 1. Reviews & Meetings */}
-          <div className="space-y-2">
-            <h3 className="text-[11px] font-bold uppercase tracking-wider text-[#053229] flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5 text-sky-600" />
-              Project Reviews &amp; Meetings ({selectedDayBucket.reviews.length + selectedDayBucket.meetings.length})
-            </h3>
-            {selectedDayBucket.reviews.length === 0 && selectedDayBucket.meetings.length === 0 ? (
-              <p className="text-xs text-zinc-400 italic">No reviews or meetings scheduled for this day.</p>
-            ) : (
-              <div className="space-y-2">
-                {selectedDayBucket.reviews.map((rev) => (
-                  <div
-                    key={rev.id}
-                    className={`p-3 rounded-xl border text-xs space-y-1.5 ${
-                      rev.isCompleted
-                        ? 'bg-emerald-50/60 border-emerald-200'
-                        : 'bg-sky-50/70 border-sky-200'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-extrabold text-[#053229]">{rev.projectName}</span>
-                      <span
-                        className={`text-[9px] font-mono uppercase px-1.5 py-0.5 rounded font-bold ${
-                          rev.isCompleted ? 'bg-emerald-100 text-emerald-800' : 'bg-sky-100 text-sky-900'
-                        }`}
-                      >
-                        {rev.isCompleted ? 'Completed' : 'Review Due'}
-                      </span>
-                    </div>
-                    <p className={rev.isCompleted ? 'line-through text-zinc-500' : 'text-[#053229]'}>
-                      {rev.title}
-                    </p>
-                    {rev.taggedUsers.length > 0 && (
-                      <div className="flex flex-wrap gap-1 pt-0.5">
-                        {rev.taggedUsers.map((t) => (
-                          <span
-                            key={t.id}
-                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-white border border-sky-200 text-[10px] font-semibold text-[#053229]"
-                          >
-                            <AtSign className="w-2.5 h-2.5" />
-                            {t.full_name}
+                      <div className="flex items-center justify-between w-full">
+                        <span
+                          className={`text-xs font-mono font-black w-6 h-6 rounded-full flex items-center justify-center ${
+                            isToday
+                              ? 'bg-gradient-to-br from-[#2563eb] to-[#10b981] text-white shadow-[0_0_10px_rgba(56,189,248,0.45)]'
+                              : isSelected
+                              ? 'text-[#053229] dark:text-[#38bdf8]'
+                              : 'text-slate-800 dark:text-slate-200'
+                          }`}
+                        >
+                          {dayNum}
+                        </span>
+                        {extraCount > 0 && (
+                          <span className="px-1.5 py-0.5 rounded-md text-[9px] font-mono font-bold bg-slate-900/10 dark:bg-slate-800 text-slate-700 dark:text-[#38bdf8]">
+                            +{extraCount} more
                           </span>
+                        )}
+                      </div>
+
+                      <div className="space-y-1 mt-1.5 w-full overflow-hidden">
+                        {pills.map((p) => (
+                          <div
+                            key={p.id}
+                            className={`px-1.5 py-0.5 rounded-md text-[9px] font-semibold border flex items-center gap-1 truncate ${p.chipClass}`}
+                          >
+                            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${p.dotColor}`} />
+                            <span className="truncate">{p.label}</span>
+                          </div>
                         ))}
                       </div>
-                    )}
-                  </div>
-                ))}
-
-                {selectedDayBucket.meetings.map((mtg) => (
-                  <div
-                    key={mtg.id}
-                    className="p-3 rounded-xl bg-purple-50 border border-purple-200 text-xs space-y-1"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-extrabold text-purple-950">{mtg.title}</span>
-                      {mtg.time && (
-                        <span className="text-[10px] font-mono text-purple-800 flex items-center gap-1">
-                          <Clock className="w-3 h-3" /> {mtg.time}
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-[11px] text-purple-800">{mtg.projectName}</div>
-                  </div>
-                ))}
+                    </button>
+                  );
+                })}
               </div>
-            )}
-          </div>
+            </>
+          )}
 
-          {/* 2. Who is Absent / On Leave */}
-          <div className="space-y-2 pt-2 border-t border-[#A78D78]/20">
-            <h3 className="text-[11px] font-bold uppercase tracking-wider text-[#053229] flex items-center gap-1.5">
-              <Users2 className="w-3.5 h-3.5 text-rose-600" />
-              Absences &amp; Leave Coverage ({selectedDayBucket.absences.length})
-            </h3>
-            {selectedDayBucket.absences.length === 0 ? (
-              <div className="p-2.5 rounded-xl bg-emerald-50/50 border border-emerald-200/70 text-xs text-emerald-900 flex items-center gap-2">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                <span>Full studio roster available — no absences recorded.</span>
+          {viewMode === 'week' && (
+            <div className="p-4 space-y-3">
+              <div className="text-xs font-mono uppercase tracking-wider text-slate-500 dark:text-[#38bdf8] font-bold">
+                Week View &bull; {formatShortDayHeader(sunWeekDates[0])} – {formatShortDayHeader(sunWeekDates[6])}
               </div>
-            ) : (
-              <div className="space-y-1.5">
-                {selectedDayBucket.absences.map((abs) => (
-                  <div
-                    key={abs.id}
-                    className="p-2.5 rounded-xl bg-[#FAF8F5] border border-[#A78D78]/20 flex items-center justify-between gap-2 text-xs"
-                  >
-                    <div>
-                      <div className="font-bold text-[#053229]">{abs.userName}</div>
-                      <div className="text-[10px] font-mono uppercase text-[#355E58]">
-                        {abs.department.replace('_', ' ')}
-                      </div>
-                    </div>
-                    <span
-                      className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border ${
-                        abs.kind === 'approved_leave'
-                          ? 'bg-rose-50 text-rose-800 border-rose-200'
-                          : abs.kind === 'pending_leave'
-                          ? 'bg-amber-50 text-amber-800 border-amber-200'
-                          : 'bg-zinc-200 text-zinc-800 border-zinc-300'
+              <div className="grid grid-cols-1 sm:grid-cols-7 gap-2.5">
+                {sunWeekDates.map((dateStr) => {
+                  const b = buildBucketForDate(dateStr);
+                  const isSelected = dateStr === selectedDate;
+                  const isToday = dateStr === todayStr;
+
+                  return (
+                    <button
+                      key={dateStr}
+                      type="button"
+                      onClick={() => handleSelectDate(dateStr)}
+                      className={`min-h-[240px] p-3 rounded-2xl border text-left flex flex-col justify-between gap-2 transition-all cursor-pointer ${
+                        isSelected
+                          ? 'glass-card border-[#38bdf8] ring-2 ring-[#38bdf8]/60 shadow-[0_0_18px_rgba(56,189,248,0.28)]'
+                          : 'glass-card hover:-translate-y-0.5'
                       }`}
                     >
-                      {abs.label}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+                      <div className="flex items-center justify-between border-b border-slate-300/40 dark:border-slate-400/15 pb-1.5">
+                        <span className={`text-xs font-mono font-black ${isToday ? 'text-[#10b981]' : 'text-slate-900 dark:text-white'}`}>
+                          {formatShortDayHeader(dateStr)}
+                        </span>
+                        <span className="text-[10px] font-mono font-bold text-[#38bdf8]">
+                          {b.totalCount}
+                        </span>
+                      </div>
 
-          {/* 3. Scheduled Daily Tasks */}
-          <div className="space-y-2 pt-2 border-t border-[#A78D78]/20">
-            <h3 className="text-[11px] font-bold uppercase tracking-wider text-[#053229] flex items-center gap-1.5">
-              <ListTodo className="w-3.5 h-3.5 text-emerald-600" />
-              Daily Studio Tasks ({selectedDayBucket.tasks.length})
-            </h3>
-            {selectedDayBucket.tasks.length === 0 ? (
-              <p className="text-xs text-zinc-400 italic">No daily tasks logged on {formatShortDate(selectedDate)}.</p>
-            ) : (
-              <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
-                {selectedDayBucket.tasks.map((t) => (
-                  <div
-                    key={t.id}
-                    className={`p-2.5 rounded-xl border text-xs flex items-start justify-between gap-2 ${
-                      t.isCompleted
-                        ? 'bg-emerald-50/40 border-emerald-200/70 text-zinc-500'
-                        : 'bg-[#FAF8F5] border-[#A78D78]/20 text-[#053229]'
+                      <div className="flex-1 space-y-1.5 overflow-hidden">
+                        {b.reviews.slice(0, 2).map((r) => (
+                          <div key={r.id} className="p-1.5 rounded-lg bg-amber-500/15 border border-amber-400/30 text-[10px] font-bold truncate text-amber-900 dark:text-amber-200">
+                            {r.projectName}
+                          </div>
+                        ))}
+                        {b.leaves.slice(0, 2).map((l) => (
+                          <div key={l.id} className="p-1.5 rounded-lg bg-rose-500/15 border border-rose-400/30 text-[10px] font-semibold truncate text-rose-800 dark:text-rose-200">
+                            {l.userName.split(' ')[0]} ({l.stageLabel})
+                          </div>
+                        ))}
+                        {b.tasks.slice(0, 2).map((t) => (
+                          <div key={t.id} className="p-1.5 rounded-lg bg-emerald-500/15 border border-emerald-400/30 text-[10px] font-semibold truncate text-emerald-900 dark:text-emerald-200">
+                            {t.title}
+                          </div>
+                        ))}
+                        {b.totalCount === 0 && (
+                          <p className="text-[10px] text-slate-400 italic pt-2">Clear day</p>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {viewMode === 'list' && (
+            <div className="p-4 space-y-2.5 max-h-[680px] overflow-y-auto">
+              {Array.from({ length: totalDays }).map((_, idx) => {
+                const dateStr = toYMD(year, monthIndex, idx + 1);
+                const b = buildBucketForDate(dateStr);
+                if (b.totalCount === 0 && dateStr !== selectedDate) return null;
+                const isSelected = dateStr === selectedDate;
+
+                return (
+                  <button
+                    key={dateStr}
+                    type="button"
+                    onClick={() => setSelectedDate(dateStr)}
+                    className={`w-full text-left p-3.5 rounded-2xl border transition-all flex items-center justify-between gap-4 cursor-pointer ${
+                      isSelected
+                        ? 'glass-card border-[#38bdf8] ring-2 ring-[#38bdf8]/50'
+                        : 'glass-card'
                     }`}
                   >
                     <div>
-                      <p className={`font-medium ${t.isCompleted ? 'line-through' : ''}`}>{t.title}</p>
-                      <span className="text-[10px] font-mono text-[#355E58]">{t.userName}</span>
+                      <div className="text-xs font-black text-slate-900 dark:text-white flex items-center gap-2">
+                        <span>{formatShortDayHeader(dateStr)}</span>
+                        {dateStr === todayStr && (
+                          <span className="px-2 py-0.5 rounded-full text-[9px] font-mono bg-[#10b981]/20 text-[#10b981] border border-[#10b981]/35">
+                            TODAY
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5">
+                        {b.reviews.length} milestones &bull; {b.meetings.length} meetings &bull; {b.leaves.length} leaves &bull; {b.attendance.length} punches
+                      </div>
                     </div>
-                    <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-white border border-[#A78D78]/25 shrink-0">
-                      {t.priority}
+                    <span className="px-2.5 py-1 rounded-full text-xs font-mono font-bold skeuo-well text-slate-800 dark:text-[#38bdf8]">
+                      {b.totalCount} items
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* RIGHT PANE (30% / 4 cols — STICKY DAY INSPECTOR + THIS WEEK BAR CHART) */}
+        <div className="xl:col-span-4 space-y-4 sticky top-24">
+          {/* TOP SECTION: Selected Day Agenda */}
+          <div className="glass-card-static rounded-2xl p-4 sm:p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-300/60 dark:border-slate-400/15 pb-3">
+              <div>
+                <div className="text-[10px] font-mono uppercase tracking-wider text-slate-500 dark:text-[#38bdf8] font-bold">
+                  Selected Day Agenda
+                </div>
+                <h2 className="text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
+                  <span>{formatShortDayHeader(selectedDate)}</span>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#38bdf8]/15 text-[#0284c7] dark:text-[#38bdf8] border border-[#38bdf8]/30">
+                    {selectedDayBucket.totalCount}
+                  </span>
+                </h2>
+              </div>
+
+              <div className="inline-flex items-center gap-1 skeuo-well p-1 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => handleSelectDate(shiftYmd(selectedDate, -1))}
+                  className="p-1.5 rounded-lg hover:bg-white/80 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                  title="Previous Day"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectDate(shiftYmd(selectedDate, 1))}
+                  className="p-1.5 rounded-lg hover:bg-white/80 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                  title="Next Day"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-3 max-h-[370px] overflow-y-auto pr-1">
+              {/* 1. Project Deadlines & Site Milestones */}
+              {selectedDayBucket.reviews.map((rev) => (
+                <div
+                  key={rev.id}
+                  className="glass-card rounded-xl p-3 space-y-2 border border-slate-300/50 dark:border-slate-400/15"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#2563eb] to-[#10b981] text-white font-black text-xs flex items-center justify-center shrink-0">
+                        {rev.projectName.charAt(0).toUpperCase()}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                          {rev.projectName}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          {rev.title}
+                        </div>
+                      </div>
+                    </div>
+
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[9px] font-mono font-bold uppercase shrink-0 border ${
+                        rev.statusTag === 'At Risk'
+                          ? 'bg-rose-500/20 text-rose-700 dark:text-rose-300 border-rose-500/40'
+                          : rev.statusTag === 'Deadline'
+                          ? 'bg-amber-500/20 text-amber-800 dark:text-amber-300 border-amber-500/40'
+                          : 'bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 border-emerald-500/40'
+                      }`}
+                    >
+                      {rev.statusTag}
                     </span>
                   </div>
-                ))}
-              </div>
+
+                  {rev.taggedUsers.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {rev.taggedUsers.map((t) => (
+                        <span
+                          key={t.id}
+                          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md skeuo-well text-[9px] font-mono text-slate-700 dark:text-slate-300"
+                        >
+                          <AtSign className="w-2.5 h-2.5 text-[#38bdf8]" />
+                          {t.full_name}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+
+              {/* 2. Attendance & Shift Log Summary */}
+              {selectedDayBucket.attendance.length > 0 && (
+                <div className="glass-card rounded-xl p-3 space-y-2">
+                  <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-slate-500 dark:text-[#38bdf8] font-bold">
+                    <span className="flex items-center gap-1">
+                      <Clock className="w-3 h-3" /> Shift Log (09:30 AM – 06:30 PM IST)
+                    </span>
+                    <Link href="/hr" className="text-[#10b981] hover:underline flex items-center gap-0.5">
+                      <span>HR Dossier</span>
+                      <ArrowUpRight className="w-2.5 h-2.5" />
+                    </Link>
+                  </div>
+                  <div className="space-y-1.5">
+                    {selectedDayBucket.attendance.slice(0, 5).map((att) => (
+                      <div key={att.id} className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-slate-800 dark:text-slate-200 truncate">
+                          {att.userName}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold shrink-0 border ${
+                            att.isLate
+                              ? 'bg-amber-500/20 text-amber-800 dark:text-amber-300 border-amber-500/40'
+                              : 'bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 border-emerald-500/40'
+                          }`}
+                        >
+                          {att.checkIn} - {att.isOnline ? 'Online Now' : att.isLate ? 'Late' : att.checkOut}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* 3. Approved / Pending Leaves */}
+              {selectedDayBucket.leaves.map((lv) => (
+                <div key={lv.id} className="glass-card rounded-xl p-3 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Shield className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+                      <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                        {lv.userName}
+                      </span>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[9px] font-mono font-bold uppercase shrink-0 border ${
+                        lv.stageLabel === 'APPROVED'
+                          ? 'bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 border-emerald-500/40'
+                          : 'bg-amber-500/20 text-amber-800 dark:text-amber-300 border-amber-500/40'
+                      }`}
+                    >
+                      {lv.stageLabel}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center justify-between">
+                    <span>{lv.leaveType}</span>
+                    {lv.coverName && (
+                      <span className="font-mono text-[#38bdf8]">Cover: {lv.coverName}</span>
+                    )}
+                  </div>
+                </div>
+              ))}
+
+              {/* 4. Scheduled Meetings */}
+              {selectedDayBucket.meetings.map((mtg) => (
+                <div key={mtg.id} className="glass-card rounded-xl p-3 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-900 dark:text-white truncate flex items-center gap-1.5">
+                      <Briefcase className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />
+                      {mtg.title}
+                    </span>
+                    {mtg.time && (
+                      <span className="text-[10px] font-mono text-[#38bdf8] shrink-0">{mtg.time}</span>
+                    )}
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                    {mtg.projectName}
+                  </div>
+                </div>
+              ))}
+
+              {/* 5. Daily Tasks */}
+              {selectedDayBucket.tasks.map((t) => (
+                <div key={t.id} className="glass-card rounded-xl p-2.5 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <ListTodo className="w-3.5 h-3.5 text-[#10b981] shrink-0" />
+                    <div className="min-w-0">
+                      <div className={`text-xs font-semibold truncate ${t.isCompleted ? 'line-through text-slate-400' : 'text-slate-900 dark:text-white'}`}>
+                        {t.title}
+                      </div>
+                      <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400">{t.userName}</div>
+                    </div>
+                  </div>
+                  <span className="px-1.5 py-0.5 rounded text-[9px] font-mono skeuo-well text-slate-700 dark:text-slate-300 shrink-0">
+                    {t.priority}
+                  </span>
+                </div>
+              ))}
+
+              {selectedDayBucket.totalCount === 0 && (
+                <div className="p-4 rounded-xl skeuo-well text-center space-y-1 text-xs text-slate-500 dark:text-slate-400">
+                  <CheckCircle2 className="w-5 h-5 mx-auto text-[#10b981]" />
+                  <p>No deadlines, shifts, or leaves logged for {formatShortDayHeader(selectedDate)}.</p>
+                </div>
+              )}
+            </div>
+
+            {/* Inline Quick-Add */}
+            {!isQuickAddOpen ? (
+              <button
+                type="button"
+                onClick={() => setIsQuickAddOpen(true)}
+                className="w-full py-2.5 px-3 rounded-xl text-xs font-bold skeuo-well hover:bg-white/75 dark:hover:bg-slate-800/60 text-slate-700 dark:text-[#38bdf8] flex items-center justify-center gap-1.5 transition-all cursor-pointer border border-dashed border-slate-400/40"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add task or meeting on {formatShortDate(selectedDate)}</span>
+              </button>
+            ) : (
+              <form onSubmit={handleQuickAddSubmit} className="p-3 rounded-xl skeuo-well space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="inline-flex p-0.5 rounded-lg glass-pill-nav text-[10px] font-bold">
+                    <button
+                      type="button"
+                      onClick={() => setQuickAddType('task')}
+                      className={`px-2 py-1 rounded-md cursor-pointer ${
+                        quickAddType === 'task'
+                          ? 'bg-white text-[#053229] dark:bg-[#38bdf8]/25 dark:text-white'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      Task
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setQuickAddType('meeting')}
+                      className={`px-2 py-1 rounded-md cursor-pointer ${
+                        quickAddType === 'meeting'
+                          ? 'bg-white text-[#053229] dark:bg-[#38bdf8]/25 dark:text-white'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      Meeting
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsQuickAddOpen(false)}
+                    className="text-[10px] font-mono text-slate-400 hover:text-slate-200 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+
+                <input
+                  type="text"
+                  required
+                  value={quickTitle}
+                  onChange={(e) => setQuickTitle(e.target.value)}
+                  placeholder={quickAddType === 'task' ? 'Task description...' : 'Meeting title...'}
+                  className="w-full px-3 py-1.5 rounded-lg bg-white/80 dark:bg-slate-900/70 border border-slate-300/60 dark:border-slate-400/20 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-[#38bdf8]"
+                />
+
+                {quickAddType === 'task' ? (
+                  <select
+                    value={quickPriority}
+                    onChange={(e) => setQuickPriority(e.target.value as 'Normal' | 'High' | 'Urgent')}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-white/80 dark:bg-slate-900/70 border border-slate-300/60 dark:border-slate-400/20 text-xs text-slate-900 dark:text-white"
+                  >
+                    <option value="Normal">Priority: Normal</option>
+                    <option value="High">Priority: High</option>
+                    <option value="Urgent">Priority: Urgent</option>
+                  </select>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2">
+                    <select
+                      value={quickProjectId}
+                      onChange={(e) => setQuickProjectId(e.target.value)}
+                      className="px-2 py-1.5 rounded-lg bg-white/80 dark:bg-slate-900/70 border border-slate-300/60 dark:border-slate-400/20 text-xs text-slate-900 dark:text-white truncate"
+                    >
+                      {projectsList.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.project_name || p.name || p.id.slice(0, 8)}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      value={quickTime}
+                      onChange={(e) => setQuickTime(e.target.value)}
+                      placeholder="11:00 AM"
+                      className="px-2 py-1.5 rounded-lg bg-white/80 dark:bg-slate-900/70 border border-slate-300/60 dark:border-slate-400/20 text-xs text-slate-900 dark:text-white"
+                    />
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={quickSaving}
+                  className="w-full py-1.5 rounded-lg text-xs font-bold skeuo-btn bg-[#053229] text-white dark:bg-[#38bdf8]/25 dark:border dark:border-[#38bdf8]/40 flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Send className="w-3 h-3" />
+                  <span>{quickSaving ? 'Saving...' : 'Add to Schedule'}</span>
+                </button>
+              </form>
             )}
           </div>
+
+          {/* BOTTOM SECTION: This Week Workload Bar Chart */}
+          <ThisWeekWorkloadChart
+            days={weekDaysInput}
+            onSelectDate={handleSelectDate}
+            subtitle="Studio events across Mon–Sun"
+          />
         </div>
       </div>
     </div>

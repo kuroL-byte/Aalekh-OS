@@ -1,12 +1,14 @@
 'use client';
 
 import React, { useState, useRef, useEffect, Suspense } from 'react';
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { useTheme } from '@/context/ThemeContext';
 import { getISTNow } from '@/lib/shiftGovernance';
+import { isExecutiveRole } from '@/lib/projectAccess';
 import {
   Menu,
-  Search,
   Bell,
   ListTodo,
   CalendarDays,
@@ -14,7 +16,6 @@ import {
   ShieldCheck,
   LogOut,
   ChevronDown,
-  Command,
   Clock,
   Sun,
   Moon,
@@ -25,8 +26,8 @@ import EmployeeNotificationCenter, {
 } from './EmployeeNotificationCenter';
 
 interface EnterpriseHeaderProps {
-  onToggleMobileMenu: () => void;
-  onOpenCommandPalette: () => void;
+  onToggleMobileMenu?: () => void;
+  onOpenCommandPalette?: () => void;
   onOpenLeaveModal: () => void;
   onOpenDailyTasks: () => void;
   notifications: EmployeeLeaveNotification[];
@@ -39,7 +40,6 @@ interface EnterpriseHeaderProps {
 
 export default function EnterpriseHeader({
   onToggleMobileMenu,
-  onOpenCommandPalette,
   onOpenLeaveModal,
   onOpenDailyTasks,
   notifications,
@@ -51,10 +51,31 @@ export default function EnterpriseHeader({
 }: EnterpriseHeaderProps) {
   const { user, signOut } = useAuth();
   const { themeMode, toggleThemeMode, openSettings } = useTheme();
+  const pathname = usePathname();
 
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
   const [isNotificationOpen, setIsNotificationOpen] = useState(false);
+  const [isCompactNavOpen, setIsCompactNavOpen] = useState(false);
   const profileMenuRef = useRef<HTMLDivElement>(null);
+  const compactNavRef = useRef<HTMLDivElement>(null);
+
+  const userDept = (user?.department || '').toLowerCase().trim();
+  const isFinanceDept = userDept === 'finance';
+  const isExec = isExecutiveRole(user?.department, user?.role_title, user?.designation);
+
+  const headerNavPills = [
+    ...(isExec
+      ? [
+          { label: 'Overview', href: '/executive/dashboard' },
+          { label: 'Matrix', href: '/dashboard' },
+        ]
+      : []),
+    { label: 'Site', href: '/site' },
+    { label: 'Arch', href: '/architecture' },
+    { label: 'Proc', href: '/procurement' },
+    { label: 'HR', href: '/hr' },
+    ...(isFinanceDept || isExec ? [{ label: 'Finance', href: '/finance' }] : []),
+  ];
 
   // Live 1-second ticking clock in Indian Standard Time (Asia/Kolkata)
   const [istClock, setIstClock] = useState<string>('');
@@ -69,12 +90,15 @@ export default function EnterpriseHeader({
   }, []);
 
   const unreadCount = notifications.filter((n) => !n.isRead).length;
-  const isDarkGlass = themeMode === 'dark';
+  const isDarkGlass = themeMode === 'midnight-glass';
 
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
       if (profileMenuRef.current && !profileMenuRef.current.contains(e.target as Node)) {
         setIsProfileMenuOpen(false);
+      }
+      if (compactNavRef.current && !compactNavRef.current.contains(e.target as Node)) {
+        setIsCompactNavOpen(false);
       }
     }
     document.addEventListener('mousedown', handleClickOutside);
@@ -82,83 +106,105 @@ export default function EnterpriseHeader({
   }, []);
 
   return (
-    <header className="sticky top-3 z-40 mx-3 mt-3 h-16 rounded-2xl glass-card-static text-[#053229] dark:text-[#E1D4C2] px-3 sm:px-5 flex items-center justify-between gap-3">
-      {/* Left: Mobile hamburger & Global Project Switcher */}
-      <div className="flex items-center gap-2.5">
-        <button
-          type="button"
-          onClick={onToggleMobileMenu}
-          className="md:hidden p-2 rounded-xl skeuo-well text-[#053229] dark:text-[#E1D4C2] hover:opacity-80 cursor-pointer"
-          aria-label="Toggle navigation menu"
-        >
-          <Menu className="w-5 h-5" />
-        </button>
+    <header className="sticky top-3 z-40 mx-3 mt-3 min-h-14 py-2 rounded-2xl glass-card-static text-slate-900 dark:text-slate-100 px-3 sm:px-5 flex items-center justify-between gap-3">
+      {/* Left: Compact Menu, Global Project Switcher & Horizontal Pill Navigation */}
+      <div className="flex items-center gap-2.5 min-w-0">
+        <div className="relative lg:hidden" ref={compactNavRef}>
+          <button
+            type="button"
+            onClick={() => setIsCompactNavOpen((prev) => !prev)}
+            className="p-2 rounded-xl skeuo-well text-slate-700 dark:text-slate-200 hover:opacity-80 cursor-pointer"
+            aria-label="Toggle workspace navigation menu"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+
+          {isCompactNavOpen && (
+            <div className="absolute left-0 top-full mt-2 w-52 glass-panel rounded-2xl shadow-2xl z-50 p-1.5 space-y-1">
+              {headerNavPills.map((pill) => {
+                const active =
+                  pathname === pill.href ||
+                  (pill.href !== '/dashboard' && pathname.startsWith(pill.href));
+                return (
+                  <Link
+                    key={pill.href}
+                    href={pill.href}
+                    onClick={() => setIsCompactNavOpen(false)}
+                    className={`block px-3 py-2 rounded-xl text-xs font-bold transition-colors ${
+                      active
+                        ? 'bg-[#053229] text-white dark:bg-[#38bdf8]/20 dark:text-white'
+                        : 'text-slate-700 dark:text-slate-300 hover:bg-black/5 dark:hover:bg-white/10'
+                    }`}
+                  >
+                    {pill.label}
+                  </Link>
+                );
+              })}
+            </div>
+          )}
+        </div>
 
         <Suspense fallback={null}>
           <GlobalProjectSwitcher />
         </Suspense>
-      </div>
 
-      {/* Center: Recessed Skeuomorphic Ctrl+K Command Palette Trigger */}
-      <div className="flex-1 max-w-md mx-2 hidden sm:block">
-        <button
-          type="button"
-          onClick={onOpenCommandPalette}
-          className="w-full flex items-center justify-between px-3.5 py-1.5 rounded-xl skeuo-well text-[#355E58] dark:text-[#BCDDDC]/75 hover:text-[#053229] dark:hover:text-white transition-all text-xs font-medium cursor-pointer group"
+        {/* Horizontal Glass Pill Nav (RBAC-filtered) */}
+        <nav
+          aria-label="Workspace Switcher"
+          className="hidden lg:flex items-center gap-1 p-1 rounded-full glass-pill-nav"
         >
-          <div className="flex items-center gap-2.5 truncate">
-            <Search className="w-4 h-4 text-[#355E58] dark:text-[#10b981]/80 group-hover:text-[#053229] dark:group-hover:text-[#10b981] transition-colors" />
-            <span className="truncate">Search projects, workspaces &amp; actions...</span>
-          </div>
-          <kbd className="inline-flex items-center gap-0.5 px-2 py-0.5 text-[10px] font-mono font-bold text-[#053229] dark:text-[#E1D4C2] bg-white/85 dark:bg-white/10 border border-[#053229]/10 dark:border-white/15 rounded-md shadow-2xs">
-            <Command className="w-2.5 h-2.5" /> K
-          </kbd>
-        </button>
+          {headerNavPills.map((pill) => {
+            const active =
+              pathname === pill.href ||
+              (pill.href !== '/dashboard' && pathname.startsWith(pill.href));
+            return (
+              <Link
+                key={pill.href}
+                href={pill.href}
+                className={`px-3 py-1 rounded-full text-[11px] font-bold tracking-wide transition-all cursor-pointer ${
+                  active
+                    ? 'bg-white text-[#053229] shadow-sm dark:bg-[#38bdf8]/20 dark:text-white dark:border dark:border-[#38bdf8]/40 dark:shadow-[0_0_14px_rgba(56,189,248,0.28)]'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {pill.label}
+              </Link>
+            );
+          })}
+        </nav>
       </div>
 
-      {/* Live Ticking IST Clock Pill */}
-      <div className="hidden xl:flex items-center gap-2 px-3 py-1.5 rounded-xl skeuo-well font-mono text-xs">
+      {/* Live Ticking Time Only Pill */}
+      <div className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-xl skeuo-well font-mono text-xs shrink-0">
         <Clock className="w-3.5 h-3.5 text-[#10b981] animate-pulse" />
-        <span className="font-bold text-[#053229] dark:text-[#E1D4C2]">
-          {istClock || '09:30:00 AM'} <span className="text-[10px] text-[#10b981]">IST</span>
-        </span>
-        <span className="text-[10px] text-[#355E58]/70 dark:text-[#BCDDDC]/60 border-l border-[#053229]/15 dark:border-white/15 pl-2">
-          09:30 AM – 06:30 PM
+        <span className="font-bold text-slate-800 dark:text-slate-100">
+          {istClock || '09:30:00 AM'} <span className="text-[10px] text-[#38bdf8]">IST</span>
         </span>
       </div>
 
       {/* Right Controls: Theme Switcher, Actions, Notifications & Profile Avatar */}
       <div className="flex items-center gap-1.5 sm:gap-2">
-        {/* Mobile Search Icon */}
-        <button
-          type="button"
-          onClick={onOpenCommandPalette}
-          className="sm:hidden p-2 rounded-xl skeuo-well text-[#053229] dark:text-[#E1D4C2] cursor-pointer"
-          title="Search (Ctrl + K)"
-        >
-          <Search className="w-4 h-4" />
-        </button>
 
-        {/* 1-Click Dark Obsidian Glass / Frosted Pearl Theme Switcher */}
+        {/* 1-Click Midnight Glass / Frosted Light Theme Switcher */}
         <button
           type="button"
           onClick={() => toggleThemeMode()}
           className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer skeuo-btn border transition-all ${
             isDarkGlass
-              ? 'bg-gradient-to-r from-[#053229] to-[#0a4a3c] text-[#E1D4C2] border-[#10b981]/35 shadow-[0_0_16px_rgba(16,185,129,0.22)]'
-              : 'bg-white/85 text-[#053229] border-white hover:bg-white'
+              ? 'bg-gradient-to-r from-[#0f172a] via-[#172554]/80 to-[#064e3b]/70 text-slate-100 border-[#38bdf8]/35 shadow-[0_0_16px_rgba(56,189,248,0.22)]'
+              : 'bg-white/90 text-[#053229] border-white hover:bg-white shadow-xs'
           }`}
-          title={isDarkGlass ? 'Switch to Frosted Studio Pearl Glass' : 'Switch to Dark Obsidian Emerald Glass'}
+          title={isDarkGlass ? 'Switch to Frosted Studio Pearl Light' : 'Switch to Midnight Cobalt & Emerald Glass'}
         >
           {isDarkGlass ? (
             <>
-              <Sun className="w-3.5 h-3.5 text-amber-400" />
-              <span className="hidden lg:inline font-mono text-[11px]">Pearl</span>
+              <Moon className="w-3.5 h-3.5 text-[#38bdf8]" />
+              <span className="hidden lg:inline font-mono text-[11px]">Midnight Glass</span>
             </>
           ) : (
             <>
-              <Moon className="w-3.5 h-3.5 text-[#053229]" />
-              <span className="hidden lg:inline font-mono text-[11px]">Obsidian</span>
+              <Sun className="w-3.5 h-3.5 text-amber-500" />
+              <span className="hidden lg:inline font-mono text-[11px]">Frosted Light</span>
             </>
           )}
         </button>

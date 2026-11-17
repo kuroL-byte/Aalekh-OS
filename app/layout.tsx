@@ -30,8 +30,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" suppressHydrationWarning>
-      <body className={`${geistSans.variable} ${geistMono.variable} antialiased min-h-screen bg-[#eef2f0] dark:bg-[#031410] text-[#053229] dark:text-[#E1D4C2] transition-colors duration-350 ease-[cubic-bezier(0.22,1,0.36,1)]`}>
+    <html lang="en" data-theme="midnight-glass" className="dark" suppressHydrationWarning>
+      <body className={`${geistSans.variable} ${geistMono.variable} antialiased min-h-screen bg-[#eef2f6] dark:bg-[#040711] text-[#053229] dark:text-slate-100 transition-colors duration-350 ease-[cubic-bezier(0.22,1,0.36,1)]`}>
         <AuthProvider>
           <ThemeProvider>
             <RouteGuard>

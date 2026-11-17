@@ -4,6 +4,7 @@ import React, { useEffect } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useAuth, getDepartmentHome } from '@/context/AuthContext';
 import { isRouteAllowed } from '@/lib/rolePermissions';
+import { isExecutiveRole } from '@/lib/projectAccess';
 import { studioToast } from '@/lib/toast';
 import PresenceGuardModal from '@/components/PresenceGuardModal';
 
@@ -33,12 +34,13 @@ export default function RouteGuard({ children }: { children: React.ReactNode }) 
         return;
       }
 
-      const allowed = isRouteAllowed(pathname, user.department as any);
+      const isExec = isExecutiveRole(user.department, user.role_title, user.designation);
+      const allowed = isExec || isRouteAllowed(pathname, user.department as any);
       if (!allowed) {
         studioToast.error(
           'Access Restricted',
           pathname.startsWith('/finance')
-            ? 'Finance Dashboard is restricted exclusively to the Finance Department.'
+            ? 'Finance Dashboard is restricted to Executive Leadership and the Finance Department.'
             : 'CEO Master Dashboard is restricted exclusively to Executive Leadership.'
         );
         router.replace(targetHome);
@@ -65,7 +67,8 @@ export default function RouteGuard({ children }: { children: React.ReactNode }) 
     return null;
   }
 
-  if (user && !isRouteAllowed(pathname, user.department as any)) {
+  const isExec = user ? isExecutiveRole(user.department, user.role_title, user.designation) : false;
+  if (user && !isExec && !isRouteAllowed(pathname, user.department as any)) {
     return null;
   }
 

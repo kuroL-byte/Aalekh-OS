@@ -1370,20 +1370,20 @@ export default function PeopleAndHRHub() {
         </div>
       </div>
 
-      {/* Recessed Skeuomorphic Tabs Track */}
-      <div className="skeuo-well p-1.5 rounded-2xl flex items-center gap-2 overflow-x-auto">
+      {/* Frosted Pill Nav Tabs Track */}
+      <div className="glass-pill-nav p-1.5 rounded-2xl flex items-center gap-2 overflow-x-auto">
         <button
           onClick={() => setActiveTab('attendance')}
           className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${
             activeTab === 'attendance'
-              ? 'bg-[#053229] text-[#E1D4C2] dark:bg-[#10b981] dark:text-[#031410] skeuo-btn'
-              : 'text-[#355E58] dark:text-[#BCDDDC]/80 hover:text-[#053229] dark:hover:text-white hover:bg-white/50 dark:hover:bg-white/5'
+              ? 'bg-white text-[#053229] shadow-sm dark:bg-[#38bdf8]/20 dark:text-white dark:border dark:border-[#38bdf8]/40 dark:shadow-[0_0_16px_rgba(56,189,248,0.28)]'
+              : 'text-slate-600 dark:text-slate-300/80 hover:text-slate-900 dark:hover:text-white hover:bg-white/50 dark:hover:bg-white/5'
           }`}
         >
           <CalendarDays className="w-3.5 h-3.5 text-[#10b981]" />
           <span>Member Attendance {activeTab === 'attendance' ? '(Active)' : ''}</span>
-          <span className="ml-1 px-1.5 py-0.2 rounded-full text-[9px] font-mono font-bold bg-emerald-500/20 text-emerald-700 dark:text-emerald-200 border border-emerald-500/30 flex items-center gap-1">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+          <span className="ml-1 px-1.5 py-0.2 rounded-full text-[9px] font-mono font-bold bg-[#10b981]/20 text-emerald-700 dark:text-emerald-200 border border-[#10b981]/30 flex items-center gap-1">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#10b981] animate-pulse" />
             Live Log
           </span>
         </button>
@@ -1392,8 +1392,8 @@ export default function PeopleAndHRHub() {
           onClick={() => setActiveTab('directory')}
           className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${
             activeTab === 'directory'
-              ? 'bg-[#053229] text-[#E1D4C2] dark:bg-[#10b981] dark:text-[#031410] skeuo-btn'
-              : 'text-[#355E58] dark:text-[#BCDDDC]/80 hover:text-[#053229] dark:hover:text-white hover:bg-white/50 dark:hover:bg-white/5'
+              ? 'bg-white text-[#053229] shadow-sm dark:bg-[#38bdf8]/20 dark:text-white dark:border dark:border-[#38bdf8]/40 dark:shadow-[0_0_16px_rgba(56,189,248,0.28)]'
+              : 'text-slate-600 dark:text-slate-300/80 hover:text-slate-900 dark:hover:text-white hover:bg-white/50 dark:hover:bg-white/5'
           }`}
         >
           <Users2 className="w-3.5 h-3.5" />
@@ -1404,8 +1404,8 @@ export default function PeopleAndHRHub() {
           onClick={() => setActiveTab('leaves')}
           className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
             activeTab === 'leaves'
-              ? 'bg-[#053229] text-[#E1D4C2] dark:bg-[#10b981] dark:text-[#031410] skeuo-btn'
-              : 'text-[#355E58] dark:text-[#BCDDDC]/80 hover:text-[#053229] dark:hover:text-white hover:bg-white/50 dark:hover:bg-white/5'
+              ? 'bg-white text-[#053229] shadow-sm dark:bg-[#38bdf8]/20 dark:text-white dark:border dark:border-[#38bdf8]/40 dark:shadow-[0_0_16px_rgba(56,189,248,0.28)]'
+              : 'text-slate-600 dark:text-slate-300/80 hover:text-slate-900 dark:hover:text-white hover:bg-white/50 dark:hover:bg-white/5'
           }`}
         >
           <CalendarDays className="w-3.5 h-3.5" />
@@ -1416,8 +1416,8 @@ export default function PeopleAndHRHub() {
           onClick={() => setActiveTab('projects')}
           className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${
             activeTab === 'projects'
-              ? 'bg-[#053229] text-[#E1D4C2] dark:bg-[#10b981] dark:text-[#031410] skeuo-btn'
-              : 'text-[#355E58] dark:text-[#BCDDDC]/80 hover:text-[#053229] dark:hover:text-white hover:bg-white/50 dark:hover:bg-white/5'
+              ? 'bg-white text-[#053229] shadow-sm dark:bg-[#38bdf8]/20 dark:text-white dark:border dark:border-[#38bdf8]/40 dark:shadow-[0_0_16px_rgba(56,189,248,0.28)]'
+              : 'text-slate-600 dark:text-slate-300/80 hover:text-slate-900 dark:hover:text-white hover:bg-white/50 dark:hover:bg-white/5'
           }`}
         >
           <FolderKanban className="w-3.5 h-3.5 text-[#10b981]" />
@@ -1428,8 +1428,8 @@ export default function PeopleAndHRHub() {
           onClick={() => setActiveTab('meetings')}
           className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
             activeTab === 'meetings'
-              ? 'bg-[#053229] text-[#E1D4C2] dark:bg-[#10b981] dark:text-[#031410] skeuo-btn'
-              : 'text-[#355E58] dark:text-[#BCDDDC]/80 hover:text-[#053229] dark:hover:text-white hover:bg-white/50 dark:hover:bg-white/5'
+              ? 'bg-white text-[#053229] shadow-sm dark:bg-[#38bdf8]/20 dark:text-white dark:border dark:border-[#38bdf8]/40 dark:shadow-[0_0_16px_rgba(56,189,248,0.28)]'
+              : 'text-slate-600 dark:text-slate-300/80 hover:text-slate-900 dark:hover:text-white hover:bg-white/50 dark:hover:bg-white/5'
           }`}
         >
           <Calendar className="w-3.5 h-3.5" />

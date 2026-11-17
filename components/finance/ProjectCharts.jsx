@@ -3,8 +3,9 @@
 import { useMemo, useState, useEffect } from 'react';
 import {
   ResponsiveContainer,
-  BarChart,
+  ComposedChart,
   Bar,
+  Line,
   AreaChart,
   Area,
   XAxis,
@@ -13,7 +14,7 @@ import {
   Tooltip,
 } from 'recharts';
 import { formatCurrency } from '@/lib/finance/finance';
-import { AlertCircle, CheckCircle2, BarChart3, TrendingUp } from 'lucide-react';
+import { AlertCircle, CheckCircle2, BarChart3, TrendingUp, Flame } from 'lucide-react';
 
 // ============================================================================
 // TRANSLUCENT GLASS TOOLTIP FOR RECHARTS (V32 / Skeuomorphic Style)
@@ -49,7 +50,7 @@ function GlassChartTooltip({ active, payload, label }) {
 }
 
 // ============================================================================
-// RECHARTS VERTICAL BAR CHART (Rounded Tops [8,8,2,2] + Emerald/Amber Gradients)
+// RECHARTS COMPOSED BAR + TREND LINE CHART (Cyan-Emerald Gradients)
 // ============================================================================
 export function ProjectFinancialBarChart({ projects = [] }) {
   const [mounted, setMounted] = useState(false);
@@ -62,6 +63,7 @@ export function ProjectFinancialBarChart({ projects = [] }) {
       const mat = Number(p.material) || 0;
       const lab = Number(p.labour) || 0;
       const inc = Number(p.income) || 0;
+      const exp = mat + lab;
       const shortName =
         (p.name || p.code || 'Project').length > 14
           ? `${(p.name || p.code || 'Project').slice(0, 12)}…`
@@ -70,7 +72,8 @@ export function ProjectFinancialBarChart({ projects = [] }) {
         name: shortName,
         fullName: p.name || p.code || 'Project',
         Income: inc,
-        Expense: mat + lab,
+        Expense: exp,
+        NetMargin: Math.max(0, inc - exp),
       };
     });
   }, [projects]);
@@ -79,28 +82,32 @@ export function ProjectFinancialBarChart({ projects = [] }) {
 
   return (
     <div className="glass-card rounded-2xl p-5 space-y-4">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-[#053229]/10 dark:border-white/10">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-300/60 dark:border-slate-400/15">
         <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#053229] to-[#10b981] text-white flex items-center justify-center skeuo-btn">
+          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#2563eb] via-[#38bdf8] to-[#10b981] text-white flex items-center justify-center skeuo-btn shadow-[0_0_14px_rgba(56,189,248,0.28)]">
             <BarChart3 className="w-4 h-4" />
           </div>
           <div>
-            <h3 className="text-sm font-bold text-[#053229] dark:text-white">
-              Commission Inflow vs. Burn Comparison
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              Commission Inflow, Burn &amp; Net Margin Trend
             </h3>
-            <p className="text-[11px] text-[#355E58] dark:text-[#BCDDDC]/70 font-mono">
-              Emerald Income vs. Warm Amber Material &amp; Labour Spend
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
+              Cyan-Emerald Income vs. Spend Bars with Net Margin Trend Overlay
             </p>
           </div>
         </div>
         <div className="flex items-center gap-3 text-[11px] font-mono">
-          <span className="flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400 font-bold">
-            <span className="w-2.5 h-2.5 rounded-sm bg-[#10b981]" />
+          <span className="flex items-center gap-1.5 text-sky-700 dark:text-[#38bdf8] font-bold">
+            <span className="w-2.5 h-2.5 rounded-sm bg-gradient-to-b from-[#38bdf8] to-[#10b981]" />
             Income
           </span>
           <span className="flex items-center gap-1.5 text-amber-700 dark:text-amber-400 font-bold">
             <span className="w-2.5 h-2.5 rounded-sm bg-[#f59e0b]" />
             Expense
+          </span>
+          <span className="flex items-center gap-1.5 text-emerald-700 dark:text-[#10b981] font-bold">
+            <span className="w-3 h-0.5 bg-[#38bdf8]" />
+            Net Margin
           </span>
         </div>
       </div>
@@ -108,50 +115,59 @@ export function ProjectFinancialBarChart({ projects = [] }) {
       <div className="w-full h-64">
         {mounted && (
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={chartData} margin={{ top: 10, right: 12, left: 4, bottom: 0 }} barGap={6}>
+            <ComposedChart data={chartData} margin={{ top: 10, right: 12, left: 4, bottom: 0 }} barGap={6}>
               <defs>
-                <linearGradient id="emeraldBarGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#10b981" stopOpacity={0.98} />
-                  <stop offset="100%" stopColor="#059669" stopOpacity={0.35} />
+                <linearGradient id="cyanEmeraldBarGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#38bdf8" stopOpacity={0.95} />
+                  <stop offset="100%" stopColor="#10b981" stopOpacity={0.38} />
                 </linearGradient>
                 <linearGradient id="amberBarGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#f59e0b" stopOpacity={0.95} />
-                  <stop offset="100%" stopColor="#d97706" stopOpacity={0.35} />
+                  <stop offset="0%" stopColor="#f59e0b" stopOpacity={0.92} />
+                  <stop offset="100%" stopColor="#d97706" stopOpacity={0.32} />
                 </linearGradient>
               </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="rgba(114, 176, 171, 0.16)" vertical={false} />
+              <CartesianGrid strokeDasharray="3 3" stroke="rgba(148, 163, 184, 0.1)" vertical={false} />
               <XAxis
                 dataKey="name"
-                tick={{ fontSize: 11, fill: '#72B0AB' }}
+                tick={{ fontSize: 11, fill: '#94a3b8' }}
                 axisLine={false}
                 tickLine={false}
               />
               <YAxis
                 tickFormatter={(v) => (v >= 100000 ? `₹${(v / 100000).toFixed(0)}L` : `₹${v}`)}
-                tick={{ fontSize: 10, fill: '#72B0AB' }}
+                tick={{ fontSize: 10, fill: '#94a3b8' }}
                 axisLine={false}
                 tickLine={false}
                 width={56}
               />
               <Tooltip
-                cursor={{ fill: 'rgba(16, 185, 129, 0.08)' }}
+                cursor={{ fill: 'rgba(56, 189, 248, 0.08)' }}
                 content={<GlassChartTooltip />}
               />
               <Bar
                 dataKey="Income"
                 name="Income"
-                fill="url(#emeraldBarGrad)"
+                fill="url(#cyanEmeraldBarGrad)"
                 radius={[8, 8, 2, 2]}
-                maxBarSize={32}
+                maxBarSize={30}
               />
               <Bar
                 dataKey="Expense"
                 name="Expense"
                 fill="url(#amberBarGrad)"
                 radius={[8, 8, 2, 2]}
-                maxBarSize={32}
+                maxBarSize={30}
               />
-            </BarChart>
+              <Line
+                type="monotone"
+                dataKey="NetMargin"
+                name="Net Margin"
+                stroke="#38bdf8"
+                strokeWidth={2.5}
+                dot={{ r: 3.5, fill: '#38bdf8', strokeWidth: 2, stroke: '#040711' }}
+                activeDot={{ r: 5, fill: '#10b981' }}
+              />
+            </ComposedChart>
           </ResponsiveContainer>
         )}
       </div>
@@ -184,27 +200,27 @@ export function PortfolioCashflowAreaChart({ projectsList = [] }) {
 
   return (
     <div className="glass-card rounded-2xl p-5 space-y-4">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-[#053229]/10 dark:border-white/10">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-300/60 dark:border-slate-400/15">
         <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#053229] to-[#0d9488] text-white flex items-center justify-center skeuo-btn">
-            <TrendingUp className="w-4 h-4 text-emerald-300" />
+          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#2563eb] via-[#38bdf8] to-[#10b981] text-white flex items-center justify-center skeuo-btn shadow-[0_0_14px_rgba(56,189,248,0.28)]">
+            <TrendingUp className="w-4 h-4 text-white" />
           </div>
           <div>
-            <h3 className="text-sm font-bold text-[#053229] dark:text-white">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
               Portfolio Cashflow &amp; Burn Telemetry
             </h3>
-            <p className="text-[11px] text-[#355E58] dark:text-[#BCDDDC]/70 font-mono">
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
               Multi-project spline trend across active commissions
             </p>
           </div>
         </div>
         <div className="flex items-center gap-3 text-[11px] font-mono">
-          <span className="flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400 font-bold">
-            <span className="w-2.5 h-2.5 rounded-full bg-[#10b981]" />
+          <span className="flex items-center gap-1.5 text-sky-700 dark:text-[#38bdf8] font-bold">
+            <span className="w-2.5 h-2.5 rounded-full bg-[#38bdf8]" />
             Income
           </span>
-          <span className="flex items-center gap-1.5 text-amber-700 dark:text-amber-400 font-bold">
-            <span className="w-2.5 h-2.5 rounded-full bg-[#f59e0b]" />
+          <span className="flex items-center gap-1.5 text-emerald-700 dark:text-[#10b981] font-bold">
+            <span className="w-2.5 h-2.5 rounded-full bg-[#10b981]" />
             Burn
           </span>
         </div>
@@ -215,25 +231,25 @@ export function PortfolioCashflowAreaChart({ projectsList = [] }) {
           <ResponsiveContainer width="100%" height="100%">
             <AreaChart data={splineData} margin={{ top: 10, right: 12, left: 4, bottom: 0 }}>
               <defs>
+                <linearGradient id="areaCyanGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#38bdf8" stopOpacity={0.5} />
+                  <stop offset="95%" stopColor="#38bdf8" stopOpacity={0.02} />
+                </linearGradient>
                 <linearGradient id="areaEmeraldGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#10b981" stopOpacity={0.5} />
+                  <stop offset="5%" stopColor="#10b981" stopOpacity={0.45} />
                   <stop offset="95%" stopColor="#10b981" stopOpacity={0.02} />
                 </linearGradient>
-                <linearGradient id="areaAmberGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#f59e0b" stopOpacity={0.45} />
-                  <stop offset="95%" stopColor="#f59e0b" stopOpacity={0.02} />
-                </linearGradient>
               </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="rgba(114, 176, 171, 0.16)" vertical={false} />
+              <CartesianGrid strokeDasharray="3 3" stroke="rgba(148, 163, 184, 0.1)" vertical={false} />
               <XAxis
                 dataKey="label"
-                tick={{ fontSize: 11, fill: '#72B0AB' }}
+                tick={{ fontSize: 11, fill: '#94a3b8' }}
                 axisLine={false}
                 tickLine={false}
               />
               <YAxis
                 tickFormatter={(v) => (v >= 100000 ? `₹${(v / 100000).toFixed(0)}L` : `₹${v}`)}
-                tick={{ fontSize: 10, fill: '#72B0AB' }}
+                tick={{ fontSize: 10, fill: '#94a3b8' }}
                 axisLine={false}
                 tickLine={false}
                 width={56}
@@ -243,23 +259,139 @@ export function PortfolioCashflowAreaChart({ projectsList = [] }) {
                 type="monotone"
                 dataKey="Income"
                 name="Income"
-                stroke="#10b981"
+                stroke="#38bdf8"
                 strokeWidth={2.5}
                 fillOpacity={1}
-                fill="url(#areaEmeraldGrad)"
+                fill="url(#areaCyanGrad)"
               />
               <Area
                 type="monotone"
                 dataKey="Burn"
                 name="Burn"
-                stroke="#f59e0b"
+                stroke="#10b981"
                 strokeWidth={2.5}
                 fillOpacity={1}
-                fill="url(#areaAmberGrad)"
+                fill="url(#areaEmeraldGrad)"
               />
             </AreaChart>
           </ResponsiveContainer>
         )}
+      </div>
+    </div>
+  );
+}
+
+// ============================================================================
+// BUDGET ALLOCATION BURN COHORT MATRIX (Translucent Cobalt-Cyan Heatmap Grid)
+// ============================================================================
+export function BudgetCohortMatrix({ projectsList = [], budgetIncomes = [], budgetExpenses = [] }) {
+  const rows = useMemo(() => {
+    const projectRows = (projectsList || []).slice(0, 5).map((p) => {
+      const inc = Number(p.income) || 0;
+      const mat = Number(p.material) || 0;
+      const lab = Number(p.labour) || 0;
+      const exp = mat + lab || Number(p.expense) || 0;
+      const base = Math.max(inc, exp, 1);
+
+      const matPct = Math.min(100, Math.round((mat / base) * 100));
+      const labPct = Math.min(100, Math.round((lab / base) * 100));
+      const burnPct = Math.min(100, Math.round((exp / base) * 100));
+      const reservePct = Math.max(0, Math.min(100, Math.round(((inc - exp) / base) * 100)));
+
+      return {
+        id: p.id || p.code || p.name,
+        label: p.name || p.code || 'Commission',
+        cells: [
+          { key: 'Material', pct: matPct },
+          { key: 'Labour', pct: labPct },
+          { key: 'Total Burn', pct: burnPct },
+          { key: 'Margin', pct: reservePct },
+        ],
+      };
+    });
+
+    if (projectRows.length > 0) return projectRows;
+
+    const totalInc = (budgetIncomes || []).reduce((s, r) => s + (Number(r.amount) || 0), 0);
+    const totalExp = (budgetExpenses || []).reduce(
+      (s, g) => s + (g.items || []).reduce((gs, i) => gs + (Number(i.amount) || 0), 0),
+      0
+    );
+    const denom = Math.max(totalInc, totalExp, 1);
+    const burnRatio = Math.min(100, Math.round((totalExp / denom) * 100));
+    const marginRatio = Math.max(0, 100 - burnRatio);
+
+    return [
+      {
+        id: 'studio-budget',
+        label: 'Studio Master Budget',
+        cells: [
+          { key: 'Inflow Share', pct: Math.min(100, Math.round((totalInc / denom) * 100)) },
+          { key: 'Outflow Share', pct: burnRatio },
+          { key: 'Net Burn', pct: burnRatio },
+          { key: 'Retained', pct: marginRatio },
+        ],
+      },
+    ];
+  }, [projectsList, budgetIncomes, budgetExpenses]);
+
+  if (rows.length === 0) return null;
+
+  return (
+    <div className="glass-card-static rounded-2xl p-5 space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-300/60 dark:border-slate-400/15">
+        <div className="flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-xl bg-[#38bdf8]/15 border border-[#38bdf8]/35 text-[#0284c7] dark:text-[#38bdf8] flex items-center justify-center">
+            <Flame className="w-4 h-4" />
+          </div>
+          <div>
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              Budget Allocation Burn Cohort Matrix
+            </h3>
+            <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+              Cell opacity scales dynamically with live utilization &amp; retained margin intensity
+            </p>
+          </div>
+        </div>
+        <span className="text-[10px] font-mono uppercase tracking-wider px-2.5 py-1 rounded-full skeuo-well text-slate-600 dark:text-[#38bdf8]">
+          {rows.length} Active Cohorts
+        </span>
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full text-left border-separate border-spacing-1.5 text-xs">
+          <thead>
+            <tr className="text-[10px] font-mono uppercase text-slate-500 dark:text-slate-400">
+              <th className="py-1.5 px-2.5">Commission / Cohort</th>
+              {rows[0].cells.map((c) => (
+                <th key={c.key} className="py-1.5 px-2.5 text-center">
+                  {c.key}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.id}>
+                <td className="py-2 px-3 rounded-xl skeuo-well font-bold text-slate-800 dark:text-slate-100 truncate max-w-[200px]">
+                  {r.label}
+                </td>
+                {r.cells.map((cell) => {
+                  const alpha = Number((0.12 + (cell.pct / 100) * 0.58).toFixed(2));
+                  return (
+                    <td
+                      key={cell.key}
+                      className="cohort-cell py-2 px-3 rounded-xl text-center font-mono font-black text-slate-900 dark:text-white border border-[#38bdf8]/20"
+                      style={{ '--cohort-alpha': alpha }}
+                    >
+                      {cell.pct}%
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
     </div>
   );

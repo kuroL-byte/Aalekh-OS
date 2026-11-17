@@ -5,7 +5,6 @@ import { usePathname } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { createClient } from '@/lib/supabaseClient';
 import { studioToast } from '@/lib/toast';
-import EnterpriseSidebar from './EnterpriseSidebar';
 import EnterpriseHeader from './EnterpriseHeader';
 import CommandPalette from './CommandPalette';
 import ApplyLeaveModal from './ApplyLeaveModal';
@@ -22,16 +21,10 @@ interface EnterpriseAppShellProps {
   children: React.ReactNode;
 }
 
-const STORAGE_KEY_SIDEBAR_COLLAPSED = 'archemist_sidebar_collapsed';
-
 export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps) {
   const pathname = usePathname();
   const { user, loading } = useAuth();
   const supabase = createClient();
-
-  // Collapsible sidebar state (persisted in localStorage)
-  const [isCollapsed, setIsCollapsed] = useState<boolean>(false);
-  const [isMobileOpen, setIsMobileOpen] = useState<boolean>(false);
 
   // Command palette state
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState<boolean>(false);
@@ -51,30 +44,6 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
 
   // Notifications state
   const [notifications, setNotifications] = useState<EmployeeLeaveNotification[]>([]);
-
-  // Initialize sidebar collapsed state from localStorage
-  useEffect(() => {
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY_SIDEBAR_COLLAPSED);
-      if (stored !== null) {
-        setIsCollapsed(stored === 'true');
-      }
-    } catch {
-      // ignore
-    }
-  }, []);
-
-  const handleToggleCollapse = () => {
-    setIsCollapsed((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem(STORAGE_KEY_SIDEBAR_COLLAPSED, String(next));
-      } catch {
-        // ignore
-      }
-      return next;
-    });
-  };
 
   // Global Ctrl + K / Cmd + K keyboard shortcut
   useEffect(() => {
@@ -251,31 +220,35 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
   const activeDailyTasksCount = dailyTasks.filter((t) => !t.is_completed).length;
 
   return (
-    <div className="min-h-screen bg-[#eef2f0] dark:bg-[#031410] flex flex-col antialiased relative overflow-x-clip transition-colors duration-350 ease-[cubic-bezier(0.22,1,0.36,1)]">
-      {/* Ambient Mesh Glow Orbs Behind Workspace */}
+    <div className="min-h-screen bg-[var(--bg-canvas)] flex flex-col antialiased relative overflow-x-clip transition-colors duration-350 ease-[cubic-bezier(0.22,1,0.36,1)]">
+      {/* Ambient Radial Spotlight & Midnight Cobalt / Emerald Mesh Glow Layer */}
       <div className="fixed inset-0 pointer-events-none overflow-hidden z-0" aria-hidden="true">
-        {/* Orb 1: Deep Pine / Forest Architectural Wash */}
         <div
-          className="ambient-orb absolute -top-32 -left-24 w-[520px] h-[520px] rounded-full opacity-35 dark:opacity-80"
+          className="absolute inset-0"
+          style={{ background: 'var(--bg-spotlight)' }}
+        />
+        {/* Royal Blue Spotlight Ambient Glow */}
+        <div
+          className="ambient-orb absolute -top-36 -left-24 w-[540px] h-[540px] rounded-full opacity-20 dark:opacity-45"
           style={{
-            background: 'radial-gradient(circle, #053229 0%, transparent 72%)',
+            background: 'radial-gradient(circle, rgba(37, 99, 235, 0.38) 0%, transparent 72%)',
             filter: 'blur(120px)',
           }}
         />
-        {/* Orb 2: Vivid Emerald Atmospheric Glow (18% opacity in Dark Obsidian Glass) */}
+        {/* Electric Sky / Cyan Highlight Glow */}
         <div
-          className="ambient-orb absolute top-1/4 -right-24 w-[540px] h-[540px] rounded-full opacity-20 dark:opacity-[0.18]"
+          className="ambient-orb absolute top-1/4 -right-24 w-[520px] h-[520px] rounded-full opacity-15 dark:opacity-30"
           style={{
-            background: 'radial-gradient(circle, #10b981 0%, transparent 72%)',
+            background: 'radial-gradient(circle, rgba(56, 189, 248, 0.30) 0%, transparent 72%)',
             filter: 'blur(120px)',
             animationDelay: '-6s',
           }}
         />
-        {/* Orb 3: Warm Amber Studio Glow (10% opacity) */}
+        {/* Studio Emerald Ambient Glow */}
         <div
-          className="ambient-orb absolute -bottom-32 left-1/3 w-[500px] h-[500px] rounded-full opacity-15 dark:opacity-[0.10]"
+          className="ambient-orb absolute -bottom-32 left-1/3 w-[500px] h-[500px] rounded-full opacity-15 dark:opacity-25"
           style={{
-            background: 'radial-gradient(circle, #f59e0b 0%, transparent 72%)',
+            background: 'radial-gradient(circle, rgba(16, 185, 129, 0.28) 0%, transparent 72%)',
             filter: 'blur(120px)',
             animationDelay: '-12s',
           }}
@@ -283,21 +256,10 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
       </div>
 
       <div className="flex flex-1 relative z-10">
-        {/* Floating Frosted-Glass Dock Sidebar */}
-        <EnterpriseSidebar
-          isCollapsed={isCollapsed}
-          onToggleCollapse={handleToggleCollapse}
-          isMobileOpen={isMobileOpen}
-          onCloseMobile={() => setIsMobileOpen(false)}
-          activeTaskCount={activeDailyTasksCount}
-          unreadNotificationCount={notifications.filter((n) => !n.isRead).length}
-        />
-
-        {/* Main Content Area */}
+        {/* Main Content Area (Full Width — No Left Side Panel) */}
         <div className="flex-1 flex flex-col min-w-0">
           {/* Floating Glass Top Bar */}
           <EnterpriseHeader
-            onToggleMobileMenu={() => setIsMobileOpen(true)}
             onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
             onOpenLeaveModal={() => handleOpenLeaveModal('history')}
             onOpenDailyTasks={() => setIsDailyTasksOpen(true)}

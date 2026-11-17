@@ -80,9 +80,9 @@ export default function ThemeSettingsModal() {
   };
 
   const handleResetDefaults = () => {
-    setSelectedMode('light');
+    setSelectedMode('midnight-glass');
     setSelectedColor('classic');
-    previewTheme('light', 'classic');
+    previewTheme('midnight-glass', 'classic');
   };
 
   return (
@@ -132,14 +132,42 @@ export default function ThemeSettingsModal() {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              {/* Light Mode Card */}
+              {/* Midnight Cobalt & Emerald Glass Card */}
               <button
                 type="button"
-                onClick={() => handleSelectMode('light')}
+                onClick={() => handleSelectMode('midnight-glass')}
                 className={`p-4 rounded-2xl border text-left transition-all cursor-pointer flex items-start gap-3.5 relative ${
-                  selectedMode === 'light'
-                    ? 'bg-[#FAF8F5] border-[#053229] shadow-md ring-2 ring-[#053229]'
-                    : 'bg-white hover:bg-[#FAF8F5] border-[#A78D78]/30 hover:border-[#A78D78]'
+                  selectedMode === 'midnight-glass'
+                    ? 'bg-[#081024] border-[#38bdf8] shadow-[0_0_20px_rgba(56,189,248,0.22)] ring-2 ring-[#38bdf8] text-[#f1f5f9]'
+                    : 'bg-white dark:bg-slate-900/60 hover:bg-slate-50 border-[#A78D78]/30 hover:border-[#38bdf8]/50'
+                }`}
+              >
+                <div className="p-2.5 rounded-xl bg-sky-500/20 text-sky-300 border border-sky-400/40 shrink-0">
+                  <Moon className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-xs text-slate-900 dark:text-white">Midnight Cobalt Glass</span>
+                    {selectedMode === 'midnight-glass' && (
+                      <span className="px-1.5 py-0.2 rounded-md bg-[#38bdf8] text-[#040711] text-[9px] font-mono font-bold">
+                        Active
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-[#355E58] dark:text-[#94a3b8] mt-1 leading-relaxed">
+                    Deep midnight canvas (#040711), cobalt-emerald spotlight blur &amp; glowing cyan data surfaces.
+                  </p>
+                </div>
+              </button>
+
+              {/* Frosted Pearl Light Card */}
+              <button
+                type="button"
+                onClick={() => handleSelectMode('frosted-light')}
+                className={`p-4 rounded-2xl border text-left transition-all cursor-pointer flex items-start gap-3.5 relative ${
+                  selectedMode === 'frosted-light'
+                    ? 'bg-[#eef2f6] border-[#053229] shadow-md ring-2 ring-[#053229] text-[#053229]'
+                    : 'bg-white dark:bg-slate-900/60 hover:bg-[#FAF8F5] border-[#A78D78]/30 hover:border-[#A78D78]'
                 }`}
               >
                 <div className="p-2.5 rounded-xl bg-amber-100 text-amber-900 border border-amber-300 shrink-0">
@@ -147,43 +175,15 @@ export default function ThemeSettingsModal() {
                 </div>
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="font-bold text-xs text-[#053229]">Daylight Studio</span>
-                    {selectedMode === 'light' && (
+                    <span className="font-bold text-xs text-slate-900 dark:text-white">Frosted Studio Pearl</span>
+                    {selectedMode === 'frosted-light' && (
                       <span className="px-1.5 py-0.2 rounded-md bg-[#053229] text-[#E1D4C2] text-[9px] font-mono font-bold">
-                        Selected
+                        Active
                       </span>
                     )}
                   </div>
-                  <p className="text-[11px] text-[#355E58] mt-1 leading-relaxed">
-                    Crisp ivory surfaces, warm sandstone tones, and high legibility for day drafting.
-                  </p>
-                </div>
-              </button>
-
-              {/* Dark Mode Card */}
-              <button
-                type="button"
-                onClick={() => handleSelectMode('dark')}
-                className={`p-4 rounded-2xl border text-left transition-all cursor-pointer flex items-start gap-3.5 relative ${
-                  selectedMode === 'dark'
-                    ? 'bg-[#0f1715] border-[#72B0AB] shadow-md ring-2 ring-[#72B0AB] text-[#E1D4C2]'
-                    : 'bg-white hover:bg-zinc-50 border-[#A78D78]/30 hover:border-[#A78D78]'
-                }`}
-              >
-                <div className="p-2.5 rounded-xl bg-purple-900/40 text-purple-200 border border-purple-700/50 shrink-0">
-                  <Moon className="w-5 h-5" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-bold text-xs text-[#053229] dark:text-[#E1D4C2]">Obsidian Atelier</span>
-                    {selectedMode === 'dark' && (
-                      <span className="px-1.5 py-0.2 rounded-md bg-[#72B0AB] text-[#053229] text-[9px] font-mono font-bold">
-                        Selected
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-[11px] text-[#355E58] dark:text-[#BCDDDC] mt-1 leading-relaxed">
-                    Deep charcoal pine and muted contrast designed for nocturnal project reviews.
+                  <p className="text-[11px] text-[#355E58] dark:text-[#94a3b8] mt-1 leading-relaxed">
+                    Warm architectural stone canvas, frosted white glass &amp; crisp tactile skeuomorphic depth.
                   </p>
                 </div>
               </button>
@@ -267,9 +267,9 @@ export default function ThemeSettingsModal() {
 
             <div
               className={`p-4 rounded-2xl border transition-all duration-300 space-y-3 ${
-                selectedMode === 'dark'
-                  ? 'bg-[#0f1715] text-[#f1f5f4] border-[#72B0AB]/30'
-                  : 'bg-[#FAF8F5] text-[#053229] border-[#A78D78]/30'
+                selectedMode === 'midnight-glass'
+                  ? 'bg-[#040711] text-[#f1f5f9] border-[#38bdf8]/30'
+                  : 'bg-[#eef2f6] text-[#053229] border-[#A78D78]/30'
               }`}
             >
               <div className="flex items-center justify-between pb-2 border-b border-black/10 dark:border-white/10">

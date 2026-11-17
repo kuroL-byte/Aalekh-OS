@@ -212,7 +212,7 @@ export default function CommandPalette({
           onClose();
         },
       },
-      ...((user?.department || '').toLowerCase().trim() === 'finance'
+      ...((user?.department || '').toLowerCase().trim() === 'finance' || isExec
         ? [
             {
               id: 'nav-finance',

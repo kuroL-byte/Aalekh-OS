@@ -13,6 +13,10 @@ import {
   normalizeCeoPriority,
   sortProjectsClickUpStyle,
 } from '@/lib/ceoNotifications';
+import StudioExecutionFunnel, {
+  FunnelStageKey,
+  resolveProjectStageTier,
+} from '@/components/StudioExecutionFunnel';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -71,6 +75,7 @@ export default function ExecutiveDashboardPage() {
   const [pendingLeavesCount, setPendingLeavesCount] = useState<number>(0);
   const [loading, setLoading] = useState<boolean>(true);
   const [filterPriority, setFilterPriority] = useState<'ALL' | 'Critical' | 'Urgent' | 'UNREAD'>('ALL');
+  const [funnelStageFilter, setFunnelStageFilter] = useState<FunnelStageKey>('ALL');
 
   useEffect(() => {
     if (!authLoading && user && !isExec) {
@@ -176,12 +181,19 @@ export default function ExecutiveDashboardPage() {
   const visibleProjects = useMemo(() => {
     return projects.filter((p) => {
       const prio = normalizeCeoPriority(p.last_update_priority || p.priority);
-      if (filterPriority === 'Critical') return prio === 'Critical';
-      if (filterPriority === 'Urgent') return prio === 'Urgent' || prio === 'Critical';
-      if (filterPriority === 'UNREAD') return Boolean(p.has_unread_ceo_update);
+      if (filterPriority === 'Critical' && prio !== 'Critical') return false;
+      if (filterPriority === 'Urgent' && prio !== 'Urgent' && prio !== 'Critical') return false;
+      if (filterPriority === 'UNREAD' && !p.has_unread_ceo_update) return false;
+
+      if (funnelStageFilter !== 'ALL') {
+        const tier = resolveProjectStageTier(p.status);
+        if (funnelStageFilter === 'DESIGN' && tier < 2) return false;
+        if (funnelStageFilter === 'PROCUREMENT' && tier < 3) return false;
+        if (funnelStageFilter === 'HANDOVER' && tier < 4) return false;
+      }
       return true;
     });
-  }, [projects, filterPriority]);
+  }, [projects, filterPriority, funnelStageFilter]);
 
   return (
     <div className="w-full p-4 sm:p-6 lg:p-8 space-y-6">
@@ -189,28 +201,36 @@ export default function ExecutiveDashboardPage() {
       <div className="glass-card rounded-2xl p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase tracking-wider bg-[#053229] text-[#E1D4C2] dark:bg-[#10b981]/20 dark:text-[#10b981] border border-[#10b981]/30">
+            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase tracking-wider bg-[#053229] text-[#E1D4C2] dark:bg-[#38bdf8]/15 dark:text-[#38bdf8] border border-[#38bdf8]/30">
               CEO Priority Cockpit
             </span>
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-emerald-700 dark:text-emerald-400">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-emerald-700 dark:text-[#10b981]">
+              <span className="w-2 h-2 rounded-full bg-[#10b981] animate-pulse" />
               ClickUp-Sorted Live Telemetry
             </span>
           </div>
-          <h1 className="text-xl sm:text-2xl font-black tracking-tight text-[#053229] dark:text-white">
+          <h1 className="text-xl sm:text-2xl font-black tracking-tight text-slate-900 dark:text-white">
             Executive Command &amp; Priority Hub
           </h1>
-          <p className="text-xs text-[#355E58] dark:text-[#BCDDDC]/75">
+          <p className="text-xs text-slate-500 dark:text-slate-400">
             Real-time escalations, unread project updates, pipeline valuations, and financial links
           </p>
         </div>
 
         <div className="flex items-center gap-2.5 flex-wrap">
+          <Link
+            href="/executive/pipeline"
+            className="px-3.5 py-2 rounded-xl text-xs font-bold skeuo-btn bg-white/80 dark:bg-slate-800/70 border border-white/80 dark:border-slate-400/20 text-slate-800 dark:text-slate-200 flex items-center gap-1.5"
+          >
+            <TrendingUp className="w-3.5 h-3.5 text-[#38bdf8]" />
+            <span>Pipeline Funnel</span>
+          </Link>
+
           <button
             type="button"
             onClick={fetchCockpitData}
             disabled={loading}
-            className="px-3.5 py-2 rounded-xl text-xs font-bold skeuo-btn bg-white/80 dark:bg-white/10 border border-white/80 dark:border-white/15 text-[#053229] dark:text-[#E1D4C2] flex items-center gap-1.5 cursor-pointer"
+            className="px-3.5 py-2 rounded-xl text-xs font-bold skeuo-btn bg-white/80 dark:bg-slate-800/70 border border-white/80 dark:border-slate-400/20 text-slate-800 dark:text-slate-200 flex items-center gap-1.5 cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 text-[#10b981] ${loading ? 'animate-spin' : ''}`} />
             <span>Refresh Feed</span>
@@ -218,46 +238,53 @@ export default function ExecutiveDashboardPage() {
 
           <Link
             href="/dashboard"
-            className="px-4 py-2 rounded-xl text-xs font-bold skeuo-btn bg-gradient-to-r from-[#053229] via-[#09473a] to-[#0d6e58] text-white border border-[#10b981]/40 flex items-center gap-1.5"
+            className="px-4 py-2 rounded-xl text-xs font-bold skeuo-btn bg-gradient-to-r from-[#053229] via-[#0ea5e9] to-[#10b981] dark:from-[#2563eb] dark:via-[#0ea5e9] dark:to-[#10b981] text-white border border-[#38bdf8]/40 shadow-[0_0_18px_rgba(56,189,248,0.28)] flex items-center gap-1.5"
           >
-            <Layers className="w-3.5 h-3.5 text-[#10b981]" />
+            <Layers className="w-3.5 h-3.5 text-white" />
             <span>Open Master Matrix</span>
             <ArrowUpRight className="w-3.5 h-3.5" />
           </Link>
         </div>
       </div>
 
-      {/* BENTO KPI ROW: Primary Card Metallic Emerald-to-Teal + Secondary Glass Cards */}
+      {/* Collapsible Cumulative Studio Execution Funnel */}
+      <StudioExecutionFunnel
+        projects={projects}
+        activeStage={funnelStageFilter}
+        onSelectStage={setFunnelStageFilter}
+      />
+
+      {/* BENTO KPI ROW: Midnight Cobalt Spotlight Card + Glass Bento Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Primary KPI Card: Critical / Unread Updates */}
         <div
           onClick={() => setFilterPriority(filterPriority === 'UNREAD' ? 'ALL' : 'UNREAD')}
-          className="relative overflow-hidden rounded-2xl p-5 bg-gradient-to-br from-[#053229] via-[#0b4f41] to-[#115e59] text-[#E1D4C2] shadow-xl border border-[#10b981]/40 cursor-pointer transition-all hover:-translate-y-0.5 flex flex-col justify-between"
+          className="relative overflow-hidden rounded-2xl p-5 bg-gradient-to-br from-[#053229] via-[#0f172a] to-[#1e3a8a] dark:from-[#0f172a] dark:via-[#172554] dark:to-[#064e3b] text-slate-100 shadow-xl border border-[#38bdf8]/35 cursor-pointer transition-all hover:-translate-y-0.5 flex flex-col justify-between"
           style={{
             boxShadow:
-              'inset 0 1px 1px rgba(255,255,255,0.28), 0 18px 40px -12px rgba(5,50,41,0.55)',
+              'inset 0 1px 1px rgba(255,255,255,0.22), 0 18px 40px -12px rgba(37,99,235,0.45)',
           }}
         >
           <div className="flex items-start justify-between relative z-10">
             <div>
-              <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#BCDDDC]">
+              <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#38bdf8]">
                 Critical / Unread Updates
               </span>
               <div className="text-3xl font-black font-mono text-white mt-1.5">
                 {unreadAlerts.length}
               </div>
             </div>
-            <div className="w-10 h-10 rounded-xl bg-white/15 border border-white/25 flex items-center justify-center text-emerald-300 skeuo-btn">
+            <div className="w-10 h-10 rounded-xl bg-white/10 border border-[#38bdf8]/35 flex items-center justify-center text-[#38bdf8] skeuo-btn shadow-[0_0_14px_rgba(56,189,248,0.25)]">
               <Bell className="w-5 h-5" />
             </div>
           </div>
           <div className="pt-3 mt-3 border-t border-white/15 flex items-center justify-between text-[11px] font-mono relative z-10">
-            <span className="text-[#BCDDDC]">Unread Executive Queue</span>
-            <span className="px-2 py-0.5 rounded-full bg-emerald-400/20 text-emerald-200 border border-emerald-400/35 font-bold">
+            <span className="text-slate-300">Unread Executive Queue</span>
+            <span className="px-2 py-0.5 rounded-full bg-[#10b981]/20 text-emerald-200 border border-[#10b981]/35 font-bold">
               {criticalCount} Critical
             </span>
           </div>
-          <div className="absolute -right-8 -bottom-8 w-32 h-32 rounded-full bg-emerald-400/20 blur-2xl pointer-events-none" />
+          <div className="absolute -right-8 -bottom-8 w-32 h-32 rounded-full bg-[#38bdf8]/20 blur-2xl pointer-events-none" />
         </div>
 
         {/* Secondary KPI 2: Critical Escalations */}
@@ -422,28 +449,42 @@ export default function ExecutiveDashboardPage() {
                         </span>
                       </div>
 
-                      <h3 className="text-sm font-bold text-[#053229] dark:text-white truncate">
+                      <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
                         {name}
                       </h3>
-                      <div className="flex items-center gap-3 text-[11px] font-mono text-[#355E58] dark:text-[#BCDDDC]/75">
+                      <div className="flex items-center gap-3 text-[11px] font-mono text-slate-500 dark:text-slate-300">
                         {proj.company_name && (
                           <span className="flex items-center gap-1 truncate">
-                            <Building2 className="w-3 h-3 text-[#72B0AB]" />
+                            <Building2 className="w-3 h-3 text-[#38bdf8]" />
                             {proj.company_name}
                           </span>
                         )}
                         {ticket > 0 && (
-                          <span className="font-bold text-[#053229] dark:text-emerald-300">
+                          <span className="font-bold text-[#053229] dark:text-[#10b981]">
                             {formatINRCompact(ticket)}
                           </span>
                         )}
+                      </div>
+                      {/* Stage Progress Bar */}
+                      <div className="flex items-center gap-2 pt-1 max-w-xs">
+                        <div className="flex-1 h-1.5 rounded-full skeuo-well overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-gradient-to-r from-[#38bdf8] to-[#10b981]"
+                            style={{
+                              width: `${resolveProjectStageTier(proj.status) * 25}%`,
+                            }}
+                          />
+                        </div>
+                        <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                          {resolveProjectStageTier(proj.status) * 25}%
+                        </span>
                       </div>
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
                       <Link
                         href={`/finance?projectId=${encodeURIComponent(proj.id)}&tab=projects`}
-                        className="px-2.5 py-1.5 rounded-xl text-[11px] font-bold skeuo-btn bg-white/80 dark:bg-white/10 text-[#053229] dark:text-[#E1D4C2] border border-white/80 dark:border-white/15 flex items-center gap-1"
+                        className="px-2.5 py-1.5 rounded-xl text-[11px] font-bold skeuo-btn bg-white/80 dark:bg-slate-800/80 text-slate-800 dark:text-slate-200 border border-white/80 dark:border-slate-400/20 flex items-center gap-1"
                         title="Open in Finance OS"
                       >
                         <IndianRupee className="w-3 h-3 text-[#10b981]" />
@@ -451,7 +492,7 @@ export default function ExecutiveDashboardPage() {
                       </Link>
                       <Link
                         href={`/projects/${encodeURIComponent(proj.id)}`}
-                        className="px-3 py-1.5 rounded-xl text-[11px] font-bold skeuo-btn bg-[#053229] text-[#E1D4C2] dark:bg-[#10b981] dark:text-[#031410] flex items-center gap-1"
+                        className="px-3 py-1.5 rounded-xl text-[11px] font-bold skeuo-btn bg-[#053229] text-white dark:bg-[#38bdf8]/20 dark:text-white dark:border dark:border-[#38bdf8]/40 dark:shadow-[0_0_12px_rgba(56,189,248,0.25)] flex items-center gap-1"
                       >
                         <span>Scrum</span>
                         <ArrowUpRight className="w-3 h-3" />
