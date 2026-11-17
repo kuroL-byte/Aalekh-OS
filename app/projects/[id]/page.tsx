@@ -4,8 +4,10 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabaseClient';
-import { useAuth } from '@/context/AuthContext';
+import { useAuth, getDepartmentHome } from '@/context/AuthContext';
+import { isExecutiveRole } from '@/lib/projectAccess';
 import { studioToast } from '@/lib/toast';
+import { formatISTTime } from '@/lib/shiftGovernance';
 import {
   ArrowLeft,
   Kanban,
@@ -37,7 +39,8 @@ import {
   MoveLeft,
   CheckCircle,
   Tag,
-  Maximize2
+  Maximize2,
+  Lock
 } from 'lucide-react';
 import { ScrumTask, ScrumBlocker, ProjectSprintInfo, ProjectScrumPayload } from '@/app/api/projects/[id]/scrum/route';
 
@@ -65,10 +68,11 @@ export default function ProjectAnalyticsScrumPage() {
   const rawId = params?.id as string;
   const projectId = decodeURIComponent(rawId || '');
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const supabase = createClient();
 
-  const isCEO = user?.department === 'ceo' || user?.department === 'super_admin';
+  const isExec = isExecutiveRole(user?.department, user?.role_title, user?.designation);
+  const isCEO = isExec;
 
   // State
   const [project, setProject] = useState<ProjectInfo | null>(null);
@@ -230,16 +234,28 @@ export default function ProjectAnalyticsScrumPage() {
     }
   }, [projectId, supabase]);
 
+  // Strict Executive Route Guard: Project Analytics & Scrum Dashboard is restricted to CEO and executive leadership
   useEffect(() => {
-    fetchProjectData();
-  }, [fetchProjectData]);
+    if (!authLoading) {
+      if (!user) {
+        window.location.href = '/login';
+        return;
+      }
+      if (!isExec) {
+        studioToast.error('Access Restricted', 'Project Analytics & Scrum Master is restricted exclusively to CEO and executive leadership.');
+        router.replace(getDepartmentHome(user.department));
+        return;
+      }
+      fetchProjectData();
+    }
+  }, [authLoading, user, isExec, router, fetchProjectData]);
 
   // Back Navigation handler
   const handleBack = () => {
     if (typeof window !== 'undefined' && window.history.length > 1) {
       router.back();
     } else {
-      router.push(isCEO ? '/dashboard' : '/projects');
+      router.push(isExec ? '/dashboard' : getDepartmentHome(user?.department));
     }
   };
 
@@ -441,6 +457,22 @@ export default function ProjectAnalyticsScrumPage() {
       };
     });
   }, [scrumData]);
+
+  // Render Guard: Block unauthorized departments from viewing the Scrum Dashboard
+  if (!authLoading && user && !isExec) {
+    return (
+      <div className="min-h-screen bg-[#FAF8F5] flex flex-col items-center justify-center p-6 text-center">
+        <div className="w-16 h-16 rounded-3xl bg-[#053229] text-[#72B0AB] flex items-center justify-center font-bold text-2xl shadow-xl mb-4">
+          <Lock className="w-8 h-8 text-[#FE9179]" />
+        </div>
+        <h2 className="text-xl font-black text-[#053229]">Access Restricted</h2>
+        <p className="text-xs text-[#355E58] max-w-sm mt-1 mb-4">
+          Project Analytics &amp; Scrum Master is restricted exclusively to CEO and executive leadership. Redirecting you to your department home...
+        </p>
+        <div className="w-6 h-6 border-2 border-[#053229] border-t-transparent rounded-full animate-spin mx-auto" />
+      </div>
+    );
+  }
 
   if (loading) {
     return (
@@ -1538,7 +1570,7 @@ export default function ProjectAnalyticsScrumPage() {
                     <div key={note.id} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs space-y-1">
                       <div className="flex justify-between text-[10px] text-slate-400">
                         <span className="font-bold">{note.author_name}</span>
-                        <span>{new Date(note.created_at).toLocaleString()}</span>
+                        <span>{formatISTTime(note.created_at, false)}</span>
                       </div>
                       <p className="text-slate-700 dark:text-slate-300">{note.content}</p>
                     </div>

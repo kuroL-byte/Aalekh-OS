@@ -3,6 +3,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { useTheme } from '@/context/ThemeContext';
+import { getISTNow } from '@/lib/shiftGovernance';
 import {
   Menu,
   Search,
@@ -16,6 +17,7 @@ import {
   User,
   Sparkles,
   Command,
+  Clock,
 } from 'lucide-react';
 import GlobalProjectSwitcher from './GlobalProjectSwitcher';
 import EmployeeNotificationCenter, {
@@ -53,6 +55,18 @@ export default function EnterpriseHeader({
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
   const [isNotificationOpen, setIsNotificationOpen] = useState(false);
   const profileMenuRef = useRef<HTMLDivElement>(null);
+
+  // Live 1-second ticking clock in Indian Standard Time (Asia/Kolkata)
+  const [istClock, setIstClock] = useState<string>('');
+
+  useEffect(() => {
+    const updateClock = () => {
+      setIstClock(getISTNow().timeStr);
+    };
+    updateClock();
+    const interval = setInterval(updateClock, 1000);
+    return () => clearInterval(interval);
+  }, []);
 
   const unreadCount = notifications.filter((n) => !n.isRead).length;
 
@@ -97,6 +111,17 @@ export default function EnterpriseHeader({
             <Command className="w-2.5 h-2.5" /> K
           </kbd>
         </button>
+      </div>
+
+      {/* Live IST Shift Clock Widget */}
+      <div className="hidden xl:flex items-center gap-2 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/60 shadow-2xs font-mono text-xs">
+        <Clock className="w-3.5 h-3.5 text-[#72B0AB] animate-pulse" />
+        <span className="font-bold text-[#053229] dark:text-[#E1D4C2]">
+          {istClock || '09:30:00 AM'} <span className="text-[10px] text-[#72B0AB]">IST</span>
+        </span>
+        <span className="text-[10px] text-slate-400 border-l border-slate-200 dark:border-slate-700 pl-2">
+          Shift: 09:30 AM – 06:30 PM
+        </span>
       </div>
 
       {/* Right Controls: Actions, Notifications & Profile Avatar */}

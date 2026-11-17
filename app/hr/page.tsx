@@ -58,6 +58,7 @@ import MemberAttendanceCalendar from '@/components/MemberAttendanceCalendar';
 import ProjectNotesModal from '@/components/ProjectNotesModal';
 import { EmployeeExtendedRecord } from '@/app/api/hr/employees/route';
 import { extractDelegationInfo, getCleanReason } from '@/lib/delegationUtils';
+import { getISTNow, formatISTTime, SHIFT_CONFIG } from '@/lib/shiftGovernance';
 
 export interface HRProject {
   id: string;
@@ -218,6 +219,48 @@ export default function PeopleAndHRHub() {
   const [projectsList, setProjectsList] = useState<HRProject[]>([]);
   const [allProjectNotes, setAllProjectNotes] = useState<HRProjectNoteItem[]>([]);
   const [loading, setLoading] = useState(true);
+
+  // Live 1-second ticking clock in IST & Real-time online headcount
+  const [liveIST, setLiveIST] = useState(() => getISTNow());
+  const [onlineStaffCount, setOnlineStaffCount] = useState<number>(0);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setLiveIST(getISTNow());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const fetchOnlineStaff = React.useCallback(async () => {
+    try {
+      const res = await fetch('/api/auth/log-event?mode=active');
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success && Array.isArray(data.sessions)) {
+          setOnlineStaffCount(data.sessions.length);
+        }
+      }
+    } catch {
+      // silent fallback
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchOnlineStaff();
+    const interval = setInterval(fetchOnlineStaff, 15000);
+
+    const channel = supabase
+      .channel('hr_page_online_sessions')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'user_session_logs' }, () => {
+        fetchOnlineStaff();
+      })
+      .subscribe();
+
+    return () => {
+      clearInterval(interval);
+      supabase.removeChannel(channel);
+    };
+  }, [supabase, fetchOnlineStaff]);
 
   // Projects & Notes Tab States
   const [projectSearchQuery, setProjectSearchQuery] = useState('');
@@ -1014,6 +1057,27 @@ export default function PeopleAndHRHub() {
         </div>
 
         <div className="flex items-center gap-2.5 self-start md:self-auto flex-wrap">
+          {/* Live 1-Second IST Clock */}
+          <div className="flex items-center gap-2 px-3 py-2 bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl font-mono text-xs shadow-2xs">
+            <Clock className="w-3.5 h-3.5 text-[#72B0AB] animate-spin-slow" />
+            <span className="font-black text-[#053229]">{liveIST.timeStr}</span>
+            <span className="text-[10px] text-[#A78D78] font-bold">IST</span>
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping inline-block" />
+          </div>
+
+          {/* Strict Shift Window Badge */}
+          <div className="hidden xl:flex items-center gap-1.5 px-3 py-2 bg-emerald-50 border border-emerald-200 rounded-xl text-[11px] font-mono text-emerald-900">
+            <span className="font-bold">Shift:</span>
+            <span>09:30 AM &ndash; 06:30 PM</span>
+          </div>
+
+          {/* Live Online Staff Headcount */}
+          <div className="flex items-center gap-2 px-3 py-2 bg-[#053229] text-[#E1D4C2] border border-[#72B0AB]/30 rounded-xl text-xs font-mono shadow-xs">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            <span className="font-bold text-white">{onlineStaffCount}</span>
+            <span className="text-[10px] text-[#BCDDDC]">Online Now</span>
+          </div>
+
           <button
             type="button"
             onClick={() => setIsDailyTasksOpen(true)}
@@ -2601,7 +2665,7 @@ export default function PeopleAndHRHub() {
                                           {getNoteDeptBadge(p.latest_note.department).label}
                                         </span>
                                         <span className="text-[#A78D78] font-mono">
-                                          {new Date(p.latest_note.created_at).toLocaleDateString([], { month: 'short', day: 'numeric' })}
+                                          {formatISTTime(p.latest_note.created_at, false)}
                                         </span>
                                       </div>
                                       <p className="text-xs text-[#053229] line-clamp-2 leading-relaxed font-sans italic">
@@ -2740,8 +2804,7 @@ export default function PeopleAndHRHub() {
                                   <span className="font-bold text-[#053229]">{note.author_name}</span>
                                   <span>&bull;</span>
                                   <span>
-                                    {new Date(note.created_at).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })} at{' '}
-                                    {new Date(note.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                    {formatISTTime(note.created_at, false)}
                                   </span>
                                 </div>
                               </div>

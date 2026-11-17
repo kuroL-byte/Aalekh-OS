@@ -3,7 +3,8 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { createClient } from '@/lib/supabaseClient';
-import { useAuth } from '@/context/AuthContext';
+import { useAuth, getDepartmentHome } from '@/context/AuthContext';
+import { isExecutiveRole } from '@/lib/projectAccess';
 import { studioToast } from '@/lib/toast';
 import {
   FolderKanban,
@@ -33,6 +34,7 @@ import {
   Sparkles,
   Shield,
   Layers,
+  Lock,
 } from 'lucide-react';
 
 export interface EnterpriseProject {
@@ -69,8 +71,9 @@ export default function ProjectsPortfolioHub() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const urlProjectId = searchParams.get('project');
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const supabase = createClient();
+  const isExec = isExecutiveRole(user?.department, user?.role_title, user?.designation);
 
   // Data States
   const [projects, setProjects] = useState<EnterpriseProject[]>([]);
@@ -230,9 +233,21 @@ export default function ProjectsPortfolioHub() {
     }
   }, [supabase, urlProjectId]);
 
+  // Strict Executive Route Guard: Portfolio Hub is restricted to CEO and executive leadership
   useEffect(() => {
-    fetchAllProjects();
-  }, [fetchAllProjects]);
+    if (!authLoading) {
+      if (!user) {
+        window.location.href = '/login';
+        return;
+      }
+      if (!isExec) {
+        studioToast.error('Access Restricted', 'Portfolio Hub is restricted exclusively to CEO and executive leadership.');
+        router.replace(getDepartmentHome(user.department));
+        return;
+      }
+      fetchAllProjects();
+    }
+  }, [authLoading, user, isExec, router, fetchAllProjects]);
 
   // Fetch project notes when a project is selected for Dossier
   const fetchNotesForProject = useCallback(
@@ -538,6 +553,22 @@ export default function ProjectsPortfolioHub() {
         );
     }
   };
+
+  // Render Guard: Block unauthorized departments from viewing the Portfolio Hub
+  if (!authLoading && user && !isExec) {
+    return (
+      <div className="min-h-screen bg-[#FAF8F5] flex flex-col items-center justify-center p-6 text-center">
+        <div className="w-16 h-16 rounded-3xl bg-[#053229] text-[#72B0AB] flex items-center justify-center font-bold text-2xl shadow-xl mb-4">
+          <Lock className="w-8 h-8 text-[#FE9179]" />
+        </div>
+        <h2 className="text-xl font-black text-[#053229]">Access Restricted</h2>
+        <p className="text-xs text-[#355E58] max-w-sm mt-1 mb-4">
+          The Portfolio Hub is restricted exclusively to CEO and executive leadership. Redirecting you to your department home...
+        </p>
+        <div className="w-6 h-6 border-2 border-[#053229] border-t-transparent rounded-full animate-spin mx-auto" />
+      </div>
+    );
+  }
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 space-y-6 w-full">

@@ -54,10 +54,11 @@ import {
 import DailyTasksModal from '@/components/DailyTasksModal';
 import ProjectDetailsModal, { PipelineProjectData } from '@/components/ProjectDetailsModal';
 import CompanyProjectsModal from '@/components/CompanyProjectsModal';
-import ExecutiveNotificationCenter from '@/components/ExecutiveNotificationCenter';
+import ExecutiveNotificationCenter, { CeoFinanceNotificationItem } from '@/components/ExecutiveNotificationCenter';
 import LeaveDetailsModal, { LeaveRequestRecord } from '@/components/LeaveDetailsModal';
 import SaveViewModal from '@/components/SaveViewModal';
 import CsvUploader from '@/components/CsvUploader';
+import ProjectDossierDrawer, { ProjectDossierData } from '@/components/ProjectDossierDrawer';
 import {
   SavedMatrixView,
   STORAGE_KEY_SAVED_VIEWS,
@@ -86,6 +87,8 @@ interface PipelineProject {
   team_value: number;
   sr_no?: string;
   created_at: string;
+  last_updated_at?: string | null;
+  has_unread_ceo_update?: boolean;
 }
 
 type SortField = string;
@@ -300,6 +303,7 @@ export default function CEODashboardMaster() {
 
   // Executive Notifications & Staff Leave Approvals (Exclusively CEO)
   const [pendingLeaves, setPendingLeaves] = useState<LeaveRequestRecord[]>([]);
+  const [financeAlerts, setFinanceAlerts] = useState<CeoFinanceNotificationItem[]>([]);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [selectedLeaveForModal, setSelectedLeaveForModal] = useState<LeaveRequestRecord | null>(null);
   const [isLeaveDetailsModalOpen, setIsLeaveDetailsModalOpen] = useState(false);
@@ -309,6 +313,28 @@ export default function CEODashboardMaster() {
   const isCEO = userDept === 'ceo';
   const isHR = userDept === 'hr';
   const canManageCRUD = isCEO || isHR;
+
+  // Single-Click Project Dossier Drawer State (Matches User Screenshot)
+  const [drawerProject, setDrawerProject] = useState<ProjectDossierData | null>(null);
+  const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+
+  const handleSingleClickProject = (row: PipelineProject) => {
+    setDrawerProject({
+      id: row.id,
+      project_code: row.sr_no || 'PRJ',
+      project_name: row.project_name,
+      company_name: row.company_name,
+      client_name: row.referred_by || row.company_name,
+      ticket_size: Number(row.ticket_size || 0),
+      current_stage: row.status === 'WIP' ? 'STAGE_01_CLIENT_BRIEF' : (row.status || 'Feasibility'),
+      status: row.status || 'WIP',
+      project_owner: row.project_owner || 'Sarang',
+      team: row.team || 'Architecture Studio',
+      location: 'Mumbai, MH',
+      priority: row.priority || 'Critical',
+    });
+    setIsDrawerOpen(true);
+  };
 
   const handleOpenProjectDetails = (row: PipelineProject) => {
     router.push(`/projects/${row.id}`);
@@ -352,6 +378,7 @@ export default function CEODashboardMaster() {
       }
       fetchPipeline();
       fetchPendingLeaves();
+      fetchFinanceAlerts();
       fetchEmployees();
       loadSavedViews();
 
@@ -367,6 +394,21 @@ export default function CEODashboardMaster() {
         )
         .subscribe();
 
+      // Realtime subscription for instant Finance updates on CEO dashboard
+      const financeNotificationsChannel = supabase
+        .channel('ceo-dashboard-finance-notifications-realtime')
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'ceo_notifications' },
+          () => {
+            fetchFinanceAlerts();
+          }
+        )
+        .subscribe();
+
+      const onLocalFinanceNotify = () => fetchFinanceAlerts();
+      window.addEventListener('archemist_ceo_notification_added', onLocalFinanceNotify);
+
       // Realtime subscription for instant HR staff sync on CEO dashboard
       const employeesChannel = supabase
         .channel('ceo-dashboard-employees-realtime')
@@ -379,9 +421,24 @@ export default function CEODashboardMaster() {
         )
         .subscribe();
 
+      // Realtime subscription so Finance OS project updates bubble up immediately
+      const pipelineUpdatesChannel = supabase
+        .channel('ceo-dashboard-pipeline-updates-realtime')
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'ceo_pipeline_projects' },
+          () => {
+            fetchPipeline();
+          }
+        )
+        .subscribe();
+
       return () => {
         supabase.removeChannel(leavesChannel);
+        supabase.removeChannel(financeNotificationsChannel);
         supabase.removeChannel(employeesChannel);
+        supabase.removeChannel(pipelineUpdatesChannel);
+        window.removeEventListener('archemist_ceo_notification_added', onLocalFinanceNotify);
       };
     }
   }, [user, authLoading, router]);
@@ -495,21 +552,87 @@ export default function CEODashboardMaster() {
       .order('created_at', { ascending: true });
 
     if (data) {
-      const enriched = data.map((d: any) => ({
-        ...d,
-        company_name:
-          d.company_name !== undefined && d.company_name !== null
-            ? d.company_name
-            : d.project_name?.includes('Croda')
-            ? 'Croda'
-            : d.project_name?.includes('MAN')
-            ? 'MAN Group'
-            : '',
-      }));
+      const enriched = data
+        .map((d: any) => ({
+          ...d,
+          company_name:
+            d.company_name !== undefined && d.company_name !== null
+              ? d.company_name
+              : d.project_name?.includes('Croda')
+              ? 'Croda'
+              : d.project_name?.includes('MAN')
+              ? 'MAN Group'
+              : '',
+        }))
+        .sort((a: any, b: any) => {
+          const unreadA = Boolean(a.has_unread_ceo_update);
+          const unreadB = Boolean(b.has_unread_ceo_update);
+          if (unreadA !== unreadB) return unreadA ? -1 : 1;
+          if (unreadA && unreadB) {
+            const tA = a.last_updated_at ? new Date(a.last_updated_at).getTime() : 0;
+            const tB = b.last_updated_at ? new Date(b.last_updated_at).getTime() : 0;
+            if (tA !== tB) return tB - tA;
+          }
+          return 0;
+        });
       setPipelineData(enriched as PipelineProject[]);
     }
     setLoading(false);
   }
+
+  async function fetchFinanceAlerts() {
+    try {
+      const { data, error } = await supabase
+        .from('ceo_notifications')
+        .select('*')
+        .eq('source_module', 'FINANCE')
+        .eq('is_read', false)
+        .order('created_at', { ascending: false })
+        .limit(15);
+
+      if (!error && Array.isArray(data)) {
+        setFinanceAlerts(data as CeoFinanceNotificationItem[]);
+        return;
+      }
+    } catch {
+      // fallback to localStorage stream
+    }
+
+    try {
+      const localRaw = localStorage.getItem('archemist_ceo_finance_notifications_v1');
+      if (localRaw) {
+        const parsed = JSON.parse(localRaw);
+        if (Array.isArray(parsed)) {
+          setFinanceAlerts(parsed.filter((item) => !item.is_read).slice(0, 15));
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  const handleMarkFinanceRead = async (alertId: string) => {
+    setFinanceAlerts((prev) => prev.filter((a) => a.id !== alertId));
+    try {
+      await supabase.from('ceo_notifications').update({ is_read: true }).eq('id', alertId);
+    } catch {
+      // ignore
+    }
+    try {
+      const localRaw = localStorage.getItem('archemist_ceo_finance_notifications_v1');
+      if (localRaw) {
+        const parsed = JSON.parse(localRaw);
+        if (Array.isArray(parsed)) {
+          localStorage.setItem(
+            'archemist_ceo_finance_notifications_v1',
+            JSON.stringify(parsed.map((item) => (item.id === alertId ? { ...item, is_read: true } : item)))
+          );
+        }
+      }
+    } catch {
+      // ignore
+    }
+  };
 
   async function fetchPendingLeaves() {
     try {
@@ -850,6 +973,19 @@ export default function CEODashboardMaster() {
     ];
 
     return [...filteredPipeline].sort((a, b) => {
+      const unreadA = Boolean(a.has_unread_ceo_update);
+      const unreadB = Boolean(b.has_unread_ceo_update);
+      if (unreadA !== unreadB) {
+        return unreadA ? -1 : 1;
+      }
+      if (unreadA && unreadB) {
+        const timeA = a.last_updated_at ? new Date(a.last_updated_at).getTime() : 0;
+        const timeB = b.last_updated_at ? new Date(b.last_updated_at).getTime() : 0;
+        if (timeA !== timeB) {
+          return timeB - timeA;
+        }
+      }
+
       for (const rule of effectiveSortRules) {
         const colId = getRuleColumnId(rule);
         if (!colId) continue;
@@ -2119,18 +2255,26 @@ export default function CEODashboardMaster() {
       case 'project_name':
         return (
           <div
+            onClick={(e) => {
+              e.stopPropagation();
+              handleSingleClickProject(row);
+            }}
             onDoubleClick={(e) => {
               e.stopPropagation();
               handleOpenProjectDetails(row);
             }}
             className="w-full flex items-center group/prj"
-            title="Double-click to open project analytics & scrum board"
+            title="Single-click for Project Dossier Drawer • Double-click for Full Scrum Page"
           >
             <input
               type="text"
               defaultValue={row.project_name || ''}
               readOnly={!canManageCRUD}
               placeholder="Project name..."
+              onClick={(e) => {
+                e.stopPropagation();
+                handleSingleClickProject(row);
+              }}
               onDoubleClick={(e) => {
                 e.stopPropagation();
                 handleOpenProjectDetails(row);
@@ -2144,13 +2288,21 @@ export default function CEODashboardMaster() {
                 canManageCRUD ? 'focus:bg-amber-50/50 hover:border-zinc-200' : 'cursor-pointer select-none'
               }`}
             />
+            {row.has_unread_ceo_update && (
+              <span
+                className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 text-[9px] font-bold uppercase tracking-wider shrink-0 mr-1"
+                title="Updated recently from Finance OS"
+              >
+                Finance Update
+              </span>
+            )}
             <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
                 router.push(`/projects/${row.id}`);
               }}
-              title="Open Project Analytics & Scrum Master Dashboard"
+              title="Double-click or click to open Full Scrum Master & Analytics Dashboard"
               className="opacity-0 group-hover/prj:opacity-100 p-1 rounded-md hover:bg-[#053229] hover:text-[#E1D4C2] text-zinc-400 transition-all cursor-pointer shrink-0 ml-1"
             >
               <Kanban className="w-3.5 h-3.5 text-[#053229] group-hover/prj:text-[#72B0AB]" />
@@ -2755,17 +2907,17 @@ export default function CEODashboardMaster() {
               className={`relative px-3.5 py-1.5 rounded-xl border text-xs font-bold transition-all flex items-center gap-2 cursor-pointer shadow-2xs ${
                 isNotificationsOpen
                   ? 'bg-[#053229] text-[#E1D4C2] border-[#72B0AB]/50 shadow-md ring-2 ring-[#72B0AB]/30'
-                  : pendingLeaves.length > 0
+                  : pendingLeaves.length + financeAlerts.length > 0
                   ? 'bg-amber-50 text-[#053229] border-amber-300 hover:bg-amber-100'
                   : 'bg-white text-[#053229] border-[#A78D78]/30 hover:bg-[#FAF8F5]'
               }`}
-              title="Executive Leave Approval Requests & Notifications"
+              title="Executive Leave Approval Requests & Finance Notifications"
             >
-              <Bell className={`w-3.5 h-3.5 ${pendingLeaves.length > 0 ? 'text-[#FE9179] animate-bounce' : 'text-[#355E58]'}`} />
-              <span>Leaves</span>
-              {pendingLeaves.length > 0 ? (
+              <Bell className={`w-3.5 h-3.5 ${pendingLeaves.length + financeAlerts.length > 0 ? 'text-[#FE9179] animate-bounce' : 'text-[#355E58]'}`} />
+              <span>Alerts</span>
+              {pendingLeaves.length + financeAlerts.length > 0 ? (
                 <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-black bg-red-600 text-white animate-pulse">
-                  {pendingLeaves.length}
+                  {pendingLeaves.length + financeAlerts.length}
                 </span>
               ) : (
                 <span className="px-1.5 py-0.2 rounded-full text-[9px] font-mono text-[#355E58] bg-[#FAF8F5] border border-[#A78D78]/20">
@@ -2778,6 +2930,8 @@ export default function CEODashboardMaster() {
               isOpen={isNotificationsOpen}
               onClose={() => setIsNotificationsOpen(false)}
               pendingLeaves={pendingLeaves}
+              financeAlerts={financeAlerts}
+              onMarkFinanceRead={handleMarkFinanceRead}
               onQuickApprove={(leave: LeaveRequestRecord) =>
                 handleLeaveDecision(
                   leave.id,
@@ -4373,6 +4527,13 @@ export default function CEODashboardMaster() {
         onClose={() => setIsCsvModalOpen(false)}
         defaultTarget="ceo_pipeline_projects"
         onImportComplete={fetchPipeline}
+      />
+
+      {/* Simple & Elegant Project Dossier Drawer (Matches Screenshot) */}
+      <ProjectDossierDrawer
+        isOpen={isDrawerOpen}
+        onClose={() => setIsDrawerOpen(false)}
+        project={drawerProject}
       />
     </div>
   );

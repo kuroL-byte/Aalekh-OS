@@ -3,6 +3,8 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabaseClient';
+import { useAuth, getDepartmentHome } from '@/context/AuthContext';
+import { isExecutiveRole } from '@/lib/projectAccess';
 import {
   Search,
   LayoutDashboard,
@@ -54,6 +56,8 @@ export default function CommandPalette({
 }: CommandPaletteProps) {
   const router = useRouter();
   const supabase = createClient();
+  const { user } = useAuth();
+  const isExec = isExecutiveRole(user?.department, user?.role_title, user?.designation);
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [projects, setProjects] = useState<Array<{ id: string; name: string; code: string; type?: string }>>([]);
@@ -129,34 +133,41 @@ export default function CommandPalette({
     };
   }, [isOpen, supabase]);
 
-  const navigationItems: PaletteItem[] = useMemo(
-    () => [
-      {
-        id: 'nav-dashboard',
-        title: 'Executive Cockpit',
-        subtitle: 'CEO Master Matrix & Pipeline KPIs',
-        category: 'Navigation',
-        icon: LayoutDashboard,
-        badge: 'CEO',
-        badgeColor: 'bg-emerald-100 text-emerald-800 border-emerald-200',
-        action: () => {
-          router.push('/dashboard');
-          onClose();
+  const navigationItems: PaletteItem[] = useMemo(() => {
+    const items: PaletteItem[] = [];
+
+    if (isExec) {
+      items.push(
+        {
+          id: 'nav-dashboard',
+          title: 'Executive Cockpit',
+          subtitle: 'CEO Master Matrix & Pipeline KPIs',
+          category: 'Navigation',
+          icon: LayoutDashboard,
+          badge: 'CEO',
+          badgeColor: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+          action: () => {
+            router.push('/dashboard');
+            onClose();
+          },
         },
-      },
-      {
-        id: 'nav-projects',
-        title: 'Portfolio & Project Grid',
-        subtitle: 'Unified Project Hub, BOQs & Dossiers',
-        category: 'Navigation',
-        icon: FolderKanban,
-        badge: 'ERP 2.0',
-        badgeColor: 'bg-[#72B0AB]/20 text-[#053229] border-[#72B0AB]/40',
-        action: () => {
-          router.push('/projects');
-          onClose();
-        },
-      },
+        {
+          id: 'nav-projects',
+          title: 'Portfolio & Project Grid',
+          subtitle: 'Unified Project Hub, BOQs & Dossiers',
+          category: 'Navigation',
+          icon: FolderKanban,
+          badge: 'CEO',
+          badgeColor: 'bg-[#72B0AB]/20 text-[#053229] border-[#72B0AB]/40',
+          action: () => {
+            router.push('/projects');
+            onClose();
+          },
+        }
+      );
+    }
+
+    items.push(
       {
         id: 'nav-architecture',
         title: 'Architecture Hub',
@@ -222,9 +233,11 @@ export default function CommandPalette({
           router.push('/admin');
           onClose();
         },
-      },
-    ],
-    [router, onClose]
+      });
+
+      return items;
+    },
+    [isExec, router, onClose]
   );
 
   const actionItems: PaletteItem[] = useMemo(
@@ -286,11 +299,15 @@ export default function CommandPalette({
       icon: Building2,
       badge: p.code,
       action: () => {
-        router.push(`/projects?project=${encodeURIComponent(p.id)}`);
+        if (isExec) {
+          router.push(`/projects?project=${encodeURIComponent(p.id)}`);
+        } else {
+          router.push(`${getDepartmentHome(user?.department)}?project=${encodeURIComponent(p.id)}`);
+        }
         onClose();
       },
     }));
-  }, [projects, router, onClose]);
+  }, [projects, isExec, user?.department, router, onClose]);
 
   const allItems = useMemo(() => {
     const q = query.trim().toLowerCase();

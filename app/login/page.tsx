@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabaseClient';
 import { studioToast } from '@/lib/toast';
-import { getDepartmentHome } from '@/context/AuthContext';
+import { getDepartmentHome, TAB_SESSION_MARKER } from '@/context/AuthContext';
 import { logUserAuthEvent } from '@/lib/authLogger';
 import { Loader2, Eye, EyeOff } from 'lucide-react';
 
@@ -42,9 +42,10 @@ export default function LoginPage() {
         const resolvedDept = (profile?.department || data.user.user_metadata?.department || '').toLowerCase().trim();
         const targetRoute = getDepartmentHome(resolvedDept);
 
-        // Mark session in sessionStorage so AuthContext does not double-log
+        // Mark active tab session in sessionStorage so AuthContext does not double-log and recognizes the active tab
         if (typeof window !== 'undefined') {
           sessionStorage.setItem(`archemist_logged_session_${data.user.id}`, data.session?.access_token || 'active');
+          sessionStorage.setItem(TAB_SESSION_MARKER, 'true');
         }
 
         // Record audit LOGIN event

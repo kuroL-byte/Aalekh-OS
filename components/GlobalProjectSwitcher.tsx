@@ -3,6 +3,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { createClient } from '@/lib/supabaseClient';
+import { useAuth, getDepartmentHome } from '@/context/AuthContext';
+import { isExecutiveRole } from '@/lib/projectAccess';
 import {
   Building2,
   ChevronDown,
@@ -26,7 +28,9 @@ export default function GlobalProjectSwitcher() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const currentProjectId = searchParams.get('project');
+  const { user } = useAuth();
   const supabase = createClient();
+  const isExec = isExecutiveRole(user?.department, user?.role_title, user?.designation);
 
   const [isOpen, setIsOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
@@ -97,7 +101,7 @@ export default function GlobalProjectSwitcher() {
       } catch (err) {
         console.warn('Failed to load project switcher list:', err);
       } finally {
-        if (isMounted) setLoading(false);
+        if (!isMounted) setLoading(false);
       }
     }
 
@@ -122,9 +126,17 @@ export default function GlobalProjectSwitcher() {
   const handleSelect = (proj?: ProjectOption) => {
     setIsOpen(false);
     if (!proj) {
-      router.push('/projects');
+      if (isExec) {
+        router.push('/projects');
+      } else {
+        router.push(getDepartmentHome(user?.department));
+      }
     } else {
-      router.push(`/projects?project=${encodeURIComponent(proj.id)}`);
+      if (isExec) {
+        router.push(`/projects?project=${encodeURIComponent(proj.id)}`);
+      } else {
+        router.push(`${getDepartmentHome(user?.department)}?project=${encodeURIComponent(proj.id)}`);
+      }
     }
   };
 
@@ -144,7 +156,7 @@ export default function GlobalProjectSwitcher() {
             {activeProject ? activeProject.name : 'All Studio Projects'}
           </span>
           <span className="block text-[9px] font-mono text-slate-400 dark:text-slate-500 uppercase tracking-wider leading-none mt-0.5 truncate">
-            {activeProject ? `${activeProject.code} • ${activeProject.status || 'Active'}` : 'Global Portfolio'}
+            {activeProject ? `${activeProject.code} • ${activeProject.status || 'Active'}` : (isExec ? 'Global Portfolio' : 'Commissions')}
           </span>
         </div>
         <ChevronDown
@@ -180,7 +192,7 @@ export default function GlobalProjectSwitcher() {
           >
             <div className="flex items-center gap-2">
               <FolderKanban className="w-3.5 h-3.5 text-[#72B0AB]" />
-              <span>All Studio Projects</span>
+              <span>{isExec ? 'All Studio Projects (Portfolio)' : 'All My Projects'}</span>
             </div>
             {!currentProjectId && <Check className="w-3.5 h-3.5 text-[#72B0AB]" />}
           </div>
@@ -224,26 +236,27 @@ export default function GlobalProjectSwitcher() {
             )}
           </div>
 
-          {/* Footer Action */}
+          {/* Footer Action: Portfolio Hub (Executive Only) */}
           <div className="pt-2 mt-1 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between px-1">
             <span className="text-[10px] font-mono text-slate-400">
               {projects.length} Commissions Indexed
             </span>
-            <button
-              type="button"
-              onClick={() => {
-                setIsOpen(false);
-                router.push('/projects');
-              }}
-              className="text-[11px] font-bold text-[#053229] dark:text-[#72B0AB] hover:underline flex items-center gap-1 cursor-pointer"
-            >
-              <span>Portfolio Hub</span>
-              <ExternalLink className="w-3 h-3" />
-            </button>
+            {isExec && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsOpen(false);
+                  router.push('/projects');
+                }}
+                className="text-[11px] font-bold text-[#053229] dark:text-[#72B0AB] hover:underline flex items-center gap-1 cursor-pointer"
+              >
+                <span>Portfolio Hub</span>
+                <ExternalLink className="w-3 h-3" />
+              </button>
+            )}
           </div>
         </div>
       )}
     </div>
   );
 }
-

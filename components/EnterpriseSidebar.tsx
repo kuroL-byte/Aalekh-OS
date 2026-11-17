@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useAuth } from '@/context/AuthContext';
+import { useAuth, getDepartmentHome } from '@/context/AuthContext';
+import { isExecutiveRole } from '@/lib/projectAccess';
 import {
   LayoutDashboard,
   FolderKanban,
@@ -53,7 +54,7 @@ export const ERP_NAV_GROUPS: NavGroup[] = [
     title: 'Overview',
     items: [
       { name: 'Executive Cockpit', href: '/dashboard', icon: LayoutDashboard, badge: 'CEO', deptKey: 'ceo' },
-      { name: 'Portfolio Hub', href: '/projects', icon: FolderKanban, badge: 'v2.0', badgeColor: 'bg-emerald-500/20 text-emerald-400' },
+      { name: 'Portfolio Hub', href: '/projects', icon: FolderKanban, badge: 'CEO', badgeColor: 'bg-emerald-500/20 text-emerald-400', deptKey: 'ceo' },
     ],
   },
   {
@@ -110,8 +111,7 @@ export default function EnterpriseSidebar({
 }: EnterpriseSidebarProps) {
   const pathname = usePathname();
   const { user } = useAuth();
-  const userDept = (user?.department || '').toLowerCase().trim();
-  const isCEO = userDept === 'ceo' || userDept === 'super_admin';
+  const isExec = isExecutiveRole(user?.department, user?.role_title, user?.designation);
 
   // Group accordion state (expanded by default)
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
@@ -121,11 +121,13 @@ export default function EnterpriseSidebar({
     setCollapsedGroups((prev) => ({ ...prev, [title]: !prev[title] }));
   };
 
+  const brandDestination = isExec ? '/dashboard' : getDepartmentHome(user?.department);
+
   const sidebarContent = (
     <div className="flex flex-col h-full bg-[#053229] border-r border-[#A78D78]/25 text-[#E1D4C2] select-none">
       {/* Brand Header */}
       <div className="h-16 flex items-center justify-between px-4 border-b border-[#A78D78]/20 shrink-0">
-        <Link href={isCEO ? '/dashboard' : '/projects'} className="flex items-center gap-2.5 overflow-hidden group">
+        <Link href={brandDestination} className="flex items-center gap-2.5 overflow-hidden group">
           <div className="w-8 h-8 rounded-xl bg-[#72B0AB] flex items-center justify-center text-[#053229] font-black text-sm shrink-0 shadow-xs transition-transform group-hover:scale-105">
             A
           </div>
@@ -154,6 +156,18 @@ export default function EnterpriseSidebar({
       {/* Navigation Groups List */}
       <div className="flex-1 overflow-y-auto px-2.5 py-3 space-y-4 scrollbar-thin scrollbar-thumb-[#355E58]">
         {ERP_NAV_GROUPS.map((group) => {
+          // Filter items based on user role and permissions
+          const visibleItems = group.items.filter((item) => {
+            // Portfolio Hub & Executive Cockpit & Pipeline Matrix are restricted to CEO & Executive leadership
+            if (item.deptKey === 'ceo' || item.href === '/projects' || item.href === '/dashboard') {
+              return isExec;
+            }
+            return true;
+          });
+
+          // Skip empty groups
+          if (visibleItems.length === 0) return null;
+
           const isGroupCollapsed = !!collapsedGroups[group.title];
 
           return (
@@ -179,7 +193,7 @@ export default function EnterpriseSidebar({
               {/* Group Items */}
               {(!isGroupCollapsed || isCollapsed) && (
                 <div className="space-y-0.5">
-                  {group.items.map((item, idx) => {
+                  {visibleItems.map((item, idx) => {
                     const Icon = item.icon;
                     // Determine if active route
                     const isActive =
@@ -286,4 +300,3 @@ export default function EnterpriseSidebar({
     </>
   );
 }
-

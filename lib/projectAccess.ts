@@ -2,7 +2,7 @@
  * Archemist Studio OS - Project Access Control & Assignment Verification Engine
  * 
  * Enforces strict project-level data segregation:
- * - Executive Leadership (CEO & Super Admin): Global access to all studio commissions.
+ * - Executive Leadership (CEO & Super Admin): Global access to all studio commissions & Portfolio Hub.
  * - Architects & Design Team: Strict access ONLY to projects where they are explicitly
  *   assigned as Project Owner, Principal Architect, Team Member, or granted explicit permissions.
  */
@@ -13,6 +13,7 @@ export interface UserAccessContext {
   full_name?: string | null;
   department?: string | null;
   designation?: string | null;
+  role_title?: string | null;
 }
 
 export interface MinimalProject {
@@ -39,9 +40,31 @@ export interface ProjectExtendedDetails {
   } | null;
 }
 
-export function isExecutiveRole(department?: string | null): boolean {
+/**
+ * Checks whether the user belongs to CEO or executive leadership.
+ */
+export function isExecutiveRole(
+  department?: string | null,
+  roleTitle?: string | null,
+  designation?: string | null
+): boolean {
   const d = (department || '').toLowerCase().trim();
-  return d === 'ceo' || d === 'super_admin';
+  const r = (roleTitle || '').toLowerCase().trim();
+  const des = (designation || '').toLowerCase().trim();
+  return (
+    d === 'ceo' ||
+    d === 'super_admin' ||
+    d === 'superadmin' ||
+    d === 'executive' ||
+    r === 'ceo' ||
+    r.includes('executive') ||
+    r.includes('managing director') ||
+    r.includes('founder') ||
+    des === 'ceo' ||
+    des.includes('executive') ||
+    des.includes('managing director') ||
+    des.includes('founder')
+  );
 }
 
 /**
@@ -92,7 +115,7 @@ export function isUserAssignedToProject(
   extendedDetails?: ProjectExtendedDetails | null
 ): boolean {
   // 1. Executive Leadership has universal view access
-  if (isExecutiveRole(user.department)) {
+  if (isExecutiveRole(user.department, user.role_title, user.designation)) {
     return true;
   }
 
@@ -166,7 +189,7 @@ export function filterProjectsForUser<T extends MinimalProject>(
   if (!user) return [];
 
   // CEO and Super Admin can see all projects
-  if (isExecutiveRole(user.department)) {
+  if (isExecutiveRole(user.department, user.role_title, user.designation)) {
     return projects;
   }
 

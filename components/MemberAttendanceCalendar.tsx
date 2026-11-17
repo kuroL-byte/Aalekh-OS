@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   Calendar as CalendarIcon,
   ChevronLeft,
@@ -24,23 +24,37 @@ import {
   Zap,
   Info,
   SlidersHorizontal,
-  ChevronDown
+  ChevronDown,
+  Radio,
+  Activity
 } from 'lucide-react';
 import { studioToast } from '@/lib/toast';
 import { StaffProfile } from '@/app/hr/page';
 import { LeaveRequestRecord } from '@/components/LeaveDetailsModal';
+import { createClient } from '@/lib/supabaseClient';
+import {
+  getISTNow,
+  evaluateShiftClockIn,
+  evaluateShiftClockOut,
+  calculateShiftProgress,
+  formatISTTime,
+  SHIFT_CONFIG
+} from '@/lib/shiftGovernance';
 
 export interface AttendanceRecord {
   id: string; // `${userId}_${dateStr}`
   user_id: string;
   date: string; // YYYY-MM-DD
-  status: 'present' | 'site' | 'wfh' | 'half_day' | 'leave' | 'absent' | 'holiday' | 'ot';
+  status: 'present' | 'site' | 'wfh' | 'half_day' | 'leave' | 'absent' | 'holiday' | 'ot' | 'late';
   check_in?: string;
   check_out?: string;
   location?: string;
   project_id?: string;
   notes?: string;
+  is_late?: boolean;
+  system_remarks?: string;
   updated_at?: string;
+  updated_by?: string;
 }
 
 interface MemberAttendanceCalendarProps {
@@ -56,6 +70,17 @@ export default function MemberAttendanceCalendar({
   currentDepartment = 'hr',
   currentUserName = 'HR Lead',
 }: MemberAttendanceCalendarProps) {
+  const supabase = createClient();
+
+  // 1-second live ticking clock in IST
+  const [liveIST, setLiveIST] = useState(() => getISTNow());
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setLiveIST(getISTNow());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+
   // Calendar month state
   const [currentDate, setCurrentDate] = useState(() => new Date());
   const year = currentDate.getFullYear();
@@ -86,8 +111,7 @@ export default function MemberAttendanceCalendar({
 
   // Selected Day on Calendar Grid for Timestamp Inspector
   const [selectedDateStr, setSelectedDateStr] = useState<string>(() => {
-    const today = new Date();
-    return today.toISOString().split('T')[0];
+    return getISTNow().dateStr;
   });
 
   // Filters for Team Member Switcher
@@ -96,6 +120,8 @@ export default function MemberAttendanceCalendar({
 
   // Attendance Records Store: key = `${userId}_${dateStr}`
   const [attendanceRecords, setAttendanceRecords] = useState<Record<string, AttendanceRecord>>({});
+  // Set of currently online staff IDs (active browser tabs / sessions today)
+  const [activeOnlineUsers, setActiveOnlineUsers] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(false);
 
   // Quick Adjustment Modal for Selected Day
@@ -103,34 +129,119 @@ export default function MemberAttendanceCalendar({
   const [adjustSaving, setAdjustSaving] = useState(false);
   const [adjustForm, setAdjustForm] = useState({
     status: 'present' as AttendanceRecord['status'],
-    check_in: '09:25 AM',
-    check_out: '06:35 PM',
+    check_in: '09:30 AM',
+    check_out: '06:30 PM',
     location: 'Studio Headquarters',
     notes: 'Verified via System Login Activity',
   });
 
-  // Load Attendance Records from API
-  useEffect(() => {
-    async function fetchAttendance() {
-      setLoading(true);
-      try {
-        const res = await fetch(`/api/hr/attendance?month=${monthStr}`);
+  // Fetch active sessions (who is currently online right now)
+  const fetchActiveSessions = useCallback(async () => {
+    try {
+      const res = await fetch('/api/auth/log-event?mode=active');
+      if (res.ok) {
         const data = await res.json();
-        if (data.success && Array.isArray(data.records)) {
-          const mapped: Record<string, AttendanceRecord> = {};
-          data.records.forEach((r: AttendanceRecord) => {
-            mapped[`${r.user_id}_${r.date}`] = r;
+        if (data.success && Array.isArray(data.sessions)) {
+          const onlineSet = new Set<string>();
+          data.sessions.forEach((s: any) => {
+            if (s.user_id && s.session_status === 'ACTIVE') {
+              onlineSet.add(s.user_id);
+            }
           });
-          setAttendanceRecords(mapped);
+          setActiveOnlineUsers(onlineSet);
         }
-      } catch (err) {
-        console.error('Failed to load attendance:', err);
-      } finally {
-        setLoading(false);
       }
+    } catch (err) {
+      console.warn('Failed to fetch active online sessions:', err);
     }
-    fetchAttendance();
+  }, []);
+
+  // Load Attendance Records from API
+  const fetchAttendance = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/hr/attendance?month=${monthStr}`);
+      const data = await res.json();
+      if (data.success && Array.isArray(data.records)) {
+        const mapped: Record<string, AttendanceRecord> = {};
+        data.records.forEach((r: AttendanceRecord) => {
+          mapped[`${r.user_id}_${r.date}`] = r;
+        });
+        setAttendanceRecords(mapped);
+      }
+    } catch (err) {
+      console.error('Failed to load attendance:', err);
+    } finally {
+      setLoading(false);
+    }
   }, [monthStr]);
+
+  // Initial load
+  useEffect(() => {
+    fetchAttendance();
+    fetchActiveSessions();
+  }, [fetchAttendance, fetchActiveSessions]);
+
+  // Real-time Supabase CDC Subscription & 15s Heartbeat Polling
+  useEffect(() => {
+    // 1. Supabase Realtime channel
+    const channel = supabase
+      .channel('member_calendar_realtime_sync')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'attendance_records' },
+        (payload: any) => {
+          const rec = payload.new;
+          if (rec && rec.user_id && rec.work_date) {
+            const key = `${rec.user_id}_${rec.work_date}`;
+            setAttendanceRecords((prev) => ({
+              ...prev,
+              [key]: {
+                id: key,
+                user_id: rec.user_id,
+                date: rec.work_date,
+                status: (rec.status || 'present').toLowerCase(),
+                check_in: rec.clock_in,
+                check_out: rec.clock_out,
+                location: rec.location || 'Studio',
+                is_late: rec.is_late ?? false,
+                system_remarks: rec.system_remarks || '',
+                notes: rec.notes || '',
+                updated_at: rec.updated_at,
+              },
+            }));
+          }
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'user_session_logs' },
+        () => {
+          fetchActiveSessions();
+          fetchAttendance();
+        }
+      )
+      .subscribe();
+
+    // 2. 15-second heartbeat poll for backgrounded tabs / network reconnects
+    const heartbeatTimer = setInterval(() => {
+      fetchAttendance();
+      fetchActiveSessions();
+    }, 15000);
+
+    // 3. Tab focus re-sync
+    const onFocus = () => {
+      fetchAttendance();
+      fetchActiveSessions();
+    };
+    window.addEventListener('focus', onFocus);
+
+    return () => {
+      supabase.removeChannel(channel);
+      clearInterval(heartbeatTimer);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [supabase, fetchAttendance, fetchActiveSessions]);
 
   // Approved Leaves Map
   const approvedLeavesMap = useMemo(() => {
@@ -158,7 +269,6 @@ export default function MemberAttendanceCalendar({
     return new Date(year, month + 1, 0).getDate();
   }, [year, month]);
 
-  // Starting Day of Week for the 1st of this month (0 = Sun, 1 = Mon, ..., 6 = Sat)
   const firstDayOfWeek = useMemo(() => {
     return new Date(year, month, 1).getDay();
   }, [year, month]);
@@ -180,7 +290,6 @@ export default function MemberAttendanceCalendar({
     });
   }, [year, month, monthStr, daysInMonth]);
 
-  // Count Sundays in this month
   const sundaysCount = useMemo(() => {
     return daysArray.filter((d) => d.isSunday).length;
   }, [daysArray]);
@@ -189,7 +298,7 @@ export default function MemberAttendanceCalendar({
   const allowedCasualLeaves = 2; // Studio policy: 2 CL per month
   const minRequiredWorkdays = workdaysCount - allowedCasualLeaves;
 
-  // Filtered Team Members for Switcher
+  // Filtered Team Members for Carousel
   const filteredTeamMembers = useMemo(() => {
     return activeStaff.filter((s) => {
       const matchSearch =
@@ -210,6 +319,9 @@ export default function MemberAttendanceCalendar({
     const key = `${staffId}_${dateStr}`;
     const record = attendanceRecords[key];
     const leaveInfo = approvedLeavesMap.get(key);
+    const todayStr = liveIST.dateStr;
+    const isToday = dateStr === todayStr;
+    const isOnlineNow = activeOnlineUsers.has(staffId);
 
     if (leaveInfo) {
       const isHalf = leaveInfo.type.toLowerCase().includes('half');
@@ -220,9 +332,11 @@ export default function MemberAttendanceCalendar({
           label: leaveInfo.type,
           color: 'bg-sky-100 text-sky-900 border-sky-300',
           badgeBg: 'bg-sky-500 text-white',
-          check_in: isSecond ? '02:00 PM' : '09:25 AM',
-          check_out: isSecond ? '06:35 PM' : '01:30 PM',
+          check_in: isSecond ? '02:00 PM' : '09:30 AM',
+          check_out: isSecond ? '06:30 PM' : '01:30 PM',
           verified: true,
+          is_late: false,
+          is_online: false,
           notes: `${leaveInfo.type}: ${leaveInfo.reason}`,
         };
       }
@@ -235,6 +349,8 @@ export default function MemberAttendanceCalendar({
         check_in: '—',
         check_out: '—',
         verified: true,
+        is_late: false,
+        is_online: false,
         notes: leaveInfo.reason,
       };
     }
@@ -248,13 +364,22 @@ export default function MemberAttendanceCalendar({
         check_in: '—',
         check_out: '—',
         verified: true,
+        is_late: false,
+        is_online: false,
         notes: 'Sunday Studio Closed',
       };
     }
 
-    const todayStr = new Date().toISOString().split('T')[0];
-
     if (record) {
+      const rawInFormatted = record.check_in ? formatISTTime(record.check_in, false) : '—';
+      const rawOutFormatted = record.check_out ? formatISTTime(record.check_out, false) : '—';
+      const normalizedCheckIn = rawInFormatted !== '—' ? rawInFormatted : '';
+      const normalizedCheckOut = rawOutFormatted !== '—' ? rawOutFormatted : '';
+
+      // Check late evaluation against 09:30:00 AM IST
+      const isLateArrival = record.is_late || (normalizedCheckIn ? evaluateShiftClockIn(normalizedCheckIn).isLate : false);
+      const isCurrentlyOnline = isToday && (isOnlineNow || !normalizedCheckOut);
+
       const isOt = record.status === 'ot' || (record.notes && record.notes.toLowerCase().includes('overtime'));
       if (isOt) {
         return {
@@ -262,9 +387,11 @@ export default function MemberAttendanceCalendar({
           label: 'Over Time',
           color: 'bg-purple-100 text-purple-900 border-purple-300',
           badgeBg: 'bg-purple-600 text-white',
-          check_in: record.check_in || '09:25 AM',
-          check_out: record.check_out || '07:45 PM',
+          check_in: normalizedCheckIn || '09:30 AM',
+          check_out: normalizedCheckOut || (isCurrentlyOnline ? 'In Progress' : '07:45 PM'),
           verified: true,
+          is_late: isLateArrival,
+          is_online: isCurrentlyOnline,
           notes: record.notes || 'Extended Overtime Confirmed',
         };
       }
@@ -275,10 +402,12 @@ export default function MemberAttendanceCalendar({
           label: 'Half Day',
           color: 'bg-sky-100 text-sky-900 border-sky-300',
           badgeBg: 'bg-sky-500 text-white',
-          check_in: record.check_in || '09:30 AM',
-          check_out: record.check_out || '01:30 PM',
+          check_in: normalizedCheckIn || '09:30 AM',
+          check_out: normalizedCheckOut || '01:30 PM',
           verified: true,
-          notes: record.notes || 'Half-Day Session',
+          is_late: isLateArrival,
+          is_online: isCurrentlyOnline,
+          notes: record.system_remarks || record.notes || 'Half-Day Session Recorded',
         };
       }
 
@@ -291,7 +420,25 @@ export default function MemberAttendanceCalendar({
           check_in: '—',
           check_out: '—',
           verified: false,
+          is_late: false,
+          is_online: false,
           notes: record.notes || 'Unexcused Absence',
+        };
+      }
+
+      // Present or Late
+      if (isLateArrival) {
+        return {
+          tag: 'LATE' as const,
+          label: 'Late In',
+          color: 'bg-amber-100 text-amber-950 border-amber-300',
+          badgeBg: 'bg-amber-500 text-white',
+          check_in: normalizedCheckIn || '09:40 AM',
+          check_out: normalizedCheckOut || (isCurrentlyOnline ? 'In Progress' : '06:30 PM'),
+          verified: true,
+          is_late: true,
+          is_online: isCurrentlyOnline,
+          notes: record.system_remarks || record.notes || 'Late arrival (after 09:30 AM)',
         };
       }
 
@@ -300,15 +447,17 @@ export default function MemberAttendanceCalendar({
         label: 'Present',
         color: 'bg-emerald-100 text-emerald-950 border-emerald-300',
         badgeBg: 'bg-[#053229] text-[#E1D4C2]',
-        check_in: record.check_in || '09:25 AM',
-        check_out: record.check_out || '06:35 PM',
+        check_in: normalizedCheckIn || '09:30 AM',
+        check_out: normalizedCheckOut || (isCurrentlyOnline ? 'In Progress' : '06:30 PM'),
         verified: true,
-        notes: record.notes || 'Verified by System Login Activity',
+        is_late: false,
+        is_online: isCurrentlyOnline,
+        notes: record.notes || 'Verified by System Login Activity (On-Time)',
       };
     }
 
-    // For today: if no login record exists yet, leave check-in/out blank as '—'
-    if (dateStr === todayStr) {
+    // For today: if no login record exists yet, show Awaiting Login
+    if (isToday) {
       return {
         tag: '—' as const,
         label: 'Awaiting Login',
@@ -317,7 +466,9 @@ export default function MemberAttendanceCalendar({
         check_in: '—',
         check_out: '—',
         verified: false,
-        notes: 'No system login recorded yet today',
+        is_late: false,
+        is_online: false,
+        notes: 'No system login recorded yet today (Shift start: 09:30 AM)',
       };
     }
 
@@ -328,9 +479,11 @@ export default function MemberAttendanceCalendar({
         label: 'Present',
         color: 'bg-emerald-50 text-emerald-950 border-emerald-200',
         badgeBg: 'bg-[#053229] text-[#E1D4C2]',
-        check_in: '09:25 AM',
-        check_out: '06:35 PM',
+        check_in: '09:30 AM',
+        check_out: '06:30 PM',
         verified: true,
+        is_late: false,
+        is_online: false,
         notes: 'Verified by System Login Activity (On-Time)',
       };
     }
@@ -344,7 +497,9 @@ export default function MemberAttendanceCalendar({
       check_in: '—',
       check_out: '—',
       verified: false,
-      notes: 'Upcoming workday',
+      is_late: false,
+      is_online: false,
+      notes: 'Upcoming workday (09:30 AM – 06:30 PM)',
     };
   };
 
@@ -360,24 +515,26 @@ export default function MemberAttendanceCalendar({
     let overtimeDays = 0;
     let lateRemarks = 0;
 
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = liveIST.dateStr;
 
     daysArray.forEach((day) => {
       if (day.dateStr > todayStr || day.isSunday) return;
       const resolved = resolveDayAttendance(selectedStaff.id, day.dateStr, day.isSunday);
 
       if (resolved.tag === 'P') present++;
-      else if (resolved.tag === 'OT') {
+      else if (resolved.tag === 'LATE') {
+        present++;
+        lateRemarks++;
+      } else if (resolved.tag === 'OT') {
         present++;
         overtimeDays++;
       } else if (resolved.tag === 'CL') casualLeave++;
       else if (resolved.tag === 'HD') {
         halfDay++;
         present += 0.5;
-      }
-      else if (resolved.tag === 'A') absent++;
+      } else if (resolved.tag === 'A') absent++;
 
-      if (resolved.notes && resolved.notes.toLowerCase().includes('late')) {
+      if (resolved.is_late && resolved.tag !== 'LATE') {
         lateRemarks++;
       }
     });
@@ -391,9 +548,9 @@ export default function MemberAttendanceCalendar({
       overtimeDays,
       lateRemarks,
     };
-  }, [selectedStaff, daysArray, attendanceRecords, approvedLeavesMap]);
+  }, [selectedStaff, daysArray, attendanceRecords, approvedLeavesMap, liveIST.dateStr]);
 
-  // Selected Day Timestamp Details
+  // Selected Day Timestamp Details & Work Progress Math
   const selectedDayInfo = useMemo(() => {
     const isSunday = new Date(selectedDateStr).getDay() === 0;
     const resolved = selectedStaff
@@ -408,12 +565,22 @@ export default function MemberAttendanceCalendar({
       day: 'numeric',
     });
 
+    const isToday = selectedDateStr === liveIST.dateStr;
+
+    // Calculate shift progress against 9h 0m
+    const progress = calculateShiftProgress(
+      resolved?.check_in !== '—' ? resolved?.check_in : null,
+      resolved?.check_out !== '—' && resolved?.check_out !== 'In Progress' ? resolved?.check_out : null
+    );
+
     return {
       formattedDate,
       isSunday,
+      isToday,
       resolved,
+      progress,
     };
-  }, [selectedStaff, selectedDateStr, attendanceRecords, approvedLeavesMap]);
+  }, [selectedStaff, selectedDateStr, attendanceRecords, approvedLeavesMap, liveIST]);
 
   // Open adjustment modal for the currently selected day
   const handleOpenAdjustModal = () => {
@@ -425,14 +592,15 @@ export default function MemberAttendanceCalendar({
     if (resolved.tag === 'CL') currentStatus = 'leave';
     else if (resolved.tag === 'OT') currentStatus = 'ot';
     else if (resolved.tag === 'HD') currentStatus = 'half_day';
+    else if (resolved.tag === 'LATE') currentStatus = 'late';
     else if (resolved.tag === 'A') currentStatus = 'absent';
     else if (resolved.tag === 'OFF') currentStatus = 'holiday';
 
     setAdjustForm({
       status: currentStatus,
-      check_in: resolved.check_in !== '—' ? resolved.check_in : '09:25 AM',
-      check_out: resolved.check_out !== '—' ? resolved.check_out : '06:35 PM',
-      location: 'Main Studio Pune',
+      check_in: resolved.check_in !== '—' ? resolved.check_in : '09:30 AM',
+      check_out: resolved.check_out !== '—' && resolved.check_out !== 'In Progress' ? resolved.check_out : '06:30 PM',
+      location: 'Studio Headquarters',
       notes: resolved.notes || 'Verified by System Login Activity',
     });
     setIsAdjustModalOpen(true);
@@ -445,6 +613,7 @@ export default function MemberAttendanceCalendar({
 
     setAdjustSaving(true);
     try {
+      const lateEval = evaluateShiftClockIn(adjustForm.check_in);
       const payload = {
         user_id: selectedStaff.id,
         date: selectedDateStr,
@@ -453,6 +622,8 @@ export default function MemberAttendanceCalendar({
         check_out: adjustForm.check_out,
         location: adjustForm.location,
         notes: adjustForm.notes,
+        is_late: lateEval.isLate,
+        system_remarks: lateEval.badgeLabel,
         updated_by: currentUserName,
       };
 
@@ -480,12 +651,14 @@ export default function MemberAttendanceCalendar({
     }
   };
 
+  const isStaffOnlineNow = selectedStaff ? activeOnlineUsers.has(selectedStaff.id) : false;
+
   return (
     <div className="space-y-6 font-sans">
       
-      {/* Month & Switcher Controls */}
-      <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-4 md:p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
+      {/* Month & Switcher Controls + LIVE IST CLOCK */}
+      <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-4 md:p-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex items-center gap-3 flex-wrap">
           <div className="flex items-center bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl p-1 shadow-2xs">
             <button
               onClick={() => setCurrentDate(new Date(year, month - 1, 1))}
@@ -510,20 +683,41 @@ export default function MemberAttendanceCalendar({
             onClick={() => {
               const today = new Date();
               setCurrentDate(today);
-              setSelectedDateStr(today.toISOString().split('T')[0]);
+              setSelectedDateStr(getISTNow().dateStr);
             }}
             className="px-3.5 py-2 bg-white hover:bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#355E58] transition-colors cursor-pointer"
           >
             Today
           </button>
+
+          {/* Live Ticking 1-Second IST Clock */}
+          <div className="flex items-center gap-2 px-3 py-1.5 bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl font-mono text-xs">
+            <Clock className="w-3.5 h-3.5 text-[#72B0AB] animate-spin-slow" />
+            <span className="font-black text-[#053229] tracking-wider">{liveIST.timeStr}</span>
+            <span className="text-[10px] text-[#A78D78] uppercase font-bold">IST</span>
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping inline-block" />
+          </div>
+
+          {/* Strict Shift Boundaries Badge */}
+          <div className="hidden xl:flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 border border-emerald-200 rounded-xl text-[11px] font-mono text-emerald-900">
+            <span className="font-bold">Shift:</span>
+            <span>09:30 AM – 06:30 PM (9h 0m)</span>
+          </div>
         </div>
 
-        {/* Member Focus Info */}
-        <div className="flex items-center gap-2">
-          <span className="text-[10px] font-mono text-[#A78D78] uppercase font-bold">Inspecting Personnel:</span>
-          <span className="px-3 py-1 rounded-full text-xs font-bold bg-[#053229] text-[#E1D4C2] flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-            <span>{selectedStaff?.full_name || 'Staff Member'}</span>
+        {/* Member Focus Info & Real-Time Presence Indicator */}
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="text-[10px] font-mono text-[#A78D78] uppercase font-bold">Inspecting:</span>
+          <span className="px-3 py-1 rounded-full text-xs font-bold bg-[#053229] text-[#E1D4C2] flex items-center gap-2 shadow-xs">
+            {isStaffOnlineNow ? (
+              <span className="flex items-center gap-1.5 text-emerald-300">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
+                <span className="text-[10px] font-mono font-black uppercase tracking-wider">ONLINE NOW</span>
+              </span>
+            ) : (
+              <span className="w-2 h-2 rounded-full bg-zinc-400" />
+            )}
+            <span className="text-white font-black">{selectedStaff?.full_name || 'Staff Member'}</span>
           </span>
         </div>
       </div>
@@ -535,7 +729,7 @@ export default function MemberAttendanceCalendar({
             <Users2 className="w-4 h-4 text-[#72B0AB]" />
             <h4 className="font-bold text-sm text-[#053229]">Team Member Directory</h4>
             <span className="text-[10px] font-mono text-[#A78D78]">
-              (Select a team member to inspect their calendar)
+              (Select a colleague to inspect real-time schedule &amp; shift compliance)
             </span>
           </div>
 
@@ -566,31 +760,42 @@ export default function MemberAttendanceCalendar({
           </div>
         </div>
 
-        {/* Horizontal Carousel */}
+        {/* Horizontal Carousel with Live Online Badges */}
         <div className="flex items-center gap-3 overflow-x-auto pb-2 scrollbar-thin">
           {filteredTeamMembers.map((staff) => {
             const isSelected = selectedStaffId === staff.id;
+            const isOnline = activeOnlineUsers.has(staff.id);
+
             return (
               <button
                 key={staff.id}
                 type="button"
                 onClick={() => setSelectedStaffId(staff.id)}
-                className={`flex items-center gap-3 p-3 rounded-2xl border transition-all shrink-0 cursor-pointer text-left min-w-[210px] ${
+                className={`flex items-center gap-3 p-3 rounded-2xl border transition-all shrink-0 cursor-pointer text-left min-w-[210px] relative ${
                   isSelected
                     ? 'bg-[#053229] text-[#E1D4C2] border-[#053229] shadow-md ring-2 ring-[#72B0AB]/40'
                     : 'bg-white text-[#053229] border-[#A78D78]/30 hover:border-[#053229]/40 hover:bg-[#FAF8F5]'
                 }`}
               >
-                <div
-                  className={`w-9 h-9 rounded-full flex items-center justify-center font-bold text-xs uppercase font-mono shrink-0 shadow-xs ${
-                    isSelected ? 'bg-[#72B0AB] text-[#053229]' : 'bg-[#053229] text-[#E1D4C2]'
-                  }`}
-                >
-                  {staff.full_name?.charAt(0) || 'S'}
+                <div className="relative">
+                  <div
+                    className={`w-9 h-9 rounded-full flex items-center justify-center font-bold text-xs uppercase font-mono shrink-0 shadow-xs ${
+                      isSelected ? 'bg-[#72B0AB] text-[#053229]' : 'bg-[#053229] text-[#E1D4C2]'
+                    }`}
+                  >
+                    {staff.full_name?.charAt(0) || 'S'}
+                  </div>
+                  {isOnline && (
+                    <span
+                      className="absolute -top-0.5 -right-0.5 w-3 h-3 bg-emerald-400 border-2 border-white rounded-full animate-pulse"
+                      title="🟢 Online Now"
+                    />
+                  )}
                 </div>
+
                 <div className="truncate">
-                  <div className={`font-bold text-xs truncate ${isSelected ? 'text-[#E1D4C2]' : 'text-[#053229]'}`}>
-                    {staff.full_name}
+                  <div className={`font-bold text-xs truncate flex items-center gap-1.5 ${isSelected ? 'text-[#E1D4C2]' : 'text-[#053229]'}`}>
+                    <span>{staff.full_name}</span>
                   </div>
                   <div className={`text-[10px] font-mono truncate ${isSelected ? 'text-[#BCDDDC]' : 'text-[#A78D78]'}`}>
                     {staff.designation || 'Staff'} &bull; {staff.department.replace('_', ' ').toUpperCase()}
@@ -609,22 +814,25 @@ export default function MemberAttendanceCalendar({
         <div className="lg:col-span-8 bg-white border border-[#A78D78]/25 rounded-2xl shadow-xs overflow-hidden">
           
           {/* Calendar Top Bar */}
-          <div className="p-4 border-b border-[#A78D78]/20 flex items-center justify-between bg-[#FAF8F5]/80">
+          <div className="p-4 border-b border-[#A78D78]/20 flex items-center justify-between bg-[#FAF8F5]/80 flex-wrap gap-2">
             <div className="flex items-center gap-2">
               <CalendarDays className="w-4 h-4 text-[#72B0AB]" />
               <h3 className="font-bold text-sm text-[#053229]">
                 Monthly Attendance Log &bull; {monthName}
               </h3>
             </div>
-            <div className="flex items-center gap-2 text-[10px] font-mono">
+            <div className="flex items-center gap-2 text-[10px] font-mono flex-wrap">
               <span className="inline-flex items-center gap-1">
                 <span className="w-2.5 h-2.5 rounded bg-[#053229] inline-block" /> Present (P)
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded bg-amber-500 inline-block" /> LateIn (&gt;09:30)
               </span>
               <span className="inline-flex items-center gap-1">
                 <span className="w-2.5 h-2.5 rounded bg-sky-500 inline-block" /> Half Day (HD)
               </span>
               <span className="inline-flex items-center gap-1">
-                <span className="w-2.5 h-2.5 rounded bg-amber-500 inline-block" /> Casual (CL)
+                <span className="w-2.5 h-2.5 rounded bg-amber-600 inline-block" /> Casual (CL)
               </span>
               <span className="inline-flex items-center gap-1">
                 <span className="w-2.5 h-2.5 rounded bg-purple-600 inline-block" /> Overtime (OT)
@@ -648,7 +856,7 @@ export default function MemberAttendanceCalendar({
           <div className="grid grid-cols-7 divide-x divide-y divide-[#A78D78]/15 bg-white">
             {/* Empty padding slots for days before the 1st */}
             {Array.from({ length: firstDayOfWeek }).map((_, i) => (
-              <div key={`empty-${i}`} className="min-h-[92px] bg-zinc-50/50 p-2 opacity-30 cursor-not-allowed" />
+              <div key={`empty-${i}`} className="min-h-[96px] bg-zinc-50/50 p-2 opacity-30 cursor-not-allowed" />
             ))}
 
             {/* Days 1 to 31 */}
@@ -656,13 +864,13 @@ export default function MemberAttendanceCalendar({
               if (!selectedStaff) return null;
               const resolved = resolveDayAttendance(selectedStaff.id, day.dateStr, day.isSunday);
               const isSelected = selectedDateStr === day.dateStr;
-              const isToday = day.dateStr === new Date().toISOString().split('T')[0];
+              const isToday = day.dateStr === liveIST.dateStr;
 
               return (
                 <div
                   key={day.dayNum}
                   onClick={() => setSelectedDateStr(day.dateStr)}
-                  className={`min-h-[96px] p-2 flex flex-col justify-between transition-all cursor-pointer relative group ${
+                  className={`min-h-[102px] p-2 flex flex-col justify-between transition-all cursor-pointer relative group ${
                     isSelected
                       ? 'bg-[#FAF8F5] ring-2 ring-[#053229] z-10 shadow-xs'
                       : day.isSunday
@@ -670,12 +878,12 @@ export default function MemberAttendanceCalendar({
                       : 'hover:bg-[#FAF8F5]/60'
                   }`}
                 >
-                  {/* Top Row: Date Number + Tag */}
+                  {/* Top Row: Date Number + Tag + Live Pulsing Online Chip */}
                   <div className="flex items-center justify-between gap-1">
                     <span
                       className={`text-xs font-mono font-black ${
                         isToday
-                          ? 'w-6 h-6 rounded-full bg-[#053229] text-[#E1D4C2] flex items-center justify-center'
+                          ? 'w-6 h-6 rounded-full bg-[#053229] text-[#E1D4C2] flex items-center justify-center shadow-xs'
                           : day.isSunday
                           ? 'text-red-600'
                           : 'text-[#053229]'
@@ -684,14 +892,24 @@ export default function MemberAttendanceCalendar({
                       {String(day.dayNum).padStart(2, '0')}
                     </span>
 
-                    {/* Status Tag: P, OFF, CL, OT */}
-                    <span
-                      className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold tracking-wider ${
-                        resolved.badgeBg
-                      }`}
-                    >
-                      {resolved.tag}
-                    </span>
+                    <div className="flex items-center gap-1">
+                      {/* Live Online Badge on Today's Cell */}
+                      {isToday && resolved.is_online && (
+                        <span
+                          className="w-2 h-2 rounded-full bg-emerald-500 animate-ping inline-block"
+                          title="🟢 Online Now"
+                        />
+                      )}
+
+                      {/* Status Tag: P, LATE, OFF, CL, OT, HD */}
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold tracking-wider ${
+                          resolved.badgeBg
+                        }`}
+                      >
+                        {resolved.tag}
+                      </span>
+                    </div>
                   </div>
 
                   {/* Punch Details */}
@@ -705,17 +923,28 @@ export default function MemberAttendanceCalendar({
                     ) : (
                       <>
                         <div className="text-[#355E58] truncate">
-                          In: <strong className="text-[#053229]">{resolved.check_in}</strong>
+                          In:{' '}
+                          <strong className={resolved.is_late ? 'text-amber-700 font-black' : 'text-[#053229]'}>
+                            {resolved.check_in}
+                          </strong>
                         </div>
                         <div className="text-[#355E58] truncate">
-                          Out: <strong className="text-[#053229]">{resolved.check_out}</strong>
+                          Out:{' '}
+                          <strong className="text-[#053229]">
+                            {resolved.check_out}
+                          </strong>
                         </div>
-                        {resolved.verified && (
+                        {resolved.is_online && isToday ? (
+                          <div className="text-[8px] text-emerald-700 font-bold flex items-center gap-0.5 mt-0.5">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                            <span>🟢 Online Now</span>
+                          </div>
+                        ) : resolved.verified ? (
                           <div className="text-[8px] text-emerald-700 font-bold flex items-center gap-0.5 mt-0.5">
                             <ShieldCheck className="w-2.5 h-2.5 text-emerald-600 inline" />
                             <span>Verified</span>
                           </div>
-                        )}
+                        ) : null}
                       </>
                     )}
                   </div>
@@ -777,9 +1006,11 @@ export default function MemberAttendanceCalendar({
                 <span className="text-base font-black text-sky-950">{memberMonthlySummary.halfDay}</span>
               </div>
 
-              <div className="p-2.5 rounded-xl bg-rose-50/80 border border-rose-200">
-                <span className="text-[10px] text-rose-800 uppercase block font-bold">Sick Leave</span>
-                <span className="text-base font-black text-rose-950">{memberMonthlySummary.sickLeave}</span>
+              <div className="p-2.5 rounded-xl bg-amber-50/80 border border-amber-200">
+                <span className="text-[10px] text-amber-800 uppercase block font-bold">Late Remarks</span>
+                <span className="text-base font-black text-amber-950">
+                  {memberMonthlySummary.lateRemarks} <span className="text-[10px] text-amber-700 font-normal">(&gt;09:30 AM)</span>
+                </span>
               </div>
 
               <div className="p-2.5 rounded-xl bg-amber-50/80 border border-amber-200">
@@ -797,13 +1028,13 @@ export default function MemberAttendanceCalendar({
               </div>
             </div>
 
-            {/* Late Remarks Pill */}
+            {/* Late Remarks Compliance Pill */}
             <div className="flex items-center justify-between p-2.5 rounded-xl bg-[#FAF8F5] border border-[#A78D78]/25 text-xs font-mono">
               <span className="text-[#355E58] flex items-center gap-1.5">
                 <AlertTriangle className="w-3.5 h-3.5 text-[#B89D47]" />
-                <span>Late Remarks:</span>
+                <span>Monthly Late Threshold:</span>
               </span>
-              <span className="font-bold text-[#053229]">
+              <span className={`font-bold ${memberMonthlySummary.lateRemarks > 2 ? 'text-red-700' : 'text-[#053229]'}`}>
                 {memberMonthlySummary.lateRemarks} / 2 allowed
               </span>
             </div>
@@ -814,7 +1045,7 @@ export default function MemberAttendanceCalendar({
             <div className="flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-[#72B0AB]" />
               <h5 className="font-bold text-xs uppercase tracking-wider text-[#E1D4C2] font-mono">
-                Working Days Math
+                Working Days Math (Shift: 09:30 AM &ndash; 06:30 PM)
               </h5>
             </div>
             <p className="text-xs font-mono text-[#BCDDDC] leading-relaxed">
@@ -848,9 +1079,16 @@ export default function MemberAttendanceCalendar({
                 <div className="w-8 h-8 rounded-full bg-[#053229] text-[#E1D4C2] flex items-center justify-center font-bold text-xs font-mono">
                   {selectedStaff?.full_name?.charAt(0) || 'S'}
                 </div>
-                <div>
-                  <div className="font-bold text-[#053229]">{selectedStaff?.full_name}</div>
-                  <div className="text-[10px] text-[#A78D78] font-mono">
+                <div className="truncate">
+                  <div className="font-bold text-[#053229] flex items-center gap-1.5 truncate">
+                    <span>{selectedStaff?.full_name}</span>
+                    {selectedDayInfo.isToday && isStaffOnlineNow && (
+                      <span className="px-1.5 py-0.2 rounded-full text-[8px] font-mono font-bold bg-emerald-500 text-white">
+                        LIVE
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[10px] text-[#A78D78] font-mono truncate">
                     {selectedStaff?.employee_id || 'ARC'} &bull; {selectedStaff?.designation}
                   </div>
                 </div>
@@ -863,8 +1101,14 @@ export default function MemberAttendanceCalendar({
                   <div className="font-black text-sm text-[#053229]">
                     {selectedDayInfo.resolved?.check_in || '—'}
                   </div>
-                  <span className="text-[9px] text-emerald-700 font-bold block">
-                    {selectedDayInfo.resolved?.check_in !== '—' ? 'On-Time (Grace Buffer Applied)' : 'No clock-in'}
+                  <span className={`text-[9px] font-bold block ${
+                    selectedDayInfo.resolved?.is_late ? 'text-amber-700' : 'text-emerald-700'
+                  }`}>
+                    {selectedDayInfo.resolved?.check_in !== '—'
+                      ? selectedDayInfo.resolved?.is_late
+                        ? 'Late Arrival (>09:30 AM)'
+                        : 'On-Time (Shift: 09:30 AM)'
+                      : 'No clock-in recorded'}
                   </span>
                 </div>
 
@@ -874,28 +1118,36 @@ export default function MemberAttendanceCalendar({
                     {selectedDayInfo.resolved?.check_out || '—'}
                   </div>
                   <span className="text-[9px] text-emerald-700 font-bold block">
-                    {selectedDayInfo.resolved?.check_out !== '—' ? 'Shift Completed' : 'Pending clock-out'}
+                    {selectedDayInfo.resolved?.check_out === 'In Progress'
+                      ? '🟢 Shift in Progress'
+                      : selectedDayInfo.resolved?.check_out !== '—'
+                      ? 'Shift Completed / Logged Out'
+                      : 'Pending clock-out'}
                   </span>
                 </div>
               </div>
 
-              {/* Working Hours Calculation */}
-              <div className="p-2.5 rounded-xl bg-[#FAF8F5] border border-[#A78D78]/20 flex items-center justify-between font-mono">
-                <span className="text-[#355E58] text-[11px]">Effective Net Shift:</span>
-                <span className="font-bold text-[#053229] text-xs">
-                  {selectedDayInfo.isSunday
-                    ? '0 hrs 00 mins (Weekly Off)'
-                    : selectedDayInfo.resolved?.check_in !== '—'
-                    ? '9 hrs 10 mins'
-                    : '0 hrs 00 mins'}
-                </span>
+              {/* Active Work Progress Bar Against 9h 0m */}
+              <div className="p-3 rounded-xl bg-[#FAF8F5] border border-[#A78D78]/20 space-y-2 font-mono">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-[#355E58]">Active Work Progress:</span>
+                  <strong className="text-[#053229]">
+                    {selectedDayInfo.progress.durationFormatted} / 9h 0m ({selectedDayInfo.progress.progressPercent}%)
+                  </strong>
+                </div>
+                <div className="w-full h-2 rounded-full bg-zinc-200 overflow-hidden">
+                  <div
+                    className="h-full bg-gradient-to-r from-[#053229] to-[#72B0AB] rounded-full transition-all duration-500"
+                    style={{ width: `${selectedDayInfo.progress.progressPercent}%` }}
+                  />
+                </div>
               </div>
 
               {/* Verification & System Stamping */}
               <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200/70 text-[10px] text-emerald-900 font-mono space-y-1">
                 <div className="font-bold flex items-center gap-1.5">
                   <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>Verified by System Login Activity</span>
+                  <span>Real-Time System Verification</span>
                 </div>
                 <div className="text-[9px] text-emerald-700">
                   {selectedDayInfo.resolved?.notes || 'Stamper node logged with active authentication presence.'}
@@ -912,7 +1164,7 @@ export default function MemberAttendanceCalendar({
         <div className="flex items-center gap-2 border-b border-[#A78D78]/20 pb-3">
           <ShieldCheck className="w-4 h-4 text-[#72B0AB]" />
           <h4 className="font-bold text-sm text-[#053229]">
-            Attendance Policy &amp; Timestamp Governance
+            Attendance Policy &amp; Strict Shift Window (09:30 AM &ndash; 06:30 PM IST)
           </h4>
         </div>
 
@@ -920,44 +1172,44 @@ export default function MemberAttendanceCalendar({
           {/* Policy 1: Shift Hours */}
           <div className="p-3.5 rounded-xl bg-[#FAF8F5] border border-[#A78D78]/20 space-y-1">
             <span className="text-[10px] font-mono font-bold uppercase text-[#053229] block">
-              1. Office Shift Timing
+              1. Official Shift Schedule
             </span>
             <div className="font-bold text-[#053229] text-sm font-mono">09:30 AM &ndash; 06:30 PM</div>
             <p className="text-[11px] text-[#355E58] leading-tight">
-              Standard 9-hour operational shift across Architecture studio and Head Office.
+              Standard 9 hours workday across Architecture studio, Civil site &amp; Head Office.
             </p>
           </div>
 
-          {/* Policy 2: Morning Grace Buffer */}
+          {/* Policy 2: Late Arrival Cutoff */}
           <div className="p-3.5 rounded-xl bg-[#FAF8F5] border border-[#A78D78]/20 space-y-1">
             <span className="text-[10px] font-mono font-bold uppercase text-[#053229] block">
-              2. Morning Grace Buffer
+              2. Strict Arrival Cutoff
             </span>
-            <div className="font-bold text-emerald-800 text-sm font-mono">Up to 10:00 AM</div>
+            <div className="font-bold text-amber-800 text-sm font-mono">09:30:00 AM IST</div>
             <p className="text-[11px] text-[#355E58] leading-tight">
-              Logins up to 09:45 AM stamped effective at 09:30 AM. Grace period permitted up to 10:00 AM.
+              Logins after 09:30:00 AM IST trigger an automatic Late remark. 3rd Late in a month incurs a half-day deduction.
             </p>
           </div>
 
-          {/* Policy 3: Late Remark Rules */}
+          {/* Policy 3: 1-Hour Re-Login Window */}
           <div className="p-3.5 rounded-xl bg-[#FAF8F5] border border-[#A78D78]/20 space-y-1">
             <span className="text-[10px] font-mono font-bold uppercase text-[#053229] block">
-              3. Late Remark Rule
+              3. 1-Hour Re-Login Rule
             </span>
-            <div className="font-bold text-amber-800 text-sm font-mono">After 10:15 AM</div>
+            <div className="font-bold text-sky-800 text-sm font-mono">&le; 60 Mins Grace</div>
             <p className="text-[11px] text-[#355E58] leading-tight">
-              Login after 10:15 AM logs a Late Remark. 3rd Late Remark in a month triggers Half-Day deduction.
+              If a tab closes or user logs out, re-logging in within 1 hour resumes the active shift. Unreturned departures between 2:00 PM &amp; 6:30 PM lock as Half-Day (H).
             </p>
           </div>
 
           {/* Policy 4: Post-06:30 PM Overtime Guard */}
           <div className="p-3.5 rounded-xl bg-[#FAF8F5] border border-[#A78D78]/20 space-y-1">
             <span className="text-[10px] font-mono font-bold uppercase text-[#053229] block">
-              4. Overtime &amp; Presence Guard
+              4. Post-06:30 PM Shift Close
             </span>
             <div className="font-bold text-purple-800 text-sm font-mono">Post-06:30 PM Guard</div>
             <p className="text-[11px] text-[#355E58] leading-tight">
-              Automated presence prompt at 06:30 PM &amp; 06:45 PM logs Overtime (OT). Idle timeouts auto-close shift.
+              Automated presence prompt at 06:30 PM logs standard departure. Extended sessions log Overtime (OT).
             </p>
           </div>
         </div>
@@ -993,7 +1245,8 @@ export default function MemberAttendanceCalendar({
                   onChange={(e) => setAdjustForm({ ...adjustForm, status: e.target.value as any })}
                   className="w-full px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none cursor-pointer"
                 >
-                  <option value="present">Present (P) &bull; Standard Studio Shift</option>
+                  <option value="present">Present (P) &bull; Standard Studio Shift (09:30 AM &ndash; 06:30 PM)</option>
+                  <option value="late">Late In (LATE) &bull; Arrived after 09:30 AM</option>
                   <option value="ot">Over Time (OT) &bull; Extended Shift Logged</option>
                   <option value="site">On-Site (S) &bull; Project Commission Fieldwork</option>
                   <option value="wfh">Work From Home (W) &bull; Remote Session</option>
@@ -1013,7 +1266,7 @@ export default function MemberAttendanceCalendar({
                     type="text"
                     value={adjustForm.check_in}
                     onChange={(e) => setAdjustForm({ ...adjustForm, check_in: e.target.value })}
-                    placeholder="09:25 AM"
+                    placeholder="09:30 AM"
                     className="w-full px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-mono font-bold text-[#053229] bg-white focus:outline-none"
                   />
                 </div>
@@ -1025,7 +1278,7 @@ export default function MemberAttendanceCalendar({
                     type="text"
                     value={adjustForm.check_out}
                     onChange={(e) => setAdjustForm({ ...adjustForm, check_out: e.target.value })}
-                    placeholder="06:35 PM"
+                    placeholder="06:30 PM"
                     className="w-full px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-mono font-bold text-[#053229] bg-white focus:outline-none"
                   />
                 </div>

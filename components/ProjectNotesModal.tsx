@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { createClient } from '@/lib/supabaseClient';
 import { useAuth } from '@/context/AuthContext';
 import { studioToast } from '@/lib/toast';
+import { formatISTTime } from '@/lib/shiftGovernance';
 import {
   X,
   Send,
@@ -278,19 +279,7 @@ export default function ProjectNotesModal({
 
   const formatNoteTime = (isoString: string) => {
     if (!isoString) return '';
-    try {
-      const d = new Date(isoString);
-      return d.toLocaleDateString('en-IN', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: true,
-      });
-    } catch {
-      return isoString;
-    }
+    return formatISTTime(isoString, false);
   };
 
   const filteredNotes = notes.filter((n) => {

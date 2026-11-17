@@ -21,10 +21,19 @@ import {
   MapPin,
   Check,
   XCircle,
-  Briefcase
+  Briefcase,
+  Radio
 } from 'lucide-react';
 import { extractDelegationInfo, getCleanReason, DelegationInfo } from '@/lib/delegationUtils';
 import { DailyTask } from '@/app/api/tasks/daily/route';
+import {
+  getISTNow,
+  formatISTTime,
+  evaluateShiftClockIn,
+  evaluateShiftClockOut,
+  calculateShiftProgress,
+  SHIFT_CONFIG
+} from '@/lib/shiftGovernance';
 
 export interface DelegatedCoverageItem {
   leaveId: string;
@@ -50,12 +59,14 @@ export interface DayAttendanceStatus {
   isSunday: boolean;
   checkIn: string;
   checkOut: string;
-  statusTag: 'PRESENT' | 'PRESENT_WARN' | 'SITE' | 'LEAVE' | 'OFF' | 'ABSENT' | 'AWAITING' | 'FUTURE';
+  statusTag: 'PRESENT' | 'LATE' | 'PRESENT_WARN' | 'SITE' | 'LEAVE' | 'OFF' | 'ABSENT' | 'AWAITING' | 'FUTURE';
   statusLabel: string;
   statusColor: string;
   badgeBg: string;
   tasksCount: number;
   tasksMissingWarning: boolean;
+  isOnlineNow?: boolean;
+  isLate?: boolean;
   delegatedCoverage?: DelegatedCoverageItem | null;
   notes?: string;
 }
@@ -74,20 +85,31 @@ export default function EmployeePersonalCalendar({
   const { user } = useAuth();
   const supabase = createClient();
 
+  // 1-second live ticking clock in IST
+  const [liveIST, setLiveIST] = useState(() => getISTNow());
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setLiveIST(getISTNow());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+
   const [currentDate, setCurrentDate] = useState<Date>(initialDate);
   const [selectedDayStatus, setSelectedDayStatus] = useState<DayAttendanceStatus | null>(null);
 
   // Data states
   const [loginHistory, setLoginHistory] = useState<{ event_type: string; created_at: string }[]>([]);
+  const [dbAttendanceRecords, setDbAttendanceRecords] = useState<Record<string, any>>({});
   const [approvedLeaves, setApprovedLeaves] = useState<any[]>([]);
   const [delegatedCoverages, setDelegatedCoverages] = useState<DelegatedCoverageItem[]>([]);
   const [monthlyTasks, setMonthlyTasks] = useState<DailyTask[]>([]);
+  const [isUserOnline, setIsUserOnline] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
 
   const year = currentDate.getFullYear();
   const month = currentDate.getMonth(); // 0-indexed
   const monthName = currentDate.toLocaleString('default', { month: 'long', year: 'numeric' });
-  const todayStr = useMemo(() => new Intl.DateTimeFormat('en-CA').format(new Date()), []);
+  const todayStr = liveIST.dateStr;
 
   const startOfMonthStr = `${year}-${String(month + 1).padStart(2, '0')}-01`;
   const lastDay = new Date(year, month + 1, 0).getDate();
@@ -111,7 +133,21 @@ export default function EmployeePersonalCalendar({
     if (!user?.id) return;
     setLoading(true);
     try {
-      // 1. Fetch user login/logout events for this month
+      // 1. Fetch attendance records from public.attendance_records
+      const { data: attData } = await supabase
+        .from('attendance_records')
+        .select('*')
+        .eq('user_id', user.id)
+        .gte('work_date', startOfMonthStr)
+        .lte('work_date', endOfMonthStr);
+
+      const attMap: Record<string, any> = {};
+      (attData || []).forEach((r: any) => {
+        attMap[r.work_date] = r;
+      });
+      setDbAttendanceRecords(attMap);
+
+      // 2. Fetch user login/logout events for this month
       const { data: authEvents } = await supabase
         .from('user_login_history')
         .select('event_type, created_at')
@@ -122,7 +158,18 @@ export default function EmployeePersonalCalendar({
 
       setLoginHistory(authEvents || []);
 
-      // 2. Fetch user's approved personal leaves
+      // 3. Check active session status for today
+      const { data: activeSession } = await supabase
+        .from('user_session_logs')
+        .select('id, session_status')
+        .eq('user_id', user.id)
+        .eq('work_date', todayStr)
+        .eq('session_status', 'ACTIVE')
+        .maybeSingle();
+
+      setIsUserOnline(Boolean(activeSession));
+
+      // 4. Fetch user's approved personal leaves
       const { data: myLeaves } = await supabase
         .from('leave_requests')
         .select('*')
@@ -133,7 +180,7 @@ export default function EmployeePersonalCalendar({
 
       setApprovedLeaves(myLeaves || []);
 
-      // 3. Fetch delegated duties accepted by this employee
+      // 5. Fetch delegated duties accepted by this employee
       const { data: allLeaves } = await supabase
         .from('leave_requests')
         .select('id, user_id, leave_type, start_date, end_date, days_count, reason, status, created_at, user:user_profiles!leave_requests_user_id_fkey(full_name, department, designation, email)')
@@ -163,7 +210,7 @@ export default function EmployeePersonalCalendar({
 
       setDelegatedCoverages(coverages);
 
-      // 4. Fetch daily tasks for this user in this month
+      // 6. Fetch daily tasks for this user in this month
       const { data: tasks } = await supabase
         .from('daily_tasks')
         .select('*')
@@ -177,11 +224,44 @@ export default function EmployeePersonalCalendar({
     } finally {
       setLoading(false);
     }
-  }, [user?.id, startOfMonthStr, endOfMonthStr, supabase]);
+  }, [user?.id, startOfMonthStr, endOfMonthStr, todayStr, supabase]);
 
   useEffect(() => {
     fetchCalendarData();
   }, [fetchCalendarData]);
+
+  // Supabase Realtime CDC subscription for personal calendar
+  useEffect(() => {
+    if (!user?.id) return;
+
+    const channel = supabase
+      .channel(`personal_calendar_${user.id}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'attendance_records', filter: `user_id=eq.${user.id}` },
+        () => {
+          fetchCalendarData();
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'user_session_logs', filter: `user_id=eq.${user.id}` },
+        () => {
+          fetchCalendarData();
+        }
+      )
+      .subscribe();
+
+    // 15-second heartbeat
+    const heartbeat = setInterval(() => {
+      fetchCalendarData();
+    }, 15000);
+
+    return () => {
+      supabase.removeChannel(channel);
+      clearInterval(heartbeat);
+    };
+  }, [user?.id, supabase, fetchCalendarData]);
 
   // Map of daily tasks count: key = dateStr (YYYY-MM-DD)
   const tasksByDateMap = useMemo(() => {
@@ -200,13 +280,13 @@ export default function EmployeePersonalCalendar({
     const map = new Map<string, { in: string | null; out: string | null }>();
     loginHistory.forEach((evt) => {
       const d = new Date(evt.created_at);
-      const dateKey = new Intl.DateTimeFormat('en-CA').format(d);
-      const timeStr = d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+      const dateKey = new Intl.DateTimeFormat('en-CA', { timeZone: SHIFT_CONFIG.TIMEZONE }).format(d);
+      const timeStr = formatISTTime(d, false);
 
       const existing = map.get(dateKey) || { in: null, out: null };
       if (evt.event_type === 'LOGIN') {
         if (!existing.in) existing.in = timeStr;
-      } else if (evt.event_type === 'LOGOUT') {
+      } else if (evt.event_type === 'LOGOUT' || evt.event_type === 'TAB_CLOSED') {
         existing.out = timeStr;
       }
       map.set(dateKey, existing);
@@ -234,8 +314,21 @@ export default function EmployeePersonalCalendar({
         (l) => dateStr >= l.start_date && dateStr <= l.end_date
       );
 
+      const dbRecord = dbAttendanceRecords[dateStr];
       const loginRecord = loginByDateMap.get(dateStr);
       const tasksCount = tasksByDateMap.get(dateStr) || 0;
+
+      // Determine effective clock-in and clock-out (normalized to IST time only for screen display)
+      const rawIn = dbRecord?.clock_in || loginRecord?.in || null;
+      const rawOut = dbRecord?.clock_out || loginRecord?.out || null;
+      const formattedIn = rawIn ? formatISTTime(rawIn, false) : '—';
+      const formattedOut = rawOut ? formatISTTime(rawOut, false) : '—';
+      const effectiveIn = formattedIn !== '—' ? formattedIn : null;
+      const effectiveOut = formattedOut !== '—' ? formattedOut : null;
+
+      // Late arrival evaluation against official 09:30:00 AM IST cutoff
+      const lateEval = effectiveIn ? evaluateShiftClockIn(effectiveIn) : { isLate: false, minutesLate: 0 };
+      const isLate = dbRecord?.is_late ?? lateEval.isLate;
 
       // Case 1: Sunday (Weekly Off)
       if (isSunday) {
@@ -254,6 +347,8 @@ export default function EmployeePersonalCalendar({
           badgeBg: 'bg-zinc-300 text-zinc-700',
           tasksCount,
           tasksMissingWarning: false,
+          isOnlineNow: false,
+          isLate: false,
           delegatedCoverage: covering || null,
           notes: 'Sunday studio weekly off',
         };
@@ -269,14 +364,16 @@ export default function EmployeePersonalCalendar({
           isPast,
           isFuture,
           isSunday: false,
-          checkIn: isHalf ? '09:30 AM' : '—',
-          checkOut: isHalf ? '01:30 PM' : '—',
+          checkIn: isHalf ? (effectiveIn || '09:30 AM') : '—',
+          checkOut: isHalf ? (effectiveOut || '01:30 PM') : '—',
           statusTag: 'LEAVE',
           statusLabel: myLeave.leave_type,
           statusColor: 'bg-amber-100 text-amber-900 border-amber-300',
           badgeBg: 'bg-amber-500 text-white',
           tasksCount,
           tasksMissingWarning: false,
+          isOnlineNow: false,
+          isLate: false,
           delegatedCoverage: covering || null,
           notes: `${myLeave.leave_type} (${myLeave.status})`,
         };
@@ -284,7 +381,7 @@ export default function EmployeePersonalCalendar({
 
       // Case 3: Today
       if (isToday) {
-        if (!loginRecord?.in) {
+        if (!effectiveIn) {
           return {
             dateStr,
             dayNumber: dayNum,
@@ -300,12 +397,33 @@ export default function EmployeePersonalCalendar({
             badgeBg: 'bg-zinc-200 text-zinc-700',
             tasksCount,
             tasksMissingWarning: tasksCount === 0,
+            isOnlineNow: false,
+            isLate: false,
             delegatedCoverage: covering || null,
-            notes: 'Awaiting first sign-in today. Remember to log your daily tasks.',
+            notes: 'Awaiting first sign-in today (Official Shift: 09:30 AM – 06:30 PM IST).',
           };
         }
 
         const todayTasksMissing = tasksCount === 0;
+        const currentOnline = isUserOnline || !effectiveOut;
+
+        let tag: DayAttendanceStatus['statusTag'] = 'PRESENT';
+        let label = 'Present (Shift Active)';
+        let badgeBg = 'bg-emerald-600 text-white';
+        let color = 'bg-emerald-50 text-emerald-900 border-emerald-300';
+
+        if (isLate) {
+          tag = 'LATE';
+          label = `Late In (+${lateEval.minutesLate || 15}m)`;
+          badgeBg = 'bg-amber-500 text-white';
+          color = 'bg-amber-50 text-amber-900 border-amber-300';
+        } else if (todayTasksMissing) {
+          tag = 'PRESENT_WARN';
+          label = 'Present (Tasks Pending)';
+          badgeBg = 'bg-amber-500 text-white';
+          color = 'bg-amber-50 text-amber-900 border-amber-300';
+        }
+
         return {
           dateStr,
           dayNumber: dayNum,
@@ -313,20 +431,22 @@ export default function EmployeePersonalCalendar({
           isPast: false,
           isFuture: false,
           isSunday: false,
-          checkIn: loginRecord.in,
-          checkOut: loginRecord.out || 'In Progress',
-          statusTag: todayTasksMissing ? 'PRESENT_WARN' : 'PRESENT',
-          statusLabel: todayTasksMissing ? 'Present (Tasks Pending)' : 'Logged In Today',
-          statusColor: todayTasksMissing
-            ? 'bg-amber-50 text-amber-900 border-amber-300'
-            : 'bg-emerald-50 text-emerald-900 border-emerald-300',
-          badgeBg: todayTasksMissing ? 'bg-amber-500 text-white' : 'bg-emerald-600 text-white',
+          checkIn: effectiveIn,
+          checkOut: effectiveOut || (currentOnline ? 'In Progress' : '06:30 PM'),
+          statusTag: tag,
+          statusLabel: label,
+          statusColor: color,
+          badgeBg,
           tasksCount,
           tasksMissingWarning: todayTasksMissing,
+          isOnlineNow: currentOnline,
+          isLate,
           delegatedCoverage: covering || null,
-          notes: todayTasksMissing
-            ? 'Attendance recorded (Logged In). Reminder: Please log your daily tasks before sign-out.'
-            : 'Logged in and tasks active.',
+          notes: isLate
+            ? `Late arrival after 09:30 AM IST. ${todayTasksMissing ? 'Daily tasks pending.' : 'Tasks logged.'}`
+            : todayTasksMissing
+            ? 'Attendance recorded (On-Time). Reminder: Please log your daily tasks before sign-out.'
+            : 'Logged in on-time and tasks active.',
         };
       }
 
@@ -347,15 +467,17 @@ export default function EmployeePersonalCalendar({
           badgeBg: 'bg-zinc-100 text-zinc-500',
           tasksCount: 0,
           tasksMissingWarning: false,
+          isOnlineNow: false,
+          isLate: false,
           delegatedCoverage: covering || null,
-          notes: 'Upcoming studio workday',
+          notes: 'Upcoming studio workday (09:30 AM – 06:30 PM)',
         };
       }
 
-      // Case 5: Past Workday (Login determines attendance; missing daily tasks triggers an advisory warning)
+      // Case 5: Past Workday
       const tasksMissing = tasksCount === 0;
 
-      if (!loginRecord?.in) {
+      if (!effectiveIn) {
         return {
           dateStr,
           dayNumber: dayNum,
@@ -371,8 +493,33 @@ export default function EmployeePersonalCalendar({
           badgeBg: 'bg-rose-600 text-white',
           tasksCount,
           tasksMissingWarning: false,
+          isOnlineNow: false,
+          isLate: false,
           delegatedCoverage: covering || null,
           notes: 'Unexcused absence: No login recorded for this workday.',
+        };
+      }
+
+      if (isLate) {
+        return {
+          dateStr,
+          dayNumber: dayNum,
+          isToday: false,
+          isPast: true,
+          isFuture: false,
+          isSunday: false,
+          checkIn: effectiveIn,
+          checkOut: effectiveOut || '06:30 PM',
+          statusTag: 'LATE',
+          statusLabel: 'Late In',
+          statusColor: 'bg-amber-50 text-amber-900 border-amber-300',
+          badgeBg: 'bg-amber-500 text-white',
+          tasksCount,
+          tasksMissingWarning: tasksMissing,
+          isOnlineNow: false,
+          isLate: true,
+          delegatedCoverage: covering || null,
+          notes: `Arrived after 09:30 AM IST. ${tasksMissing ? 'Tasks pending.' : `${tasksCount} tasks logged.`}`,
         };
       }
 
@@ -384,14 +531,16 @@ export default function EmployeePersonalCalendar({
           isPast: true,
           isFuture: false,
           isSunday: false,
-          checkIn: loginRecord.in,
-          checkOut: loginRecord.out || '06:30 PM',
+          checkIn: effectiveIn,
+          checkOut: effectiveOut || '06:30 PM',
           statusTag: 'PRESENT_WARN',
           statusLabel: 'Present (Tasks Pending)',
           statusColor: 'bg-amber-50 text-amber-900 border-amber-300',
           badgeBg: 'bg-amber-500 text-white',
           tasksCount,
           tasksMissingWarning: true,
+          isOnlineNow: false,
+          isLate: false,
           delegatedCoverage: covering || null,
           notes: 'Attendance recorded (Present). Advisory Warning: Daily tasks have not been logged for this workday.',
         };
@@ -404,24 +553,27 @@ export default function EmployeePersonalCalendar({
         isPast: true,
         isFuture: false,
         isSunday: false,
-        checkIn: loginRecord.in,
-        checkOut: loginRecord.out || '06:30 PM',
+        checkIn: effectiveIn,
+        checkOut: effectiveOut || '06:30 PM',
         statusTag: 'PRESENT',
         statusLabel: 'Present',
         statusColor: 'bg-emerald-50 text-emerald-900 border-emerald-200',
         badgeBg: 'bg-emerald-600 text-white',
         tasksCount,
         tasksMissingWarning: false,
+        isOnlineNow: false,
+        isLate: false,
         delegatedCoverage: covering || null,
-        notes: `Present. ${tasksCount} daily tasks logged.`,
+        notes: `Present (On-Time before 09:30 AM). ${tasksCount} daily tasks logged.`,
       };
     },
-    [year, month, todayStr, delegatedCoverages, approvedLeaves, loginByDateMap, tasksByDateMap]
+    [year, month, todayStr, delegatedCoverages, approvedLeaves, dbAttendanceRecords, loginByDateMap, tasksByDateMap, isUserOnline]
   );
 
   // Month summary metrics
   const monthMetrics = useMemo(() => {
     let presentCount = 0;
+    let lateCount = 0;
     let missingTasksWarnings = 0;
     let coverageDaysCount = 0;
     let totalWorkdaysPassed = 0;
@@ -432,8 +584,11 @@ export default function EmployeePersonalCalendar({
         if (!status.isSunday && status.statusTag !== 'LEAVE') {
           totalWorkdaysPassed++;
         }
-        if (status.statusTag === 'PRESENT' || status.statusTag === 'PRESENT_WARN') {
+        if (status.statusTag === 'PRESENT' || status.statusTag === 'PRESENT_WARN' || status.statusTag === 'LATE') {
           presentCount++;
+        }
+        if (status.isLate) {
+          lateCount++;
         }
         if (status.tasksMissingWarning && status.checkIn !== '—' && (status.isPast || status.isToday)) {
           missingTasksWarnings++;
@@ -446,6 +601,7 @@ export default function EmployeePersonalCalendar({
 
     return {
       presentCount,
+      lateCount,
       missingTasksWarnings,
       coverageDaysCount,
       totalWorkdaysPassed,
@@ -466,33 +622,55 @@ export default function EmployeePersonalCalendar({
     }
   }, [year, month, resolveDay]);
 
+  // Shift progress math for selected day
+  const selectedDayProgress = useMemo(() => {
+    if (!selectedDayStatus) return { durationFormatted: '0h 0m', progressPercent: 0 };
+    return calculateShiftProgress(
+      selectedDayStatus.checkIn !== '—' ? selectedDayStatus.checkIn : null,
+      selectedDayStatus.checkOut !== '—' && selectedDayStatus.checkOut !== 'In Progress' ? selectedDayStatus.checkOut : null
+    );
+  }, [selectedDayStatus]);
+
   return (
     <div className="bg-white border border-[#A78D78]/25 rounded-3xl p-5 md:p-6 shadow-sm space-y-6">
       {/* =========================================================
           TOP BANNER: Personal Calendar Identity & Month Navigator
       ========================================================= */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-2xl bg-[#053229] text-[#72B0AB] flex items-center justify-center font-bold shadow-xs shrink-0">
             <CalendarIcon className="w-5 h-5" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <h2 className="text-lg font-black text-[#053229] tracking-tight">
-                My Attendance &amp; Delegation Schedule
+                My Attendance &amp; Shift Schedule
               </h2>
               <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-bold bg-[#72B0AB]/20 text-[#053229] border border-[#72B0AB]/30 uppercase">
-                Personal
+                Shift: 09:30 AM &ndash; 06:30 PM
               </span>
+              {isUserOnline && (
+                <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-black bg-emerald-500 text-white flex items-center gap-1 shadow-2xs">
+                  <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping" />
+                  <span>ONLINE NOW</span>
+                </span>
+              )}
             </div>
             <p className="text-xs text-[#355E58] font-mono mt-0.5">
-              Daily check-in / check-out timestamps, colleague handover duties, and daily task compliance
+              Strict 9h 0m workday tracking, real-time sign-in/out timestamps, and task compliance
             </p>
           </div>
         </div>
 
-        {/* Month Navigation Strip */}
-        <div className="flex items-center gap-2">
+        {/* Live IST Clock & Month Navigation Strip */}
+        <div className="flex items-center gap-2 flex-wrap">
+          {/* Live IST Clock Pill */}
+          <div className="flex items-center gap-2 px-3 py-1.5 bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl font-mono text-xs shadow-2xs">
+            <Clock className="w-3.5 h-3.5 text-[#72B0AB] animate-spin-slow" />
+            <span className="font-black text-[#053229]">{liveIST.timeStr}</span>
+            <span className="text-[10px] text-[#A78D78] font-bold">IST</span>
+          </div>
+
           <button
             type="button"
             onClick={handleCurrentMonth}
@@ -539,6 +717,23 @@ export default function EmployeePersonalCalendar({
           </div>
         </div>
 
+        {/* Late Arrival Remarks */}
+        <div className={`p-3.5 rounded-2xl border space-y-1 ${
+          monthMetrics.lateCount > 2
+            ? 'bg-rose-50 border-rose-300 text-rose-950'
+            : 'bg-[#FAF8F5] border-[#A78D78]/25 text-[#053229]'
+        }`}>
+          <span className={`text-[10px] font-mono uppercase font-bold flex items-center gap-1 ${
+            monthMetrics.lateCount > 2 ? 'text-rose-700' : 'text-[#355E58]'
+          }`}>
+            <AlertTriangle className="w-3 h-3" /> Late Remarks (&gt;09:30)
+          </span>
+          <div className="text-xl font-black flex items-baseline gap-1.5">
+            <span>{monthMetrics.lateCount}</span>
+            <span className="text-xs font-mono text-slate-500">/ 2 allowed</span>
+          </div>
+        </div>
+
         {/* Delegated Coverage Days */}
         <div className="bg-[#FAF8F5] p-3.5 rounded-2xl border border-[#A78D78]/25 space-y-1">
           <span className="text-[10px] font-mono uppercase font-bold text-sky-800 flex items-center gap-1">
@@ -550,29 +745,10 @@ export default function EmployeePersonalCalendar({
           </div>
         </div>
 
-        {/* Task Log Warnings */}
-        <div className={`p-3.5 rounded-2xl border space-y-1 ${
-          monthMetrics.missingTasksWarnings > 0
-            ? 'bg-amber-50 border-amber-300 text-amber-950'
-            : 'bg-[#FAF8F5] border-[#A78D78]/25 text-[#053229]'
-        }`}>
-          <span className={`text-[10px] font-mono uppercase font-bold flex items-center gap-1 ${
-            monthMetrics.missingTasksWarnings > 0 ? 'text-amber-700' : 'text-[#355E58]'
-          }`}>
-            <AlertTriangle className="w-3 h-3" /> Task Log Warnings
-          </span>
-          <div className="text-xl font-black flex items-baseline gap-1.5">
-            <span>{monthMetrics.missingTasksWarnings}</span>
-            <span className="text-xs font-normal">
-              {monthMetrics.missingTasksWarnings === 1 ? 'warning' : 'warnings'}
-            </span>
-          </div>
-        </div>
-
         {/* Quick Actions / Daily Tasks */}
         <div className="bg-[#053229] text-[#E1D4C2] p-3.5 rounded-2xl border border-[#A78D78]/30 flex flex-col justify-between">
           <span className="text-[10px] font-mono uppercase font-bold text-[#BCDDDC]">
-            Daily Tasks Log
+            Daily Tasks Sheet
           </span>
           <button
             type="button"
@@ -585,13 +761,11 @@ export default function EmployeePersonalCalendar({
         </div>
       </div>
 
-      {/* Daily Task Compliance Advisory Banner */}
-      <div className="p-3 bg-amber-50/80 border border-amber-200 rounded-2xl flex items-start gap-2.5 text-xs text-amber-950">
-        <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+      {/* Strict Shift Policy Advisory Banner */}
+      <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-2xl flex items-start gap-2.5 text-xs text-emerald-950">
+        <Sparkles className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
         <div className="leading-relaxed">
-          <strong>Daily Tasks Advisory:</strong> Your attendance is registered automatically upon studio sign-in.{' '}
-          However, logging daily tasks is expected for operational tracking — days without task entries display an{' '}
-          <strong className="text-amber-800 underline">Amber Compliance Warning</strong> on your schedule.
+          <strong>Official Shift Window: 09:30 AM &ndash; 06:30 PM IST (9h 0m).</strong> Your system login stamps your first punch-in automatically. Sign-ins after 09:30:00 AM IST flag an Amber Late remark. If closing the browser tab, reopening within 60 minutes preserves session continuity; departures between 2:00 PM and 6:30 PM without return lock as a Half-Day.
         </div>
       </div>
 
@@ -635,6 +809,8 @@ export default function EmployeePersonalCalendar({
                       ? 'ring-2 ring-[#053229] border-[#053229] shadow-md bg-white'
                       : dayStatus.isToday
                       ? 'border-[#72B0AB] bg-emerald-50/40 shadow-xs hover:border-[#053229]'
+                      : dayStatus.statusTag === 'LATE'
+                      ? 'border-amber-400 bg-amber-50/30 hover:border-amber-500'
                       : dayStatus.statusTag === 'PRESENT_WARN'
                       ? 'border-amber-300/80 bg-amber-50/25 hover:border-amber-400 hover:shadow-xs'
                       : 'border-slate-200/80 bg-white hover:border-[#72B0AB]/60 hover:shadow-xs'
@@ -645,7 +821,7 @@ export default function EmployeePersonalCalendar({
                     <span
                       className={`text-xs font-mono font-black ${
                         dayStatus.isToday
-                          ? 'w-6 h-6 rounded-lg bg-[#053229] text-[#72B0AB] flex items-center justify-center'
+                          ? 'w-6 h-6 rounded-lg bg-[#053229] text-[#72B0AB] flex items-center justify-center shadow-2xs'
                           : dayStatus.isSunday
                           ? 'text-rose-600'
                           : 'text-[#053229]'
@@ -654,23 +830,30 @@ export default function EmployeePersonalCalendar({
                       {dayNum}
                     </span>
 
-                    {/* Duty Covering Pill */}
-                    {dayStatus.delegatedCoverage && (
-                      <span
-                        className="px-1.5 py-0.2 rounded-md bg-sky-100 text-sky-800 border border-sky-300 text-[9px] font-mono font-bold flex items-center gap-0.5"
-                        title={`Covering duties for ${dayStatus.delegatedCoverage.absentColleagueName}`}
-                      >
-                        <Shield className="w-2.5 h-2.5 text-sky-600" />
-                        <span className="hidden sm:inline">Covering</span>
-                      </span>
-                    )}
+                    <div className="flex items-center gap-1">
+                      {/* Live Online Dot */}
+                      {dayStatus.isToday && dayStatus.isOnlineNow && (
+                        <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping inline-block" title="🟢 Online Now" />
+                      )}
+
+                      {/* Duty Covering Pill */}
+                      {dayStatus.delegatedCoverage && (
+                        <span
+                          className="px-1.5 py-0.2 rounded-md bg-sky-100 text-sky-800 border border-sky-300 text-[9px] font-mono font-bold flex items-center gap-0.5"
+                          title={`Covering duties for ${dayStatus.delegatedCoverage.absentColleagueName}`}
+                        >
+                          <Shield className="w-2.5 h-2.5 text-sky-600" />
+                          <span className="hidden sm:inline">Covering</span>
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   {/* Middle: Timestamps or Absence */}
                   <div className="text-[10px] font-mono space-y-0.5 truncate w-full">
-                    {dayStatus.statusTag === 'PRESENT' || dayStatus.statusTag === 'PRESENT_WARN' ? (
+                    {dayStatus.statusTag === 'PRESENT' || dayStatus.statusTag === 'PRESENT_WARN' || dayStatus.statusTag === 'LATE' ? (
                       <>
-                        <div className={`${dayStatus.statusTag === 'PRESENT_WARN' ? 'text-amber-800' : 'text-emerald-800'} truncate font-bold`}>
+                        <div className={`${dayStatus.isLate ? 'text-amber-800' : 'text-emerald-800'} truncate font-bold`}>
                           In: {dayStatus.checkIn}
                         </div>
                         <div className="text-slate-500 truncate">
@@ -697,10 +880,15 @@ export default function EmployeePersonalCalendar({
                     )}
                   </div>
 
-                  {/* Bottom: Delegated Person Name Chip if Covering, Tasks Count, or Warning */}
+                  {/* Bottom: Delegated Person Name Chip, Late Badge, or Tasks Count */}
                   {dayStatus.delegatedCoverage ? (
                     <div className="bg-sky-50 text-sky-900 border border-sky-200 rounded px-1 py-0.2 text-[8px] font-bold truncate">
                       {dayStatus.delegatedCoverage.absentColleagueName.split(' ')[0]}
+                    </div>
+                  ) : dayStatus.isLate ? (
+                    <div className="bg-amber-100 text-amber-900 border border-amber-300 rounded px-1 py-0.2 text-[8px] font-mono font-bold truncate flex items-center gap-0.5">
+                      <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
+                      <span>Late (&gt;09:30)</span>
                     </div>
                   ) : dayStatus.tasksCount > 0 ? (
                     <div className="text-[8px] font-mono text-emerald-700 truncate">
@@ -751,23 +939,54 @@ export default function EmployeePersonalCalendar({
             <div className="space-y-4 text-xs">
               {/* Check-In / Check-Out Timestamps Box */}
               <div className="bg-white p-4 rounded-2xl border border-[#A78D78]/20 space-y-2">
-                <span className="text-[10px] font-mono uppercase font-bold text-[#355E58] block">
-                  Studio Access Timestamps
-                </span>
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-mono uppercase font-bold text-[#355E58] block">
+                    Studio Access Timestamps
+                  </span>
+                  <span className="text-[10px] font-mono text-[#A78D78]">
+                    Shift: 09:30 AM &ndash; 06:30 PM
+                  </span>
+                </div>
                 <div className="grid grid-cols-2 gap-2 text-center">
                   <div className="bg-[#FAF8F5] p-2.5 rounded-xl border border-slate-200">
-                    <span className="text-[9px] font-mono text-slate-500 block uppercase">Check-In</span>
-                    <strong className="text-xs font-mono font-black text-[#053229]">
+                    <span className="text-[9px] font-mono text-slate-500 block uppercase">First Clock-In</span>
+                    <strong className={`text-xs font-mono font-black ${
+                      selectedDayStatus.isLate ? 'text-amber-800' : 'text-[#053229]'
+                    }`}>
                       {selectedDayStatus.checkIn}
                     </strong>
+                    <span className="text-[8px] font-mono text-[#A78D78] block">
+                      {selectedDayStatus.isLate ? 'Late Arrival' : 'Standard In'}
+                    </span>
                   </div>
                   <div className="bg-[#FAF8F5] p-2.5 rounded-xl border border-slate-200">
-                    <span className="text-[9px] font-mono text-slate-500 block uppercase">Check-Out</span>
+                    <span className="text-[9px] font-mono text-slate-500 block uppercase">Last Clock-Out</span>
                     <strong className="text-xs font-mono font-black text-[#053229]">
                       {selectedDayStatus.checkOut}
                     </strong>
+                    <span className="text-[8px] font-mono text-[#A78D78] block">
+                      {selectedDayStatus.checkOut === 'In Progress' ? '🟢 Online' : 'Standard Out'}
+                    </span>
                   </div>
                 </div>
+
+                {/* Live Shift Progress Bar */}
+                {selectedDayStatus.checkIn !== '—' && (
+                  <div className="pt-2 border-t border-slate-100 space-y-1">
+                    <div className="flex items-center justify-between text-[10px] font-mono">
+                      <span className="text-[#355E58]">Work Duration:</span>
+                      <strong className="text-[#053229]">
+                        {selectedDayProgress.durationFormatted} / 9h 0m ({selectedDayProgress.progressPercent}%)
+                      </strong>
+                    </div>
+                    <div className="w-full h-1.5 rounded-full bg-zinc-100 overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-[#053229] to-[#72B0AB] rounded-full transition-all duration-300"
+                        style={{ width: `${selectedDayProgress.progressPercent}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Delegated Coverage Card (If covering for an absent colleague) */}

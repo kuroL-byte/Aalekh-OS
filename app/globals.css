@@ -62,6 +62,19 @@ html.dark {
   --color-foreground: var(--foreground);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
+
+  /* Brand Forest Green & Studio Teal Palette for Finance OS Views */
+  --color-brand-50: #f0f7f6;
+  --color-brand-100: #d9ece9;
+  --color-brand-200: #b5dbd5;
+  --color-brand-300: #85c2ba;
+  --color-brand-400: #72B0AB;
+  --color-brand-500: #355E58;
+  --color-brand-600: #053229;
+  --color-brand-700: #042821;
+  --color-brand-800: #03201a;
+  --color-brand-900: #021713;
+  --color-brand-950: #010e0b;
 }
 
 body {

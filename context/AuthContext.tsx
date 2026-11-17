@@ -1,8 +1,8 @@
 'use client';
 
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useState, useRef } from 'react';
 import { createClient } from '@/lib/supabaseClient';
-import { logUserAuthEvent } from '@/lib/authLogger';
+import { logUserAuthEvent, sendBeaconAuthEvent } from '@/lib/authLogger';
 
 export interface UserProfile {
   id: string;
@@ -20,6 +20,8 @@ interface AuthContextType {
   refreshUser: () => Promise<void>;
   getDepartmentHome: (dept?: string) => string;
 }
+
+export const TAB_SESSION_MARKER = 'archemist_tab_active';
 
 // Maps department strings to their dedicated landing pages
 export function getDepartmentHome(dept?: string): string {
@@ -65,6 +67,11 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const supabase = createClient();
+  const userRef = useRef<UserProfile | null>(null);
+
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
 
   const normalizeDept = (dept?: string): string => {
     const raw = (dept || '').toLowerCase().trim();
@@ -93,21 +100,25 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       const resolvedDept = normalizeDept(rawDept);
 
       if (data && !error) {
-        setUser({
+        const profile: UserProfile = {
           id: data.id,
           email: data.email || userEmail,
           full_name: data.full_name || userEmail.split('@')[0],
           department: resolvedDept,
           designation: data.designation,
           role_title: data.role_title,
-        });
+        };
+        setUser(profile);
+        userRef.current = profile;
       } else {
-        setUser({
+        const fallback: UserProfile = {
           id: userId,
           email: userEmail,
           full_name: userEmail.split('@')[0],
           department: resolvedDept,
-        });
+        };
+        setUser(fallback);
+        userRef.current = fallback;
       }
     } catch (e) {
       console.error('Profile fetch failed:', e);
@@ -119,14 +130,52 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
 
   useEffect(() => {
     const initAuth = async () => {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (session?.user) {
-        await fetchProfile(
-          session.user.id,
-          session.user.email || '',
-          session.user.user_metadata?.department
-        );
-      } else {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (session?.user) {
+          // Check Tab Session Marker:
+          // If the user closed the tab previously and opened a new tab, sessionStorage is empty.
+          // In that case, kill lingering cookie session, record TAB_CLOSED in attendance, and force login.
+          const isTabActive = typeof window !== 'undefined' && sessionStorage.getItem(TAB_SESSION_MARKER);
+          if (!isTabActive) {
+            try {
+              await fetch('/api/auth/log-event', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  user_id: session.user.id,
+                  email: session.user.email || '',
+                  full_name: session.user.user_metadata?.full_name || session.user.email,
+                  event_type: 'TAB_CLOSED',
+                }),
+              });
+              await supabase.auth.signOut();
+            } catch (e) {
+              console.warn('Auto-logout tab cleanup notice:', e);
+            }
+
+            if (typeof window !== 'undefined') {
+              sessionStorage.clear();
+            }
+            setUser(null);
+            setLoading(false);
+            if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
+              window.location.href = '/login';
+            }
+            return;
+          }
+
+          await fetchProfile(
+            session.user.id,
+            session.user.email || '',
+            session.user.user_metadata?.department
+          );
+        } else {
+          setUser(null);
+          setLoading(false);
+        }
+      } catch (err) {
+        console.error('initAuth error:', err);
         setUser(null);
         setLoading(false);
       }
@@ -136,8 +185,20 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
       if (session?.user) {
-        // Log SIGNED_IN event if not already tracked in the current browser session
+        const isTabActive = typeof window !== 'undefined' && sessionStorage.getItem(TAB_SESSION_MARKER);
+
+        // When user explicitly signs in via /login, mark tab as active
         if (event === 'SIGNED_IN') {
+          if (typeof window !== 'undefined') {
+            sessionStorage.setItem(TAB_SESSION_MARKER, 'true');
+          }
+        } else if (!isTabActive) {
+          // Not an explicit SIGNED_IN and tab marker is missing: initAuth will handle cleanup
+          return;
+        }
+
+        // Trigger atomic check-in on SIGNED_IN or session initialization if tab is active
+        if (event === 'SIGNED_IN' || (event === 'INITIAL_SESSION' && isTabActive)) {
           const sessionKey = `archemist_logged_session_${session.user.id}`;
           const isAlreadyLogged = typeof window !== 'undefined' && sessionStorage.getItem(sessionKey);
           if (!isAlreadyLogged) {
@@ -170,8 +231,21 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       }
     });
 
+    // AUTO-LOGOUT & AUTO-CLOCK-OUT ON TAB CLOSE / WINDOW UNLOAD
+    const handleTabClose = () => {
+      const currentUser = userRef.current;
+      if (currentUser && currentUser.id) {
+        sendBeaconAuthEvent(currentUser.id, currentUser.email, currentUser.full_name, 'TAB_CLOSED');
+      }
+    };
+
+    window.addEventListener('beforeunload', handleTabClose);
+    window.addEventListener('pagehide', handleTabClose);
+
     return () => {
       subscription.unsubscribe();
+      window.removeEventListener('beforeunload', handleTabClose);
+      window.removeEventListener('pagehide', handleTabClose);
     };
   }, []);
 
@@ -181,7 +255,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       if (user) {
         await logUserAuthEvent(user.id, user.email, user.full_name, 'LOGOUT');
       }
-      await supabase.auth.signOut({ scope: 'local' });
+      await supabase.auth.signOut();
     } catch (err) {
       console.error('Sign-out error:', err);
     } finally {

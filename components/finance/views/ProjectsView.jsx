@@ -1,0 +1,761 @@
+'use client';
+
+import { useState, useEffect, useMemo, useRef } from 'react';
+import {
+  Upload,
+  Home,
+  RefreshCw,
+  FileSpreadsheet,
+  Save,
+  Plus,
+  Receipt,
+  TrendingUp,
+  TrendingDown,
+  Search,
+  Building2,
+  CheckCircle2,
+  Loader2,
+  IndianRupee,
+  FileUp,
+} from 'lucide-react';
+import ProjectBlockCard from '@/components/finance/ProjectCharts';
+import { formatCurrency } from '@/lib/finance/finance';
+
+/**
+ * @param {{
+ *   projectExcelInputRef: any,
+ *   handleProjectsExcelUpload: (e: any) => void,
+ *   handleReloadDefaultWorkbooks?: () => void,
+ *   isLoadingExcel?: boolean,
+ *   switchTab: (tab: string) => void,
+ *   projectsList: any[],
+ *   selectedProjectId?: string | null,
+ *   onSelectProjectId?: (id: string) => void,
+ *   projectInvoices?: any[],
+ *   projectExpenses?: any[],
+ *   onSaveProjectBudget?: (project: any, budgetPayload: { total_sanctioned_budget: number, allocated_material_budget: number, allocated_labour_budget: number }) => Promise<void>,
+ *   onUploadProjectSpecificExcel?: (project: any, file: File, sheetKind: 'income' | 'expense') => Promise<void>,
+ *   onLogInvoice?: (project: any, invoicePayload: any) => Promise<void>,
+ *   onLogExpense?: (project: any, expensePayload: any) => Promise<void>,
+ * }} props
+ */
+export default function ProjectsView({
+  projectExcelInputRef,
+  handleProjectsExcelUpload,
+  handleReloadDefaultWorkbooks,
+  isLoadingExcel = false,
+  switchTab,
+  projectsList = [],
+  selectedProjectId = null,
+  onSelectProjectId,
+  projectInvoices = [],
+  projectExpenses = [],
+  onSaveProjectBudget,
+  onUploadProjectSpecificExcel,
+  onLogInvoice,
+  onLogExpense,
+}) {
+  const [searchQuery, setSearchQuery] = useState('');
+  const incomeFileRef = useRef(null);
+  const expenseFileRef = useRef(null);
+
+  const filteredProjects = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return projectsList;
+    return projectsList.filter(
+      (p) =>
+        (p.name || '').toLowerCase().includes(q) ||
+        (p.code || '').toLowerCase().includes(q) ||
+        (p.company_name || '').toLowerCase().includes(q)
+    );
+  }, [projectsList, searchQuery]);
+
+  const activeProject = useMemo(() => {
+    if (!projectsList || projectsList.length === 0) return null;
+    if (selectedProjectId) {
+      const exact = projectsList.find(
+        (p) =>
+          p.id === selectedProjectId ||
+          (p.supabase_project_id && p.supabase_project_id === selectedProjectId) ||
+          (p.pipeline_id && p.pipeline_id === selectedProjectId)
+      );
+      if (exact) return exact;
+    }
+    return projectsList[0];
+  }, [projectsList, selectedProjectId]);
+
+  // Budget Edit State synced to activeProject
+  const [budgetForm, setBudgetForm] = useState({
+    total_sanctioned_budget: '',
+    allocated_material_budget: '',
+    allocated_labour_budget: '',
+  });
+  const [savingBudget, setSavingBudget] = useState(false);
+
+  // Invoice & Expense quick forms
+  const [activeLedgerTab, setActiveLedgerTab] = useState('invoices');
+  const [showInvoiceForm, setShowInvoiceForm] = useState(false);
+  const [showExpenseForm, setShowExpenseForm] = useState(false);
+  const [savingLedger, setSavingLedger] = useState(false);
+
+  const [invoiceForm, setInvoiceForm] = useState({
+    invoice_number: '',
+    client_name: '',
+    amount: '',
+    gst_amount: '',
+    status: 'Pending',
+    invoice_date: new Date().toISOString().slice(0, 10),
+    notes: '',
+  });
+
+  const [expenseForm, setExpenseForm] = useState({
+    particular: '',
+    vendor_name: '',
+    category: 'Material',
+    amount: '',
+    gst_amount: '',
+    tds_amount: '',
+    status: 'Paid',
+    expense_date: new Date().toISOString().slice(0, 10),
+    remarks: '',
+  });
+
+  useEffect(() => {
+    if (activeProject) {
+      setBudgetForm({
+        total_sanctioned_budget: String(activeProject.total_sanctioned_budget ?? activeProject.ticket_size ?? 0),
+        allocated_material_budget: String(activeProject.allocated_material_budget ?? 0),
+        allocated_labour_budget: String(activeProject.allocated_labour_budget ?? 0),
+      });
+      setInvoiceForm((prev) => ({
+        ...prev,
+        client_name: activeProject.company_name || activeProject.client_name || activeProject.name || '',
+      }));
+    }
+  }, [activeProject]);
+
+  const activeProjectInvoices = useMemo(() => {
+    if (!activeProject) return [];
+    const targetIds = new Set([activeProject.id, activeProject.supabase_project_id, activeProject.pipeline_id].filter(Boolean));
+    return projectInvoices.filter(
+      (inv) =>
+        targetIds.has(inv.project_id) ||
+        (inv.project_name && activeProject.name && inv.project_name.toLowerCase() === activeProject.name.toLowerCase())
+    );
+  }, [activeProject, projectInvoices]);
+
+  const activeProjectExpenses = useMemo(() => {
+    if (!activeProject) return [];
+    const targetIds = new Set([activeProject.id, activeProject.supabase_project_id, activeProject.pipeline_id].filter(Boolean));
+    return projectExpenses.filter(
+      (exp) =>
+        targetIds.has(exp.project_id) ||
+        (exp.project_name && activeProject.name && exp.project_name.toLowerCase() === activeProject.name.toLowerCase())
+    );
+  }, [activeProject, projectExpenses]);
+
+  const handleBudgetSubmit = async (e) => {
+    e.preventDefault();
+    if (!activeProject || !onSaveProjectBudget) return;
+    setSavingBudget(true);
+    try {
+      await onSaveProjectBudget(activeProject, {
+        total_sanctioned_budget: Number(budgetForm.total_sanctioned_budget) || 0,
+        allocated_material_budget: Number(budgetForm.allocated_material_budget) || 0,
+        allocated_labour_budget: Number(budgetForm.allocated_labour_budget) || 0,
+      });
+    } finally {
+      setSavingBudget(false);
+    }
+  };
+
+  const handleInvoiceSubmit = async (e) => {
+    e.preventDefault();
+    if (!activeProject || !onLogInvoice) return;
+    setSavingLedger(true);
+    try {
+      await onLogInvoice(activeProject, {
+        ...invoiceForm,
+        amount: Number(invoiceForm.amount) || 0,
+        gst_amount: Number(invoiceForm.gst_amount) || 0,
+      });
+      setInvoiceForm({
+        invoice_number: '',
+        client_name: activeProject.company_name || activeProject.name || '',
+        amount: '',
+        gst_amount: '',
+        status: 'Pending',
+        invoice_date: new Date().toISOString().slice(0, 10),
+        notes: '',
+      });
+      setShowInvoiceForm(false);
+    } finally {
+      setSavingLedger(false);
+    }
+  };
+
+  const handleExpenseSubmit = async (e) => {
+    e.preventDefault();
+    if (!activeProject || !onLogExpense) return;
+    setSavingLedger(true);
+    try {
+      await onLogExpense(activeProject, {
+        ...expenseForm,
+        amount: Number(expenseForm.amount) || 0,
+        gst_amount: Number(expenseForm.gst_amount) || 0,
+        tds_amount: Number(expenseForm.tds_amount) || 0,
+      });
+      setExpenseForm({
+        particular: '',
+        vendor_name: '',
+        category: 'Material',
+        amount: '',
+        gst_amount: '',
+        tds_amount: '',
+        status: 'Paid',
+        expense_date: new Date().toISOString().slice(0, 10),
+        remarks: '',
+      });
+      setShowExpenseForm(false);
+    } finally {
+      setSavingLedger(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Header Toolbar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-[#A78D78]/25 dark:border-slate-800 gap-4">
+        <div>
+          <div className="flex items-center space-x-2">
+            <span className="px-2.5 py-0.5 text-xs font-mono font-bold rounded-md bg-[#053229] text-[#E1D4C2] border border-[#72B0AB]/30">
+              Module 2
+            </span>
+            <h2 className="text-xl sm:text-2xl font-bold text-[#053229] dark:text-white tracking-tight">
+              Projects Financial Control &amp; Excel Ledgers
+            </h2>
+          </div>
+          <p className="text-xs sm:text-sm text-[#355E58] dark:text-slate-400 mt-1">
+            Live synced with CEO Dashboard projects (`public.project_budgets`, `finance_invoices`, `finance_expenses`) &amp; Excel workbooks.
+          </p>
+        </div>
+
+        <div className="flex items-center flex-wrap gap-2">
+          <input
+            type="file"
+            ref={projectExcelInputRef}
+            onChange={handleProjectsExcelUpload}
+            accept=".xlsx,.xls,.csv"
+            className="hidden"
+          />
+          {handleReloadDefaultWorkbooks && (
+            <button
+              type="button"
+              onClick={handleReloadDefaultWorkbooks}
+              disabled={isLoadingExcel}
+              className="px-3 py-2 text-xs font-semibold rounded-xl border border-[#A78D78]/30 bg-white dark:bg-slate-800 hover:bg-[#FAF8F5] text-[#053229] dark:text-slate-200 flex items-center gap-1.5 transition shadow-sm cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 text-[#72B0AB] ${isLoadingExcel ? 'animate-spin' : ''}`} />
+              <span>Sync All Sources</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => projectExcelInputRef.current?.click()}
+            className="px-3.5 py-2 text-xs font-semibold rounded-xl text-[#E1D4C2] bg-[#053229] hover:bg-[#355E58] flex items-center gap-1.5 transition shadow-sm cursor-pointer"
+          >
+            <Upload className="w-4 h-4 text-[#72B0AB]" />
+            <span>Import Multi-Project Excel</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => switchTab('home')}
+            className="px-3 py-2 text-xs font-semibold rounded-xl border border-[#A78D78]/30 dark:border-slate-700 hover:bg-[#FAF8F5] dark:hover:bg-slate-800 text-[#053229] dark:text-slate-300 flex items-center gap-1.5 transition cursor-pointer"
+          >
+            <Home className="w-4 h-4 text-[#72B0AB]" />
+            <span>Back to Hub</span>
+          </button>
+        </div>
+      </div>
+
+      {/* PROJECT SELECTOR BAR (All CEO Dashboard + Excel Projects) */}
+      <div className="bg-white dark:bg-slate-900 border border-[#A78D78]/25 dark:border-slate-800 rounded-2xl p-4 shadow-sm space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Building2 className="w-4 h-4 text-[#72B0AB]" />
+            <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-[#053229] dark:text-[#E1D4C2]">
+              Select Commission to Manage Budget, Invoices &amp; Excel ({projectsList.length} Indexed)
+            </h3>
+          </div>
+          <div className="relative w-full sm:w-64">
+            <Search className="w-3.5 h-3.5 text-[#355E58] absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Filter commissions..."
+              className="w-full pl-8 pr-3 py-1.5 text-xs rounded-xl border border-[#A78D78]/30 bg-[#FAF8F5] dark:bg-slate-800 text-[#053229] dark:text-white focus:outline-none focus:ring-1 focus:ring-[#053229]"
+            />
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 overflow-x-auto pb-1">
+          {filteredProjects.map((proj) => {
+            const isSelected = activeProject?.id === proj.id;
+            return (
+              <button
+                key={proj.id}
+                type="button"
+                onClick={() => onSelectProjectId && onSelectProjectId(proj.id)}
+                className={`px-3.5 py-2 rounded-xl border text-left transition-all shrink-0 cursor-pointer min-w-[175px] ${
+                  isSelected
+                    ? 'bg-[#053229] text-[#E1D4C2] border-[#053229] shadow-md ring-2 ring-[#72B0AB]/40'
+                    : 'bg-[#FAF8F5] dark:bg-slate-800 text-[#053229] dark:text-slate-200 border-[#A78D78]/25 hover:border-[#053229]/50'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className={`text-[9px] font-mono font-bold uppercase px-1.5 py-0.2 rounded ${
+                    isSelected ? 'bg-[#72B0AB] text-[#053229]' : 'bg-[#053229]/10 text-[#355E58] dark:text-[#72B0AB]'
+                  }`}>
+                    {proj.code || 'PRJ'}
+                  </span>
+                  {proj.source === 'supabase' && (
+                    <span className="text-[9px] font-mono text-emerald-500 font-bold">CEO DB</span>
+                  )}
+                </div>
+                <div className="font-bold text-xs truncate mt-1">{proj.name}</div>
+                <div className={`text-[10px] font-mono truncate ${isSelected ? 'text-[#BCDDDC]' : 'text-[#A78D78]'}`}>
+                  Sanctioned: {formatCurrency(proj.total_sanctioned_budget ?? proj.ticket_size ?? 0)}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* ACTIVE PROJECT LIVE SUPABASE WORKSPACE */}
+      {activeProject && (
+        <div className="rounded-2xl border border-[#A78D78]/30 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 shadow-sm space-y-6">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-[#A78D78]/20">
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="px-2.5 py-0.5 rounded-lg bg-[#053229] text-[#72B0AB] font-mono font-bold text-xs">
+                  {activeProject.code || 'PRJ'}
+                </span>
+                <h3 className="text-lg font-black text-[#053229] dark:text-white">
+                  {activeProject.name}
+                </h3>
+                {activeProject.company_name && (
+                  <span className="text-xs font-mono text-[#355E58] dark:text-slate-400">
+                    ({activeProject.company_name})
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-[#355E58] dark:text-slate-400 mt-1">
+                Manage sanctioned budget allocations, per-project Excel income/expense uploads, and live invoices/expenses.
+              </p>
+            </div>
+
+            {/* Per-Project Income & Expense Excel Uploaders */}
+            <div className="flex items-center flex-wrap gap-2">
+              <input
+                type="file"
+                ref={incomeFileRef}
+                accept=".xlsx,.xls,.csv"
+                className="hidden"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  if (file && onUploadProjectSpecificExcel) {
+                    await onUploadProjectSpecificExcel(activeProject, file, 'income');
+                  }
+                  if (e.target) e.target.value = '';
+                }}
+              />
+              <input
+                type="file"
+                ref={expenseFileRef}
+                accept=".xlsx,.xls,.csv"
+                className="hidden"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  if (file && onUploadProjectSpecificExcel) {
+                    await onUploadProjectSpecificExcel(activeProject, file, 'expense');
+                  }
+                  if (e.target) e.target.value = '';
+                }}
+              />
+
+              <button
+                type="button"
+                onClick={() => incomeFileRef.current?.click()}
+                className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer transition"
+              >
+                <FileUp className="w-3.5 h-3.5" />
+                <span>Upload Income .xlsx</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => expenseFileRef.current?.click()}
+                className="px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer transition"
+              >
+                <FileUp className="w-3.5 h-3.5" />
+                <span>Upload Expense .xlsx</span>
+              </button>
+            </div>
+          </div>
+
+          {/* 1. SANCTIONED BUDGET FORM (persisted to `public.project_budgets`) */}
+          <form onSubmit={handleBudgetSubmit} className="bg-[#FAF8F5] dark:bg-slate-800/50 border border-[#A78D78]/25 rounded-2xl p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#053229] dark:text-[#72B0AB] flex items-center gap-1.5">
+                <IndianRupee className="w-3.5 h-3.5" />
+                Supabase Project Budget Allocation (`public.project_budgets`)
+              </span>
+              <div className="flex items-center gap-3 text-[11px] font-mono text-[#355E58] dark:text-slate-400">
+                <span>Excel Income Rows: <strong>{Array.isArray(activeProject.excel_income_data) ? activeProject.excel_income_data.length : 0}</strong></span>
+                <span>Excel Expense Rows: <strong>{Array.isArray(activeProject.excel_expense_data) ? activeProject.excel_expense_data.length : 0}</strong></span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+              <div>
+                <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
+                  Total Sanctioned Budget (₹)
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={budgetForm.total_sanctioned_budget}
+                  onChange={(e) => setBudgetForm({ ...budgetForm, total_sanctioned_budget: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-[#A78D78]/30 bg-white dark:bg-slate-900 text-xs font-mono font-bold text-[#053229] dark:text-white focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
+                  Material Budget (₹)
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={budgetForm.allocated_material_budget}
+                  onChange={(e) => setBudgetForm({ ...budgetForm, allocated_material_budget: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-[#A78D78]/30 bg-white dark:bg-slate-900 text-xs font-mono font-bold text-[#053229] dark:text-white focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
+                  Labour Budget (₹)
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={budgetForm.allocated_labour_budget}
+                  onChange={(e) => setBudgetForm({ ...budgetForm, allocated_labour_budget: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-[#A78D78]/30 bg-white dark:bg-slate-900 text-xs font-mono font-bold text-[#053229] dark:text-white focus:outline-none"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={savingBudget}
+                className="px-4 py-2 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50"
+              >
+                {savingBudget ? <Loader2 className="w-4 h-4 animate-spin text-[#72B0AB]" /> : <Save className="w-4 h-4 text-[#72B0AB]" />}
+                <span>Save Budget</span>
+              </button>
+            </div>
+          </form>
+
+          {/* 2. LINKED INVOICES & EXPENSES LEDGERS */}
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex p-1 rounded-xl bg-[#FAF8F5] dark:bg-slate-800 border border-[#A78D78]/25 text-xs font-bold">
+                <button
+                  type="button"
+                  onClick={() => setActiveLedgerTab('invoices')}
+                  className={`px-3 py-1.5 rounded-lg transition cursor-pointer flex items-center gap-1.5 ${
+                    activeLedgerTab === 'invoices'
+                      ? 'bg-[#053229] text-[#E1D4C2]'
+                      : 'text-[#355E58] hover:text-[#053229]'
+                  }`}
+                >
+                  <TrendingUp className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Invoices ({activeProjectInvoices.length})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveLedgerTab('expenses')}
+                  className={`px-3 py-1.5 rounded-lg transition cursor-pointer flex items-center gap-1.5 ${
+                    activeLedgerTab === 'expenses'
+                      ? 'bg-[#053229] text-[#E1D4C2]'
+                      : 'text-[#355E58] hover:text-[#053229]'
+                  }`}
+                >
+                  <TrendingDown className="w-3.5 h-3.5 text-rose-400" />
+                  <span>Expenses ({activeProjectExpenses.length})</span>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveLedgerTab('invoices');
+                    setShowInvoiceForm(!showInvoiceForm);
+                    setShowExpenseForm(false);
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Log Invoice</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveLedgerTab('expenses');
+                    setShowExpenseForm(!showExpenseForm);
+                    setShowInvoiceForm(false);
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Log Expense</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Inline Log Invoice Form */}
+            {showInvoiceForm && (
+              <form onSubmit={handleInvoiceSubmit} className="p-4 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800/40 grid grid-cols-1 sm:grid-cols-6 gap-3 items-end">
+                <div>
+                  <label className="text-[10px] font-mono font-bold text-emerald-900 dark:text-emerald-300 block mb-1">Invoice #</label>
+                  <input
+                    required
+                    placeholder="INV-2026-01"
+                    value={invoiceForm.invoice_number}
+                    onChange={(e) => setInvoiceForm({ ...invoiceForm, invoice_number: e.target.value })}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-emerald-300 bg-white dark:bg-slate-900 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-mono font-bold text-emerald-900 dark:text-emerald-300 block mb-1">Amount (₹)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    required
+                    placeholder="0.00"
+                    value={invoiceForm.amount}
+                    onChange={(e) => setInvoiceForm({ ...invoiceForm, amount: e.target.value })}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-emerald-300 bg-white dark:bg-slate-900 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-mono font-bold text-emerald-900 dark:text-emerald-300 block mb-1">GST (₹)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    placeholder="0.00"
+                    value={invoiceForm.gst_amount}
+                    onChange={(e) => setInvoiceForm({ ...invoiceForm, gst_amount: e.target.value })}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-emerald-300 bg-white dark:bg-slate-900 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-mono font-bold text-emerald-900 dark:text-emerald-300 block mb-1">Status</label>
+                  <select
+                    value={invoiceForm.status}
+                    onChange={(e) => setInvoiceForm({ ...invoiceForm, status: e.target.value })}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-emerald-300 bg-white dark:bg-slate-900 text-xs font-bold"
+                  >
+                    <option value="Pending">Pending</option>
+                    <option value="Received">Received</option>
+                    <option value="Overdue">Overdue</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[10px] font-mono font-bold text-emerald-900 dark:text-emerald-300 block mb-1">Date</label>
+                  <input
+                    type="date"
+                    value={invoiceForm.invoice_date}
+                    onChange={(e) => setInvoiceForm({ ...invoiceForm, invoice_date: e.target.value })}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-emerald-300 bg-white dark:bg-slate-900 text-xs font-mono"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={savingLedger}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {savingLedger ? 'Saving...' : 'Save Invoice'}
+                </button>
+              </form>
+            )}
+
+            {/* Inline Log Expense Form */}
+            {showExpenseForm && (
+              <form onSubmit={handleExpenseSubmit} className="p-4 rounded-2xl bg-rose-50/70 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-800/40 grid grid-cols-1 sm:grid-cols-6 gap-3 items-end">
+                <div className="sm:col-span-2">
+                  <label className="text-[10px] font-mono font-bold text-rose-900 dark:text-rose-300 block mb-1">Particular / Description</label>
+                  <input
+                    required
+                    placeholder="e.g. Cement / Civil Contractor"
+                    value={expenseForm.particular}
+                    onChange={(e) => setExpenseForm({ ...expenseForm, particular: e.target.value })}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-rose-300 bg-white dark:bg-slate-900 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-mono font-bold text-rose-900 dark:text-rose-300 block mb-1">Category</label>
+                  <select
+                    value={expenseForm.category}
+                    onChange={(e) => setExpenseForm({ ...expenseForm, category: e.target.value })}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-rose-300 bg-white dark:bg-slate-900 text-xs font-bold"
+                  >
+                    <option value="Material">Material</option>
+                    <option value="Labour">Labour</option>
+                    <option value="Overhead">Overhead</option>
+                    <option value="Other">Other</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[10px] font-mono font-bold text-rose-900 dark:text-rose-300 block mb-1">Amount (₹)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    required
+                    placeholder="0.00"
+                    value={expenseForm.amount}
+                    onChange={(e) => setExpenseForm({ ...expenseForm, amount: e.target.value })}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-rose-300 bg-white dark:bg-slate-900 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-mono font-bold text-rose-900 dark:text-rose-300 block mb-1">Status</label>
+                  <select
+                    value={expenseForm.status}
+                    onChange={(e) => setExpenseForm({ ...expenseForm, status: e.target.value })}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-rose-300 bg-white dark:bg-slate-900 text-xs font-bold"
+                  >
+                    <option value="Paid">Paid</option>
+                    <option value="Pending">Pending</option>
+                    <option value="Approved">Approved</option>
+                  </select>
+                </div>
+                <button
+                  type="submit"
+                  disabled={savingLedger}
+                  className="px-3 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {savingLedger ? 'Saving...' : 'Save Expense'}
+                </button>
+              </form>
+            )}
+
+            {/* Ledger Display Table */}
+            <div className="overflow-x-auto border border-[#A78D78]/20 rounded-2xl">
+              {activeLedgerTab === 'invoices' ? (
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#FAF8F5] dark:bg-slate-800 text-[10px] uppercase font-mono text-[#355E58] border-b border-[#A78D78]/20">
+                    <tr>
+                      <th className="py-2.5 px-3">Invoice #</th>
+                      <th className="py-2.5 px-3">Client</th>
+                      <th className="py-2.5 px-3 text-right">Amount</th>
+                      <th className="py-2.5 px-3 text-right">GST</th>
+                      <th className="py-2.5 px-3">Date</th>
+                      <th className="py-2.5 px-3">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#A78D78]/15">
+                    {activeProjectInvoices.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="py-6 text-center text-[#A78D78]">
+                          No invoices logged in `public.finance_invoices` for {activeProject.name} yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      activeProjectInvoices.map((inv) => (
+                        <tr key={inv.id} className="hover:bg-[#FAF8F5]/60">
+                          <td className="py-2.5 px-3 font-mono font-bold text-[#053229] dark:text-white">{inv.invoice_number}</td>
+                          <td className="py-2.5 px-3">{inv.client_name || activeProject.company_name || 'Client'}</td>
+                          <td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-700">{formatCurrency(inv.amount)}</td>
+                          <td className="py-2.5 px-3 text-right font-mono text-[#355E58]">{formatCurrency(inv.gst_amount || 0)}</td>
+                          <td className="py-2.5 px-3 font-mono text-[#A78D78]">{inv.invoice_date || '—'}</td>
+                          <td className="py-2.5 px-3">
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                              {inv.status}
+                            </span>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              ) : (
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#FAF8F5] dark:bg-slate-800 text-[10px] uppercase font-mono text-[#355E58] border-b border-[#A78D78]/20">
+                    <tr>
+                      <th className="py-2.5 px-3">Particular</th>
+                      <th className="py-2.5 px-3">Category</th>
+                      <th className="py-2.5 px-3 text-right">Amount</th>
+                      <th className="py-2.5 px-3">Date</th>
+                      <th className="py-2.5 px-3">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#A78D78]/15">
+                    {activeProjectExpenses.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-6 text-center text-[#A78D78]">
+                          No expenses logged in `public.finance_expenses` for {activeProject.name} yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      activeProjectExpenses.map((exp) => (
+                        <tr key={exp.id} className="hover:bg-[#FAF8F5]/60">
+                          <td className="py-2.5 px-3 font-semibold text-[#053229] dark:text-white">{exp.particular}</td>
+                          <td className="py-2.5 px-3 font-mono">{exp.category}</td>
+                          <td className="py-2.5 px-3 text-right font-mono font-bold text-rose-700">{formatCurrency(exp.amount)}</td>
+                          <td className="py-2.5 px-3 font-mono text-[#A78D78]">{exp.expense_date || '—'}</td>
+                          <td className="py-2.5 px-3">
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                              {exp.status}
+                            </span>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Multiple Projects Pie Charts Grid */}
+      {filteredProjects.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-[#A78D78]/40 bg-white dark:bg-slate-900 p-10 text-center space-y-2">
+          <FileSpreadsheet className="w-8 h-8 mx-auto text-[#72B0AB]" />
+          <p className="text-sm font-bold text-[#053229] dark:text-white">No project financial workbooks match your filter</p>
+          <p className="text-xs text-[#355E58]">Clear search or import an Excel sheet.</p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {filteredProjects.map((project) => (
+            <div
+              key={project.id}
+              onClick={() => onSelectProjectId && onSelectProjectId(project.id)}
+              className={`rounded-2xl transition-all cursor-pointer ${
+                activeProject?.id === project.id ? 'ring-2 ring-[#053229] shadow-md' : ''
+              }`}
+            >
+              <ProjectBlockCard project={project} />
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

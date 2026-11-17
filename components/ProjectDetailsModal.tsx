@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabaseClient';
 import { useAuth } from '@/context/AuthContext';
 import { studioToast } from '@/lib/toast';
@@ -26,7 +27,8 @@ import {
   Unlock,
   Plus,
   Compass,
-  DollarSign
+  DollarSign,
+  IndianRupee
 } from 'lucide-react';
 
 export interface PipelineProjectData {
@@ -71,7 +73,14 @@ export default function ProjectDetailsModal({
   onProjectDeleted,
 }: ProjectDetailsModalProps) {
   const { user } = useAuth();
+  const router = useRouter();
   const supabase = createClient();
+
+  const handleOpenInFinance = () => {
+    if (!project?.id) return;
+    onClose();
+    router.push(`/finance?projectId=${encodeURIComponent(project.id)}&tab=projects`);
+  };
 
   const [activeTab, setActiveTab] = useState<'details' | 'scope' | 'intelligence' | 'permissions'>('details');
   const [loading, setLoading] = useState(false);
@@ -355,6 +364,16 @@ export default function ProjectDetailsModal({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleOpenInFinance}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white/10 hover:bg-white/20 text-[#E1D4C2] border border-white/15 font-bold text-xs rounded-xl transition-all active:scale-95 cursor-pointer"
+              title="Open this project inside Archemist Finance OS"
+            >
+              <IndianRupee className="w-3.5 h-3.5 text-[#72B0AB]" />
+              <span>Open in Finance OS</span>
+            </button>
+
             {canEdit && (
               <button
                 type="button"
@@ -964,6 +983,14 @@ export default function ProjectDetailsModal({
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleOpenInFinance}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#72B0AB]/15 hover:bg-[#72B0AB]/25 border border-[#72B0AB]/40 text-[#053229] rounded-xl text-xs font-bold transition-all cursor-pointer"
+            >
+              <IndianRupee className="w-3.5 h-3.5 text-[#053229]" />
+              <span>₹ Open in Finance OS</span>
+            </button>
             <button
               type="button"
               onClick={onClose}
