@@ -134,6 +134,68 @@ export function syncCalendarIcs(events: CalendarIcsEventInput[], filePrefix = 'a
 }
 
 /**
+ * Builds a single-event Google Calendar quick-add template URL (`Asia/Kolkata`).
+ */
+export function buildGoogleCalendarUrl({
+  title,
+  date,
+  startTime,
+  endTime,
+  description,
+}: {
+  title: string;
+  date: string; // YYYY-MM-DD
+  startTime?: string | null;
+  endTime?: string | null;
+  description?: string;
+}): string {
+  const cleanDate = (date || '').slice(0, 10);
+  const compactDate = cleanDate.replace(/-/g, '');
+
+  const parseHHMM = (t?: string | null): { hours: number; minutes: number } | null => {
+    if (!t) return null;
+    const cleaned = t.trim().toUpperCase();
+    const m12 = cleaned.match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)$/);
+    if (m12) {
+      let h = parseInt(m12[1], 10);
+      const m = parseInt(m12[2], 10);
+      if (m12[3] === 'PM' && h < 12) h += 12;
+      if (m12[3] === 'AM' && h === 12) h = 0;
+      return { hours: h, minutes: m };
+    }
+    const m24 = cleaned.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+    if (m24) {
+      const h = parseInt(m24[1], 10);
+      const m = parseInt(m24[2], 10);
+      if (h >= 0 && h <= 23 && m >= 0 && m <= 59) return { hours: h, minutes: m };
+    }
+    return null;
+  };
+
+  let datesParam = `${compactDate}/${shiftYmd(cleanDate, 1).replace(/-/g, '')}`;
+  const startParsed = parseHHMM(startTime);
+  if (startParsed && /^\d{8}$/.test(compactDate)) {
+    const endParsed = parseHHMM(endTime);
+    const pad2 = (n: number) => String(n).padStart(2, '0');
+    const sStr = `${compactDate}T${pad2(startParsed.hours)}${pad2(startParsed.minutes)}00`;
+    const endH = endParsed ? endParsed.hours : Math.min(23, startParsed.hours + 1);
+    const endM = endParsed ? endParsed.minutes : startParsed.minutes;
+    const eStr = `${compactDate}T${pad2(endH)}${pad2(endM)}00`;
+    datesParam = `${sStr}/${eStr}`;
+  }
+
+  const params = new URLSearchParams({
+    action: 'TEMPLATE',
+    text: title,
+    dates: datesParam,
+    details: description || 'Scheduled in Archemist Studio OS v2',
+    ctz: 'Asia/Kolkata',
+  });
+
+  return `https://calendar.google.com/calendar/render?${params.toString()}`;
+}
+
+/**
  * Compact 7-day "This week" workload vertical bar chart inside the sticky Right Inspector.
  */
 export function ThisWeekWorkloadChart({

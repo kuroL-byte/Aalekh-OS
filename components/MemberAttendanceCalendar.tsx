@@ -31,6 +31,8 @@ import {
   Send,
   ListTodo,
   FileText,
+  RefreshCw,
+  ExternalLink,
 } from 'lucide-react';
 import { studioToast } from '@/lib/toast';
 import { StaffProfile } from '@/app/hr/page';
@@ -46,14 +48,16 @@ import {
   SHIFT_CONFIG
 } from '@/lib/shiftGovernance';
 import {
-  CalendarIcsEventInput,
   MonthYearSelector,
   ThisWeekWorkloadChart,
+  buildGoogleCalendarUrl,
   formatShortDayHeader,
   getMondayWeekDates,
   shiftYmd,
-  syncCalendarIcs,
 } from '@/components/calendar/CalendarWorkspacePrimitives';
+import GoogleCalendarSyncModal, {
+  GoogleSyncEventItem,
+} from '@/components/calendar/GoogleCalendarSyncModal';
 
 export interface AttendanceRecord {
   id: string; // `${userId}_${dateStr}`
@@ -836,6 +840,9 @@ export default function MemberAttendanceCalendar({
   const [isQuickTaskOpen, setIsQuickTaskOpen] = useState(false);
   const [quickTaskTitle, setQuickTaskTitle] = useState('');
   const [quickTaskSaving, setQuickTaskSaving] = useState(false);
+  const [isSyncModalOpen, setIsSyncModalOpen] = useState(false);
+  const [isSynced, setIsSynced] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
 
   const fetchStaffTasks = useCallback(async () => {
     if (!selectedStaff?.id) {
@@ -870,24 +877,32 @@ export default function MemberAttendanceCalendar({
     }
   };
 
-  const handleSyncMemberIcs = () => {
-    if (!selectedStaff) return;
-    const events: CalendarIcsEventInput[] = daysArray
+  const syncEventsPayload = useMemo<GoogleSyncEventItem[]>(() => {
+    if (!selectedStaff) return [];
+    const items: GoogleSyncEventItem[] = daysArray
       .filter((d) => !d.isSunday)
       .map((d) => {
         const res = resolveDayAttendance(selectedStaff.id, d.dateStr, d.isSunday);
         return {
-          id: `${selectedStaff.id}-${d.dateStr}`,
+          key: `att-${selectedStaff.id}-${d.dateStr}`,
           date: d.dateStr,
-          title: `${selectedStaff.full_name}: ${res.label} (${res.check_in}–${res.check_out})`,
+          title: `${selectedStaff.full_name}: ${res.label}`,
+          startTime: res.check_in !== '—' ? res.check_in : undefined,
+          endTime:
+            res.check_out !== '—' && res.check_out !== 'In Progress' ? res.check_out : undefined,
           description: res.notes,
         };
       });
     staffTasks.forEach((t) =>
-      events.push({ id: t.id, date: t.task_date, title: `Task: ${t.title}`, description: t.priority })
+      items.push({
+        key: `task-${t.id}`,
+        date: t.task_date,
+        title: `[Task] ${t.title}`,
+        description: `Assigned to ${selectedStaff.full_name} • Priority: ${t.priority}`,
+      })
     );
-    syncCalendarIcs(events, `${selectedStaff.full_name.toLowerCase().replace(/\s+/g, '-')}-${monthStr}`);
-  };
+    return items;
+  }, [selectedStaff, daysArray, resolveDayAttendance, staffTasks]);
 
   const handleQuickAddStaffTask = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1051,11 +1066,25 @@ export default function MemberAttendanceCalendar({
 
           <button
             type="button"
-            onClick={handleSyncMemberIcs}
-            className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#2563eb] via-[#0ea5e9] to-[#10b981] text-white text-xs font-bold flex items-center gap-1.5 skeuo-btn cursor-pointer"
+            onClick={() => setIsSyncModalOpen(true)}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 skeuo-btn cursor-pointer border transition-all ${
+              isSynced
+                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-400/45 shadow-[0_0_14px_rgba(16,185,129,0.25)]'
+                : 'bg-gradient-to-r from-[#2563eb] via-[#0ea5e9] to-[#10b981] text-white border-white/25'
+            }`}
           >
-            <CalendarIcon className="w-3.5 h-3.5" />
-            <span>Sync Calendar / Export ICS</span>
+            {isSynced ? (
+              <>
+                <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_10px_#10b981] animate-pulse" />
+                <Check className="w-3.5 h-3.5" />
+                <span>✓ Synced</span>
+              </>
+            ) : (
+              <>
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Sync to Google Calendar</span>
+              </>
+            )}
           </button>
 
           {canAdjustPunch && (
@@ -1599,16 +1628,56 @@ export default function MemberAttendanceCalendar({
                     <span>HR Dossier</span>
                   </button>
                 )}
+                {selectedStaff && (
+                  <a
+                    href={buildGoogleCalendarUrl({
+                      title: `${selectedStaff.full_name}: ${selectedDayInfo.resolved?.label || 'Shift'}`,
+                      date: selectedDateStr,
+                      startTime:
+                        selectedDayInfo.resolved?.check_in !== '—'
+                          ? selectedDayInfo.resolved?.check_in
+                          : undefined,
+                      endTime:
+                        selectedDayInfo.resolved?.check_out !== '—' &&
+                        selectedDayInfo.resolved?.check_out !== 'In Progress'
+                          ? selectedDayInfo.resolved?.check_out
+                          : undefined,
+                      description: selectedDayInfo.resolved?.notes,
+                    })}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-2 py-1.5 rounded-xl skeuo-well text-[10px] font-mono font-bold text-[#0284c7] dark:text-[#38bdf8] hover:underline flex items-center gap-1"
+                    title="Add this shift log to Google Calendar"
+                  >
+                    <span>GCal</span>
+                    <ExternalLink className="w-2.5 h-2.5" />
+                  </a>
+                )}
               </div>
             </div>
 
             {selectedDayLeave && (
               <div className="glass-card rounded-xl p-3 space-y-1 text-xs border border-amber-400/35">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className="font-bold text-slate-900 dark:text-white">Leave Request</span>
-                  <span className="px-2 py-0.5 rounded text-[9px] font-mono font-bold uppercase bg-amber-500/20 text-amber-800 dark:text-amber-300">
-                    {selectedDayLeave.status}
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="px-2 py-0.5 rounded text-[9px] font-mono font-bold uppercase bg-amber-500/20 text-amber-800 dark:text-amber-300">
+                      {selectedDayLeave.status}
+                    </span>
+                    <a
+                      href={buildGoogleCalendarUrl({
+                        title: `[On Leave] ${selectedStaff?.full_name || 'Staff Member'}`,
+                        date: selectedDateStr,
+                        description: `${selectedDayLeave.leave_type} (${selectedDayLeave.status})`,
+                      })}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded skeuo-well text-[9px] font-mono font-bold text-[#0284c7] dark:text-[#38bdf8] hover:underline"
+                    >
+                      <span>GCal</span>
+                      <ExternalLink className="w-2.5 h-2.5" />
+                    </a>
+                  </div>
                 </div>
                 <div className="text-[11px] text-slate-600 dark:text-slate-300">
                   {selectedDayLeave.leave_type}
@@ -1627,13 +1696,28 @@ export default function MemberAttendanceCalendar({
                   Daily Tasks ({selectedDayTasks.length})
                 </div>
                 {selectedDayTasks.map((t) => (
-                  <div key={t.id} className="glass-card rounded-xl p-2 flex items-center justify-between text-xs">
+                  <div key={t.id} className="glass-card rounded-xl p-2 flex items-center justify-between gap-2 text-xs">
                     <span className={`truncate ${t.is_completed ? 'line-through text-slate-400' : 'text-slate-900 dark:text-white'}`}>
                       {t.title}
                     </span>
-                    <span className="text-[9px] font-mono px-1.5 py-0.5 rounded skeuo-well text-slate-600 dark:text-slate-300">
-                      {t.priority}
-                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="text-[9px] font-mono px-1.5 py-0.5 rounded skeuo-well text-slate-600 dark:text-slate-300">
+                        {t.priority}
+                      </span>
+                      <a
+                        href={buildGoogleCalendarUrl({
+                          title: `[Task] ${t.title}`,
+                          date: selectedDateStr,
+                          description: `${selectedStaff?.full_name || 'Staff'} • Priority: ${t.priority}`,
+                        })}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded skeuo-well text-[9px] font-mono font-bold text-[#0284c7] dark:text-[#38bdf8] hover:underline"
+                      >
+                        <span>GCal</span>
+                        <ExternalLink className="w-2.5 h-2.5" />
+                      </a>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -1988,6 +2072,17 @@ export default function MemberAttendanceCalendar({
         </div>
       )}
 
+      <GoogleCalendarSyncModal
+        isOpen={isSyncModalOpen}
+        onClose={() => setIsSyncModalOpen(false)}
+        userId={selectedStaff?.id}
+        events={syncEventsPayload}
+        lastSyncedAt={lastSyncedAt}
+        onSyncCompleted={(summary) => {
+          setIsSynced(true);
+          setLastSyncedAt(summary.syncedAt);
+        }}
+      />
     </div>
   );
 }

@@ -36,16 +36,20 @@ import {
   ListTodo,
   Users2,
   ArrowUpRight,
+  ExternalLink,
+  Check,
 } from 'lucide-react';
 import {
-  CalendarIcsEventInput,
   MonthYearSelector,
   ThisWeekWorkloadChart,
+  buildGoogleCalendarUrl,
   formatShortDayHeader,
   getMondayWeekDates,
   shiftYmd,
-  syncCalendarIcs,
 } from '@/components/calendar/CalendarWorkspacePrimitives';
+import GoogleCalendarSyncModal, {
+  GoogleSyncEventItem,
+} from '@/components/calendar/GoogleCalendarSyncModal';
 
 type CalendarFilterMode = 'all' | 'attendance' | 'leaves' | 'milestones' | 'meetings';
 type CalendarViewMode = 'month' | 'week' | 'list';
@@ -179,6 +183,9 @@ export default function StudioTeamCalendar() {
   const [filterMode, setFilterMode] = useState<CalendarFilterMode>('all');
   const [viewMode, setViewMode] = useState<CalendarViewMode>('month');
   const [loading, setLoading] = useState(true);
+  const [isSyncModalOpen, setIsSyncModalOpen] = useState(false);
+  const [isSynced, setIsSynced] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
 
   const [profiles, setProfiles] = useState<ProfileMini[]>([]);
   const [projectsList, setProjectsList] = useState<ProjectSummaryRow[]>([]);
@@ -483,47 +490,48 @@ export default function StudioTeamCalendar() {
     }
   };
 
-  // Export ICS for visible month items
-  const handleSyncIcs = () => {
-    const icsEvents: CalendarIcsEventInput[] = [];
+  // Build flat event payload for /api/calendar/google-sync
+  const syncEventsPayload = useMemo<GoogleSyncEventItem[]>(() => {
+    const items: GoogleSyncEventItem[] = [];
     for (let d = 1; d <= totalDays; d++) {
       const dateStr = toYMD(year, monthIndex, d);
       const b = buildBucketForDate(dateStr);
       b.reviews.forEach((r) =>
-        icsEvents.push({
-          id: r.id,
+        items.push({
+          key: `review-${r.id}`,
           date: dateStr,
           title: `${r.projectName}: ${r.title}`,
           description: `Status: ${r.statusTag}`,
         })
       );
       b.meetings.forEach((m) =>
-        icsEvents.push({
-          id: m.id,
+        items.push({
+          key: `meeting-${m.id}`,
           date: dateStr,
           title: `Meeting: ${m.title} (${m.projectName})`,
-          description: m.time ? `Time: ${m.time}` : undefined,
+          startTime: m.time || undefined,
+          description: `Project: ${m.projectName}`,
         })
       );
       b.leaves.forEach((l) =>
-        icsEvents.push({
-          id: l.id,
+        items.push({
+          key: `leave-${l.id}`,
           date: dateStr,
-          title: `Leave: ${l.userName} (${l.stageLabel})`,
-          description: l.coverName ? `Covered by: ${l.coverName}` : undefined,
+          title: `[On Leave] ${l.userName}`,
+          description: `${l.leaveType} • ${l.stageLabel}${l.coverName ? ` | Cover: ${l.coverName}` : ''}`,
         })
       );
       b.tasks.forEach((t) =>
-        icsEvents.push({
-          id: t.id,
+        items.push({
+          key: `task-${t.id}`,
           date: dateStr,
-          title: `Task: ${t.title}`,
-          description: `${t.userName} • ${t.priority}`,
+          title: `[Task] ${t.title}`,
+          description: `${t.userName} • Priority: ${t.priority}`,
         })
       );
     }
-    syncCalendarIcs(icsEvents, `archemist-studio-${year}-${String(monthIndex + 1).padStart(2, '0')}`);
-  };
+    return items;
+  }, [totalDays, year, monthIndex, buildBucketForDate]);
 
   // Inline Quick-Add handler
   const handleQuickAddSubmit = async (e: React.FormEvent) => {
@@ -697,11 +705,25 @@ export default function StudioTeamCalendar() {
         <div className="flex items-center gap-2.5 flex-wrap">
           <button
             type="button"
-            onClick={handleSyncIcs}
-            className="px-3.5 py-2 rounded-xl text-xs font-bold skeuo-btn bg-gradient-to-r from-[#2563eb] via-[#0ea5e9] to-[#10b981] text-white border border-white/25 shadow-[0_0_16px_rgba(56,189,248,0.28)] flex items-center gap-1.5 cursor-pointer"
+            onClick={() => setIsSyncModalOpen(true)}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold skeuo-btn border flex items-center gap-2 cursor-pointer transition-all ${
+              isSynced
+                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-400/45 shadow-[0_0_16px_rgba(16,185,129,0.28)]'
+                : 'bg-gradient-to-r from-[#2563eb] via-[#0ea5e9] to-[#10b981] text-white border-white/25 shadow-[0_0_16px_rgba(56,189,248,0.28)]'
+            }`}
           >
-            <CalendarIcon className="w-3.5 h-3.5" />
-            <span>Sync Calendar / Export ICS</span>
+            {isSynced ? (
+              <>
+                <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_10px_#10b981] animate-pulse" />
+                <Check className="w-3.5 h-3.5" />
+                <span>✓ Synced</span>
+              </>
+            ) : (
+              <>
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Sync to Google Calendar</span>
+              </>
+            )}
           </button>
 
           <button
@@ -1038,17 +1060,33 @@ export default function StudioTeamCalendar() {
                       </div>
                     </div>
 
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[9px] font-mono font-bold uppercase shrink-0 border ${
-                        rev.statusTag === 'At Risk'
-                          ? 'bg-rose-500/20 text-rose-700 dark:text-rose-300 border-rose-500/40'
-                          : rev.statusTag === 'Deadline'
-                          ? 'bg-amber-500/20 text-amber-800 dark:text-amber-300 border-amber-500/40'
-                          : 'bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 border-emerald-500/40'
-                      }`}
-                    >
-                      {rev.statusTag}
-                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[9px] font-mono font-bold uppercase border ${
+                          rev.statusTag === 'At Risk'
+                            ? 'bg-rose-500/20 text-rose-700 dark:text-rose-300 border-rose-500/40'
+                            : rev.statusTag === 'Deadline'
+                            ? 'bg-amber-500/20 text-amber-800 dark:text-amber-300 border-amber-500/40'
+                            : 'bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 border-emerald-500/40'
+                        }`}
+                      >
+                        {rev.statusTag}
+                      </span>
+                      <a
+                        href={buildGoogleCalendarUrl({
+                          title: `${rev.projectName}: ${rev.title}`,
+                          date: rev.date,
+                          description: `Status: ${rev.statusTag}${rev.companyName ? ` | Client: ${rev.companyName}` : ''}`,
+                        })}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md skeuo-well text-[9px] font-mono font-bold text-[#0284c7] dark:text-[#38bdf8] hover:underline"
+                        title="Add this milestone/deadline to Google Calendar"
+                      >
+                        <span>GCal</span>
+                        <ExternalLink className="w-2.5 h-2.5" />
+                      </a>
+                    </div>
                   </div>
 
                   {rev.taggedUsers.length > 0 && (
@@ -1074,10 +1112,30 @@ export default function StudioTeamCalendar() {
                     <span className="flex items-center gap-1">
                       <Clock className="w-3 h-3" /> Shift Log (09:30 AM – 06:30 PM IST)
                     </span>
-                    <Link href="/hr" className="text-[#10b981] hover:underline flex items-center gap-0.5">
-                      <span>HR Dossier</span>
-                      <ArrowUpRight className="w-2.5 h-2.5" />
-                    </Link>
+                    <div className="flex items-center gap-2">
+                      <a
+                        href={buildGoogleCalendarUrl({
+                          title: `Studio Attendance Shift (${selectedDayBucket.attendance.length} logs)`,
+                          date: selectedDate,
+                          startTime: '09:30 AM',
+                          endTime: '06:30 PM',
+                          description: selectedDayBucket.attendance
+                            .slice(0, 8)
+                            .map((a) => `${a.userName}: ${a.checkIn}-${a.checkOut}`)
+                            .join(' | '),
+                        })}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-0.5 text-[9px] font-mono font-bold text-[#0284c7] dark:text-[#38bdf8] hover:underline normal-case"
+                      >
+                        <span>GCal</span>
+                        <ExternalLink className="w-2.5 h-2.5" />
+                      </a>
+                      <Link href="/hr" className="text-[#10b981] hover:underline flex items-center gap-0.5">
+                        <span>HR Dossier</span>
+                        <ArrowUpRight className="w-2.5 h-2.5" />
+                      </Link>
+                    </div>
                   </div>
                   <div className="space-y-1.5">
                     {selectedDayBucket.attendance.slice(0, 5).map((att) => (
@@ -1110,15 +1168,30 @@ export default function StudioTeamCalendar() {
                         {lv.userName}
                       </span>
                     </div>
-                    <span
-                      className={`px-2 py-0.5 rounded-md text-[9px] font-mono font-bold uppercase shrink-0 border ${
-                        lv.stageLabel === 'APPROVED'
-                          ? 'bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 border-emerald-500/40'
-                          : 'bg-amber-500/20 text-amber-800 dark:text-amber-300 border-amber-500/40'
-                      }`}
-                    >
-                      {lv.stageLabel}
-                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[9px] font-mono font-bold uppercase border ${
+                          lv.stageLabel === 'APPROVED'
+                            ? 'bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 border-emerald-500/40'
+                            : 'bg-amber-500/20 text-amber-800 dark:text-amber-300 border-amber-500/40'
+                        }`}
+                      >
+                        {lv.stageLabel}
+                      </span>
+                      <a
+                        href={buildGoogleCalendarUrl({
+                          title: `[On Leave] ${lv.userName}`,
+                          date: lv.date,
+                          description: `${lv.leaveType} (${lv.stageLabel})${lv.coverName ? ` | Cover: ${lv.coverName}` : ''}`,
+                        })}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md skeuo-well text-[9px] font-mono font-bold text-[#0284c7] dark:text-[#38bdf8] hover:underline"
+                      >
+                        <span>GCal</span>
+                        <ExternalLink className="w-2.5 h-2.5" />
+                      </a>
+                    </div>
                   </div>
                   <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center justify-between">
                     <span>{lv.leaveType}</span>
@@ -1137,9 +1210,25 @@ export default function StudioTeamCalendar() {
                       <Briefcase className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />
                       {mtg.title}
                     </span>
-                    {mtg.time && (
-                      <span className="text-[10px] font-mono text-[#38bdf8] shrink-0">{mtg.time}</span>
-                    )}
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {mtg.time && (
+                        <span className="text-[10px] font-mono text-[#38bdf8]">{mtg.time}</span>
+                      )}
+                      <a
+                        href={buildGoogleCalendarUrl({
+                          title: `Meeting: ${mtg.title}`,
+                          date: mtg.date,
+                          startTime: mtg.time,
+                          description: `Project: ${mtg.projectName}`,
+                        })}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md skeuo-well text-[9px] font-mono font-bold text-[#0284c7] dark:text-[#38bdf8] hover:underline"
+                      >
+                        <span>GCal</span>
+                        <ExternalLink className="w-2.5 h-2.5" />
+                      </a>
+                    </div>
                   </div>
                   <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
                     {mtg.projectName}
@@ -1159,9 +1248,24 @@ export default function StudioTeamCalendar() {
                       <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400">{t.userName}</div>
                     </div>
                   </div>
-                  <span className="px-1.5 py-0.5 rounded text-[9px] font-mono skeuo-well text-slate-700 dark:text-slate-300 shrink-0">
-                    {t.priority}
-                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="px-1.5 py-0.5 rounded text-[9px] font-mono skeuo-well text-slate-700 dark:text-slate-300">
+                      {t.priority}
+                    </span>
+                    <a
+                      href={buildGoogleCalendarUrl({
+                        title: `[Task] ${t.title}`,
+                        date: t.date,
+                        description: `${t.userName} • Priority: ${t.priority}`,
+                      })}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md skeuo-well text-[9px] font-mono font-bold text-[#0284c7] dark:text-[#38bdf8] hover:underline"
+                    >
+                      <span>GCal</span>
+                      <ExternalLink className="w-2.5 h-2.5" />
+                    </a>
+                  </div>
                 </div>
               ))}
 
@@ -1281,6 +1385,19 @@ export default function StudioTeamCalendar() {
           />
         </div>
       </div>
+
+      {/* Google Calendar Sync Hub Modal */}
+      <GoogleCalendarSyncModal
+        isOpen={isSyncModalOpen}
+        onClose={() => setIsSyncModalOpen(false)}
+        userId={user?.id}
+        events={syncEventsPayload}
+        lastSyncedAt={lastSyncedAt}
+        onSyncCompleted={(summary) => {
+          setIsSynced(true);
+          setLastSyncedAt(summary.syncedAt);
+        }}
+      />
     </div>
   );
 }

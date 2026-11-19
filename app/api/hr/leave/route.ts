@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { start } from 'workflow/api';
+import { handleLeaveGovernanceWorkflow } from '@/workflows/leaveLifecycle';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { verifyDelegatePresence } from '@/lib/presenceVerification';
 import { adjustUserLeaveQuota, isMissingColumnOrSchemaError } from '@/lib/leaveServer';
@@ -250,10 +252,35 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    let workflowRunId: string | null = null;
+    if (!leaveId && savedRow?.id) {
+      try {
+        const run = await start(handleLeaveGovernanceWorkflow, [
+          {
+            leaveId: String(savedRow.id),
+            userId: String(userId),
+            applicantName: String(applicantProfile?.full_name || 'Studio Member'),
+            leaveType: String(leaveType),
+            startDate: String(startDate),
+            endDate: String(finalEnd),
+            daysCount: finalDays,
+            designatedApproverId: String(designatedApproverId),
+            designatedApproverName: String(designatedApproverName || 'Designated Approver'),
+            delegatedPersonId: delegatedPersonId ? String(delegatedPersonId) : null,
+            delegatedPersonName,
+          },
+        ]);
+        workflowRunId = run.runId;
+      } catch (wfErr) {
+        console.warn('[Leave Governance Workflow Fallback]:', wfErr);
+      }
+    }
+
     return NextResponse.json({
       success: true,
       record: savedRow,
       delegation_verified: delegationVerified,
+      workflowRunId,
       message: `Leave application submitted to Designated Approver (${designatedApproverName})${
         delegatedPersonName ? ` with verified handover to ${delegatedPersonName}` : ''
       }.`,

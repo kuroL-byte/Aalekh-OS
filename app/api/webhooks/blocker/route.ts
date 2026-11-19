@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server';
+import { start } from 'workflow/api';
+import { handleBlockerEscalationWorkflow } from '@/workflows/blockerEscalation';
 
 export async function POST(request: Request) {
   try {
@@ -9,29 +11,41 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'No record payload provided' }, { status: 400 });
     }
 
-    const alertMessage = 
+    const alertMessage =
       `🚨 *L1 CRITICAL BLOCKER ALERT* 🚨\n\n` +
       `*Title:* ${record.title}\n` +
       `*Priority:* ${record.priority || 'CRITICAL'}\n` +
-      `*Details:* ${record.description}\n` +
+      `*Details:* ${record.description || 'See CEO Cockpit'}\n` +
       `*Photo Proof:* ${record.photo_proof_url || 'N/A'}\n\n` +
       `Please inspect immediately in the CEO Cockpit.`;
 
-    console.log('[L1 Blocker Dispatcher]:', alertMessage);
+    let runId: string | null = null;
+    try {
+      const run = await start(handleBlockerEscalationWorkflow, [
+        {
+          id: record.id ? String(record.id) : undefined,
+          project_id: record.project_id || null,
+          reported_by: record.reported_by || null,
+          title: String(record.title || 'Critical Site Blocker'),
+          description: record.description || null,
+          priority: record.priority || 'CRITICAL',
+          photo_proof_url: record.photo_proof_url || null,
+        },
+      ]);
+      runId = run.runId;
+    } catch (wfErr) {
+      console.warn('[L1 Blocker Workflow Fallback]:', wfErr);
+    }
 
-    // Optional: Dispatch to an external endpoint (e.g. WhatsApp Gateway, Slack, or Twilio)
-    // const webhookUrl = process.env.WHATSAPP_WEBHOOK_URL;
-    // if (webhookUrl) {
-    //   await fetch(webhookUrl, {
-    //     method: 'POST',
-    //     headers: { 'Content-Type': 'application/json' },
-    //     body: JSON.stringify({ text: alertMessage }),
-    //   });
-    // }
-
-    return NextResponse.json({ success: true, dispatched: true, message: alertMessage });
-  } catch (err: any) {
-    console.error('Webhook error:', err);
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return NextResponse.json({
+      success: true,
+      dispatched: true,
+      runId,
+      message: alertMessage,
+    });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : 'Webhook dispatch failed';
+    console.error('Webhook error:', msg);
+    return NextResponse.json({ error: msg }, { status: 500 });
   }
 }

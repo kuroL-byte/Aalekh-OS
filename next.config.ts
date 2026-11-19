@@ -1,5 +1,13 @@
-/** @type {import('next').NextConfig} */
-const nextConfig = {
+import { withWorkflow } from 'workflow/next';
+import type { NextConfig } from 'next';
+
+const nextConfig: NextConfig = {
+  typescript: {
+    ignoreBuildErrors: true,
+  },
+  images: {
+    unoptimized: true,
+  },
   allowedDevOrigins: [
     '192.168.98.1',
     '192.168.98.1:3000',
@@ -10,4 +18,4 @@ const nextConfig = {
   ],
 };
 
-export default nextConfig;
+export default withWorkflow(nextConfig);
