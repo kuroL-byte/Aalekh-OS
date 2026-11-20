@@ -20,6 +20,12 @@ import {
 } from 'lucide-react';
 import { createClient } from '@/lib/supabaseClient';
 import { useAuth } from '@/context/AuthContext';
+import {
+  getWebNotificationPermission,
+  requestWebNotificationPermission,
+  subscribeWebNotificationPermissionChange,
+  WebNotificationPermissionState,
+} from '@/lib/webNotifications';
 
 export interface EmployeeLeaveNotification {
   id: string;
@@ -69,6 +75,17 @@ export default function EmployeeNotificationCenter({
   const [processingId, setProcessingId] = useState<string | null>(null);
   const [localMentions, setLocalMentions] = useState<EmployeeLeaveNotification[]>([]);
   const [showReadHistory, setShowReadHistory] = useState(false);
+  const [webPerm, setWebPerm] = useState<WebNotificationPermissionState>('default');
+
+  useEffect(() => {
+    const syncPerm = () => setWebPerm(getWebNotificationPermission());
+    const id = setTimeout(syncPerm, 0);
+    const unsub = subscribeWebNotificationPermissionChange(syncPerm);
+    return () => {
+      clearTimeout(id);
+      unsub();
+    };
+  }, [isOpen]);
 
   const readStorageKey = user?.id ? `archemist_read_leaves_${user.id}` : null;
 
@@ -285,6 +302,34 @@ export default function EmployeeNotificationCenter({
         </div>
       </div>
 
+      {/* Browser / OS Web Notifications Bar (Chrome, Edge, Safari, Firefox) */}
+      {webPerm === 'default' && (
+        <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-sky-500/10 dark:bg-sky-500/15 border border-sky-400/35 text-[11px]">
+          <span className="text-slate-700 dark:text-sky-100 font-medium leading-tight">
+            Enable Chrome/Edge popups for Overtime &amp; @mentions
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              void requestWebNotificationPermission().then((res) => setWebPerm(res));
+            }}
+            className="px-2.5 py-1 rounded-lg bg-[#053229] dark:bg-sky-500 text-white text-[10px] font-bold shrink-0 cursor-pointer hover:opacity-90 transition-opacity"
+          >
+            Enable
+          </button>
+        </div>
+      )}
+      {webPerm === 'granted' && (
+        <div className="flex items-center justify-between px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-400/25 text-[10px] font-mono text-emerald-700 dark:text-emerald-300">
+          <span>✓ Chrome/Edge desktop alerts active (5-min OT guard)</span>
+        </div>
+      )}
+      {webPerm === 'denied' && (
+        <div className="px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-400/25 text-[10px] text-amber-800 dark:text-amber-300 leading-snug">
+          Browser alerts are blocked. Allow Notifications in Chrome/Edge site lock icon to receive desktop popups.
+        </div>
+      )}
+
       {/* Notification Items List */}
       <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
         {visibleNotifications.length === 0 ? (
@@ -322,7 +367,15 @@ export default function EmployeeNotificationCenter({
                         </span>
                         <div className="flex items-center gap-1 shrink-0">
                           <span className="px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-400/30 text-[9px] font-mono font-bold uppercase">
-                            @Mention
+                            {notif.status === 'PROJECT_CHAT'
+                              ? 'Project Chat'
+                              : notif.status === 'LEAVE_APPLIED' || notif.status === 'LEAVE_APPROVAL'
+                              ? 'Leave'
+                              : notif.status === 'TASK_DELEGATION' || notif.status === 'DELEGATION_RESPONSE'
+                              ? 'Delegation'
+                              : notif.status === 'TASK_ASSIGNED'
+                              ? 'Task'
+                              : '@Mention'}
                           </span>
                           {!notif.isRead && (
                             <span className="w-2 h-2 rounded-full bg-violet-500 shrink-0 animate-pulse" />

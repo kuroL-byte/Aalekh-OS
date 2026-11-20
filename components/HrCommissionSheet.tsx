@@ -1135,7 +1135,7 @@ export default function HrCommissionSheet() {
                 <tr className="bg-[#FDF4C4] border-b border-[#A78D78]/30 text-[#053229] text-[11px] font-black uppercase tracking-wider select-none">
                   <th
                     style={{ width: '48px', minWidth: '48px', maxWidth: '48px' }}
-                    className="py-2.5 px-2 text-center border-r border-[#A78D78]/20 sticky left-0 z-30 bg-[#FDF4C4]"
+                    className="py-2.5 px-2 text-center border-r border-[#A78D78]/20 md:sticky md:left-0 z-30 bg-[#FDF4C4]"
                   >
                     #
                   </th>
@@ -1161,7 +1161,7 @@ export default function HrCommissionSheet() {
                             : {}),
                         }}
                         className={`py-2.5 px-3 bg-[#FDF4C4] border-r border-[#A78D78]/15 ${
-                          stickyStyle.isSticky ? 'sticky z-30' : ''
+                          stickyStyle.isSticky ? 'md:sticky md:z-30' : ''
                         } ${
                           stickyStyle.isBorder
                             ? 'border-r-2 border-[#A78D78]/40 shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)]'
@@ -1191,7 +1191,7 @@ export default function HrCommissionSheet() {
 
                 {/* Quick Filter Row */}
                 <tr className="bg-[#FAF8F5] border-b border-[#A78D78]/25 text-[11px]">
-                  <th className="py-1.5 px-2 text-center border-r border-[#A78D78]/15 sticky left-0 z-30 bg-[#FAF8F5]">
+                  <th className="py-1.5 px-2 text-center border-r border-[#A78D78]/15 md:sticky md:left-0 z-30 bg-[#FAF8F5]">
                     <Filter className="w-3 h-3 text-[#A78D78] mx-auto" />
                   </th>
                   {visibleColumns.map((colDef) => {
@@ -1215,7 +1215,7 @@ export default function HrCommissionSheet() {
                           ...(stickyStyle.isSticky ? { left: `${stickyStyle.left}px` } : {}),
                         }}
                         className={`py-1.5 px-2 bg-[#FAF8F5] border-r border-[#A78D78]/15 font-normal ${
-                          stickyStyle.isSticky ? 'sticky z-30' : ''
+                          stickyStyle.isSticky ? 'md:sticky md:z-30' : ''
                         } ${stickyStyle.isBorder ? 'border-r-2 border-[#A78D78]/40' : ''}`}
                       >
                         {isSelectCol ? (
@@ -1293,7 +1293,7 @@ export default function HrCommissionSheet() {
                                 }
                               : {}),
                           }}
-                          className={`py-2 px-2 text-center border-r border-[#A78D78]/15 font-mono text-[11px] font-bold sticky left-0 z-20 ${
+                          className={`py-2 px-2 text-center border-r border-[#A78D78]/15 font-mono text-[11px] font-bold md:sticky md:left-0 z-20 ${
                             isHighlighted
                               ? ''
                               : 'bg-[#FAF8F5] text-[#355E58] group-hover:bg-[#E1D4C2]/40'
@@ -1324,7 +1324,7 @@ export default function HrCommissionSheet() {
                               }}
                               className={`py-2 px-3 ${
                                 isHighlighted ? '' : 'bg-white group-hover:bg-[#FAF8F5]'
-                              } ${stickyStyle.isSticky ? 'sticky z-15' : ''} ${
+                              } ${stickyStyle.isSticky ? 'md:sticky md:z-15' : ''} ${
                                 stickyStyle.isBorder
                                   ? 'border-r-2 border-[#A78D78]/40 shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)]'
                                   : ''

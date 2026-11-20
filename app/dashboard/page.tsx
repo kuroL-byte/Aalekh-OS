@@ -792,7 +792,7 @@ export default function CEODashboardMaster() {
           id, user_id, leave_type, start_date, end_date, days_count, reason, status, created_at, reviewed_by,
           user:user_profiles!leave_requests_user_id_fkey(*)
         `)
-        .in('status', ['pending', 'hr_verified'])
+        .in('status', ['pending', 'PENDING_DESIGNATED', 'hr_verified'])
         .order('created_at', { ascending: false });
 
       if (error) {
@@ -3528,7 +3528,7 @@ export default function CEODashboardMaster() {
         2nd: Lead Cashflow (This Month)
         3rd: Monthly Project Revenue (WIP)
       */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
 
         {/* 1st: Primary Bento Card — Total Number of Projects (Metallic Emerald-to-Teal Gradient) */}
         <div
@@ -3981,10 +3981,10 @@ export default function CEODashboardMaster() {
               type="button"
               onClick={() => setIsAddModalOpen(true)}
               className="px-3.5 py-1.5 bg-[#053229] hover:bg-[#074337] active:scale-95 text-[#E1D4C2] rounded-full text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs cursor-pointer border border-[#A78D78]/30"
-              title="Open Commission Registrar Pop-up"
+              title="Add New Project to Master Matrix"
             >
               <Plus className="w-3.5 h-3.5 text-[#72B0AB]" />
-              <span>Add Commission</span>
+              <span>Add Project</span>
             </button>
           </div>
         </div>
@@ -4042,10 +4042,10 @@ export default function CEODashboardMaster() {
               <thead className="sticky top-0 z-30 shadow-xs">
                 {/* Primary Column Header Row */}
                 <tr className="bg-[#FFF8D6] border-b-2 border-[#EAD267] text-[#053229] font-mono uppercase text-[11px] tracking-wider select-none">
-                  {/* Sticky Row Number Index Column */}
+                  {/* Sticky Row Number Index Column (Desktop / Tablet Landscape) */}
                   <th
                     style={{ width: '48px', minWidth: '48px', maxWidth: '48px' }}
-                    className="py-2.5 px-3 text-center w-12 border-r border-[#EAD267] text-zinc-500 font-mono sticky left-0 bg-[#FFF8D6] z-40"
+                    className="py-2.5 px-3 text-center w-12 border-r border-[#EAD267] text-zinc-500 font-mono md:sticky md:left-0 bg-[#FFF8D6] z-40"
                   >
                     #
                   </th>
@@ -4071,7 +4071,7 @@ export default function CEODashboardMaster() {
                             }
                             : {}),
                         }}
-                        className={`py-2 px-2 whitespace-nowrap ${stickyStyle.isSticky ? 'sticky z-35 bg-[#FFF8D6]' : 'relative z-10'
+                        className={`py-2 px-2 whitespace-nowrap ${stickyStyle.isSticky ? 'md:sticky md:z-35 bg-[#FFF8D6]' : 'relative z-10'
                           } ${stickyStyle.isBorder
                             ? 'border-r-2 border-[#A78D78]/40 shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)]'
                             : ''
@@ -4095,7 +4095,7 @@ export default function CEODashboardMaster() {
                   {/* Row Index Column: Filter Indicator / Reset */}
                   <th
                     style={{ width: '48px', minWidth: '48px', maxWidth: '48px' }}
-                    className="py-1.5 px-1 text-center w-12 border-r border-[#A78D78]/20 sticky left-0 bg-[#FAF8F5] z-40"
+                    className="py-1.5 px-1 text-center w-12 border-r border-[#A78D78]/20 md:sticky md:left-0 bg-[#FAF8F5] z-40"
                   >
                     {hasAnyFilterActive ? (
                       <button
@@ -4133,7 +4133,7 @@ export default function CEODashboardMaster() {
                             : {}),
                         }}
                         className={`py-1.5 px-2 whitespace-nowrap ${
-                          stickyStyle.isSticky ? 'sticky z-35 bg-[#FAF8F5]' : 'relative z-10 bg-[#FAF8F5]'
+                          stickyStyle.isSticky ? 'md:sticky md:z-35 bg-[#FAF8F5]' : 'relative z-10 bg-[#FAF8F5]'
                         } ${
                           stickyStyle.isBorder
                             ? 'border-r-2 border-[#A78D78]/40 shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)]'
@@ -4215,7 +4215,7 @@ export default function CEODashboardMaster() {
                                   }
                                 : {}),
                             }}
-                            className={`py-2 px-2 text-center border-r border-[#A78D78]/15 font-mono text-[11px] font-bold select-none sticky left-0 z-20 ${
+                            className={`py-2 px-2 text-center border-r border-[#A78D78]/15 font-mono text-[11px] font-bold select-none md:sticky md:left-0 z-20 ${
                               isHighlighted
                                 ? ''
                                 : !rowReady
@@ -4285,7 +4285,7 @@ export default function CEODashboardMaster() {
                                   isPopoverCell
                                     ? 'relative z-50'
                                     : stickyStyle.isSticky
-                                      ? 'sticky z-15'
+                                      ? 'md:sticky md:z-15'
                                       : 'relative z-1'
                                 } ${stickyStyle.isBorder
                                   ? 'border-r-2 border-[#A78D78]/40 shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)]'
@@ -4330,7 +4330,7 @@ export default function CEODashboardMaster() {
                     <tr className="bg-[#FAF8F5]/60 hover:bg-[#FAF8F5] transition-colors border-t border-dashed border-[#A78D78]/40 group/addrow">
                       <td
                         style={{ width: '48px', minWidth: '48px', maxWidth: '48px' }}
-                        className="py-2.5 px-2 text-center border-r border-[#A78D78]/15 font-mono text-xs text-[#355E58] sticky left-0 bg-[#FAF8F5] z-20"
+                        className="py-2.5 px-2 text-center border-r border-[#A78D78]/15 font-mono text-xs text-[#355E58] md:sticky md:left-0 bg-[#FAF8F5] z-20"
                       >
                         <button
                           type="button"
@@ -4349,7 +4349,7 @@ export default function CEODashboardMaster() {
                             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-[#053229] hover:bg-[#074337] active:scale-95 text-[#E1D4C2] rounded-full text-xs font-bold transition-all shadow-2xs cursor-pointer border border-[#A78D78]/30"
                           >
                             <Plus className="w-3.5 h-3.5 text-[#72B0AB]" />
-                            <span>Add Commission (Pop-up Box)</span>
+                            <span>Add Project</span>
                           </button>
 
                           <button
@@ -4362,7 +4362,7 @@ export default function CEODashboardMaster() {
                           </button>
 
                           <span className="text-[11px] text-[#355E58] font-mono hidden sm:inline">
-                            • Append new project commission row to the master matrix
+                            • Append new project row to the master matrix
                           </span>
                         </div>
                       </td>
@@ -4407,7 +4407,7 @@ export default function CEODashboardMaster() {
         </button>
       )}
 
-      {/* Add Commission Modal */}
+      {/* Add Project Modal */}
       {isAddModalOpen && (
         <div
           onClick={() => setIsAddModalOpen(false)}
@@ -4424,10 +4424,10 @@ export default function CEODashboardMaster() {
                 </div>
                 <div>
                   <span className="text-[10px] font-mono font-bold uppercase text-[#355E58]">
-                    Commission Registrar • Archemist Studio OS
+                    Project Registrar • Archemist Studio OS
                   </span>
                   <h3 className="font-bold text-[#053229] text-base">
-                    Add New Commission to Master Matrix
+                    Add New Project to Master Matrix
                   </h3>
                 </div>
               </div>

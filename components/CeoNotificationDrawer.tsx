@@ -24,6 +24,7 @@ import {
   normalizeCeoPriority,
 } from '@/lib/ceoNotifications';
 import PhotoLightboxModal from '@/components/PhotoLightboxModal';
+import { sendWebNotification } from '@/lib/webNotifications';
 
 interface CeoNotificationDrawerProps {
   onSelectProjectId?: (projectId: string) => void;
@@ -108,6 +109,16 @@ export default function CeoNotificationDrawer({
                 description: incoming.message || 'New site or studio escalation logged.',
               });
             }
+            void sendWebNotification({
+              title: `${prio === 'Critical' || prio === 'Urgent' ? `🚨 ${prio}: ` : '🔔 '}${incoming.title || 'CEO Project Update'}`,
+              body:
+                incoming.message ||
+                'New site, snag, or project update posted. Click to open Archemist Studio OS.',
+              url: incoming.project_id ? `/projects/${incoming.project_id}` : '/dashboard',
+              tag: `ceo-update-${incoming.id || Date.now()}`,
+              requireInteraction: prio === 'Critical' || prio === 'Urgent',
+              dedupeKey: incoming.id ? `ceo_${incoming.id}` : undefined,
+            });
           }
         }
       )

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { createClient } from '@/lib/supabaseClient';
@@ -14,12 +14,20 @@ import AboutSystemModal from './AboutSystemModal';
 import SecuritySettingsModal from './SecuritySettingsModal';
 import EmployeePersonalCalendar from './EmployeePersonalCalendar';
 import ProjectChatBox from './ProjectChatBox';
-import { CalendarDays, MessageSquare, X, Loader2 } from 'lucide-react';
+import { BellRing, CalendarDays, MessageSquare, X, Loader2 } from 'lucide-react';
 import { DailyTask } from '@/app/api/tasks/daily/route';
 import { EmployeeLeaveNotification } from './EmployeeNotificationCenter';
 import NotificationPopupTray from './NotificationPopupTray';
 import { extractDelegationInfo } from '@/lib/delegationUtils';
 import { filterProjectsForUser, isExecutiveRole } from '@/lib/projectAccess';
+import {
+  getWebNotificationPermission,
+  registerStudioServiceWorker,
+  requestWebNotificationPermission,
+  sendWebNotification,
+  subscribeWebNotificationPermissionChange,
+  WebNotificationPermissionState,
+} from '@/lib/webNotifications';
 
 interface EnterpriseAppShellProps {
   children: React.ReactNode;
@@ -29,7 +37,31 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
   const pathname = usePathname();
   const router = useRouter();
   const { user, loading } = useAuth();
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
+
+  // Browser Web Notification (Chrome / Edge OS Popups) state
+  const [webNotifPerm, setWebNotifPerm] = useState<WebNotificationPermissionState>('default');
+  const [isWebNotifBannerDismissed, setIsWebNotifBannerDismissed] = useState<boolean>(true);
+
+  useEffect(() => {
+    void registerStudioServiceWorker();
+    const syncPerm = () => {
+      setWebNotifPerm(getWebNotificationPermission());
+      try {
+        setIsWebNotifBannerDismissed(
+          localStorage.getItem('archemist_web_notif_banner_dismissed') === 'true'
+        );
+      } catch {
+        setIsWebNotifBannerDismissed(false);
+      }
+    };
+    const t = setTimeout(syncPerm, 0);
+    const unsub = subscribeWebNotificationPermissionChange(syncPerm);
+    return () => {
+      clearTimeout(t);
+      unsub();
+    };
+  }, []);
 
   // Command palette state
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState<boolean>(false);
@@ -459,6 +491,15 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
                   newRecord.days_count === 1 ? 'day' : 'days'
                 } was approved by the CEO.`
               );
+              void sendWebNotification({
+                title: 'Leave Approved by CEO — Archemist OS',
+                body: `Your ${newRecord.leave_type} (${newRecord.days_count} ${
+                  newRecord.days_count === 1 ? 'day' : 'days'
+                }) was approved. Click to view in Studio OS.`,
+                url: '/dashboard',
+                tag: `leave-approved-${newRecord.id}`,
+                dedupeKey: `leave_app_${newRecord.id}`,
+              });
             } else if (newRecord.status === 'hr_verified') {
               studioToast.info(
                 'Leave Verified by HR',
@@ -466,6 +507,13 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
                   newRecord.days_count === 1 ? 'day' : 'days'
                 } has been verified by HR and escalated to the CEO.`
               );
+              void sendWebNotification({
+                title: 'Leave Verified by HR — Archemist OS',
+                body: `Your ${newRecord.leave_type} was verified by HR and forwarded to CEO.`,
+                url: '/dashboard',
+                tag: `leave-hr-${newRecord.id}`,
+                dedupeKey: `leave_hr_${newRecord.id}`,
+              });
             } else if (newRecord.status === 'rejected') {
               studioToast.error(
                 'Leave Denied',
@@ -473,6 +521,13 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
                   newRecord.days_count === 1 ? 'day' : 'days'
                 } was denied.`
               );
+              void sendWebNotification({
+                title: 'Leave Update — Archemist OS',
+                body: `Your ${newRecord.leave_type} request was denied. Click to open Studio OS.`,
+                url: '/dashboard',
+                tag: `leave-rej-${newRecord.id}`,
+                dedupeKey: `leave_rej_${newRecord.id}`,
+              });
             }
           }
         }
@@ -491,6 +546,14 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
           if (del.delegated_to_id === user.id) {
             if (payload.eventType === 'INSERT' && row.id) {
               setDismissedPopupIds((prev) => prev.filter((id) => id !== row.id));
+              void sendWebNotification({
+                title: 'New Task Delegation Request — Archemist OS',
+                body: `A colleague delegated tasks (${row.leave_type || 'Leave Cover'}) to you. Click to open Studio OS.`,
+                url: '/dashboard',
+                tag: `delegation-${row.id}`,
+                requireInteraction: true,
+                dedupeKey: `del_req_${row.id}`,
+              });
             }
             fetchUserNotifications();
           }
@@ -514,6 +577,16 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
             if (rec.id) {
               setDismissedPopupIds((prev) => prev.filter((id) => id !== rec.id));
             }
+            void sendWebNotification({
+              title: rec.title || 'New Alert in Archemist OS',
+              body:
+                rec.message ||
+                'You were mentioned or assigned a task. Click to open Archemist Studio OS.',
+              url: rec.link_url || '/dashboard',
+              tag: `emp-notif-${rec.id || Date.now()}`,
+              requireInteraction: rec.type === 'TASK_ASSIGNED',
+              dedupeKey: rec.id ? `emp_${rec.id}` : undefined,
+            });
             fetchUserNotifications();
           }
         }
@@ -774,6 +847,44 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
               handleOpenLeaveModal(hasPendingDelegation ? 'delegated' : 'history');
             }}
           />
+
+          {/* Chrome / Edge Browser Web Notification Opt-In Strip */}
+          {webNotifPerm === 'default' && !isWebNotifBannerDismissed && (
+            <div className="mx-3 mt-2.5 px-4 py-2 rounded-xl border border-sky-400/35 bg-sky-500/10 dark:bg-sky-500/15 backdrop-blur-md flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 text-slate-800 dark:text-sky-100">
+                <BellRing className="w-4 h-4 text-sky-600 dark:text-[#38bdf8] shrink-0" />
+                <span>
+                  <strong className="font-bold">Enable Chrome / Edge Desktop Alerts:</strong> Get instant popups to open Archemist OS for Overtime checks (5-min window), @mentions &amp; CEO updates even when this tab is minimized.
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void requestWebNotificationPermission();
+                  }}
+                  className="px-3 py-1 rounded-lg bg-[#053229] dark:bg-[#38bdf8] text-white dark:text-[#04111d] font-bold text-[11px] cursor-pointer hover:opacity-90 transition-opacity"
+                >
+                  Enable Web Alerts
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsWebNotifBannerDismissed(true);
+                    try {
+                      localStorage.setItem('archemist_web_notif_banner_dismissed', 'true');
+                    } catch {
+                      // ignore storage errors
+                    }
+                  }}
+                  className="p-1 rounded-lg text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white cursor-pointer"
+                  title="Dismiss"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Page Canvas */}
           <main className="flex-1 min-w-0 relative">

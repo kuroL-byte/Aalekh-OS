@@ -113,9 +113,9 @@ export default function EnterpriseHeader({
   }, []);
 
   return (
-    <header className="sticky top-3 z-40 mx-3 mt-3 min-h-14 py-2 rounded-2xl glass-card-static text-slate-900 dark:text-slate-100 px-3 sm:px-5 flex items-center justify-between gap-3">
+    <header className="sticky top-2 sm:top-3 z-40 mx-2 sm:mx-3 mt-2 sm:mt-3 min-h-13 sm:min-h-14 py-1.5 sm:py-2 rounded-2xl glass-card-static text-slate-900 dark:text-slate-100 px-2.5 sm:px-5 flex items-center justify-between gap-1.5 sm:gap-3">
       {/* Left: Compact Menu, Global Project Switcher & Horizontal Pill Navigation */}
-      <div className="flex items-center gap-2.5 min-w-0">
+      <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
         <div className="relative lg:hidden" ref={compactNavRef}>
           <button
             type="button"
@@ -127,7 +127,14 @@ export default function EnterpriseHeader({
           </button>
 
           {isCompactNavOpen && (
-            <div className="absolute left-0 top-full mt-2 w-52 glass-panel rounded-2xl shadow-2xl z-50 p-1.5 space-y-1">
+            <div className="absolute left-0 top-full mt-2 w-64 max-w-[calc(100vw-1.5rem)] rounded-2xl bg-white/95 dark:bg-[#0b1329]/95 backdrop-blur-2xl border border-slate-200/90 dark:border-sky-400/25 shadow-2xl z-[120] p-2 space-y-1">
+              <div className="px-3 py-1.5 mb-1 border-b border-slate-200/70 dark:border-white/10 flex items-center justify-between text-[11px] font-mono">
+                <span className="flex items-center gap-1.5 font-bold text-slate-700 dark:text-slate-200">
+                  <Clock className="w-3.5 h-3.5 text-[#10b981]" />
+                  {istClock || '09:30:00 AM'} IST
+                </span>
+              </div>
+
               {headerNavPills.map((pill) => {
                 const active =
                   pathname === pill.href ||
@@ -147,6 +154,35 @@ export default function EnterpriseHeader({
                   </Link>
                 );
               })}
+
+              <div className="pt-1.5 mt-1.5 border-t border-slate-200/70 dark:border-white/10 space-y-1 sm:hidden">
+                {onOpenPersonalCalendar && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsCompactNavOpen(false);
+                      onOpenPersonalCalendar();
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                  >
+                    <CalendarDays className="w-3.5 h-3.5 text-[#10b981]" />
+                    <span>My Schedule</span>
+                  </button>
+                )}
+                {onOpenProjectChat && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsCompactNavOpen(false);
+                      onOpenProjectChat();
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-sky-700 dark:text-sky-300 hover:bg-sky-500/10 cursor-pointer"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" />
+                    <span>Project Chat Rooms</span>
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -255,11 +291,11 @@ export default function EnterpriseHeader({
           <button
             type="button"
             onClick={onOpenPersonalCalendar}
-            className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border border-white/80 dark:border-white/15 bg-white/75 dark:bg-white/10 hover:bg-white dark:hover:bg-white/15 text-[#053229] dark:text-[#E1D4C2] transition-all text-xs font-semibold cursor-pointer skeuo-btn"
+            className="hidden sm:flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border border-white/80 dark:border-white/15 bg-white/75 dark:bg-white/10 hover:bg-white dark:hover:bg-white/15 text-[#053229] dark:text-[#E1D4C2] transition-all text-xs font-semibold cursor-pointer skeuo-btn"
             title="My Attendance, Check-In/Out & Delegated Duties Calendar"
           >
             <CalendarDays className="w-4 h-4 text-[#053229] dark:text-[#10b981]" />
-            <span className="hidden sm:inline">My Schedule</span>
+            <span className="hidden md:inline">My Schedule</span>
           </button>
         )}
 
@@ -268,11 +304,11 @@ export default function EnterpriseHeader({
           <button
             type="button"
             onClick={onOpenProjectChat}
-            className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border border-sky-400/40 bg-gradient-to-r from-[#0f172a] via-[#1e3a8a] to-[#0d9488] text-white hover:brightness-110 transition-all text-xs font-bold cursor-pointer skeuo-btn shadow-xs"
+            className="hidden sm:flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border border-sky-400/40 bg-gradient-to-r from-[#0f172a] via-[#1e3a8a] to-[#0d9488] text-white hover:brightness-110 transition-all text-xs font-bold cursor-pointer skeuo-btn shadow-xs"
             title="Open Team Chat Room for your assigned projects"
           >
             <MessageSquare className="w-3.5 h-3.5 text-[#38bdf8]" />
-            <span className="hidden sm:inline">💬 Chat</span>
+            <span className="hidden md:inline">💬 Chat</span>
           </button>
         )}
 
@@ -333,7 +369,7 @@ export default function EnterpriseHeader({
 
           {/* Profile Menu Dropdown */}
           {isProfileMenuOpen && (
-            <div className="absolute right-0 top-full mt-2 w-64 glass-panel rounded-2xl shadow-2xl z-50 p-2 animate-in fade-in slide-in-from-top-1 duration-150">
+            <div className="absolute right-0 top-full mt-2 w-64 rounded-2xl bg-white/95 dark:bg-[#0b1329]/95 backdrop-blur-2xl border border-slate-200/90 dark:border-sky-400/25 shadow-2xl z-[120] p-2">
               <div className="px-3 py-2.5 border-b border-[#053229]/10 dark:border-white/10">
                 <div className="text-xs font-bold text-[#053229] dark:text-white truncate">
                   {user?.full_name || 'Studio Member'}
@@ -357,7 +393,7 @@ export default function EnterpriseHeader({
                     className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-[#053229] dark:text-[#E1D4C2] hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
                   >
                     <CalendarDays className="w-3.5 h-3.5 text-[#053229] dark:text-[#10b981]" />
-                    <span>My Schedule &amp; Attendance</span>
+                    <span>My Schedule</span>
                   </button>
                 )}
 
@@ -370,7 +406,7 @@ export default function EnterpriseHeader({
                   className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-[#053229] dark:text-[#E1D4C2] hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
                 >
                   <CalendarDays className="w-3.5 h-3.5 text-[#053229] dark:text-[#10b981]" />
-                  <span>Leave Quota &amp; History</span>
+                  <span>Leave Application</span>
                 </button>
 
                 <button
@@ -382,7 +418,7 @@ export default function EnterpriseHeader({
                   className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-[#053229] dark:text-[#E1D4C2] hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
                 >
                   <Palette className="w-3.5 h-3.5 text-[#053229] dark:text-[#10b981]" />
-                  <span>Appearance &amp; Glass Themes</span>
+                  <span>Appearance</span>
                 </button>
 
                 <button
@@ -394,7 +430,7 @@ export default function EnterpriseHeader({
                   className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-[#053229] dark:text-[#E1D4C2] hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
                 >
                   <ShieldCheck className="w-3.5 h-3.5 text-[#053229] dark:text-[#10b981]" />
-                  <span>Security &amp; Passwords</span>
+                  <span>Security</span>
                 </button>
               </div>
 

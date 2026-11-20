@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { extractDelegationInfo, formatReasonWithDelegation, getCleanReason } from '@/lib/delegationUtils';
+import { dispatchDirectEmployeeNotifications } from '@/lib/mentionNotifications';
 
 const getSupabaseAdmin = () => {
   return createClient(
@@ -126,7 +127,7 @@ export async function POST(req: NextRequest) {
     const updatedReason = formatReasonWithDelegation(leave.reason, updatedDelegation);
 
     // Try updating with direct columns first
-    let updatePayload: any = {
+    const updatePayload: Record<string, unknown> = {
       delegated_to_id: updatedDelegation.toId,
       delegated_to_name: updatedDelegation.toName,
       delegation_notes: updatedDelegation.notes,
@@ -135,13 +136,13 @@ export async function POST(req: NextRequest) {
       reason: updatedReason,
     };
 
-    let { error: updateErr } = await supabase
+    const { error: updateErr } = await supabase
       .from('leave_requests')
       .update(updatePayload)
       .eq('id', leaveId);
 
     // If direct columns don't exist yet, fallback to updating reason with tag
-    if (updateErr && (updateErr.code === 'PGRST204' || (updateErr as any).message?.includes('column'))) {
+    if (updateErr && (updateErr.code === 'PGRST204' || updateErr.message?.includes('column'))) {
       const { error: fallbackErr } = await supabase
         .from('leave_requests')
         .update({ reason: updatedReason })
@@ -152,6 +153,42 @@ export async function POST(req: NextRequest) {
       }
     } else if (updateErr) {
       return NextResponse.json({ success: false, error: updateErr.message }, { status: 500 });
+    }
+
+    // Notify applicant, designated approver, HR & CEO about delegation response
+    try {
+      const [{ data: delegateProfile }, { data: leadershipProfiles }] = await Promise.all([
+        userId
+          ? supabase.from('user_profiles').select('id, full_name').eq('id', userId).maybeSingle()
+          : Promise.resolve({ data: null }),
+        supabase
+          .from('user_profiles')
+          .select('id')
+          .in('department', ['ceo', 'super_admin', 'hr', 'admin', 'office_admin']),
+      ]);
+
+      const delegateName = delegateProfile?.full_name || updatedDelegation.toName || 'Colleague';
+      const actionLabel = decision === 'accepted' ? 'Accepted' : 'Declined';
+      const targetIds = [
+        leave.user_id,
+        leave.designated_approver_id || currentInfo.designated_approver_id,
+        ...((leadershipProfiles || []).map((p: { id: string }) => p.id)),
+      ].filter((id): id is string => Boolean(id));
+
+      await dispatchDirectEmployeeNotifications({
+        supabaseAdmin: supabase,
+        recipientIds: targetIds,
+        type: 'DELEGATION_RESPONSE',
+        title: `Delegation ${actionLabel} · ${delegateName}`,
+        message: `${delegateName} ${decision} the work handover for ${leave.leave_type || 'Leave'} (${leave.start_date} → ${leave.end_date}).`,
+        senderName: delegateName,
+        senderId: userId || null,
+        linkUrl: '/dashboard',
+        priority: decision === 'declined' ? 'High' : 'Normal',
+        alsoNotifyCeoDrawer: true,
+      });
+    } catch (notifErr) {
+      console.warn('[API hr/delegation POST] Non-blocking notification warning:', notifErr);
     }
 
     return NextResponse.json({
@@ -169,4 +206,3 @@ export async function POST(req: NextRequest) {
     );
   }
 }
-

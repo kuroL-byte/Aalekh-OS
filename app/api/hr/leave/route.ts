@@ -3,6 +3,7 @@ import { start } from 'workflow/api';
 import { handleLeaveGovernanceWorkflow } from '@/workflows/leaveLifecycle';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { verifyDelegatePresence } from '@/lib/presenceVerification';
+import { dispatchDirectEmployeeNotifications } from '@/lib/mentionNotifications';
 import { adjustUserLeaveQuota, isMissingColumnOrSchemaError } from '@/lib/leaveServer';
 import {
   isActivePendingLeaveStatus,
@@ -254,6 +255,65 @@ export async function POST(req: NextRequest) {
 
     let workflowRunId: string | null = null;
     if (!leaveId && savedRow?.id) {
+      const applicantDisplay = String(applicantProfile?.full_name || 'Studio Member');
+      // Synchronous realtime notifications via employee_notifications + ceo_notifications
+      try {
+        const [{ data: leadershipProfiles }] = await Promise.all([
+          supabaseAdmin
+            .from('user_profiles')
+            .select('id, department')
+            .in('department', ['ceo', 'super_admin', 'hr', 'admin', 'office_admin']),
+        ]);
+
+        const hrCeoIds = (leadershipProfiles || [])
+          .map((p: { id: string }) => p.id)
+          .filter((id) => id && id !== userId && id !== designatedApproverId && id !== delegatedPersonId);
+
+        await Promise.all([
+          dispatchDirectEmployeeNotifications({
+            supabaseAdmin,
+            recipientIds: [String(designatedApproverId)],
+            type: 'LEAVE_APPROVAL',
+            title: `Leave Approval Requested · ${applicantDisplay}`,
+            message: `${applicantDisplay} applied for ${leaveType} (${startDate} → ${finalEnd}, ${finalDays}d) and selected you as Designated Approver.`,
+            senderName: applicantDisplay,
+            senderId: String(userId),
+            linkUrl: '/hr',
+            priority: 'High',
+            alsoNotifyCeoDrawer: true,
+          }),
+          delegatedPersonId
+            ? dispatchDirectEmployeeNotifications({
+                supabaseAdmin,
+                recipientIds: [String(delegatedPersonId)],
+                type: 'TASK_DELEGATION',
+                title: `Work Delegated to You · ${applicantDisplay}`,
+                message: `${applicantDisplay} delegated duties to you during ${leaveType} (${startDate} → ${finalEnd}). Click to Accept or Decline.`,
+                senderName: applicantDisplay,
+                senderId: String(userId),
+                linkUrl: '/dashboard',
+                priority: 'High',
+              })
+            : Promise.resolve(0),
+          hrCeoIds.length > 0
+            ? dispatchDirectEmployeeNotifications({
+                supabaseAdmin,
+                recipientIds: hrCeoIds,
+                type: 'LEAVE_APPLIED',
+                title: `New Leave Applied · ${applicantDisplay}`,
+                message: `${applicantDisplay} requested ${finalDays}d ${leaveType} (${startDate} → ${finalEnd}).`,
+                senderName: applicantDisplay,
+                senderId: String(userId),
+                linkUrl: '/hr',
+                priority: 'Normal',
+                alsoNotifyCeoDrawer: true,
+              })
+            : Promise.resolve(0),
+        ]);
+      } catch (notifErr) {
+        console.warn('[API hr/leave POST] Non-blocking notification dispatch warning:', notifErr);
+      }
+
       try {
         const run = await start(handleLeaveGovernanceWorkflow, [
           {

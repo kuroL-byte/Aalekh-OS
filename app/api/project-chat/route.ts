@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import fs from 'fs';
 import path from 'path';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
-import { dispatchMentionNotifications } from '@/lib/mentionNotifications';
+import { dispatchMentionNotifications, dispatchDirectEmployeeNotifications } from '@/lib/mentionNotifications';
 
 export const dynamic = 'force-dynamic';
 
@@ -363,6 +363,90 @@ export async function POST(req: NextRequest) {
       } catch (mentionErr) {
         console.warn('[API project-chat POST] Mention dispatch warning:', mentionErr);
       }
+    }
+
+    // 4. Notify assigned project team members & CEO leadership about the new project chat message
+    try {
+      const [{ data: projRow }, { data: pipeRow }, { data: allProfiles }] = await Promise.all([
+        supabaseAdmin
+          .from('projects')
+          .select('id, project_name, name, team, project_owner, project_manager_id, site_lead_id')
+          .eq('id', String(projectId))
+          .maybeSingle(),
+        supabaseAdmin
+          .from('ceo_pipeline_projects')
+          .select('id, project_name, team, project_owner')
+          .eq('id', String(projectId))
+          .maybeSingle(),
+        supabaseAdmin
+          .from('user_profiles')
+          .select('id, full_name, email, department'),
+      ]);
+
+      const profilesList = (allProfiles || []) as Array<{
+        id: string;
+        full_name?: string | null;
+        email?: string | null;
+        department?: string | null;
+      }>;
+      const alreadyMentionedNames = new Set(
+        (mentionResult.notifiedNames || []).map((n) => n.trim().toLowerCase())
+      );
+
+      const teamText = [
+        projRow?.team,
+        projRow?.project_owner,
+        pipeRow?.team,
+        pipeRow?.project_owner,
+      ]
+        .filter(Boolean)
+        .join(',')
+        .toLowerCase();
+
+      const recipientIds = new Set<string>();
+      if (projRow?.project_manager_id) recipientIds.add(String(projRow.project_manager_id));
+      if (projRow?.site_lead_id) recipientIds.add(String(projRow.site_lead_id));
+
+      for (const prof of profilesList) {
+        if (!prof?.id) continue;
+        if (senderId && prof.id === String(senderId)) continue;
+        if (senderEmail && prof.email && prof.email.toLowerCase() === String(senderEmail).toLowerCase()) {
+          continue;
+        }
+        const pNameLower = (prof.full_name || '').trim().toLowerCase();
+        if (pNameLower && alreadyMentionedNames.has(pNameLower)) continue;
+
+        const deptLower = (prof.department || '').toLowerCase().trim();
+        const isExec = deptLower === 'ceo' || deptLower === 'super_admin';
+        const isOnTeam = Boolean(pNameLower && teamText.includes(pNameLower));
+        if (isExec || isOnTeam) {
+          recipientIds.add(prof.id);
+        }
+      }
+
+      if (recipientIds.size > 0) {
+        const displayProject =
+          projectName || projRow?.project_name || projRow?.name || pipeRow?.project_name || 'Project Chat';
+        const snippet = cleanContent
+          ? cleanContent.slice(0, 140)
+          : `Shared ${cleanAttachments.length} attachment(s)`;
+
+        await dispatchDirectEmployeeNotifications({
+          supabaseAdmin,
+          recipientIds: Array.from(recipientIds),
+          type: 'PROJECT_CHAT',
+          title: `💬 ${String(senderName || 'Teammate')} • ${displayProject}`,
+          message: snippet,
+          senderName: String(senderName || 'Studio Member'),
+          senderId: senderId ? String(senderId) : null,
+          linkUrl: `/projects/${encodeURIComponent(String(projectId))}`,
+          priority: messageType === 'ceo_directive' ? 'High' : 'Normal',
+          projectId: String(projectId),
+          alsoNotifyCeoDrawer: true,
+        });
+      }
+    } catch (chatNotifErr) {
+      console.warn('[API project-chat POST] Team chat notification warning:', chatNotifErr);
     }
 
     return NextResponse.json({

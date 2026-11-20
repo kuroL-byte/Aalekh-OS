@@ -146,17 +146,17 @@ export default function GlobalProjectSwitcher() {
         type="button"
         onClick={() => setIsOpen(!isOpen)}
         className="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/80 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 transition-all text-xs font-semibold shadow-2xs group cursor-pointer"
-        title="Switch Studio Commission or View Portfolio"
+        title="Switch Studio Project or View Portfolio"
       >
         <div className="w-5 h-5 rounded-md bg-[#053229] text-[#72B0AB] flex items-center justify-center shrink-0">
           <Building2 className="w-3 h-3" />
         </div>
-        <div className="text-left max-w-[140px] sm:max-w-[190px] truncate">
+        <div className="text-left max-w-[105px] sm:max-w-[190px] truncate">
           <span className="block truncate leading-tight font-bold text-[11px] sm:text-xs">
             {activeProject ? activeProject.name : 'All Studio Projects'}
           </span>
           <span className="block text-[9px] font-mono text-slate-400 dark:text-slate-500 uppercase tracking-wider leading-none mt-0.5 truncate">
-            {activeProject ? `${activeProject.code} • ${activeProject.status || 'Active'}` : (isExec ? 'Global Portfolio' : 'Commissions')}
+            {activeProject ? `${activeProject.code} • ${activeProject.status || 'Active'}` : (isExec ? 'Global Portfolio' : 'Projects')}
           </span>
         </div>
         <ChevronDown

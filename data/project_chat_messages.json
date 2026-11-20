@@ -41,6 +41,30 @@
       "bubble_color": "#f43f5e",
       "task_payload": {},
       "created_at": "2026-11-20T12:34:55.194Z"
+    },
+    {
+      "id": "0570ac90-9268-45d0-96b2-b3d9c1d88122",
+      "project_id": "d0d74745-c3ef-4362-83e7-293e0bbc9783",
+      "project_name": "Croda ARC",
+      "sender_id": "35d1b91a-cab6-4a8c-b745-17ae3340c8f3",
+      "sender_name": "Anagh Kulkarni",
+      "sender_email": "ceo@archemist.com",
+      "sender_department": "CEO",
+      "message_type": "task_assigned",
+      "content": "add tasks to the sheet (example)",
+      "bubble_color": "#f43f5e",
+      "task_payload": {
+        "title": "add tasks to the sheet (example)",
+        "assigneeId": "35d1b91a-cab6-4a8c-b745-17ae3340c8f3",
+        "assigneeName": "Anagh Kulkarni",
+        "assigneeEmail": "ceo@archemist.com",
+        "assigneeDepartment": "CEO",
+        "dueDate": "2026-11-20",
+        "priority": "High",
+        "taskId": "1d81d91f-c0a3-4d10-b1e6-40a67fdbcd9b"
+      },
+      "attachments": [],
+      "created_at": "2026-11-20T13:16:37.876Z"
     }
   ],
   "themes": {

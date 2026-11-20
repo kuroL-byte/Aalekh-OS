@@ -37,6 +37,7 @@ import {
   Edit2,
   Lock,
   Sparkles,
+  CheckSquare,
 } from 'lucide-react';
 
 export interface ProjectDossierData {
@@ -71,11 +72,12 @@ interface StudioEmployee {
   designation?: string;
 }
 
-type EntryMode = 'general' | 'meeting' | 'meeting_notes' | 'action_item';
+type EntryMode = 'general' | 'meeting' | 'task' | 'meeting_notes' | 'action_item';
 
 const ENTRY_MODES: { id: EntryMode; label: string; category: string }[] = [
   { id: 'general', label: 'General Note', category: 'executive_update' },
   { id: 'meeting', label: 'Schedule Meeting', category: 'meeting' },
+  { id: 'task', label: 'Schedule Task', category: 'task_scheduled' },
   { id: 'meeting_notes', label: 'Meeting Notes', category: 'meeting_notes' },
   { id: 'action_item', label: 'Action Item', category: 'action_item' },
 ];
@@ -136,6 +138,17 @@ export default function ProjectDossierDrawer({
     new Date().toISOString().slice(0, 10)
   );
   const [meetingTime, setMeetingTime] = useState<string>('11:00');
+
+  // Schedule Task Fields (Start Date + End Date Deadline + Employee Assignee)
+  const [taskTitle, setTaskTitle] = useState<string>('');
+  const [taskAssigneeId, setTaskAssigneeId] = useState<string>('');
+  const [taskStartDate, setTaskStartDate] = useState<string>(() =>
+    new Date().toISOString().slice(0, 10)
+  );
+  const [taskEndDate, setTaskEndDate] = useState<string>(() =>
+    new Date().toISOString().slice(0, 10)
+  );
+  const [taskPriority, setTaskPriority] = useState<'Normal' | 'High' | 'Urgent' | 'Critical'>('High');
 
   // Sub-Options as Selectable + Custom Addable Choices
   const [availableSubOptions, setAvailableSubOptions] = useState<string[]>(DEFAULT_SUB_OPTIONS);
@@ -617,7 +630,21 @@ export default function ProjectDossierDrawer({
     e.preventDefault();
     const rawBody = newNoteContent.trim();
     const isMeetingFlow = entryMode === 'meeting' || entryMode === 'meeting_notes';
-    if (!rawBody && !(isMeetingFlow && meetingTitle.trim())) return;
+    const isTaskFlow = entryMode === 'task';
+    if (!rawBody && !(isMeetingFlow && meetingTitle.trim()) && !(isTaskFlow && taskTitle.trim())) {
+      return;
+    }
+
+    if (isTaskFlow) {
+      if (taskStartDate && taskEndDate && taskEndDate < taskStartDate) {
+        studioToast.error('Invalid Dates', 'End date (deadline) cannot be earlier than start date.');
+        return;
+      }
+      if (!taskAssigneeId && mentionedEmployees.length === 0) {
+        studioToast.error('Select Employee', 'Please select an employee to schedule this task for.');
+        return;
+      }
+    }
 
     setIsSubmittingNote(true);
     try {
@@ -635,7 +662,11 @@ export default function ProjectDossierDrawer({
       // Collect both explicitly tagged employees and any @Name typed directly in the text
       const resolvedMentionMap = new Map<string, StudioEmployee>();
       mentionedEmployees.forEach((emp) => resolvedMentionMap.set(emp.id, emp));
-      const lowerContent = `${meetingTitle} ${rawBody}`.toLowerCase();
+      if (isTaskFlow && taskAssigneeId) {
+        const assignedEmp = employees.find((emp) => emp.id === taskAssigneeId);
+        if (assignedEmp) resolvedMentionMap.set(assignedEmp.id, assignedEmp);
+      }
+      const lowerContent = `${meetingTitle} ${taskTitle} ${rawBody}`.toLowerCase();
       employees.forEach((emp) => {
         if (emp.full_name && lowerContent.includes(`@${emp.full_name.toLowerCase()}`)) {
           resolvedMentionMap.set(emp.id, emp);
@@ -654,6 +685,11 @@ export default function ProjectDossierDrawer({
       if (isMeetingFlow && meetingDate) {
         headerParts.push(`${meetingDate}${meetingTime ? ` · ${meetingTime}` : ''}`);
       }
+      if (isTaskFlow) {
+        headerParts.push(`Start: ${taskStartDate}`);
+        headerParts.push(`Deadline: ${taskEndDate}`);
+        headerParts.push(`Priority: ${taskPriority}`);
+      }
 
       const lines: string[] = [];
       if (headerParts.length > 0) {
@@ -662,6 +698,15 @@ export default function ProjectDossierDrawer({
       if (isMeetingFlow && meetingTitle.trim()) {
         lines.push(`Meeting: ${meetingTitle.trim()}`);
       }
+      if (isTaskFlow) {
+        const primaryEmp = employees.find((emp) => emp.id === taskAssigneeId) || finalMentions[0];
+        if (primaryEmp) {
+          lines.push(`Assigned To: @${primaryEmp.full_name}`);
+        }
+        if (taskTitle.trim()) {
+          lines.push(`Task: ${taskTitle.trim()}`);
+        }
+      }
       if (rawBody) {
         lines.push(rawBody);
       }
@@ -669,7 +714,7 @@ export default function ProjectDossierDrawer({
         const notAlreadyInline = finalMentions.filter(
           (emp) => !rawBody.toLowerCase().includes(`@${emp.full_name.toLowerCase()}`)
         );
-        if (notAlreadyInline.length > 0) {
+        if (notAlreadyInline.length > 0 && !isTaskFlow) {
           lines.push(`Mentioned: ${notAlreadyInline.map((emp) => `@${emp.full_name}`).join(', ')}`);
         }
       }
@@ -761,7 +806,40 @@ export default function ProjectDossierDrawer({
         }
       }
 
-      // 3. Notify mentioned employees via /api/notifications + /api/notifications/mention (email & employee_notifications)
+      // 2b. Create Scheduled Task(s) with Start Date & End Date (Deadline) in daily_tasks
+      if (isTaskFlow && finalMentions.length > 0) {
+        try {
+          const cleanTaskLabel = `[${project.project_name}] ${taskTitle.trim() || rawBody.slice(0, 120)}`;
+          await Promise.all(
+            finalMentions.map((emp) =>
+              fetch('/api/tasks/daily', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  userId: emp.id,
+                  title: cleanTaskLabel,
+                  task_date: taskStartDate,
+                  start_date: taskStartDate,
+                  due_date: taskEndDate,
+                  priority: taskPriority,
+                  status: 'pending',
+                  senderId: actorId,
+                  senderName: authorName,
+                  linkUrl: `/projects/${project.id}`,
+                  explicitRecipientIds: [emp.id],
+                }),
+              })
+            )
+          );
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new Event('archemist_tasks_updated'));
+          }
+        } catch (taskErr) {
+          console.warn('Non-blocking scheduled task creation warning:', taskErr);
+        }
+      }
+
+      // 3. Notify mentioned / scheduled employees via /api/notifications + /api/notifications/mention
       if (finalMentions.length > 0 || rawBody.includes('@')) {
         try {
           await Promise.all([
@@ -771,22 +849,31 @@ export default function ProjectDossierDrawer({
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({
                     userIds: finalMentions.map((m) => m.id),
-                    type: entryMode === 'meeting' ? 'meeting_scheduled' : 'milestone_tag',
+                    type:
+                      entryMode === 'meeting'
+                        ? 'meeting_scheduled'
+                        : isTaskFlow
+                        ? 'task_scheduled'
+                        : 'milestone_tag',
                     title:
                       entryMode === 'meeting'
                         ? `Meeting Scheduled: ${meetingTitle.trim() || project.project_name}`
+                        : isTaskFlow
+                        ? `Task Scheduled (${taskStartDate} → ${taskEndDate}): ${taskTitle.trim() || project.project_name}`
                         : entryMode === 'meeting_notes'
                         ? `Meeting Notes Tagged: ${project.project_name}`
                         : `Mentioned in ${project.project_name}`,
                     message:
                       rawBody ||
-                      `${authorName} tagged you in ${modeConfig.label} for ${project.project_name}`,
+                      (isTaskFlow
+                        ? `${authorName} scheduled "${taskTitle.trim()}" for ${project.project_name} (${taskStartDate} → Deadline: ${taskEndDate})`
+                        : `${authorName} tagged you in ${modeConfig.label} for ${project.project_name}`),
                     projectId: project.id,
                     projectName: project.project_name,
-                    reviewDate: isMeetingFlow ? meetingDate : undefined,
+                    reviewDate: isTaskFlow ? taskEndDate : isMeetingFlow ? meetingDate : undefined,
                     actorId: actorId || undefined,
                     actorName: authorName,
-                    syncDailyTask: entryMode === 'meeting' || Boolean(isMeetingFlow && meetingDate),
+                    syncDailyTask: !isTaskFlow && (entryMode === 'meeting' || Boolean(isMeetingFlow && meetingDate)),
                     taskTitle:
                       isMeetingFlow
                         ? `${meetingTitle.trim() || 'Meeting'}${meetingTime ? ` (${meetingTime})` : ''} — ${project.project_name}`
@@ -794,21 +881,23 @@ export default function ProjectDossierDrawer({
                   }),
                 })
               : Promise.resolve(),
-            fetch('/api/notifications/mention', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                text: rawBody || formattedContent,
-                taskTitle: `${project.project_name} · ${modeConfig.label}`,
-                dueDate: isMeetingFlow ? meetingDate : undefined,
-                priority: selectedSubOptions.includes('Site Escalation') ? 'Urgent' : 'Normal',
-                senderId: actorId || null,
-                senderName: authorName,
-                linkUrl: `/projects/${project.id}`,
-                projectId: project.id,
-                explicitRecipientIds: finalMentions.map((m) => m.id),
-              }),
-            }),
+            !isTaskFlow
+              ? fetch('/api/notifications/mention', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    text: rawBody || formattedContent,
+                    taskTitle: `${project.project_name} · ${modeConfig.label}`,
+                    dueDate: isMeetingFlow ? meetingDate : undefined,
+                    priority: selectedSubOptions.includes('Site Escalation') ? 'Urgent' : 'Normal',
+                    senderId: actorId || null,
+                    senderName: authorName,
+                    linkUrl: `/projects/${project.id}`,
+                    projectId: project.id,
+                    explicitRecipientIds: finalMentions.map((m) => m.id),
+                  }),
+                })
+              : Promise.resolve(),
           ]);
         } catch (notifyErr) {
           console.warn('Non-blocking mention notification failure:', notifyErr);
@@ -819,14 +908,20 @@ export default function ProjectDossierDrawer({
       dispatchCeoUpdate({
         projectId: project.id,
         senderId: actorId,
-        sourceModule: isMeetingFlow ? 'MEETING_DOSSIER' : 'PROJECT_DOSSIER',
+        sourceModule: isMeetingFlow ? 'MEETING_DOSSIER' : isTaskFlow ? 'TASK_DOSSIER' : 'PROJECT_DOSSIER',
         title: `${project.project_name} · ${modeConfig.label}`,
         message: formattedContent,
-        priority: selectedSubOptions.includes('Site Escalation') ? 'Urgent' : 'Normal',
+        priority: isTaskFlow
+          ? taskPriority
+          : selectedSubOptions.includes('Site Escalation')
+          ? 'Urgent'
+          : 'Normal',
       });
 
       setNewNoteContent('');
       setMeetingTitle('');
+      setTaskTitle('');
+      setTaskAssigneeId('');
       setMentionedEmployees([]);
       setSelectedSubOptions([]);
       setShowMentionPicker(false);
@@ -1342,6 +1437,7 @@ export default function ProjectDossierDrawer({
                       }`}
                     >
                       {m.id === 'meeting' && <Calendar className="w-3 h-3" />}
+                      {m.id === 'task' && <CheckSquare className="w-3 h-3" />}
                       {m.id === 'meeting_notes' && <FileText className="w-3 h-3" />}
                       <span>{m.label}</span>
                     </button>
@@ -1380,6 +1476,94 @@ export default function ProjectDossierDrawer({
                       onChange={(e) => setMeetingTime(e.target.value)}
                       className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-2 py-1.5 text-xs focus:outline-none focus:border-[#053229]"
                     />
+                  </div>
+                </div>
+              )}
+
+              {/* Schedule Task to Employee Inputs (Employee + Priority + Task Title + Start Date + End Date Deadline) */}
+              {entryMode === 'task' && (
+                <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-[#053229]/20 space-y-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                    <div className="sm:col-span-7">
+                      <label className="text-[9px] font-mono font-bold uppercase text-slate-500 block mb-1">
+                        Assign Employee *
+                      </label>
+                      <select
+                        value={taskAssigneeId}
+                        onChange={(e) => setTaskAssigneeId(e.target.value)}
+                        className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-[#053229]"
+                      >
+                        <option value="">Select Employee...</option>
+                        {employees.map((emp) => (
+                          <option key={emp.id} value={emp.id}>
+                            {emp.full_name} {emp.department ? `(${emp.department})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="sm:col-span-5">
+                      <label className="text-[9px] font-mono font-bold uppercase text-slate-500 block mb-1">
+                        Priority
+                      </label>
+                      <select
+                        value={taskPriority}
+                        onChange={(e) =>
+                          setTaskPriority(e.target.value as 'Normal' | 'High' | 'Urgent' | 'Critical')
+                        }
+                        className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-[#053229]"
+                      >
+                        <option value="Normal">Normal</option>
+                        <option value="High">High</option>
+                        <option value="Urgent">Urgent</option>
+                        <option value="Critical">Critical</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-[9px] font-mono font-bold uppercase text-slate-500 block mb-1">
+                      Task Title / Deliverable *
+                    </label>
+                    <input
+                      type="text"
+                      value={taskTitle}
+                      onChange={(e) => setTaskTitle(e.target.value)}
+                      placeholder="e.g., Issue GFC lighting & HVAC layout for floor 2"
+                      className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 py-1.5 text-xs focus:outline-none focus:border-[#053229]"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div>
+                      <label className="text-[9px] font-mono font-bold uppercase text-slate-500 block mb-1">
+                        Start Date
+                      </label>
+                      <input
+                        type="date"
+                        value={taskStartDate}
+                        onChange={(e) => {
+                          const nextStart = e.target.value;
+                          setTaskStartDate(nextStart);
+                          if (taskEndDate && nextStart && taskEndDate < nextStart) {
+                            setTaskEndDate(nextStart);
+                          }
+                        }}
+                        className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 py-1.5 text-xs font-mono focus:outline-none focus:border-[#053229]"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[9px] font-mono font-bold uppercase text-rose-600 block mb-1">
+                        End Date (Deadline)
+                      </label>
+                      <input
+                        type="date"
+                        min={taskStartDate}
+                        value={taskEndDate}
+                        onChange={(e) => setTaskEndDate(e.target.value)}
+                        className="w-full bg-slate-50 dark:bg-slate-800 border border-rose-200 dark:border-rose-500/40 rounded-xl px-2.5 py-1.5 text-xs font-mono focus:outline-none focus:border-rose-500"
+                      />
+                    </div>
                   </div>
                 </div>
               )}
@@ -1565,6 +1749,8 @@ export default function ProjectDossierDrawer({
                   placeholder={
                     entryMode === 'meeting'
                       ? 'Agenda, room/link, and type @ to invite or mention employees...'
+                      : entryMode === 'task'
+                      ? 'Task instructions, scope notes, or type @employee to tag additional staff...'
                       : entryMode === 'meeting_notes'
                       ? 'Record discussion points, decisions, and type @employee to assign follow-ups...'
                       : 'Broadcast an update or type @employee to mention any team member...'
@@ -1606,6 +1792,12 @@ export default function ProjectDossierDrawer({
                       Syncs to Studio Calendar for tagged staff
                     </>
                   )}
+                  {entryMode === 'task' && (
+                    <>
+                      <Clock className="w-3 h-3" />
+                      Creates Employee Task with Start &amp; Deadline Dates
+                    </>
+                  )}
                 </span>
                 <button
                   type="submit"
@@ -1615,7 +1807,8 @@ export default function ProjectDossierDrawer({
                       !(
                         (entryMode === 'meeting' || entryMode === 'meeting_notes') &&
                         meetingTitle.trim()
-                      ))
+                      ) &&
+                      !(entryMode === 'task' && taskTitle.trim()))
                   }
                   className="px-4 py-2 rounded-xl bg-[#52796F] hover:bg-[#355E58] text-white font-bold text-xs flex items-center gap-2 transition-all disabled:opacity-50 cursor-pointer shadow-xs"
                 >
@@ -1623,6 +1816,8 @@ export default function ProjectDossierDrawer({
                   <span>
                     {entryMode === 'meeting'
                       ? 'Schedule & Notify'
+                      : entryMode === 'task'
+                      ? 'Schedule Task & Notify'
                       : entryMode === 'meeting_notes'
                       ? 'Post Meeting Notes'
                       : entryMode === 'action_item'

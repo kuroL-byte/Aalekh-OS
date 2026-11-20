@@ -436,3 +436,97 @@ export async function dispatchMentionNotifications({
     emailSentCount,
   };
 }
+
+export interface DirectEmployeeNotificationInput {
+  supabaseAdmin: SupabaseClient;
+  recipientIds: string[];
+  type: string;
+  title: string;
+  message: string;
+  senderName: string;
+  senderId?: string | null;
+  linkUrl?: string;
+  priority?: string;
+  projectId?: string | null;
+  alsoNotifyCeoDrawer?: boolean;
+}
+
+/**
+ * Sends direct in-app bell & realtime notifications via `public.employee_notifications`
+ * (and optionally `public.ceo_notifications`) without requiring `@` mention parsing.
+ */
+export async function dispatchDirectEmployeeNotifications({
+  supabaseAdmin,
+  recipientIds,
+  type,
+  title,
+  message,
+  senderName,
+  senderId = null,
+  linkUrl = '/dashboard',
+  priority = 'Normal',
+  projectId = null,
+  alsoNotifyCeoDrawer = false,
+}: DirectEmployeeNotificationInput): Promise<number> {
+  const uniqueIds = Array.from(
+    new Set(recipientIds.map((id) => String(id || '').trim()).filter((id) => id && id !== senderId))
+  );
+  if (uniqueIds.length === 0) return 0;
+
+  const { data: profiles } = await supabaseAdmin
+    .from('user_profiles')
+    .select('id, email, department, role_title, designation')
+    .in('id', uniqueIds);
+
+  let sentCount = 0;
+  let ceoDrawerLogged = false;
+
+  for (const prof of profiles || []) {
+    const basePayload = {
+      recipient_user_id: prof.id,
+      recipient_email: prof.email || null,
+      sender_name: senderName || 'Archemist Studio OS',
+      type,
+      title,
+      message,
+      link_url: linkUrl || '/dashboard',
+      is_read: false,
+      email_sent: false,
+    };
+
+    let { error } = await supabaseAdmin.from('employee_notifications').insert({
+      ...basePayload,
+      priority: priority || 'Normal',
+    });
+
+    if (error) {
+      const retry = await supabaseAdmin.from('employee_notifications').insert(basePayload);
+      error = retry.error;
+    }
+
+    if (!error) sentCount += 1;
+
+    if (
+      alsoNotifyCeoDrawer &&
+      !ceoDrawerLogged &&
+      isExecutiveRole(prof.department, prof.role_title, prof.designation)
+    ) {
+      ceoDrawerLogged = true;
+      try {
+        await supabaseAdmin.from('ceo_notifications').insert({
+          project_id: projectId || null,
+          sender_id: senderId || null,
+          source_module: type,
+          title,
+          message,
+          priority: priority === 'Critical' || priority === 'Urgent' || priority === 'High' ? priority : 'Normal',
+          is_read: false,
+        });
+      } catch {
+        // non-blocking if ceo_notifications schema differs
+      }
+    }
+  }
+
+  return sentCount;
+}
