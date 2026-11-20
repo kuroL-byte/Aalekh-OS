@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
   X,
@@ -10,8 +10,10 @@ import {
   Clock,
   Sparkles,
   ExternalLink,
-  ShieldCheck,
-  Check
+  Check,
+  Loader2,
+  UserCheck,
+  ArrowUpRight,
 } from 'lucide-react';
 
 export interface EmployeeLeaveNotification {
@@ -25,6 +27,11 @@ export interface EmployeeLeaveNotification {
   created_at: string;
   reviewed_by?: string | null;
   isRead?: boolean;
+  kind?: 'own_leave' | 'delegation_request';
+  applicantName?: string;
+  applicantDepartment?: string;
+  delegationStatus?: 'pending' | 'accepted' | 'declined' | string;
+  delegationNotes?: string;
 }
 
 interface EmployeeNotificationCenterProps {
@@ -32,7 +39,9 @@ interface EmployeeNotificationCenterProps {
   onClose: () => void;
   notifications: EmployeeLeaveNotification[];
   onMarkAllAsRead: () => void;
-  onOpenLeavePortal: () => void;
+  onNotificationClick?: (notif: EmployeeLeaveNotification) => void;
+  onOpenLeavePortal: (tab?: 'apply' | 'history' | 'delegated') => void;
+  onRespondDelegation?: (leaveId: string, decision: 'accepted' | 'declined') => Promise<void> | void;
 }
 
 export default function EmployeeNotificationCenter({
@@ -40,9 +49,12 @@ export default function EmployeeNotificationCenter({
   onClose,
   notifications,
   onMarkAllAsRead,
+  onNotificationClick,
   onOpenLeavePortal,
+  onRespondDelegation,
 }: EmployeeNotificationCenterProps) {
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const [processingId, setProcessingId] = useState<string | null>(null);
 
   // Close on outside click
   useEffect(() => {
@@ -74,33 +86,52 @@ export default function EmployeeNotificationCenter({
 
   const unreadCount = notifications.filter((n) => !n.isRead).length;
 
+  const handleCardClick = (notif: EmployeeLeaveNotification) => {
+    if (onNotificationClick) {
+      onNotificationClick(notif);
+    } else {
+      onOpenLeavePortal(notif.kind === 'delegation_request' ? 'delegated' : 'history');
+    }
+    onClose();
+  };
+
   return (
     <div
       ref={panelRef}
-      className="absolute right-0 top-full mt-2 w-80 sm:w-96 bg-[#053229] border border-[#A78D78]/40 rounded-2xl shadow-2xl z-[90] p-4 text-[#E1D4C2] space-y-3 animate-in fade-in slide-in-from-top-2 duration-150 font-sans"
+      className="absolute right-0 top-full mt-2.5 w-[21rem] sm:w-[25rem] glass-panel border border-white/85 dark:border-sky-400/25 rounded-2xl shadow-[0_24px_60px_-12px_rgba(15,23,42,0.28)] dark:shadow-[0_28px_64px_-12px_rgba(0,0,0,0.88),0_0_32px_rgba(56,189,248,0.14)] z-[90] p-4 text-slate-900 dark:text-slate-100 space-y-3 animate-in fade-in slide-in-from-top-2 duration-150 font-sans overflow-hidden"
     >
+      {/* Top Ambient Accent Bar */}
+      <div className="absolute top-0 inset-x-0 h-[2.5px] bg-gradient-to-r from-sky-400 via-emerald-400 to-cyan-400" />
+
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-[#A78D78]/25 pb-2.5">
-        <div className="flex items-center gap-2">
-          <div className="p-1.5 rounded-lg bg-[#355E58]/50 text-[#72B0AB]">
+      <div className="flex items-center justify-between border-b border-slate-900/10 dark:border-white/10 pb-2.5">
+        <div className="flex items-center gap-2.5">
+          <div className="p-2 rounded-xl bg-gradient-to-br from-sky-500/20 to-emerald-500/20 border border-sky-400/30 text-sky-700 dark:text-sky-300 shadow-xs">
             <Bell className="w-4 h-4" />
           </div>
           <div>
-            <h4 className="font-extrabold text-xs text-[#E1D4C2] tracking-wide">
-              Leave & Governance Notices
-            </h4>
-            <span className="text-[10px] font-mono text-[#BCDDDC]">
-              Executive CEO & HR Decisions
+            <div className="flex items-center gap-2">
+              <h4 className="font-extrabold text-xs tracking-tight text-slate-900 dark:text-white">
+                Studio Notifications
+              </h4>
+              {unreadCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full text-[9px] font-mono font-black bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-400/30">
+                  {unreadCount} new
+                </span>
+              )}
+            </div>
+            <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+              Delegation Requests &amp; Leave Decisions
             </span>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           {unreadCount > 0 && (
             <button
               type="button"
               onClick={onMarkAllAsRead}
-              className="text-[10px] font-mono font-bold text-[#72B0AB] hover:underline cursor-pointer flex items-center gap-1"
+              className="px-2 py-1 rounded-lg text-[10px] font-mono font-bold text-sky-700 dark:text-sky-300 hover:bg-sky-500/10 cursor-pointer flex items-center gap-1 transition-colors"
             >
               <Check className="w-3 h-3" /> Mark read
             </button>
@@ -108,7 +139,7 @@ export default function EmployeeNotificationCenter({
           <button
             type="button"
             onClick={onClose}
-            className="p-1 rounded-lg text-[#E1D4C2]/70 hover:text-white hover:bg-[#355E58]/50 cursor-pointer"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
@@ -116,86 +147,206 @@ export default function EmployeeNotificationCenter({
       </div>
 
       {/* Notification Items List */}
-      <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
+      <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
         {notifications.length === 0 ? (
-          <div className="py-8 text-center text-xs text-[#E1D4C2]/60 border border-dashed border-[#A78D78]/20 rounded-xl p-3">
-            <Bell className="w-6 h-6 mx-auto mb-2 text-[#A78D78]/50" />
-            <p className="font-semibold">No recent leave notifications</p>
-            <p className="text-[10px] text-[#A78D78] mt-0.5 font-mono">
-              When CEO decides on your leave, you will be notified here.
+          <div className="py-8 text-center text-xs text-slate-500 dark:text-slate-400 border border-dashed border-slate-300 dark:border-white/15 rounded-xl p-4 bg-white/40 dark:bg-white/5">
+            <Bell className="w-6 h-6 mx-auto mb-2 text-slate-400 dark:text-slate-500" />
+            <p className="font-bold text-slate-700 dark:text-slate-200">All caught up</p>
+            <p className="text-[10px] mt-0.5 font-mono">
+              Delegated leave tasks and CEO/HR decisions will appear here.
             </p>
           </div>
         ) : (
           notifications.map((notif) => {
+            if (notif.kind === 'delegation_request') {
+              const delStatus = notif.delegationStatus || 'pending';
+              const isDelPending = delStatus === 'pending';
+              const isDelAccepted = delStatus === 'accepted';
+              const isBusy = processingId === notif.id;
+
+              return (
+                <div
+                  key={`del-${notif.id}`}
+                  onClick={() => handleCardClick(notif)}
+                  className={`group p-3 rounded-xl border transition-all cursor-pointer space-y-2 ${
+                    isDelPending
+                      ? 'bg-sky-500/10 dark:bg-sky-500/15 border-sky-400/50 shadow-xs hover:border-sky-400'
+                      : 'bg-white/55 dark:bg-white/5 border-slate-200/80 dark:border-white/10 hover:bg-white/80 dark:hover:bg-white/10'
+                  }`}
+                >
+                  <div className="flex items-start gap-2.5">
+                    <div className="mt-0.5 shrink-0">
+                      <div
+                        className={`p-1.5 rounded-xl border ${
+                          isDelPending
+                            ? 'bg-sky-500/20 text-sky-700 dark:text-sky-300 border-sky-400/40'
+                            : isDelAccepted
+                            ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-400/35'
+                            : 'bg-rose-500/20 text-rose-700 dark:text-rose-300 border-rose-400/35'
+                        }`}
+                      >
+                        <UserCheck className="w-3.5 h-3.5" />
+                      </div>
+                    </div>
+
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-extrabold text-xs text-slate-900 dark:text-white flex items-center gap-1">
+                          {isDelPending
+                            ? 'Leave Task Delegation'
+                            : isDelAccepted
+                            ? 'Delegation Approved'
+                            : 'Delegation Declined'}
+                          <ArrowUpRight className="w-3 h-3 opacity-0 group-hover:opacity-100 text-sky-500 transition-opacity" />
+                        </span>
+                        {isDelPending && (
+                          <span className="w-2 h-2 rounded-full bg-sky-500 shrink-0 animate-pulse" />
+                        )}
+                      </div>
+
+                      <p className="text-[11px] text-slate-700 dark:text-slate-200 mt-0.5 leading-snug">
+                        <strong className="text-slate-950 dark:text-white">
+                          {notif.applicantName || 'A colleague'}
+                        </strong>{' '}
+                        delegated tasks to you for their{' '}
+                        <span className="font-semibold text-sky-700 dark:text-sky-300">
+                          {notif.leave_type}
+                        </span>
+                        .
+                      </p>
+
+                      <div className="flex items-center gap-1 text-[10px] font-mono text-slate-500 dark:text-slate-400 mt-1">
+                        <CalendarDays className="w-3 h-3 text-sky-500 dark:text-sky-400" />
+                        <span>
+                          {notif.start_date} &rarr; {notif.end_date} ({notif.days_count}d)
+                        </span>
+                      </div>
+
+                      {notif.delegationNotes && (
+                        <p className="text-[11px] text-slate-700 dark:text-slate-300 mt-1.5 p-2 rounded-lg bg-slate-900/5 dark:bg-black/25 border border-slate-900/10 dark:border-white/10 line-clamp-2">
+                          {notif.delegationNotes}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {isDelPending && onRespondDelegation && (
+                    <div
+                      className="flex items-center justify-end gap-2 pt-1.5 border-t border-slate-900/10 dark:border-white/10"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={async () => {
+                          setProcessingId(notif.id);
+                          try {
+                            await onRespondDelegation(notif.id, 'declined');
+                          } finally {
+                            setProcessingId(null);
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded-lg border border-rose-400/40 bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-300 text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        Decline
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={async () => {
+                          setProcessingId(notif.id);
+                          try {
+                            await onRespondDelegation(notif.id, 'accepted');
+                          } finally {
+                            setProcessingId(null);
+                          }
+                        }}
+                        className="px-3 py-1 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer disabled:opacity-50"
+                      >
+                        {isBusy ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Check className="w-3 h-3" />
+                        )}
+                        <span>Approve Delegation</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            }
+
             const isApproved = notif.status === 'approved';
             const isRejected = notif.status === 'rejected';
 
             return (
               <div
                 key={notif.id}
-                onClick={() => {
-                  onOpenLeavePortal();
-                  onClose();
-                }}
-                className={`p-3 rounded-xl border transition-all cursor-pointer ${
+                onClick={() => handleCardClick(notif)}
+                className={`group p-3 rounded-xl border transition-all cursor-pointer ${
                   !notif.isRead
-                    ? 'bg-[#355E58]/60 border-[#72B0AB]/50 shadow-xs'
-                    : 'bg-[#074337]/50 border-[#A78D78]/20 hover:bg-[#355E58]/30'
+                    ? 'bg-emerald-500/10 dark:bg-emerald-500/12 border-emerald-400/45 shadow-xs hover:border-emerald-400'
+                    : 'bg-white/55 dark:bg-white/5 border-slate-200/80 dark:border-white/10 hover:bg-white/80 dark:hover:bg-white/10'
                 }`}
               >
                 <div className="flex items-start gap-2.5">
                   <div className="mt-0.5 shrink-0">
                     {isApproved ? (
-                      <div className="p-1 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                        <CheckCircle2 className="w-4 h-4" />
+                      <div className="p-1.5 rounded-xl bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-400/35">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
                       </div>
                     ) : isRejected ? (
-                      <div className="p-1 rounded-full bg-red-500/20 text-red-400 border border-red-500/30">
-                        <XCircle className="w-4 h-4" />
+                      <div className="p-1.5 rounded-xl bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-400/35">
+                        <XCircle className="w-3.5 h-3.5" />
                       </div>
                     ) : (
-                      <div className="p-1 rounded-full bg-amber-500/20 text-amber-400 border border-amber-500/30">
-                        <Clock className="w-4 h-4" />
+                      <div className="p-1.5 rounded-xl bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-400/35">
+                        <Clock className="w-3.5 h-3.5" />
                       </div>
                     )}
                   </div>
 
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between gap-1">
-                      <span className="font-bold text-xs text-[#E1D4C2]">
+                      <span className="font-bold text-xs text-slate-900 dark:text-white flex items-center gap-1">
                         {isApproved
                           ? 'Leave Approved (CEO / HR)'
                           : isRejected
                           ? 'Leave Denied (CEO / HR)'
                           : 'Leave Application Submitted'}
+                        <ArrowUpRight className="w-3 h-3 opacity-0 group-hover:opacity-100 text-sky-500 transition-opacity" />
                       </span>
                       {!notif.isRead && (
-                        <span className="w-2 h-2 rounded-full bg-[#FE9179] shrink-0 animate-pulse" />
+                        <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0 animate-pulse" />
                       )}
                     </div>
 
-                    <p className="text-[11px] text-[#E1D4C2]/80 mt-0.5 leading-snug">
-                      {isApproved
-                        ? `Your ${notif.leave_type} for ${
-                            Number(notif.days_count) === 0.5
-                              ? '0.5 day (Half Day)'
-                              : `${notif.days_count} ${Number(notif.days_count) === 1 ? 'day' : 'days'}`
-                          } (${notif.start_date} to ${notif.end_date}) was approved. Quota recorded.`
-                        : isRejected
-                        ? `Your ${notif.leave_type} request for ${
-                            Number(notif.days_count) === 0.5
-                              ? '0.5 day (Half Day)'
-                              : `${notif.days_count} days`
-                          } was denied.`
-                        : `Your ${notif.leave_type} request is with CEO & HR for executive approval.`}
+                    <p className="text-[11px] text-slate-700 dark:text-slate-300 mt-0.5 font-medium truncate">
+                      {notif.leave_type} &bull; {notif.days_count} {notif.days_count === 1 ? 'Day' : 'Days'}
                     </p>
 
-                    <div className="flex items-center justify-between mt-2 pt-1.5 border-t border-[#A78D78]/20 text-[9px] font-mono text-[#BCDDDC]">
+                    <div className="flex items-center gap-1 text-[10px] font-mono text-slate-500 dark:text-slate-400 mt-1">
+                      <CalendarDays className="w-3 h-3 text-sky-500 dark:text-sky-400" />
                       <span>
-                        {Number(notif.days_count) === 0.5 ? '0.5 day (Half Day)' : `${notif.days_count} days`} &bull; {notif.leave_type}
+                        {notif.start_date} &rarr; {notif.end_date}
                       </span>
-                      <span className="text-[#A78D78]">
-                        {new Date(notif.created_at).toLocaleDateString([], {
+                    </div>
+
+                    <div className="mt-1.5 flex items-center justify-between text-[10px]">
+                      <span
+                        className={`inline-flex items-center gap-1 font-mono font-bold ${
+                          isApproved
+                            ? 'text-emerald-700 dark:text-emerald-300'
+                            : isRejected
+                            ? 'text-rose-700 dark:text-rose-300'
+                            : 'text-amber-700 dark:text-amber-300'
+                        }`}
+                      >
+                        <Sparkles className="w-3 h-3" />
+                        <span>{isApproved ? 'Approved' : isRejected ? 'Denied' : notif.status}</span>
+                      </span>
+                      <span className="text-[9px] text-slate-400 font-mono">
+                        {new Date(notif.created_at).toLocaleDateString('en-US', {
                           month: 'short',
                           day: 'numeric',
                         })}
@@ -210,19 +361,19 @@ export default function EmployeeNotificationCenter({
       </div>
 
       {/* Footer link to Ledger */}
-      <div className="pt-2 border-t border-[#A78D78]/25 flex items-center justify-between">
-        <span className="text-[10px] font-mono text-[#A78D78]">
-          Permanent Audit Record
+      <div className="pt-2 border-t border-slate-900/10 dark:border-white/10 flex items-center justify-between">
+        <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+          Click any item to open
         </span>
         <button
           type="button"
           onClick={() => {
-            onOpenLeavePortal();
+            onOpenLeavePortal('history');
             onClose();
           }}
-          className="text-xs font-bold text-[#72B0AB] hover:text-[#BCDDDC] flex items-center gap-1 transition-colors cursor-pointer"
+          className="text-xs font-bold text-sky-700 dark:text-sky-300 hover:underline flex items-center gap-1 transition-colors cursor-pointer"
         >
-          <span>View My Leave Ledger</span>
+          <span>Leave &amp; Delegation Hub</span>
           <ExternalLink className="w-3.5 h-3.5" />
         </button>
       </div>

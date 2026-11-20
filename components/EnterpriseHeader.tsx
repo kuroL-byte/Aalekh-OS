@@ -28,10 +28,12 @@ import EmployeeNotificationCenter, {
 interface EnterpriseHeaderProps {
   onToggleMobileMenu?: () => void;
   onOpenCommandPalette?: () => void;
-  onOpenLeaveModal: () => void;
+  onOpenLeaveModal: (tab?: 'apply' | 'history' | 'delegated') => void;
   onOpenDailyTasks: () => void;
   notifications: EmployeeLeaveNotification[];
   onMarkAllNotificationsRead: () => void;
+  onNotificationClick?: (notif: EmployeeLeaveNotification) => void;
+  onRespondDelegation?: (leaveId: string, decision: 'accepted' | 'declined') => Promise<void> | void;
   activeDailyTasksCount: number;
   isOvertimeActive: boolean;
   onOpenSecurityModal: () => void;
@@ -44,6 +46,8 @@ export default function EnterpriseHeader({
   onOpenDailyTasks,
   notifications,
   onMarkAllNotificationsRead,
+  onNotificationClick,
+  onRespondDelegation,
   activeDailyTasksCount,
   isOvertimeActive,
   onOpenSecurityModal,
@@ -283,7 +287,9 @@ export default function EnterpriseHeader({
             onClose={() => setIsNotificationOpen(false)}
             notifications={notifications}
             onMarkAllAsRead={onMarkAllNotificationsRead}
+            onNotificationClick={onNotificationClick}
             onOpenLeavePortal={onOpenLeaveModal}
+            onRespondDelegation={onRespondDelegation}
           />
         </div>
 

@@ -16,6 +16,8 @@ import EmployeePersonalCalendar from './EmployeePersonalCalendar';
 import { CalendarDays, X } from 'lucide-react';
 import { DailyTask } from '@/app/api/tasks/daily/route';
 import { EmployeeLeaveNotification } from './EmployeeNotificationCenter';
+import NotificationPopupTray from './NotificationPopupTray';
+import { extractDelegationInfo } from '@/lib/delegationUtils';
 
 interface EnterpriseAppShellProps {
   children: React.ReactNode;
@@ -31,7 +33,7 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
 
   // Modals state
   const [isLeaveModalOpen, setIsLeaveModalOpen] = useState<boolean>(false);
-  const [leaveModalTab, setLeaveModalTab] = useState<'apply' | 'history'>('history');
+  const [leaveModalTab, setLeaveModalTab] = useState<'apply' | 'history' | 'delegated'>('history');
   const [isDailyTasksOpen, setIsDailyTasksOpen] = useState<boolean>(false);
   const [isSecurityModalOpen, setIsSecurityModalOpen] = useState<boolean>(false);
   const [isPersonalCalendarOpen, setIsPersonalCalendarOpen] = useState<boolean>(false);
@@ -44,6 +46,7 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
 
   // Notifications state
   const [notifications, setNotifications] = useState<EmployeeLeaveNotification[]>([]);
+  const [dismissedPopupIds, setDismissedPopupIds] = useState<string[]>([]);
 
   // Global Ctrl + K / Cmd + K keyboard shortcut
   useEffect(() => {
@@ -101,49 +104,112 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
     }
   }, [user?.id, supabase]);
 
-  // Fetch Notifications
+  // Fetch Notifications (Own Leave Updates + Incoming Task Delegations)
   const fetchUserNotifications = useCallback(async () => {
     if (!user?.id) return;
     try {
-      const { data, error } = await supabase
-        .from('leave_requests')
-        .select('id, leave_type, start_date, end_date, days_count, reason, status, created_at, reviewed_by')
-        .eq('user_id', user.id)
-        .order('created_at', { ascending: false });
+      const [ownLeavesRes, delegationsRes] = await Promise.all([
+        supabase
+          .from('leave_requests')
+          .select('id, leave_type, start_date, end_date, days_count, reason, status, created_at, reviewed_by')
+          .eq('user_id', user.id)
+          .order('created_at', { ascending: false }),
+        fetch(`/api/hr/delegation?userId=${encodeURIComponent(user.id)}`)
+          .then((r) => r.json())
+          .catch(() => ({ success: false, records: [] })),
+      ]);
 
-      if (error) {
-        console.error('Error fetching employee leave notifications:', error);
-        return;
-      }
-
-      if (data) {
-        let readIds: string[] = [];
-        try {
-          const stored = localStorage.getItem(`archemist_read_leaves_${user.id}`);
-          if (stored) {
-            readIds = JSON.parse(stored);
-          }
-        } catch {
-          readIds = [];
+      let readIds: string[] = [];
+      try {
+        const stored = localStorage.getItem(`archemist_read_leaves_${user.id}`);
+        if (stored) {
+          readIds = JSON.parse(stored);
         }
-
-        const mapped: EmployeeLeaveNotification[] = data.map((item) => {
-          const isDecided = item.status === 'approved' || item.status === 'rejected';
-          const isRead = isDecided ? readIds.includes(item.id) : true;
-          return {
-            ...item,
-            isRead,
-          };
-        });
-
-        setNotifications(mapped);
+      } catch {
+        readIds = [];
       }
+
+      const delegationNotifs: EmployeeLeaveNotification[] = (
+        delegationsRes?.success && Array.isArray(delegationsRes.records) ? delegationsRes.records : []
+      ).map((rec: any) => {
+        const delStatus = rec.delegation?.delegation_status || 'pending';
+        const isPendingDel = delStatus === 'pending';
+        const delReadKey = `del_${rec.id}`;
+        return {
+          id: rec.id,
+          leave_type: rec.leave_type,
+          start_date: rec.start_date,
+          end_date: rec.end_date,
+          days_count: rec.days_count,
+          reason: rec.clean_reason || rec.reason || '',
+          status: rec.status,
+          created_at: rec.created_at,
+          kind: 'delegation_request' as const,
+          applicantName: rec.user?.full_name || 'Studio Colleague',
+          applicantDepartment: rec.user?.department || 'Studio',
+          delegationStatus: delStatus,
+          delegationNotes: rec.delegation?.delegation_notes || rec.clean_reason || '',
+          isRead: isPendingDel ? false : readIds.includes(delReadKey),
+        };
+      });
+
+      const ownMapped: EmployeeLeaveNotification[] = (!ownLeavesRes.error && ownLeavesRes.data
+        ? ownLeavesRes.data
+        : []
+      ).map((item) => {
+        const isDecided = item.status === 'approved' || item.status === 'rejected';
+        const isRead = isDecided ? readIds.includes(item.id) : true;
+        return {
+          ...item,
+          kind: 'own_leave' as const,
+          isRead,
+        };
+      });
+
+      const pendingDelegations = delegationNotifs.filter((d) => d.delegationStatus === 'pending');
+      const resolvedDelegations = delegationNotifs.filter((d) => d.delegationStatus !== 'pending');
+      setNotifications([...pendingDelegations, ...ownMapped, ...resolvedDelegations]);
     } catch (err) {
       console.error('Failed to load employee leave notifications:', err);
     }
   }, [user?.id, supabase]);
 
-  // Initial load and Realtime sync for employee leave updates
+  // Approve / Decline Incoming Leave Task Delegation directly from Notifications
+  const handleRespondDelegation = useCallback(
+    async (leaveId: string, decision: 'accepted' | 'declined') => {
+      if (!user?.id) return;
+      try {
+        const res = await fetch('/api/hr/delegation', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ leaveId, decision, userId: user.id }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          throw new Error(data.error || 'Could not update delegation decision.');
+        }
+
+        studioToast.success(
+          decision === 'accepted' ? 'Delegation Approved' : 'Delegation Declined',
+          decision === 'accepted'
+            ? 'You approved covering these leave tasks. Your coverage calendar is updated.'
+            : 'You declined the leave task delegation request.'
+        );
+
+        await fetchUserNotifications();
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('archemist_delegation_updated', { detail: { leaveId, decision } })
+          );
+        }
+      } catch (err: any) {
+        studioToast.error('Delegation Action Failed', err?.message || 'Could not save decision.');
+      }
+    },
+    [user?.id, fetchUserNotifications]
+  );
+
+  // Initial load and Realtime sync for employee leave updates & incoming delegations
   useEffect(() => {
     if (!user?.id) return;
     fetchUserNotifications();
@@ -189,28 +255,96 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
           }
         }
       )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'leave_requests',
+        },
+        (payload) => {
+          const row = (payload.new || payload.old) as any;
+          if (!row || row.user_id === user.id) return;
+          const del = extractDelegationInfo(row);
+          if (del.delegated_to_id === user.id) {
+            if (payload.eventType === 'INSERT' && row.id) {
+              setDismissedPopupIds((prev) => prev.filter((id) => id !== row.id));
+            }
+            fetchUserNotifications();
+          }
+        }
+      )
       .subscribe();
+
+    const handleDelegationEvent = () => {
+      fetchUserNotifications();
+    };
+    window.addEventListener('archemist_delegation_updated', handleDelegationEvent);
 
     return () => {
       supabase.removeChannel(channel);
+      window.removeEventListener('archemist_delegation_updated', handleDelegationEvent);
     };
   }, [user?.id, fetchUserNotifications, fetchDailyTasks, supabase]);
 
   const handleMarkAllAsRead = () => {
     if (!user?.id) return;
-    const allIds = notifications.map((n) => n.id);
+    const readKeys = notifications
+      .filter((n) => !(n.kind === 'delegation_request' && n.delegationStatus === 'pending'))
+      .map((n) => (n.kind === 'delegation_request' ? `del_${n.id}` : n.id));
     try {
-      localStorage.setItem(`archemist_read_leaves_${user.id}`, JSON.stringify(allIds));
+      localStorage.setItem(`archemist_read_leaves_${user.id}`, JSON.stringify(readKeys));
     } catch {
       // fallback
     }
-    setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+    setNotifications((prev) =>
+      prev.map((n) =>
+        n.kind === 'delegation_request' && n.delegationStatus === 'pending'
+          ? n
+          : { ...n, isRead: true }
+      )
+    );
   };
 
-  const handleOpenLeaveModal = (tab: 'apply' | 'history' = 'history') => {
+  const handleOpenLeaveModal = (tab: 'apply' | 'history' | 'delegated' = 'history') => {
     setLeaveModalTab(tab);
     setIsLeaveModalOpen(true);
   };
+
+  const handleMarkOneAsRead = useCallback(
+    (notifId: string) => {
+      if (!user?.id) return;
+      try {
+        const stored = localStorage.getItem(`archemist_read_leaves_${user.id}`);
+        const readIds: string[] = stored ? JSON.parse(stored) : [];
+        if (!readIds.includes(notifId)) {
+          localStorage.setItem(
+            `archemist_read_leaves_${user.id}`,
+            JSON.stringify([...readIds, notifId])
+          );
+        }
+      } catch {
+        // ignore storage errors
+      }
+      setNotifications((prev) =>
+        prev.map((n) => (n.id === notifId ? { ...n, isRead: true } : n))
+      );
+    },
+    [user?.id]
+  );
+
+  const handleNotificationNavigate = useCallback(
+    (notif: EmployeeLeaveNotification) => {
+      setDismissedPopupIds((prev) => (prev.includes(notif.id) ? prev : [...prev, notif.id]));
+      if (notif.kind === 'delegation_request') {
+        handleOpenLeaveModal('delegated');
+      } else {
+        handleMarkOneAsRead(notif.id);
+        handleOpenLeaveModal('history');
+      }
+    },
+    [handleMarkOneAsRead]
+  );
 
   // If on /login or not authenticated, render without enterprise shell
   if (pathname === '/login' || (!loading && !user)) {
@@ -261,14 +395,36 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
           {/* Floating Glass Top Bar */}
           <EnterpriseHeader
             onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
-            onOpenLeaveModal={() => handleOpenLeaveModal('history')}
+            onOpenLeaveModal={(tab) => handleOpenLeaveModal(tab || 'history')}
             onOpenDailyTasks={() => setIsDailyTasksOpen(true)}
             notifications={notifications}
             onMarkAllNotificationsRead={handleMarkAllAsRead}
+            onNotificationClick={handleNotificationNavigate}
+            onRespondDelegation={handleRespondDelegation}
             activeDailyTasksCount={activeDailyTasksCount}
             isOvertimeActive={isOvertimeActive}
             onOpenSecurityModal={() => setIsSecurityModalOpen(true)}
             onOpenPersonalCalendar={() => setIsPersonalCalendarOpen(true)}
+          />
+
+          {/* Floating Pop-Up Notifications (Auto-visible on OS entry & real-time events) */}
+          <NotificationPopupTray
+            notifications={notifications}
+            dismissedIds={dismissedPopupIds}
+            onDismiss={(id) =>
+              setDismissedPopupIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
+            }
+            onDismissAll={() =>
+              setDismissedPopupIds(notifications.map((n) => n.id))
+            }
+            onNotificationClick={handleNotificationNavigate}
+            onRespondDelegation={handleRespondDelegation}
+            onOpenCenter={() => {
+              const hasPendingDelegation = notifications.some(
+                (n) => n.kind === 'delegation_request' && (n.delegationStatus || 'pending') === 'pending'
+              );
+              handleOpenLeaveModal(hasPendingDelegation ? 'delegated' : 'history');
+            }}
           />
 
           {/* Page Canvas */}

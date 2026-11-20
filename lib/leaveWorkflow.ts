@@ -109,7 +109,7 @@ export function normalizeAttendanceStatusCode(
 
 export function buildDelegationErrorMessage(colleagueName: string): string {
   const safeName = colleagueName?.trim() || 'Selected colleague';
-  return `Delegation Error: ${safeName} is scheduled on leave or absent on selected dates. Please select an active, present colleague for delegation.`;
+  return `Can't delegate to ${safeName} as they are not present (scheduled on leave or absent on selected dates).`;
 }
 
 export interface LeaveStatusMeta {

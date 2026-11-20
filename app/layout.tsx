@@ -42,15 +42,10 @@ export default function RootLayout({
             <Toaster
               position="bottom-right"
               toastOptions={{
-                style: {
-                  background: '#053229',
-                  color: '#E1D4C2',
-                  border: '1px solid rgba(167, 141, 120, 0.35)',
-                  borderRadius: '1rem',
-                  fontFamily: 'inherit',
-                  boxShadow: '0 8px 30px rgba(5, 50, 41, 0.25)',
-                },
-                descriptionClassName: 'text-[#BCDDDC] text-[11px] mt-0.5',
+                className:
+                  '!rounded-2xl !backdrop-blur-2xl !border !border-white/80 dark:!border-sky-400/25 !bg-white/90 dark:!bg-[#080d1c]/90 !text-slate-900 dark:!text-slate-100 !shadow-[0_18px_40px_-10px_rgba(15,23,42,0.2)] dark:!shadow-[0_22px_48px_-12px_rgba(0,0,0,0.85)]',
+                descriptionClassName:
+                  '!text-slate-600 dark:!text-slate-300 text-[11px] mt-0.5',
               }}
             />
             <Analytics />

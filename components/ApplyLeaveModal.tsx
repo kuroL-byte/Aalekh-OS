@@ -74,6 +74,12 @@ export default function ApplyLeaveModal({
   const [delegatedToName, setDelegatedToName] = useState('');
   const [delegationNotes, setDelegationNotes] = useState('');
   const [colleagues, setColleagues] = useState<{ id: string; full_name: string; department?: string; designation?: string }[]>([]);
+  const [activeUserIds, setActiveUserIds] = useState<Set<string>>(new Set());
+  const [presenceCheck, setPresenceCheck] = useState<{
+    status: 'idle' | 'checking' | 'valid' | 'invalid';
+    message?: string;
+    reasonCode?: string;
+  }>({ status: 'idle' });
   const [delegatedToMeList, setDelegatedToMeList] = useState<any[]>([]);
   const [loadingDelegations, setLoadingDelegations] = useState(false);
   const [actioningDelegationId, setActioningDelegationId] = useState<string | null>(null);
@@ -248,6 +254,11 @@ export default function ApplyLeaveModal({
 
       await fetchDelegationsToMe();
       await refreshUserData();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('archemist_delegation_updated', { detail: { leaveId, decision } })
+        );
+      }
       if (onSubmitted) onSubmitted();
     } catch (err: any) {
       studioToast.error('Action Failed', err.message || 'Could not update delegation status.');
@@ -294,12 +305,85 @@ export default function ApplyLeaveModal({
         });
 
       fetchDelegationsToMe();
+
+      fetch('/api/auth/log-event?mode=active')
+        .then((r) => r.json())
+        .then((res) => {
+          if (!ignore && res?.success && Array.isArray(res.sessions)) {
+            setActiveUserIds(new Set(res.sessions.map((s: any) => s.user_id).filter(Boolean)));
+          }
+        })
+        .catch(() => {
+          // active sessions indicator falls back cleanly to /api/hr/presence-check
+        });
     }
 
     return () => {
       ignore = true;
     };
   }, [user?.id, isOpen, supabase, fetchDelegationsToMe]);
+
+  useEffect(() => {
+    const handleDelegationEvent = () => {
+      if (isOpen) fetchDelegationsToMe();
+    };
+    window.addEventListener('archemist_delegation_updated', handleDelegationEvent);
+    return () => window.removeEventListener('archemist_delegation_updated', handleDelegationEvent);
+  }, [isOpen, fetchDelegationsToMe]);
+
+  // Verify selected colleague's login & attendance presence whenever delegate or dates change
+  const verifyColleaguePresence = React.useCallback(
+    async (colleagueId: string, sDate: string, eDate: string, colleagueName?: string) => {
+      if (!colleagueId || !sDate) {
+        setPresenceCheck({ status: 'idle' });
+        return { valid: false, error: 'Please select a colleague for work delegation.' };
+      }
+      setPresenceCheck({ status: 'checking', message: 'Verifying colleague login & attendance...' });
+      try {
+        const res = await fetch('/api/hr/presence-check', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            delegatedPersonId: colleagueId,
+            startDate: sDate,
+            endDate: eDate || sDate,
+            colleagueName,
+          }),
+        });
+        const data = await res.json();
+        if (data?.valid) {
+          setPresenceCheck({
+            status: 'valid',
+            message: `${data.colleagueName || colleagueName || 'Colleague'} is logged in / present and eligible for task delegation.`,
+          });
+          return { valid: true, data };
+        }
+        const errMsg =
+          data?.error ||
+          `Can't delegate to ${colleagueName || 'selected employee'} as they are not present.`;
+        setPresenceCheck({
+          status: 'invalid',
+          message: errMsg,
+          reasonCode: data?.reasonCode,
+        });
+        return { valid: false, error: errMsg, data };
+      } catch {
+        setPresenceCheck({ status: 'idle' });
+        return { valid: true };
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!isOpen || activeTab !== 'apply') return;
+    if (!delegatedToId) {
+      setPresenceCheck({ status: 'idle' });
+      return;
+    }
+    const effectiveEnd = leaveType.startsWith('Half Day') ? startDate : endDate;
+    verifyColleaguePresence(delegatedToId, startDate, effectiveEnd, delegatedToName);
+  }, [isOpen, activeTab, delegatedToId, delegatedToName, startDate, endDate, leaveType, verifyColleaguePresence]);
 
   const refreshUserData = async () => {
     if (!user?.id) return;
@@ -396,11 +480,29 @@ export default function ApplyLeaveModal({
       const finalDays = isHalfDay ? 0.5 : Number(daysCount);
       const finalEnd = isHalfDay ? startDate : endDate;
 
+      // Authoritative Login & Attendance Presence Gate
+      const presence = await verifyColleaguePresence(
+        delegatedToId,
+        startDate,
+        finalEnd,
+        delegatedToName
+      );
+      if (!presence.valid) {
+        studioToast.error(
+          "Can't Delegate Leave Tasks",
+          presence.error ||
+            `Can't delegate to ${delegatedToName || 'that employee'} as they are not present.`
+        );
+        setSubmitting(false);
+        return;
+      }
+
       const payloadReason = formatReasonWithDelegation(reason.trim(), {
         toId: delegatedToId,
         toName: delegatedToName,
         notes: delegationNotes.trim(),
         status: 'pending',
+        delegationVerified: true,
       });
 
       if (editingRecordId) {
@@ -413,9 +515,11 @@ export default function ApplyLeaveModal({
             days_count: finalDays,
             reason: payloadReason,
             delegated_to_id: delegatedToId,
+            delegated_person_id: delegatedToId,
             delegated_to_name: delegatedToName,
             delegation_notes: delegationNotes.trim(),
             delegation_status: 'pending',
+            delegation_verified: true,
           })
           .eq('id', editingRecordId);
 
@@ -450,9 +554,11 @@ export default function ApplyLeaveModal({
           reason: payloadReason,
           status: 'pending',
           delegated_to_id: delegatedToId,
+          delegated_person_id: delegatedToId,
           delegated_to_name: delegatedToName,
           delegation_notes: delegationNotes.trim(),
           delegation_status: 'pending',
+          delegation_verified: true,
         });
 
         // Graceful fallback if delegation columns not yet migrated
@@ -731,24 +837,60 @@ export default function ApplyLeaveModal({
                         className="w-full px-3 py-2 bg-white border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none focus:ring-1 focus:ring-[#72B0AB]"
                       >
                         <option value="">-- Select Colleague to Cover Duties --</option>
-                        {colleagues.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.full_name} ({c.department || 'Studio'}{c.designation ? ` • ${c.designation}` : ''})
-                          </option>
-                        ))}
+                        {colleagues.map((c) => {
+                          const isOnlineNow = activeUserIds.has(c.id);
+                          return (
+                            <option key={c.id} value={c.id}>
+                              {isOnlineNow ? '●' : '○'} {c.full_name} ({c.department || 'Studio'}
+                              {c.designation ? ` • ${c.designation}` : ''}) —{' '}
+                              {isOnlineNow ? 'Logged In / Present' : 'Not Logged In'}
+                            </option>
+                          );
+                        })}
                       </select>
                     </div>
 
                     <div>
                       <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
-                        Delegation Acceptance Status
+                        Presence &amp; Delegation Gate
                       </label>
-                      <div className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-mono font-bold text-amber-800 flex items-center gap-1.5">
-                        <Clock className="w-3.5 h-3.5 text-amber-600 animate-pulse" />
-                        <span>Awaiting Colleague Sign-off</span>
-                      </div>
+                      {presenceCheck.status === 'checking' ? (
+                        <div className="px-3 py-2 bg-white border border-sky-200 rounded-xl text-xs font-mono font-bold text-sky-700 flex items-center gap-1.5">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-600" />
+                          <span>Checking Login &amp; Presence...</span>
+                        </div>
+                      ) : presenceCheck.status === 'invalid' ? (
+                        <div className="px-3 py-2 bg-rose-50 border border-rose-300 rounded-xl text-xs font-mono font-bold text-rose-700 flex items-center gap-1.5">
+                          <XCircle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                          <span>Blocked &bull; Colleague Not Present</span>
+                        </div>
+                      ) : presenceCheck.status === 'valid' ? (
+                        <div className="px-3 py-2 bg-emerald-100/80 border border-emerald-300 rounded-xl text-xs font-mono font-bold text-emerald-800 flex items-center gap-1.5">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                          <span>Present &bull; Awaiting Colleague Approval</span>
+                        </div>
+                      ) : (
+                        <div className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-mono font-bold text-amber-800 flex items-center gap-1.5">
+                          <Clock className="w-3.5 h-3.5 text-amber-600 animate-pulse" />
+                          <span>Awaiting Colleague Sign-off</span>
+                        </div>
+                      )}
                     </div>
                   </div>
+
+                  {presenceCheck.status === 'invalid' && presenceCheck.message && (
+                    <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs font-semibold flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                      <span>{presenceCheck.message}</span>
+                    </div>
+                  )}
+
+                  {presenceCheck.status === 'valid' && presenceCheck.message && (
+                    <div className="p-2 rounded-xl bg-emerald-100/60 border border-emerald-300 text-emerald-900 text-[11px] font-semibold flex items-center gap-2">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                      <span>{presenceCheck.message}</span>
+                    </div>
+                  )}
 
                   <div>
                     <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
@@ -789,8 +931,8 @@ export default function ApplyLeaveModal({
                   </button>
                   <button
                     type="submit"
-                    disabled={submitting}
-                    className="px-5 py-2 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-md cursor-pointer disabled:opacity-50"
+                    disabled={submitting || presenceCheck.status === 'invalid' || presenceCheck.status === 'checking'}
+                    className="px-5 py-2 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-md cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {submitting ? (
                       <>

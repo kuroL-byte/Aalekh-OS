@@ -25,13 +25,27 @@ export async function GET(req: NextRequest) {
     const supabase = getSupabaseAdmin();
 
     // Fetch leave requests that might be delegated to this user
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from('leave_requests')
-      .select('id, user_id, leave_type, start_date, end_date, days_count, reason, status, created_at, user:user_profiles!leave_requests_user_id_fkey(full_name, department, designation, email)')
+      .select('*, user:user_profiles!leave_requests_user_id_fkey(full_name, department, designation, email)')
       .order('created_at', { ascending: false });
 
+    // Graceful fallback if foreign key relationship alias differs
     if (error) {
-      return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+      const [leavesRes, profilesRes] = await Promise.all([
+        supabase.from('leave_requests').select('*').order('created_at', { ascending: false }),
+        supabase.from('user_profiles').select('id, full_name, department, designation, email'),
+      ]);
+
+      if (leavesRes.error) {
+        return NextResponse.json({ success: false, error: leavesRes.error.message }, { status: 500 });
+      }
+
+      const profileMap = new Map((profilesRes.data || []).map((p: any) => [p.id, p]));
+      data = (leavesRes.data || []).map((row: any) => ({
+        ...row,
+        user: profileMap.get(row.user_id) || null,
+      }));
     }
 
     // Filter to leaves delegated to this user
