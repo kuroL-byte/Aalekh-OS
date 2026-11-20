@@ -2,6 +2,10 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createClient } from '@/lib/supabaseClient';
+import { useAuth } from '@/context/AuthContext';
+import { isExecutiveRole } from '@/lib/projectAccess';
+import { studioToast } from '@/lib/toast';
+import type { HrProjectNote } from '@/app/api/project-details/route';
 import {
   PROJECT_HIGHLIGHTS_EVENT,
   ProjectHighlightMap,
@@ -68,33 +72,40 @@ const ALL_TIE_BREAKER_COLUMNS: SortRule[] = [
   { columnId: 'priority', field: 'priority', direction: 'desc' },
   { columnId: 'probability', field: 'probability', direction: 'desc' },
   { columnId: 'status', field: 'status', direction: 'desc' },
-  { columnId: 'ticket_size', field: 'ticket_size', direction: 'desc' },
   { columnId: 'typology', field: 'typology', direction: 'desc' },
   { columnId: 'company_name', field: 'company_name', direction: 'asc' },
   { columnId: 'project_name', field: 'project_name', direction: 'asc' },
   { columnId: 'project_owner', field: 'project_owner', direction: 'asc' },
-  { columnId: 'referred_by', field: 'referred_by', direction: 'asc' },
   { columnId: 'team_value', field: 'team_value', direction: 'desc' },
+  { columnId: 'hr_notes', field: 'hr_notes', direction: 'desc' },
   { columnId: 'sr_no', field: 'sr_no', direction: 'asc' },
   { columnId: 'created_at', field: 'created_at', direction: 'desc' },
 ];
+
+const HR_RESTRICTED_COLUMNS = new Set(['referred_by', 'ticket_size']);
+
 import { formatISTTime } from '@/lib/shiftGovernance';
 import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
   Building2,
+  Check,
   Columns3,
-  Eye,
-  EyeOff,
+  Edit2,
   FileSpreadsheet,
   Filter,
   Loader2,
+  Lock,
+  MessageSquare,
   Pin,
   PinOff,
+  Plus,
   RotateCcw,
-  Search,
+  Send,
+  Sparkles,
   Table as TableIcon,
+  Trash2,
   User,
   X,
 } from 'lucide-react';
@@ -131,32 +142,34 @@ const SHEET_DEFAULT_COLUMNS: ColumnDef[] = [
   { id: 'company_name', label: 'Company Name', minWidth: '170px', align: 'left', locked: true },
   { id: 'project_name', label: 'Project', minWidth: '260px', align: 'left', locked: true },
   { id: 'sr_no', label: 'Sr. No.', minWidth: '90px', align: 'center' },
-  { id: 'referred_by', label: 'Referred by', minWidth: '160px', align: 'left' },
   { id: 'probability', label: 'Probability', minWidth: '130px', align: 'center' },
   { id: 'priority', label: 'Priority', minWidth: '130px', align: 'center' },
   { id: 'status', label: 'Status', minWidth: '120px', align: 'center' },
   { id: 'typology', label: 'Typology', minWidth: '150px', align: 'center' },
-  { id: 'ticket_size', label: 'Ticket Size', minWidth: '140px', align: 'right' },
   { id: 'project_owner', label: 'Project Owner', minWidth: '130px', align: 'center' },
   { id: 'team_value', label: 'Team', minWidth: '170px', align: 'left' },
+  { id: 'hr_notes', label: 'HR Notes', minWidth: '250px', align: 'left' },
   { id: 'created_at', label: 'Date Added', minWidth: '130px', align: 'center' },
 ];
 
 const INITIAL_SHEET_VISIBLE_COLS = [
   'company_name',
   'project_name',
-  'referred_by',
   'probability',
   'priority',
   'status',
   'typology',
-  'ticket_size',
   'project_owner',
   'team_value',
+  'hr_notes',
 ];
 
 export default function HrCommissionSheet() {
+  const { user } = useAuth();
   const supabase = useMemo(() => createClient(), []);
+
+  const isHrUser = (user?.department || '').toLowerCase().trim() === 'hr';
+  const isCeoOrExec = isExecutiveRole(user?.department, user?.role_title, user?.designation);
 
   const [rows, setRows] = useState<SheetRow[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
@@ -164,7 +177,6 @@ export default function HrCommissionSheet() {
   const [visibleColumnIds, setVisibleColumnIds] = useState<string[]>(INITIAL_SHEET_VISIBLE_COLS);
   const [customFieldValues, setCustomFieldValues] = useState<Record<string, string>>({});
   const [isColumnLocked, setIsColumnLocked] = useState<boolean>(true);
-  const [isTicketSizeHidden, setIsTicketSizeHidden] = useState<boolean>(false);
 
   const [sortRules, setSortRules] = useState<SortRule[]>(DEFAULT_SORT_RULES);
   const [columnFilters, setColumnFilters] = useState<Record<string, string>>({});
@@ -172,6 +184,15 @@ export default function HrCommissionSheet() {
   const columnMenuRef = useRef<HTMLDivElement | null>(null);
 
   const [highlights, setHighlights] = useState<ProjectHighlightMap>({});
+
+  // Synced HR Notes State
+  const [hrNotesByProject, setHrNotesByProject] = useState<Record<string, HrProjectNote[]>>({});
+  const [hrNoteDraft, setHrNoteDraft] = useState<string>('');
+  const [savingHrNote, setSavingHrNote] = useState<boolean>(false);
+  const [editingHrNoteId, setEditingHrNoteId] = useState<string | null>(null);
+  const [editingHrNoteText, setEditingHrNoteText] = useState<string>('');
+  const [ceoCommentDrafts, setCeoCommentDrafts] = useState<Record<string, string>>({});
+  const [savingCommentNoteId, setSavingCommentNoteId] = useState<string | null>(null);
 
   // Viewable Project Drawer State
   const [viewProject, setViewProject] = useState<SheetRow | null>(null);
@@ -199,10 +220,15 @@ export default function HrCommissionSheet() {
       const customCols: ColumnDef[] = savedColsRaw ? JSON.parse(savedColsRaw) : [];
 
       setColumns((prev) => {
-        const base = prev.filter((c) => !deletedSet.has(c.id));
+        const base = prev.filter((c) => !deletedSet.has(c.id) && !HR_RESTRICTED_COLUMNS.has(c.id));
         const existingIds = new Set(base.map((c) => c.id));
         const extra = Array.isArray(customCols)
-          ? customCols.filter((c) => !existingIds.has(c.id) && !deletedSet.has(c.id))
+          ? customCols.filter(
+              (c) =>
+                !existingIds.has(c.id) &&
+                !deletedSet.has(c.id) &&
+                !HR_RESTRICTED_COLUMNS.has(c.id)
+            )
           : [];
         return [...base, ...extra].map((c) => (overrides[c.id] ? { ...c, ...overrides[c.id] } : c));
       });
@@ -214,7 +240,13 @@ export default function HrCommissionSheet() {
       if (savedVisible) {
         const parsed = JSON.parse(savedVisible);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          setVisibleColumnIds(parsed.filter((id: string) => !deletedSet.has(id)));
+          const cleaned = parsed.filter(
+            (id: string) => !deletedSet.has(id) && !HR_RESTRICTED_COLUMNS.has(id)
+          );
+          if (!cleaned.includes('hr_notes')) {
+            cleaned.push('hr_notes');
+          }
+          setVisibleColumnIds(cleaned);
         }
       }
     } catch {
@@ -260,8 +292,21 @@ export default function HrCommissionSheet() {
     }
   };
 
+  const fetchHrNotes = async () => {
+    try {
+      const res = await fetch('/api/hr/project-notes', { cache: 'no-store' });
+      const data = await res.json();
+      if (data?.success && data.hrNotesByProject) {
+        setHrNotesByProject(data.hrNotesByProject);
+      }
+    } catch {
+      // non-blocking
+    }
+  };
+
   useEffect(() => {
     fetchSheetData();
+    fetchHrNotes();
 
     const channel = supabase
       .channel('hr_viewable_commission_sheet')
@@ -272,12 +317,156 @@ export default function HrCommissionSheet() {
           fetchSheetData();
         }
       )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'project_notes' },
+        () => {
+          fetchHrNotes();
+        }
+      )
       .subscribe();
+
+    const onHrNotesSync = () => fetchHrNotes();
+    window.addEventListener('archemist_hr_notes_updated', onHrNotesSync);
 
     return () => {
       supabase.removeChannel(channel);
+      window.removeEventListener('archemist_hr_notes_updated', onHrNotesSync);
     };
   }, [supabase]);
+
+  const handleAddHrNote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!viewProject?.id || !hrNoteDraft.trim() || !isHrUser) return;
+    setSavingHrNote(true);
+    try {
+      const res = await fetch('/api/hr/project-notes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'create_note',
+          projectId: viewProject.id,
+          projectName: viewProject.project_name,
+          content: hrNoteDraft.trim(),
+          userId: user?.id,
+          userEmail: user?.email,
+          userName: user?.full_name || user?.email,
+          userDepartment: user?.department,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Failed to add HR note');
+
+      setHrNotesByProject((prev) => ({
+        ...prev,
+        [viewProject.id]: data.notes || [],
+      }));
+      setHrNoteDraft('');
+      window.dispatchEvent(new Event('archemist_hr_notes_updated'));
+      studioToast.success('HR Note Synced', 'Saved and synced live with CEO Dashboard.');
+    } catch (err: any) {
+      studioToast.error('Save Failed', err?.message || 'Unable to save HR note');
+    } finally {
+      setSavingHrNote(false);
+    }
+  };
+
+  const handleSaveEditHrNote = async (noteId: string) => {
+    if (!viewProject?.id || !editingHrNoteText.trim() || !isHrUser) return;
+    setSavingHrNote(true);
+    try {
+      const res = await fetch('/api/hr/project-notes', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          projectId: viewProject.id,
+          noteId,
+          content: editingHrNoteText.trim(),
+          userId: user?.id,
+          userEmail: user?.email,
+          userName: user?.full_name || user?.email,
+          userDepartment: user?.department,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Failed to edit HR note');
+
+      setHrNotesByProject((prev) => ({
+        ...prev,
+        [viewProject.id]: data.notes || [],
+      }));
+      setEditingHrNoteId(null);
+      setEditingHrNoteText('');
+      window.dispatchEvent(new Event('archemist_hr_notes_updated'));
+      studioToast.success('HR Note Updated', 'Updated note synced with CEO Dashboard.');
+    } catch (err: any) {
+      studioToast.error('Update Failed', err?.message || 'Unable to edit HR note');
+    } finally {
+      setSavingHrNote(false);
+    }
+  };
+
+  const handleDeleteHrNote = async (noteId: string) => {
+    if (!viewProject?.id || !isHrUser) return;
+    try {
+      const qs = new URLSearchParams({
+        projectId: viewProject.id,
+        noteId,
+        ...(user?.id ? { userId: user.id } : {}),
+        ...(user?.email ? { userEmail: user.email } : {}),
+        ...(user?.department ? { userDepartment: user.department } : {}),
+      });
+      const res = await fetch(`/api/hr/project-notes?${qs.toString()}`, { method: 'DELETE' });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Delete failed');
+
+      setHrNotesByProject((prev) => ({
+        ...prev,
+        [viewProject.id]: data.notes || [],
+      }));
+      window.dispatchEvent(new Event('archemist_hr_notes_updated'));
+      studioToast.info('HR Note Deleted', 'Removed from synced project notes.');
+    } catch (err: any) {
+      studioToast.error('Delete Failed', err?.message || 'Unable to delete HR note');
+    }
+  };
+
+  const handlePostCeoComment = async (noteId: string) => {
+    const commentText = (ceoCommentDrafts[noteId] || '').trim();
+    if (!viewProject?.id || !commentText || !isCeoOrExec) return;
+    setSavingCommentNoteId(noteId);
+    try {
+      const res = await fetch('/api/hr/project-notes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'add_comment',
+          projectId: viewProject.id,
+          projectName: viewProject.project_name,
+          noteId,
+          content: commentText,
+          userId: user?.id,
+          userEmail: user?.email,
+          userName: user?.full_name || user?.email,
+          userDepartment: user?.department,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Failed to add comment');
+
+      setHrNotesByProject((prev) => ({
+        ...prev,
+        [viewProject.id]: data.notes || [],
+      }));
+      setCeoCommentDrafts((prev) => ({ ...prev, [noteId]: '' }));
+      window.dispatchEvent(new Event('archemist_hr_notes_updated'));
+      studioToast.success('Comment Posted', 'Comment synced with HR notes.');
+    } catch (err: any) {
+      studioToast.error('Comment Failed', err?.message || 'Unable to add comment');
+    } finally {
+      setSavingCommentNoteId(null);
+    }
+  };
 
   // Fetch notes when inspecting a project in the viewable drawer
   useEffect(() => {
@@ -339,15 +528,21 @@ export default function HrCommissionSheet() {
         const term = termRaw.trim();
         if (!term || term === '__ALL__') continue;
 
-        if (colKey === 'team_value') {
+        if (colKey === 'hr_notes') {
+          const pNotes = hrNotesByProject[item.id] || [];
+          const haystack = pNotes
+            .map((n) => `${n.content} ${(n.comments || []).map((c) => c.content).join(' ')}`)
+            .join(' ')
+            .toLowerCase();
+          if (!haystack.includes(term.toLowerCase())) return false;
+        } else if (colKey === 'team_value') {
           const members = parseTeamMembers(item.team);
           if (!members.some((m) => m.toLowerCase() === term.toLowerCase())) {
             return false;
           }
         } else if (
           colKey === 'company_name' ||
-          colKey === 'project_name' ||
-          colKey === 'referred_by'
+          colKey === 'project_name'
         ) {
           const val = String((item as any)[colKey] || '').toLowerCase();
           if (!val.includes(term.toLowerCase())) return false;
@@ -360,9 +555,12 @@ export default function HrCommissionSheet() {
       }
       return true;
     });
-  }, [rows, columnFilters, customFieldValues]);
+  }, [rows, columnFilters, customFieldValues, hrNotesByProject]);
 
-  const getSortWeightOrValue = (columnId: string, val: any): number | string => {
+  const getSortWeightOrValue = (columnId: string, val: any, rowId?: string): number | string => {
+    if (columnId === 'hr_notes' && rowId) {
+      return (hrNotesByProject[rowId] || []).length;
+    }
     if (val === undefined || val === null) return '';
     const str = String(val).trim();
     if (!str) return '';
@@ -371,7 +569,7 @@ export default function HrCommissionSheet() {
     if (columnId === 'probability') return PROBABILITY_WEIGHTS[lower] ?? 1;
     if (columnId === 'status') return STATUS_WEIGHTS[lower] ?? 1;
     if (columnId === 'typology') return TYPOLOGY_WEIGHTS[lower] ?? 1;
-    if (columnId === 'ticket_size' || columnId === 'team_value') {
+    if (columnId === 'team_value') {
       return isNaN(Number(str)) ? 0 : Number(str);
     }
     if (columnId === 'created_at') return new Date(str).getTime() || 0;
@@ -394,6 +592,13 @@ export default function HrCommissionSheet() {
         const rawA = (a as any)[colId] ?? customFieldValues[`${a.id}_${colId}`];
         const rawB = (b as any)[colId] ?? customFieldValues[`${b.id}_${colId}`];
 
+        if (colId === 'hr_notes') {
+          const cntA = (hrNotesByProject[a.id] || []).length;
+          const cntB = (hrNotesByProject[b.id] || []).length;
+          if (cntA !== cntB) return rule.direction === 'desc' ? cntB - cntA : cntA - cntB;
+          continue;
+        }
+
         const isEmptyA = rawA === undefined || rawA === null || String(rawA).trim() === '';
         const isEmptyB = rawB === undefined || rawB === null || String(rawB).trim() === '';
 
@@ -401,8 +606,8 @@ export default function HrCommissionSheet() {
         if (!isEmptyA && isEmptyB) return -1;
         if (isEmptyA && isEmptyB) continue;
 
-        const valA = getSortWeightOrValue(colId, rawA);
-        const valB = getSortWeightOrValue(colId, rawB);
+        const valA = getSortWeightOrValue(colId, rawA, a.id);
+        const valB = getSortWeightOrValue(colId, rawB, b.id);
 
         if (typeof valA === 'number' && typeof valB === 'number') {
           if (valA !== valB) return rule.direction === 'desc' ? valB - valA : valA - valB;
@@ -416,7 +621,7 @@ export default function HrCommissionSheet() {
       }
       return 0;
     });
-  }, [filteredRows, sortRules, customFieldValues]);
+  }, [filteredRows, sortRules, customFieldValues, hrNotesByProject]);
 
   const handleToggleSort = (colId: string) => {
     setSortRules((prev) => {
@@ -565,9 +770,6 @@ export default function HrCommissionSheet() {
           </button>
         );
 
-      case 'referred_by':
-        return <span className="text-[#355E58] truncate block">{row.referred_by || '—'}</span>;
-
       case 'probability':
         return (
           <span
@@ -612,12 +814,36 @@ export default function HrCommissionSheet() {
           </span>
         );
 
-      case 'ticket_size':
+      case 'hr_notes': {
+        const pNotes = hrNotesByProject[row.id] || [];
+        const latest = pNotes[0];
+        const totalComments = pNotes.reduce((acc, n) => acc + (n.comments?.length || 0), 0);
         return (
-          <span className="font-mono font-semibold text-[#053229] block text-right">
-            {isTicketSizeHidden ? '••••••••' : row.ticket_size ? formatINR(row.ticket_size) : '—'}
-          </span>
+          <button
+            type="button"
+            onClick={() => setViewProject(row)}
+            className="w-full text-left group/hrnote flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border border-[#A78D78]/25 bg-[#FAF8F5]/80 hover:bg-emerald-50/70 hover:border-emerald-600/40 transition-colors cursor-pointer"
+            title="Click to view or manage synced HR Notes"
+          >
+            {latest ? (
+              <div className="min-w-0 flex-1">
+                <p className="text-[11px] font-medium text-[#053229] truncate">
+                  {latest.content}
+                </p>
+                <span className="text-[9px] font-mono text-[#355E58] block">
+                  {pNotes.length} {pNotes.length === 1 ? 'note' : 'notes'}
+                  {totalComments > 0 ? ` · ${totalComments} CEO ${totalComments === 1 ? 'reply' : 'replies'}` : ''}
+                </span>
+              </div>
+            ) : (
+              <span className="text-[11px] font-mono text-[#355E58]/70 group-hover/hrnote:text-[#053229]">
+                {isHrUser ? '+ Add HR note' : 'No HR notes'}
+              </span>
+            )}
+            <MessageSquare className="w-3.5 h-3.5 shrink-0 text-[#355E58] group-hover/hrnote:text-emerald-700" />
+          </button>
         );
+      }
 
       case 'project_owner':
         return (
@@ -726,24 +952,6 @@ export default function HrCommissionSheet() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setIsTicketSizeHidden((p) => !p)}
-              className="px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border border-[#A78D78]/30 bg-white dark:bg-white/10 text-[#053229] dark:text-[#E1D4C2] hover:bg-[#FAF8F5] cursor-pointer skeuo-btn"
-            >
-              {isTicketSizeHidden ? (
-                <>
-                  <Eye className="w-3.5 h-3.5 text-[#10b981]" />
-                  <span>Show Ticket Size</span>
-                </>
-              ) : (
-                <>
-                  <EyeOff className="w-3.5 h-3.5 text-[#A78D78]" />
-                  <span>Hide Ticket Size</span>
-                </>
-              )}
-            </button>
-
             <button
               type="button"
               onClick={() => setIsColumnLocked((p) => !p)}
@@ -1075,7 +1283,7 @@ export default function HrCommissionSheet() {
                   </div>
                   <p className="text-xs text-[#355E58] dark:text-[#BCDDDC]/80 mt-0.5 flex items-center gap-1">
                     <Building2 className="w-3 h-3" />
-                    {viewProject.company_name || viewProject.referred_by || 'Client Commission'}
+                    {viewProject.company_name || 'Client Commission'}
                   </p>
                 </div>
               </div>
@@ -1090,13 +1298,7 @@ export default function HrCommissionSheet() {
             </div>
 
             <div className="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
-              <div className="grid grid-cols-3 gap-3">
-                <div className="p-3 rounded-2xl skeuo-well">
-                  <span className="text-[10px] font-mono uppercase text-[#355E58] block">Value</span>
-                  <div className="text-sm font-black font-mono text-[#053229] dark:text-white mt-0.5">
-                    {isTicketSizeHidden ? '••••••••' : formatINR(viewProject.ticket_size)}
-                  </div>
-                </div>
+              <div className="grid grid-cols-2 gap-3">
                 <div className="p-3 rounded-2xl skeuo-well">
                   <span className="text-[10px] font-mono uppercase text-[#355E58] block">Priority</span>
                   <div className="text-xs font-extrabold text-[#053229] dark:text-white mt-1">
@@ -1132,6 +1334,201 @@ export default function HrCommissionSheet() {
                     {viewProject.team || '—'}
                   </strong>
                 </div>
+              </div>
+
+              {/* HR NOTES SECTION (HR-ONLY AUTHORING, SYNCED WITH CEO DASHBOARD) */}
+              <div className="p-4 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-700/20 space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-[#0f6b43] dark:text-[#10b981]" />
+                    <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#053229] dark:text-emerald-200">
+                      HR Notes ({(hrNotesByProject[viewProject.id] || []).length})
+                    </span>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-bold bg-[#053229] text-[#E1D4C2]">
+                    Synced with CEO Dashboard
+                  </span>
+                </div>
+
+                {isHrUser ? (
+                  <form onSubmit={handleAddHrNote} className="space-y-2">
+                    <textarea
+                      value={hrNoteDraft}
+                      onChange={(e) => setHrNoteDraft(e.target.value)}
+                      rows={2}
+                      placeholder="Add HR note for this project (synced to CEO Dashboard popup)..."
+                      className="w-full rounded-xl bg-white dark:bg-slate-900 border border-[#053229]/20 px-3 py-2 text-xs text-[#053229] dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#053229]/20 resize-none"
+                    />
+                    <div className="flex justify-end">
+                      <button
+                        type="submit"
+                        disabled={savingHrNote || !hrNoteDraft.trim()}
+                        className="px-3 py-1.5 rounded-xl bg-[#053229] text-[#E1D4C2] text-[11px] font-bold hover:bg-[#053229]/90 disabled:opacity-40 cursor-pointer flex items-center gap-1.5"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        {savingHrNote ? 'Syncing...' : 'Add HR Note'}
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <div className="flex items-center gap-1.5 text-[10px] font-mono text-[#355E58] bg-white/70 dark:bg-white/5 px-2.5 py-1.5 rounded-xl border border-[#A78D78]/20">
+                    <Lock className="w-3 h-3 shrink-0" />
+                    <span>HR Notes authoring is restricted to HR team members.</span>
+                  </div>
+                )}
+
+                {(hrNotesByProject[viewProject.id] || []).length === 0 ? (
+                  <div className="py-4 text-center text-slate-400 border border-dashed border-[#053229]/20 rounded-xl bg-white/40 dark:bg-white/5">
+                    No HR notes recorded yet for this project.
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {(hrNotesByProject[viewProject.id] || []).map((hrNote) => {
+                      const isEditing = editingHrNoteId === hrNote.id;
+                      const comments = hrNote.comments || [];
+                      const draftComment = ceoCommentDrafts[hrNote.id] || '';
+                      const isPostingComment = savingCommentNoteId === hrNote.id;
+
+                      return (
+                        <div
+                          key={hrNote.id}
+                          className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-[#053229]/15 space-y-2 shadow-2xs"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <strong className="text-xs text-[#053229] dark:text-white">
+                                {hrNote.author_name}
+                              </strong>
+                              <span className="text-[10px] font-mono text-slate-400">
+                                {formatISTTime(hrNote.updated_at || hrNote.created_at, false)}
+                                {hrNote.updated_at && hrNote.updated_at !== hrNote.created_at ? ' (edited)' : ''}
+                              </span>
+                            </div>
+
+                            {isHrUser && !isEditing && (
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingHrNoteId(hrNote.id);
+                                    setEditingHrNoteText(hrNote.content);
+                                  }}
+                                  className="p-1 rounded hover:bg-emerald-50 text-slate-500 hover:text-[#053229] cursor-pointer"
+                                  title="Edit HR note"
+                                >
+                                  <Edit2 className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteHrNote(hrNote.id)}
+                                  className="p-1 rounded hover:bg-red-50 text-slate-500 hover:text-red-600 cursor-pointer"
+                                  title="Delete HR note"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+
+                          {isEditing ? (
+                            <div className="space-y-1.5">
+                              <textarea
+                                value={editingHrNoteText}
+                                onChange={(e) => setEditingHrNoteText(e.target.value)}
+                                rows={2}
+                                className="w-full rounded-lg bg-[#FAF8F5] dark:bg-slate-950 border border-[#053229]/30 px-2.5 py-1.5 text-xs text-[#053229] dark:text-white focus:outline-none"
+                              />
+                              <div className="flex items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingHrNoteId(null);
+                                    setEditingHrNoteText('');
+                                  }}
+                                  className="px-2 py-1 rounded text-[10px] font-bold text-slate-500 hover:bg-slate-100 cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={savingHrNote || !editingHrNoteText.trim()}
+                                  onClick={() => handleSaveEditHrNote(hrNote.id)}
+                                  className="px-2.5 py-1 rounded bg-[#053229] text-[#E1D4C2] text-[10px] font-bold hover:bg-[#053229]/90 disabled:opacity-40 cursor-pointer flex items-center gap-1"
+                                >
+                                  <Check className="w-3 h-3" />
+                                  Save
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <p className="text-xs text-slate-700 dark:text-slate-200 whitespace-pre-wrap">
+                              {hrNote.content}
+                            </p>
+                          )}
+
+                          {comments.length > 0 && (
+                            <div className="pl-3 border-l-2 border-amber-400/70 space-y-1.5 pt-1">
+                              {comments.map((c) => (
+                                <div
+                                  key={c.id}
+                                  className="p-2 rounded-lg bg-amber-50/80 dark:bg-amber-950/20 border border-amber-200/70 text-[11px]"
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="font-bold text-amber-950 dark:text-amber-200 flex items-center gap-1">
+                                      <MessageSquare className="w-2.5 h-2.5 text-amber-600" />
+                                      {c.author_name}
+                                      <span className="text-[9px] font-mono uppercase px-1 rounded bg-amber-200/70 text-amber-900">
+                                        {c.author_role || 'CEO'}
+                                      </span>
+                                    </span>
+                                    <span className="text-[9px] font-mono text-slate-400">
+                                      {formatISTTime(c.created_at, false)}
+                                    </span>
+                                  </div>
+                                  <p className="text-slate-700 dark:text-slate-200 mt-0.5 whitespace-pre-wrap">
+                                    {c.content}
+                                  </p>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          {isCeoOrExec && (
+                            <div className="flex items-center gap-1.5 pt-1">
+                              <input
+                                type="text"
+                                value={draftComment}
+                                onChange={(e) =>
+                                  setCeoCommentDrafts((prev) => ({
+                                    ...prev,
+                                    [hrNote.id]: e.target.value,
+                                  }))
+                                }
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' && !e.shiftKey) {
+                                    e.preventDefault();
+                                    handlePostCeoComment(hrNote.id);
+                                  }
+                                }}
+                                placeholder="Reply / comment as CEO..."
+                                className="flex-1 rounded-lg bg-[#FAF8F5] dark:bg-slate-950 border border-[#A78D78]/30 px-2.5 py-1.5 text-[11px] text-[#053229] dark:text-white focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                disabled={isPostingComment || !draftComment.trim()}
+                                onClick={() => handlePostCeoComment(hrNote.id)}
+                                className="px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-bold disabled:opacity-40 cursor-pointer flex items-center gap-1 shrink-0"
+                              >
+                                <Send className="w-3 h-3" />
+                                {isPostingComment ? '...' : 'Reply'}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               <div className="space-y-2">

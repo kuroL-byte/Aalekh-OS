@@ -6,6 +6,26 @@ import type {
   ProjectMilestoneItem,
 } from '@/lib/projectMilestones';
 
+export interface HrNoteComment {
+  id: string;
+  author_id?: string | null;
+  author_name: string;
+  author_role: string;
+  content: string;
+  created_at: string;
+}
+
+export interface HrProjectNote {
+  id: string;
+  project_id: string;
+  content: string;
+  author_id?: string | null;
+  author_name: string;
+  created_at: string;
+  updated_at?: string;
+  comments: HrNoteComment[];
+}
+
 export interface ProjectExtendedDetails {
   id: string;
   project_name?: string;
@@ -19,6 +39,7 @@ export interface ProjectExtendedDetails {
   milestones?: ProjectMilestoneItem[];
   milestone_logs?: MilestoneActivityLog[];
   scheduled_meetings?: ProjectMeetingItem[];
+  hr_notes?: HrProjectNote[];
   permissions?: {
     can_edit_users?: string[];
     can_view_users?: string[];

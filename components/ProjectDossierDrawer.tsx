@@ -3,6 +3,9 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabaseClient';
+import { useAuth } from '@/context/AuthContext';
+import { isExecutiveRole } from '@/lib/projectAccess';
+import type { HrProjectNote } from '@/app/api/project-details/route';
 import { studioToast } from '@/lib/toast';
 import { formatISTTime } from '@/lib/shiftGovernance';
 import { dispatchCeoUpdate } from '@/lib/ceoNotifications';
@@ -29,6 +32,10 @@ import {
   FileText,
   Users,
   Trash2,
+  MessageSquare,
+  Edit2,
+  Lock,
+  Sparkles,
 } from 'lucide-react';
 
 export interface ProjectDossierData {
@@ -95,13 +102,27 @@ export default function ProjectDossierDrawer({
   project,
 }: ProjectDossierDrawerProps) {
   const router = useRouter();
+  const { user } = useAuth();
   const supabase = useMemo(() => createClient(), []);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const isHrUser = (user?.department || '').toLowerCase().trim() === 'hr';
+  const isCeoOrExec = isExecutiveRole(user?.department, user?.role_title, user?.designation);
 
   const [notes, setNotes] = useState<ProjectNoteItem[]>([]);
   const [loadingNotes, setLoadingNotes] = useState<boolean>(false);
   const [newNoteContent, setNewNoteContent] = useState<string>('');
   const [isSubmittingNote, setIsSubmittingNote] = useState<boolean>(false);
+
+  // Synced HR Notes & CEO Comments State
+  const [hrNotes, setHrNotes] = useState<HrProjectNote[]>([]);
+  const [loadingHrNotes, setLoadingHrNotes] = useState<boolean>(false);
+  const [hrNoteDraft, setHrNoteDraft] = useState<string>('');
+  const [savingHrNote, setSavingHrNote] = useState<boolean>(false);
+  const [editingHrNoteId, setEditingHrNoteId] = useState<string | null>(null);
+  const [editingHrNoteText, setEditingHrNoteText] = useState<string>('');
+  const [ceoCommentDrafts, setCeoCommentDrafts] = useState<Record<string, string>>({});
+  const [postingCommentId, setPostingCommentId] = useState<string | null>(null);
 
   // Highlight Theme State
   const [activeHighlightId, setActiveHighlightId] = useState<ProjectHighlightThemeId>('none');
@@ -213,7 +234,27 @@ export default function ProjectDossierDrawer({
     };
   }, [isOpen, supabase]);
 
-  // Load project notes
+  // Load project notes + synced HR Notes
+  const loadHrNotes = React.useCallback(async (projectId: string) => {
+    setLoadingHrNotes(true);
+    try {
+      const res = await fetch(
+        `/api/hr/project-notes?projectId=${encodeURIComponent(projectId)}`,
+        { cache: 'no-store' }
+      );
+      const json = await res.json();
+      if (json?.success && Array.isArray(json.notes)) {
+        setHrNotes(json.notes);
+      } else {
+        setHrNotes([]);
+      }
+    } catch {
+      setHrNotes([]);
+    } finally {
+      setLoadingHrNotes(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (!isOpen || !project?.id) return;
 
@@ -255,7 +296,152 @@ export default function ProjectDossierDrawer({
     }
 
     fetchNotes();
-  }, [isOpen, project, supabase]);
+    loadHrNotes(project.id);
+
+    const channel = supabase
+      .channel(`dossier_hr_notes_${project.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'project_notes',
+          filter: `project_id=eq.${project.id}`,
+        },
+        () => {
+          fetchNotes();
+          loadHrNotes(project.id);
+        }
+      )
+      .subscribe();
+
+    const onHrNotesSync = () => loadHrNotes(project.id);
+    window.addEventListener('archemist_hr_notes_updated', onHrNotesSync);
+
+    return () => {
+      supabase.removeChannel(channel);
+      window.removeEventListener('archemist_hr_notes_updated', onHrNotesSync);
+    };
+  }, [isOpen, project, supabase, loadHrNotes]);
+
+  const handleAddHrNote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!project?.id || !hrNoteDraft.trim() || !isHrUser) return;
+    setSavingHrNote(true);
+    try {
+      const res = await fetch('/api/hr/project-notes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'create_note',
+          projectId: project.id,
+          projectName: project.project_name,
+          content: hrNoteDraft.trim(),
+          userId: user?.id,
+          userEmail: user?.email,
+          userName: user?.full_name || user?.email,
+          userDepartment: user?.department,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Failed to post HR Note');
+
+      setHrNotes(data.notes || []);
+      setHrNoteDraft('');
+      window.dispatchEvent(new Event('archemist_hr_notes_updated'));
+      studioToast.success('HR Note Added', 'Synced with HR Commission Sheet & CEO Dashboard.');
+    } catch (err: any) {
+      studioToast.error('Save Failed', err?.message || 'Unable to add HR note');
+    } finally {
+      setSavingHrNote(false);
+    }
+  };
+
+  const handleSaveEditHrNote = async (noteId: string) => {
+    if (!project?.id || !editingHrNoteText.trim() || !isHrUser) return;
+    setSavingHrNote(true);
+    try {
+      const res = await fetch('/api/hr/project-notes', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          projectId: project.id,
+          noteId,
+          content: editingHrNoteText.trim(),
+          userId: user?.id,
+          userEmail: user?.email,
+          userName: user?.full_name || user?.email,
+          userDepartment: user?.department,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Failed to update HR note');
+      setHrNotes(data.notes || []);
+      setEditingHrNoteId(null);
+      setEditingHrNoteText('');
+      window.dispatchEvent(new Event('archemist_hr_notes_updated'));
+      studioToast.success('HR Note Updated', 'Changes synced to HR Sheet.');
+    } catch (err: any) {
+      studioToast.error('Update Failed', err?.message || 'Unable to update HR note');
+    } finally {
+      setSavingHrNote(false);
+    }
+  };
+
+  const handleDeleteHrNote = async (noteId: string) => {
+    if (!project?.id || !isHrUser) return;
+    try {
+      const qs = new URLSearchParams({
+        projectId: project.id,
+        noteId,
+        ...(user?.id ? { userId: user.id } : {}),
+        ...(user?.email ? { userEmail: user.email } : {}),
+        ...(user?.department ? { userDepartment: user.department } : {}),
+      });
+      const res = await fetch(`/api/hr/project-notes?${qs.toString()}`, { method: 'DELETE' });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Delete failed');
+      setHrNotes(data.notes || []);
+      window.dispatchEvent(new Event('archemist_hr_notes_updated'));
+      studioToast.info('HR Note Deleted', 'Removed from synced HR notes.');
+    } catch (err: any) {
+      studioToast.error('Delete Failed', err?.message || 'Unable to delete HR note');
+    }
+  };
+
+  const handlePostCeoComment = async (noteId: string) => {
+    const commentText = (ceoCommentDrafts[noteId] || '').trim();
+    if (!project?.id || !commentText || !isCeoOrExec) return;
+    setPostingCommentId(noteId);
+    try {
+      const res = await fetch('/api/hr/project-notes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'add_comment',
+          projectId: project.id,
+          projectName: project.project_name,
+          noteId,
+          content: commentText,
+          userId: user?.id,
+          userEmail: user?.email,
+          userName: user?.full_name || user?.email,
+          userDepartment: user?.department,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Failed to add comment');
+
+      setHrNotes(data.notes || []);
+      setCeoCommentDrafts((prev) => ({ ...prev, [noteId]: '' }));
+      window.dispatchEvent(new Event('archemist_hr_notes_updated'));
+      studioToast.success('Comment Synced', 'Your comment is visible on HR Viewable Sheet.');
+    } catch (err: any) {
+      studioToast.error('Comment Failed', err?.message || 'Unable to post comment');
+    } finally {
+      setPostingCommentId(null);
+    }
+  };
 
   // Reset transient inputs when switching project
   useEffect(() => {
@@ -858,6 +1044,227 @@ export default function ProjectDossierDrawer({
                 {project.location || 'Mumbai, MH'}
               </span>
             </div>
+          </div>
+
+          {/* SECTION 3.5: HR NOTES & EXECUTIVE FEEDBACK (SYNCED WITH HR SHEET) */}
+          <div className="p-4 rounded-2xl bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-200/80 dark:border-emerald-800/40 space-y-3">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+                <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-emerald-900 dark:text-emerald-200">
+                  HR Notes &amp; Executive Feedback
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-bold bg-emerald-700 text-white">
+                  Synced with HR Sheet
+                </span>
+                <span className="text-[10px] font-mono text-emerald-700 dark:text-emerald-300 font-bold">
+                  {hrNotes.length} {hrNotes.length === 1 ? 'Note' : 'Notes'}
+                </span>
+              </div>
+            </div>
+
+            {/* HR-only Note Composer */}
+            {isHrUser ? (
+              <form onSubmit={handleAddHrNote} className="space-y-2">
+                <textarea
+                  value={hrNoteDraft}
+                  onChange={(e) => setHrNoteDraft(e.target.value)}
+                  rows={2}
+                  placeholder="Write an HR project note (synced live with CEO Dashboard)..."
+                  className="w-full rounded-xl bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800/50 px-3 py-2 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600/30 resize-none"
+                />
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-mono text-emerald-700 dark:text-emerald-300">
+                    HR Author Access Active
+                  </span>
+                  <button
+                    type="submit"
+                    disabled={savingHrNote || !hrNoteDraft.trim()}
+                    className="px-3 py-1.5 rounded-lg bg-[#053229] text-[#E1D4C2] text-[11px] font-bold hover:bg-[#053229]/90 disabled:opacity-40 cursor-pointer flex items-center gap-1.5"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    {savingHrNote ? 'Syncing...' : 'Add HR Note'}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <div className="flex items-center justify-between text-[10px] font-mono text-emerald-800/80 dark:text-emerald-300/80 bg-white/70 dark:bg-slate-900/40 px-2.5 py-1.5 rounded-lg border border-emerald-200/60 dark:border-emerald-800/30">
+                <span className="flex items-center gap-1.5">
+                  <Lock className="w-3 h-3 text-emerald-700 dark:text-emerald-400" />
+                  Note creation/editing is restricted to HR.
+                </span>
+                {isCeoOrExec && (
+                  <span className="font-bold text-emerald-800 dark:text-emerald-300">
+                    CEO can comment below
+                  </span>
+                )}
+              </div>
+            )}
+
+            {/* Notes List */}
+            {loadingHrNotes ? (
+              <div className="py-4 text-center text-[11px] font-mono text-slate-500">
+                Syncing HR notes...
+              </div>
+            ) : hrNotes.length === 0 ? (
+              <div className="py-4 text-center text-[11px] text-slate-500 border border-dashed border-emerald-300/60 dark:border-emerald-800/40 rounded-xl bg-white/50 dark:bg-slate-900/20">
+                No HR notes recorded for this project yet.
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {hrNotes.map((note) => {
+                  const isEditing = editingHrNoteId === note.id;
+                  const comments = note.comments || [];
+                  const draftComment = ceoCommentDrafts[note.id] || '';
+                  const isPosting = postingCommentId === note.id;
+
+                  return (
+                    <div
+                      key={note.id}
+                      className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-emerald-200/70 dark:border-emerald-800/40 space-y-2 shadow-2xs"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/50 text-emerald-900 dark:text-emerald-200 text-[9px] font-mono font-bold uppercase">
+                            HR Note
+                          </span>
+                          <strong className="text-xs text-slate-900 dark:text-white">
+                            {note.author_name}
+                          </strong>
+                          <span className="text-[10px] font-mono text-slate-400">
+                            {formatISTTime(note.updated_at || note.created_at, false)}
+                            {note.updated_at && note.updated_at !== note.created_at ? ' (edited)' : ''}
+                          </span>
+                        </div>
+
+                        {isHrUser && !isEditing && (
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingHrNoteId(note.id);
+                                setEditingHrNoteText(note.content);
+                              }}
+                              className="p-1 rounded hover:bg-emerald-50 dark:hover:bg-emerald-900/40 text-slate-500 hover:text-emerald-700 cursor-pointer"
+                              title="Edit HR note"
+                            >
+                              <Edit2 className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteHrNote(note.id)}
+                              className="p-1 rounded hover:bg-red-50 dark:hover:bg-red-900/30 text-slate-500 hover:text-red-600 cursor-pointer"
+                              title="Delete HR note"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {isEditing ? (
+                        <div className="space-y-1.5">
+                          <textarea
+                            value={editingHrNoteText}
+                            onChange={(e) => setEditingHrNoteText(e.target.value)}
+                            rows={2}
+                            className="w-full rounded-lg bg-slate-50 dark:bg-slate-950 border border-emerald-300 dark:border-emerald-700 px-2.5 py-1.5 text-xs text-slate-900 dark:text-white focus:outline-none"
+                          />
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingHrNoteId(null);
+                                setEditingHrNoteText('');
+                              }}
+                              className="px-2 py-1 rounded text-[10px] font-bold text-slate-500 hover:bg-slate-100 cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              disabled={savingHrNote || !editingHrNoteText.trim()}
+                              onClick={() => handleSaveEditHrNote(note.id)}
+                              className="px-2.5 py-1 rounded bg-emerald-700 text-white text-[10px] font-bold hover:bg-emerald-800 disabled:opacity-40 cursor-pointer flex items-center gap-1"
+                            >
+                              <Check className="w-3 h-3" />
+                              Save
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="text-xs text-slate-700 dark:text-slate-200 whitespace-pre-wrap leading-relaxed">
+                          {note.content}
+                        </p>
+                      )}
+
+                      {/* Executive / CEO Comments Thread */}
+                      {comments.length > 0 && (
+                        <div className="pl-3 border-l-2 border-amber-400/70 space-y-1.5 pt-1">
+                          {comments.map((c) => (
+                            <div
+                              key={c.id}
+                              className="p-2 rounded-lg bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-800/30 text-[11px]"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-bold text-amber-950 dark:text-amber-200 flex items-center gap-1">
+                                  <MessageSquare className="w-2.5 h-2.5 text-amber-600" />
+                                  {c.author_name}
+                                  <span className="text-[9px] font-mono uppercase px-1 py-0.2 rounded bg-amber-200/70 dark:bg-amber-800/50 text-amber-900 dark:text-amber-200">
+                                    {c.author_role || 'CEO'}
+                                  </span>
+                                </span>
+                                <span className="text-[9px] font-mono text-slate-400">
+                                  {formatISTTime(c.created_at, false)}
+                                </span>
+                              </div>
+                              <p className="text-slate-700 dark:text-slate-200 mt-0.5 whitespace-pre-wrap">
+                                {c.content}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* CEO / Executive Comment Input */}
+                      {isCeoOrExec && (
+                        <div className="flex items-center gap-1.5 pt-1">
+                          <input
+                            type="text"
+                            value={draftComment}
+                            onChange={(e) =>
+                              setCeoCommentDrafts((prev) => ({
+                                ...prev,
+                                [note.id]: e.target.value,
+                              }))
+                            }
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && !e.shiftKey) {
+                                e.preventDefault();
+                                handlePostCeoComment(note.id);
+                              }
+                            }}
+                            placeholder="Add CEO comment on this HR note..."
+                            className="flex-1 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-[11px] text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-emerald-600"
+                          />
+                          <button
+                            type="button"
+                            disabled={isPosting || !draftComment.trim()}
+                            onClick={() => handlePostCeoComment(note.id)}
+                            className="px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-bold disabled:opacity-40 cursor-pointer flex items-center gap-1 shrink-0"
+                          >
+                            <Send className="w-3 h-3" />
+                            {isPosting ? '...' : 'Comment'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* SECTION 4: PROJECT NOTES, MEETINGS & TIMELINE */}
