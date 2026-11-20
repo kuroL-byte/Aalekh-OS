@@ -721,14 +721,14 @@ export default function EmployeeDossierModal({
                 )}
               </div>
 
-              {/* 1-Hour Re-Login Governance Notice */}
+              {/* First Login / Last Logout & 3.5h Gap Governance Notice */}
               <div className="p-3 bg-white border border-[#A78D78]/25 rounded-2xl text-[11px] font-mono text-[#355E58] space-y-1">
                 <div className="flex items-center gap-1.5 font-bold text-[#053229]">
                   <Shield className="w-3.5 h-3.5 text-[#72B0AB]" />
-                  <span>HR Shift Governance &amp; Tab-Close Auto Logout</span>
+                  <span>First Login Check-In &bull; Last Logout Check-Out</span>
                 </div>
                 <p className="leading-relaxed text-[#A78D78]">
-                  Closing the browser tab immediately triggers a <code className="bg-zinc-100 px-1 py-0.2 rounded text-zinc-800">TAB_CLOSED</code> beacon and logs out the session. If the employee re-logs in within 1 hour (&le; 60 mins), the active shift session resumes; if unreturned past 60 mins between 02:00 PM and 06:30 PM, the departure locks as a Half-Day.
+                  First login stamps Check-In and the final <code className="bg-zinc-100 px-1 py-0.2 rounded text-zinc-800">LOGOUT</code> / <code className="bg-zinc-100 px-1 py-0.2 rounded text-zinc-800">TAB_CLOSED</code> stamps Check-Out. Half-Day (HD) applies only if logged out in between for more than 3.5 hours (&gt; 210 mins).
                 </p>
               </div>
 

@@ -1886,14 +1886,14 @@ export default function MemberAttendanceCalendar({
             </p>
           </div>
 
-          {/* Policy 3: 1-Hour Re-Login Window */}
+          {/* Policy 3: 3.5-Hour Mid-Day Logout Gap Rule */}
           <div className="p-3.5 rounded-xl bg-[#FAF8F5] border border-[#A78D78]/20 space-y-1">
             <span className="text-[10px] font-mono font-bold uppercase text-[#053229] block">
-              3. 1-Hour Re-Login Rule
+              3. First Login / Last Logout Rule
             </span>
-            <div className="font-bold text-sky-800 text-sm font-mono">&le; 60 Mins Grace</div>
+            <div className="font-bold text-sky-800 text-sm font-mono">&le; 3.5 Hours Gap</div>
             <p className="text-[11px] text-[#355E58] leading-tight">
-              If a tab closes or user logs out, re-logging in within 1 hour resumes the active shift. Unreturned departures between 2:00 PM &amp; 6:30 PM lock as Half-Day (H).
+              First login sets check-in and last logout updates check-out. Half-Day (HD) applies only if logged out in between for more than 3.5 hours (&gt; 210 mins).
             </p>
           </div>
 

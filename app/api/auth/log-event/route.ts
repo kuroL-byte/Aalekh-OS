@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { readCloudJson, writeCloudJson } from '@/lib/cloudStorage';
-import { getISTNow, evaluateShiftClockIn, evaluateShiftClockOut } from '@/lib/shiftGovernance';
+import {
+  getISTNow,
+  evaluateShiftClockIn,
+  evaluateShiftClockOut,
+  evaluateMiddayLogoutGap,
+} from '@/lib/shiftGovernance';
 
 const getSupabaseAdmin = () => {
   return createClient(
@@ -158,43 +163,63 @@ export async function POST(req: NextRequest) {
     const nowIso = new Date().toISOString();
     const compositeKey = `${user_id}_${todayStr}`;
 
-    // Read attendance store from cloud/local storage
+    // Read attendance store from cloud/local storage + fallback to Supabase DB row
     const attendanceLedger = await readCloudJson<Record<string, any>>(ATTENDANCE_FILE, {});
-    const existingRec = attendanceLedger[compositeKey];
+    let existingRec = attendanceLedger[compositeKey];
+
+    if (!existingRec) {
+      try {
+        const { data: dbExisting } = await supabaseAdmin
+          .from('attendance_records')
+          .select('*')
+          .eq('id', compositeKey)
+          .maybeSingle();
+        if (dbExisting) {
+          existingRec = {
+            ...dbExisting,
+            check_in: dbExisting.clock_in,
+            check_out: dbExisting.clock_out,
+            has_half_day_gap: String(dbExisting.status || '').toLowerCase() === 'half_day',
+          };
+        }
+      } catch {
+        // ignore fallback fetch error
+      }
+    }
 
     // =========================================================================
-    // 1. HANDLE LOGIN
+    // 1. HANDLE LOGIN (First Login = Check-In; Mid-Day Gap > 3.5h = Half Day)
     // =========================================================================
     if (event_type === 'LOGIN') {
       const clockInTime = ist.timeShortStr;
       const shiftEvaluation = evaluateShiftClockIn(clockInTime);
 
-      let recordStatus = shiftEvaluation.status; // 'PRESENT' or 'LATE'
+      let recordStatus: string = shiftEvaluation.status; // 'PRESENT' or 'LATE'
       let isLate = shiftEvaluation.isLate;
       let systemRemarks = shiftEvaluation.badgeLabel;
       let preservedClockIn = clockInTime;
+      let hasHalfDayGap = Boolean(
+        existingRec?.has_half_day_gap ||
+          String(existingRec?.status || '').toLowerCase() === 'half_day'
+      );
+      let maxLogoutGapMinutes = Number(existingRec?.max_logout_gap_minutes || 0);
 
       if (existingRec) {
-        // If user is re-logging in on the same day:
-        preservedClockIn = existingRec.check_in || clockInTime;
+        // First login always remains check-in for the day
+        preservedClockIn = existingRec.check_in || existingRec.clock_in || clockInTime;
         isLate = existingRec.is_late ?? isLate;
 
-        // Check if there was a previous logout
+        // Evaluate mid-day logout gap between previous logout and this re-login
         if (existingRec.last_logout_at) {
-          const lastLogoutTime = new Date(existingRec.last_logout_at).getTime();
-          const minutesElapsed = Math.round((Date.now() - lastLogoutTime) / (1000 * 60));
-
-          if (minutesElapsed <= 60) {
-            // Re-login within 1 hour: resume session
-            recordStatus = isLate ? 'LATE' : 'PRESENT';
-            systemRemarks = `Reconnected within 1 hour (${minutesElapsed}m away) - Active session resumed`;
-          } else {
-            // Re-login after more than 1 hour: previous clock out stays stamped at last_logout_at
-            systemRemarks = `Reconnected after ${minutesElapsed}m away (exceeded 1h grace) - Previous departure preserved`;
+          const gapEval = evaluateMiddayLogoutGap(existingRec.last_logout_at, Date.now());
+          maxLogoutGapMinutes = Math.max(maxLogoutGapMinutes, gapEval.gapMinutes);
+          if (gapEval.isHalfDayGap) {
+            hasHalfDayGap = true;
           }
-        } else {
-          recordStatus = isLate ? 'LATE' : 'PRESENT';
+          systemRemarks = gapEval.remarks;
         }
+
+        recordStatus = hasHalfDayGap ? 'HALF_DAY' : isLate ? 'LATE' : 'PRESENT';
       }
 
       const updatedRecord = {
@@ -205,11 +230,13 @@ export async function POST(req: NextRequest) {
         status: recordStatus.toLowerCase(),
         check_in: preservedClockIn,
         clock_in: preservedClockIn,
-        clock_out: null, // Active session
+        clock_out: null, // Active session in progress
         check_out: null,
         is_late: isLate,
+        has_half_day_gap: hasHalfDayGap,
+        max_logout_gap_minutes: maxLogoutGapMinutes,
         system_remarks: systemRemarks,
-        location: 'Studio',
+        location: existingRec?.location || 'Studio',
         last_seen_at: nowIso,
         updated_at: nowIso,
         updated_by: 'studio_os_auth',
@@ -256,14 +283,26 @@ export async function POST(req: NextRequest) {
     }
 
     // =========================================================================
-    // 2. HANDLE LOGOUT / TAB_CLOSED
+    // 2. HANDLE LOGOUT / TAB_CLOSED (Last Logout = Check-Out)
     // =========================================================================
     if (event_type === 'LOGOUT' || event_type === 'TAB_CLOSED') {
       const clockOutTime = ist.timeShortStr;
-      const shiftOutEval = evaluateShiftClockOut(clockOutTime);
+      const hadMiddayHalfDayGap = Boolean(
+        existingRec?.has_half_day_gap ||
+          String(existingRec?.status || '').toLowerCase() === 'half_day'
+      );
+      const shiftOutEval = evaluateShiftClockOut(clockOutTime, hadMiddayHalfDayGap);
 
-      const finalStatus = shiftOutEval.isHalfDay ? 'HALF_DAY' : (existingRec?.is_late ? 'LATE' : 'PRESENT');
-      const remarks = `Logged out at ${clockOutTime} (${event_type}) - ${shiftOutEval.remarks}`;
+      const finalStatus = shiftOutEval.isHalfDay
+        ? 'HALF_DAY'
+        : existingRec?.is_late
+        ? 'LATE'
+        : 'PRESENT';
+      const remarks = hadMiddayHalfDayGap
+        ? `Last logout at ${clockOutTime} (${event_type}) - Marked Half Day due to > 3.5h gap between sessions`
+        : `Last logout at ${clockOutTime} (${event_type}) - ${shiftOutEval.remarks}`;
+
+      const preservedIn = existingRec?.check_in || existingRec?.clock_in || clockOutTime;
 
       const updatedRecord = {
         ...(existingRec || {
@@ -271,14 +310,17 @@ export async function POST(req: NextRequest) {
           user_id,
           date: todayStr,
           work_date: todayStr,
-          check_in: '09:30 AM',
-          clock_in: '09:30 AM',
+          check_in: preservedIn,
+          clock_in: preservedIn,
         }),
+        check_in: preservedIn,
+        clock_in: preservedIn,
         check_out: clockOutTime,
         clock_out: clockOutTime,
         last_logout_at: nowIso,
         last_seen_at: nowIso,
         logout_reason: event_type,
+        has_half_day_gap: hadMiddayHalfDayGap,
         status: finalStatus.toLowerCase(),
         system_remarks: remarks,
         updated_at: nowIso,
@@ -295,7 +337,9 @@ export async function POST(req: NextRequest) {
             id: compositeKey,
             user_id,
             work_date: todayStr,
+            clock_in: preservedIn,
             clock_out: clockOutTime,
+            is_late: Boolean(existingRec?.is_late),
             last_logout_at: nowIso,
             last_seen_at: nowIso,
             logout_reason: event_type,

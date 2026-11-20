@@ -64,7 +64,7 @@ export interface DayAttendanceStatus {
   isSunday: boolean;
   checkIn: string;
   checkOut: string;
-  statusTag: 'PRESENT' | 'LATE' | 'PRESENT_WARN' | 'SITE' | 'LEAVE' | 'OFF' | 'ABSENT' | 'AWAITING' | 'FUTURE';
+  statusTag: 'PRESENT' | 'LATE' | 'HALF_DAY' | 'PRESENT_WARN' | 'SITE' | 'LEAVE' | 'OFF' | 'ABSENT' | 'AWAITING' | 'FUTURE';
   statusLabel: string;
   statusColor: string;
   badgeBg: string;
@@ -306,16 +306,33 @@ export default function EmployeePersonalCalendar({
   }, [monthlyTasks]);
 
   const loginByDateMap = useMemo(() => {
-    const map = new Map<string, { in: string | null; out: string | null }>();
+    const map = new Map<
+      string,
+      { in: string | null; out: string | null; isHalfDayGap: boolean; lastLogoutMs: number | null }
+    >();
     loginHistory.forEach((evt) => {
       const d = new Date(evt.created_at);
+      const evtMs = d.getTime();
       const dateKey = new Intl.DateTimeFormat('en-CA', { timeZone: SHIFT_CONFIG.TIMEZONE }).format(d);
       const timeStr = formatISTTime(d, false);
-      const existing = map.get(dateKey) || { in: null, out: null };
+      const existing = map.get(dateKey) || {
+        in: null,
+        out: null,
+        isHalfDayGap: false,
+        lastLogoutMs: null,
+      };
       if (evt.event_type === 'LOGIN') {
-        if (!existing.in) existing.in = timeStr;
+        if (!existing.in) {
+          existing.in = timeStr;
+        } else if (existing.lastLogoutMs !== null) {
+          const gapMins = Math.round((evtMs - existing.lastLogoutMs) / (1000 * 60));
+          if (gapMins > SHIFT_CONFIG.MAX_MIDDAY_LOGOUT_MINUTES) {
+            existing.isHalfDayGap = true;
+          }
+        }
       } else if (evt.event_type === 'LOGOUT' || evt.event_type === 'TAB_CLOSED') {
         existing.out = timeStr;
+        existing.lastLogoutMs = evtMs;
       }
       map.set(dateKey, existing);
     });
@@ -350,6 +367,9 @@ export default function EmployeePersonalCalendar({
 
       const lateEval = effectiveIn ? evaluateShiftClockIn(effectiveIn) : { isLate: false, minutesLate: 0 };
       const isLate = dbRecord?.is_late ?? lateEval.isLate;
+      const isHalfDayFromGap =
+        String(dbRecord?.status || '').toLowerCase() === 'half_day' ||
+        Boolean(loginRecord?.isHalfDayGap);
 
       if (isSunday) {
         return {
@@ -434,22 +454,40 @@ export default function EmployeePersonalCalendar({
           isSunday: false,
           checkIn: effectiveIn,
           checkOut: effectiveOut || (currentOnline ? 'In Progress' : '06:30 PM'),
-          statusTag: isLate ? 'LATE' : todayTasksMissing ? 'PRESENT_WARN' : 'PRESENT',
-          statusLabel: isLate
+          statusTag: isHalfDayFromGap
+            ? 'HALF_DAY'
+            : isLate
+            ? 'LATE'
+            : todayTasksMissing
+            ? 'PRESENT_WARN'
+            : 'PRESENT',
+          statusLabel: isHalfDayFromGap
+            ? 'Half Day (>3.5h Gap)'
+            : isLate
             ? `Late In (+${lateEval.minutesLate || 15}m)`
             : todayTasksMissing
             ? 'Present (Tasks Pending)'
             : 'Present (Shift Active)',
-          statusColor: isLate || todayTasksMissing
+          statusColor: isHalfDayFromGap
+            ? 'bg-sky-500/15 text-sky-800 dark:text-sky-200 border-sky-400/35'
+            : isLate || todayTasksMissing
             ? 'bg-amber-500/15 text-amber-800 dark:text-amber-200 border-amber-400/35'
             : 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border-emerald-400/35',
-          badgeBg: isLate || todayTasksMissing ? 'bg-amber-500 text-white' : 'bg-[#10b981] text-white',
+          badgeBg: isHalfDayFromGap
+            ? 'bg-sky-500 text-white'
+            : isLate || todayTasksMissing
+            ? 'bg-amber-500 text-white'
+            : 'bg-[#10b981] text-white',
           tasksCount,
           tasksMissingWarning: todayTasksMissing,
           isOnlineNow: currentOnline,
           isLate,
           delegatedCoverage: covering || null,
-          notes: isLate ? 'Late arrival after 09:30 AM IST.' : 'Logged in on-time.',
+          notes: isHalfDayFromGap
+            ? 'Logged out for > 3.5 hours between sessions — Marked Half Day.'
+            : isLate
+            ? 'Late arrival after 09:30 AM IST.'
+            : 'Logged in on-time.',
         };
       }
 
@@ -509,18 +547,40 @@ export default function EmployeePersonalCalendar({
         isSunday: false,
         checkIn: effectiveIn,
         checkOut: effectiveOut || '06:30 PM',
-        statusTag: isLate ? 'LATE' : tasksMissing ? 'PRESENT_WARN' : 'PRESENT',
-        statusLabel: isLate ? 'Late In' : tasksMissing ? 'Present (Tasks Pending)' : 'Present',
-        statusColor: isLate || tasksMissing
+        statusTag: isHalfDayFromGap
+          ? 'HALF_DAY'
+          : isLate
+          ? 'LATE'
+          : tasksMissing
+          ? 'PRESENT_WARN'
+          : 'PRESENT',
+        statusLabel: isHalfDayFromGap
+          ? 'Half Day (>3.5h Gap)'
+          : isLate
+          ? 'Late In'
+          : tasksMissing
+          ? 'Present (Tasks Pending)'
+          : 'Present',
+        statusColor: isHalfDayFromGap
+          ? 'bg-sky-500/15 text-sky-800 dark:text-sky-200 border-sky-400/35'
+          : isLate || tasksMissing
           ? 'bg-amber-500/15 text-amber-800 dark:text-amber-200 border-amber-400/35'
           : 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border-emerald-400/35',
-        badgeBg: isLate || tasksMissing ? 'bg-amber-500 text-white' : 'bg-[#10b981] text-white',
+        badgeBg: isHalfDayFromGap
+          ? 'bg-sky-500 text-white'
+          : isLate || tasksMissing
+          ? 'bg-amber-500 text-white'
+          : 'bg-[#10b981] text-white',
         tasksCount,
         tasksMissingWarning: tasksMissing,
         isOnlineNow: false,
         isLate,
         delegatedCoverage: covering || null,
-        notes: isLate ? 'Arrived after 09:30 AM IST.' : 'Present (On-Time).',
+        notes: isHalfDayFromGap
+          ? 'Logged out for > 3.5 hours between sessions — Marked Half Day.'
+          : isLate
+          ? 'Arrived after 09:30 AM IST.'
+          : 'Present (On-Time).',
       };
     },
     [todayStr, delegatedCoverages, approvedLeaves, dbAttendanceRecords, loginByDateMap, tasksByDateMap, isUserOnline]
@@ -564,8 +624,14 @@ export default function EmployeePersonalCalendar({
       const st = resolveDayByDateStr(ds);
       if (st.isPast || st.isToday) {
         if (!st.isSunday && st.statusTag !== 'LEAVE') totalWorkdaysPassed++;
-        if (st.statusTag === 'PRESENT' || st.statusTag === 'PRESENT_WARN' || st.statusTag === 'LATE') {
+        if (
+          st.statusTag === 'PRESENT' ||
+          st.statusTag === 'PRESENT_WARN' ||
+          st.statusTag === 'LATE'
+        ) {
           presentCount++;
+        } else if (st.statusTag === 'HALF_DAY') {
+          presentCount += 0.5;
         }
         if (st.isLate) lateCount++;
       }
@@ -584,6 +650,7 @@ export default function EmployeePersonalCalendar({
         st.statusTag === 'PRESENT' ||
         st.statusTag === 'PRESENT_WARN' ||
         st.statusTag === 'LATE' ||
+        st.statusTag === 'HALF_DAY' ||
         st.statusTag === 'LEAVE'
           ? 1
           : 0;
@@ -1223,7 +1290,7 @@ export default function EmployeePersonalCalendar({
       <div className="p-3 rounded-2xl glass-card flex items-start gap-2.5 text-xs text-slate-600 dark:text-slate-300">
         <Sparkles className="w-4 h-4 text-[#38bdf8] shrink-0 mt-0.5" />
         <div>
-          <strong>Official Shift Window: 09:30 AM – 06:30 PM IST (9h 0m).</strong> Late check-ins past 09:30:00 AM IST trigger an Amber Late remark. Re-opening the workspace within 60 minutes preserves session continuity.
+          <strong>First Login = Check-In &bull; Last Logout = Check-Out.</strong> Only if you log out in between sessions for more than <strong>3.5 hours (&gt; 210 mins)</strong> is the workday marked Half Day.
         </div>
       </div>
     </div>

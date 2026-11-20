@@ -6,8 +6,9 @@
  * - Official Shift End:   06:30:00 PM IST (1110 minutes)
  * - Workday Span:         9 hours (540 minutes)
  * - Late Threshold:       Arrival after 09:30:00 AM IST
- * - Half-Day Departure:   Departure between 02:00:00 PM (840m) and 06:30:00 PM (1110m)
- * - Re-Login Window:      60 minutes buffer after logout/tab-close
+ * - First Login:          Always sets the workday Check-In timestamp
+ * - Last Logout:          Always updates the workday Check-Out timestamp
+ * - Mid-Day Half-Day Rule: Only if a user logs out in between sessions for MORE than 3.5 hours (> 210 mins)
  */
 
 export const SHIFT_CONFIG = {
@@ -22,7 +23,8 @@ export const SHIFT_CONFIG = {
   TOTAL_SHIFT_MINUTES: 540, // 9 hours
   HALF_DAY_START_MINUTES: 14 * 60, // 2:00 PM = 840 mins
   HALF_DAY_END_MINUTES: 18 * 60 + 30, // 6:30 PM = 1110 mins
-  RELOGIN_GRACE_MINUTES: 60, // 1 hour buffer
+  MAX_MIDDAY_LOGOUT_MINUTES: 210, // 3.5 hours = 210 minutes
+  RELOGIN_GRACE_MINUTES: 210, // 3.5 hours buffer between logout and re-login
   TIMEZONE: 'Asia/Kolkata',
 };
 
@@ -172,12 +174,51 @@ export function evaluateShiftClockIn(clockInTimeString: string): {
 }
 
 /**
- * Evaluates a clock-out / logout timestamp against the shift end (06:30 PM)
- * and the Half-Day window (02:00 PM - 06:30 PM).
+ * Evaluates whether an offline logout-to-relogin gap in between sessions exceeds 3.5 hours (210 minutes).
+ */
+export function evaluateMiddayLogoutGap(
+  logoutTimestampMs: number | string,
+  reloginTimestampMs: number | string = Date.now()
+): {
+  gapMinutes: number;
+  isHalfDayGap: boolean;
+  remarks: string;
+} {
+  const outMs =
+    typeof logoutTimestampMs === 'number'
+      ? logoutTimestampMs
+      : new Date(logoutTimestampMs).getTime();
+  const inMs =
+    typeof reloginTimestampMs === 'number'
+      ? reloginTimestampMs
+      : new Date(reloginTimestampMs).getTime();
+
+  if (!Number.isFinite(outMs) || !Number.isFinite(inMs) || inMs <= outMs) {
+    return { gapMinutes: 0, isHalfDayGap: false, remarks: 'Session resumed' };
+  }
+
+  const gapMinutes = Math.round((inMs - outMs) / (1000 * 60));
+  const isHalfDayGap = gapMinutes > SHIFT_CONFIG.MAX_MIDDAY_LOGOUT_MINUTES;
+  const hrs = Math.floor(gapMinutes / 60);
+  const mins = gapMinutes % 60;
+  const durationLabel = hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
+
+  return {
+    gapMinutes,
+    isHalfDayGap,
+    remarks: isHalfDayGap
+      ? `Logged out for ${durationLabel} (> 3.5h) between sessions - Converted to Half Day (HD)`
+      : `Re-logged in after ${durationLabel} (<= 3.5h) - First check-in preserved`,
+  };
+}
+
+/**
+ * Evaluates a clock-out / last-logout timestamp.
+ * Half-Day is triggered ONLY if the employee had a mid-day logout gap exceeding 3.5 hours (> 210 mins).
  */
 export function evaluateShiftClockOut(
   clockOutTimeString: string,
-  reloggedInWithinOneHour: boolean = false
+  hasExceededMiddayGap: boolean = false
 ): {
   isHalfDay: boolean;
   isEarlyDeparture: boolean;
@@ -185,10 +226,19 @@ export function evaluateShiftClockOut(
   remarks: string;
 } {
   try {
+    if (hasExceededMiddayGap) {
+      return {
+        isHalfDay: true,
+        isEarlyDeparture: true,
+        status: 'HALF_DAY',
+        remarks: `Logged out for more than 3.5 hours between sessions - Converted to Half Day (HD)`,
+      };
+    }
+
     const regex = /(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)/i;
     const match = clockOutTimeString.match(regex);
     if (!match) {
-      return { isHalfDay: false, isEarlyDeparture: false, status: 'PRESENT', remarks: 'Normal departure' };
+      return { isHalfDay: false, isEarlyDeparture: false, status: 'PRESENT', remarks: 'Last logout recorded' };
     }
 
     let h = parseInt(match[1], 10);
@@ -200,40 +250,14 @@ export function evaluateShiftClockOut(
 
     const totalMins = h * 60 + m;
 
-    // If logout is between 2:00 PM and 6:30 PM and user did NOT return within 1 hour:
-    if (
-      totalMins >= SHIFT_CONFIG.HALF_DAY_START_MINUTES &&
-      totalMins < SHIFT_CONFIG.HALF_DAY_END_MINUTES &&
-      !reloggedInWithinOneHour
-    ) {
-      return {
-        isHalfDay: true,
-        isEarlyDeparture: true,
-        status: 'HALF_DAY',
-        remarks: `Logged out between 02:00 PM and 06:30 PM without re-login within 1 hour - Converted to Half Day (H)`,
-      };
-    }
-
-    // Departure before 2:00 PM
-    if (totalMins < SHIFT_CONFIG.HALF_DAY_START_MINUTES && !reloggedInWithinOneHour) {
-      return {
-        isHalfDay: true,
-        isEarlyDeparture: true,
-        status: 'HALF_DAY',
-        remarks: `Departed before 02:00 PM - Converted to Half Day (H)`,
-      };
-    }
-
     return {
       isHalfDay: false,
       isEarlyDeparture: totalMins < SHIFT_CONFIG.END_MINUTES,
       status: 'PRESENT',
-      remarks: totalMins < SHIFT_CONFIG.END_MINUTES
-        ? `Early exit before 06:30 PM`
-        : `Completed full shift (${clockOutTimeString})`,
+      remarks: `Last logout stamped at ${clockOutTimeString}`,
     };
   } catch {
-    return { isHalfDay: false, isEarlyDeparture: false, status: 'PRESENT', remarks: 'Normal departure' };
+    return { isHalfDay: false, isEarlyDeparture: false, status: 'PRESENT', remarks: 'Last logout recorded' };
   }
 }
 
