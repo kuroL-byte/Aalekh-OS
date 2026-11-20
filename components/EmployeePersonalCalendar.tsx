@@ -18,6 +18,11 @@ import {
   Send,
   Briefcase,
   CheckCircle2,
+  Circle,
+  ExternalLink,
+  RefreshCw,
+  Check,
+  Loader2,
 } from 'lucide-react';
 import { extractDelegationInfo, getCleanReason } from '@/lib/delegationUtils';
 import type { DailyTask } from '@/app/api/tasks/daily/route';
@@ -31,14 +36,21 @@ import {
   SHIFT_CONFIG,
 } from '@/lib/shiftGovernance';
 import {
-  CalendarIcsEventInput,
   MonthYearSelector,
   ThisWeekWorkloadChart,
+  buildGoogleCalendarUrl,
   formatShortDayHeader,
   getMondayWeekDates,
   shiftYmd,
-  syncCalendarIcs,
 } from '@/components/calendar/CalendarWorkspacePrimitives';
+import GoogleCalendarSyncModal, {
+  GoogleSyncEventItem,
+} from '@/components/calendar/GoogleCalendarSyncModal';
+import MentionSuggestionPopover, {
+  MentionProfileOption,
+  getActiveMentionToken,
+  insertMentionIntoText,
+} from '@/components/MentionSuggestionPopover';
 
 export interface DelegatedCoverageItem {
   leaveId: string;
@@ -76,7 +88,7 @@ export interface DayAttendanceStatus {
   notes?: string;
 }
 
-type PersonalFilterMode = 'all' | 'attendance' | 'leaves' | 'milestones' | 'meetings';
+type PersonalFilterMode = 'all' | 'attendance' | 'tasks' | 'leaves' | 'milestones' | 'meetings';
 type PersonalViewMode = 'month' | 'week' | 'list';
 
 interface EmployeePersonalCalendarProps {
@@ -134,6 +146,17 @@ export default function EmployeePersonalCalendar({
   const [quickTitle, setQuickTitle] = useState('');
   const [quickPriority, setQuickPriority] = useState<'Normal' | 'High' | 'Urgent'>('Normal');
   const [quickSaving, setQuickSaving] = useState(false);
+  const [togglingTaskId, setTogglingTaskId] = useState<string | null>(null);
+  const [teamProfiles, setTeamProfiles] = useState<MentionProfileOption[]>([]);
+  const [quickMentionToken, setQuickMentionToken] = useState<{
+    start: number;
+    end: number;
+    query: string;
+  } | null>(null);
+  const quickTaskInputRef = React.useRef<HTMLInputElement>(null);
+  const [isSyncModalOpen, setIsSyncModalOpen] = useState(false);
+  const [isSynced, setIsSynced] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
 
   const year = currentDate.getFullYear();
   const month = currentDate.getMonth();
@@ -148,7 +171,7 @@ export default function EmployeePersonalCalendar({
     if (!user?.id) return;
     setLoading(true);
     try {
-      const [attRes, authRes, sessionRes, myLeavesRes, allLeavesRes, tasksRes, detailsRes] =
+      const [attRes, authRes, sessionRes, myLeavesRes, allLeavesRes, tasksRes, detailsRes, projRes, profilesRes] =
         await Promise.all([
           supabase
             .from('attendance_records')
@@ -189,9 +212,19 @@ export default function EmployeePersonalCalendar({
             .select('*')
             .eq('user_id', user.id)
             .gte('task_date', startOfMonthStr)
-            .lte('task_date', endOfMonthStr),
+            .lte('task_date', endOfMonthStr)
+            .order('created_at', { ascending: true }),
           fetch('/api/project-details').then((r) => r.json()).catch(() => null),
+          supabase.from('projects').select('id, project_name, name, status, deadline'),
+          supabase
+            .from('user_profiles')
+            .select('id, full_name, email, department')
+            .order('full_name', { ascending: true }),
         ]);
+
+      if (profilesRes.data) {
+        setTeamProfiles(profilesRes.data as MentionProfileOption[]);
+      }
 
       const attMap: Record<string, any> = {};
       (attRes.data || []).forEach((r: any) => {
@@ -259,6 +292,21 @@ export default function EmployeePersonalCalendar({
         setMilestonesList(ms);
         setMeetingsList(mtgs);
       }
+
+      if (projRes.data && projRes.data.length > 0) {
+        const deadlineMs = (projRes.data as any[])
+          .filter((p) => p.deadline && /^\d{4}-\d{2}-\d{2}/.test(String(p.deadline)))
+          .map((p) => ({
+            id: `proj-deadline-${p.id}`,
+            date: String(p.deadline).slice(0, 10),
+            projectName: p.project_name || p.name || `Project ${String(p.id).slice(0, 6)}`,
+            title: `Commission Target Deadline (${p.status || 'Active'})`,
+            isCompleted: String(p.status || '').toLowerCase().includes('complet'),
+          }));
+        if (deadlineMs.length > 0) {
+          setMilestonesList((prev) => [...prev, ...deadlineMs]);
+        }
+      }
     } catch (err) {
       console.warn('Failed to load employee personal calendar data:', err);
     } finally {
@@ -285,11 +333,23 @@ export default function EmployeePersonalCalendar({
         { event: '*', schema: 'public', table: 'user_session_logs', filter: `user_id=eq.${user.id}` },
         () => fetchCalendarData()
       )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'daily_tasks', filter: `user_id=eq.${user.id}` },
+        () => fetchCalendarData()
+      )
       .subscribe();
+
+    const onTasksUpdated = () => fetchCalendarData();
+    const onAttendanceUpdated = () => fetchCalendarData();
+    window.addEventListener('archemist_tasks_updated', onTasksUpdated);
+    window.addEventListener('archemist_attendance_updated', onAttendanceUpdated);
 
     const heartbeat = setInterval(() => fetchCalendarData(), 15000);
     return () => {
       supabase.removeChannel(channel);
+      window.removeEventListener('archemist_tasks_updated', onTasksUpdated);
+      window.removeEventListener('archemist_attendance_updated', onAttendanceUpdated);
       clearInterval(heartbeat);
     };
   }, [user?.id, supabase, fetchCalendarData]);
@@ -672,30 +732,91 @@ export default function EmployeePersonalCalendar({
     }
   };
 
-  const handleSyncIcs = () => {
-    const icsEvents: CalendarIcsEventInput[] = [];
+  const personalSyncEventsPayload = useMemo<GoogleSyncEventItem[]>(() => {
+    const items: GoogleSyncEventItem[] = [];
+
+    monthlyTasks.forEach((t) =>
+      items.push({
+        key: `task-${t.id}`,
+        date: t.task_date,
+        title: `[Task] ${t.title}`,
+        description: `Priority: ${t.priority}${t.is_completed ? ' (Completed)' : ''}`,
+      })
+    );
+
+    milestonesList.forEach((m) =>
+      items.push({
+        key: `milestone-${m.id}`,
+        date: m.date,
+        title: `${m.projectName}: ${m.title}`,
+        description: m.isCompleted ? 'Completed Milestone' : 'Active Milestone / Deadline',
+      })
+    );
+
+    meetingsList.forEach((mtg) =>
+      items.push({
+        key: `meeting-${mtg.id}`,
+        date: mtg.date,
+        title: `Meeting: ${mtg.title} (${mtg.projectName})`,
+        startTime: mtg.time || undefined,
+        description: `Project: ${mtg.projectName}`,
+      })
+    );
+
     for (let d = 1; d <= lastDay; d++) {
       const ds = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
       const st = resolveDayByDateStr(ds);
       if (st.statusTag !== 'OFF' && st.statusTag !== 'FUTURE') {
-        icsEvents.push({
-          id: `shift-${ds}`,
+        items.push({
+          key: `shift-${ds}`,
           date: ds,
           title: `Shift: ${st.statusLabel} (${st.checkIn}–${st.checkOut})`,
+          startTime: st.checkIn !== '—' ? st.checkIn : undefined,
+          endTime: st.checkOut !== '—' && st.checkOut !== 'In Progress' ? st.checkOut : undefined,
           description: st.notes,
         });
       }
     }
-    monthlyTasks.forEach((t) =>
-      icsEvents.push({ id: t.id, date: t.task_date, title: `Task: ${t.title}`, description: t.priority })
-    );
-    milestonesList.forEach((m) =>
-      icsEvents.push({ id: m.id, date: m.date, title: `${m.projectName}: ${m.title}` })
-    );
-    meetingsList.forEach((mtg) =>
-      icsEvents.push({ id: mtg.id, date: mtg.date, title: `Meeting: ${mtg.title} (${mtg.projectName})` })
-    );
-    syncCalendarIcs(icsEvents, `my-studio-schedule-${year}-${String(month + 1).padStart(2, '0')}`);
+
+    return items;
+  }, [monthlyTasks, milestonesList, meetingsList, lastDay, year, month, resolveDayByDateStr]);
+
+  const handleToggleTask = async (task: DailyTask) => {
+    setTogglingTaskId(task.id);
+    const nextCompleted = !task.is_completed;
+    try {
+      const res = await fetch('/api/tasks/daily', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          taskId: task.id,
+          is_completed: nextCompleted,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Failed to update task');
+
+      setMonthlyTasks((prev) =>
+        prev.map((item) =>
+          item.id === task.id
+            ? {
+                ...item,
+                is_completed: nextCompleted,
+                completed_at: nextCompleted ? new Date().toISOString() : null,
+              }
+            : item
+        )
+      );
+      window.dispatchEvent(new Event('archemist_tasks_updated'));
+      studioToast.success(
+        nextCompleted ? 'Task Completed' : 'Task Reopened',
+        task.title
+      );
+    } catch (err: unknown) {
+      studioToast.error('Update Failed', err instanceof Error ? err.message : 'Unable to update task');
+    } finally {
+      setTogglingTaskId(null);
+    }
   };
 
   const handleQuickAddTask = async (e: React.FormEvent) => {
@@ -711,14 +832,29 @@ export default function EmployeePersonalCalendar({
           title: quickTitle.trim(),
           priority: quickPriority,
           task_date: selectedDateStr,
+          senderId: user.id,
+          senderName: user.full_name || user.email || 'Studio Member',
+          senderEmail: user.email,
+          linkUrl: '/calendar',
         }),
       });
       const data = await res.json();
       if (!res.ok || !data.success) throw new Error(data.error || 'Failed to add task');
-      studioToast.success('Task Logged', `Added "${quickTitle.trim()}" on ${formatShortDayHeader(selectedDateStr)}`);
+
+      const mentionedNames: string[] = Array.isArray(data?.mentionResult?.notifiedNames)
+        ? data.mentionResult.notifiedNames
+        : [];
+      studioToast.success(
+        'Task Synced to Schedule',
+        mentionedNames.length > 0
+          ? `Added "${quickTitle.trim()}" & notified ${mentionedNames.join(', ')}.`
+          : `Added "${quickTitle.trim()}" on ${formatShortDayHeader(selectedDateStr)}`
+      );
       setQuickTitle('');
+      setQuickMentionToken(null);
       setIsQuickAddOpen(false);
       await fetchCalendarData();
+      window.dispatchEvent(new Event('archemist_tasks_updated'));
     } catch (err: unknown) {
       studioToast.error('Save Failed', err instanceof Error ? err.message : 'Unable to add task');
     } finally {
@@ -774,6 +910,18 @@ export default function EmployeePersonalCalendar({
         })
       );
     }
+    if (filterMode === 'all' || filterMode === 'tasks') {
+      tasks.forEach((t) =>
+        pills.push({
+          id: t.id,
+          text: `${t.is_completed ? '✓ ' : ''}${t.title}`,
+          dot: t.is_completed ? 'bg-slate-400' : 'bg-[#10b981]',
+          cls: t.is_completed
+            ? 'bg-slate-500/10 text-slate-500 dark:text-slate-400 border-slate-400/25 line-through'
+            : 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border-emerald-400/30',
+        })
+      );
+    }
     if (filterMode === 'all' || filterMode === 'meetings') {
       mtgs.forEach((m) =>
         pills.push({
@@ -781,14 +929,6 @@ export default function EmployeePersonalCalendar({
           text: m.title,
           dot: 'bg-[#38bdf8]',
           cls: 'bg-[#38bdf8]/15 text-sky-900 dark:text-sky-200 border-[#38bdf8]/30',
-        })
-      );
-      tasks.forEach((t) =>
-        pills.push({
-          id: t.id,
-          text: t.title,
-          dot: 'bg-[#10b981]',
-          cls: 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border-emerald-400/30',
         })
       );
     }
@@ -836,11 +976,25 @@ export default function EmployeePersonalCalendar({
         <div className="flex items-center gap-2 flex-wrap">
           <button
             type="button"
-            onClick={handleSyncIcs}
-            className="px-3 py-1.5 rounded-xl text-xs font-bold skeuo-btn bg-gradient-to-r from-[#2563eb] via-[#0ea5e9] to-[#10b981] text-white border border-white/25 flex items-center gap-1.5 cursor-pointer"
+            onClick={() => setIsSyncModalOpen(true)}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold skeuo-btn border flex items-center gap-1.5 cursor-pointer transition-all ${
+              isSynced
+                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-400/45 shadow-[0_0_16px_rgba(16,185,129,0.28)]'
+                : 'bg-gradient-to-r from-[#2563eb] via-[#0ea5e9] to-[#10b981] text-white border-white/25'
+            }`}
           >
-            <CalendarDays className="w-3.5 h-3.5" />
-            <span>Sync Calendar / Export ICS</span>
+            {isSynced ? (
+              <>
+                <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_10px_#10b981] animate-pulse" />
+                <Check className="w-3.5 h-3.5" />
+                <span>✓ Tasks &amp; Calendar Synced</span>
+              </>
+            ) : (
+              <>
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Sync to Google Calendar</span>
+              </>
+            )}
           </button>
           {onOpenDailyTasks && (
             <button
@@ -905,6 +1059,7 @@ export default function EmployeePersonalCalendar({
               [
                 { id: 'all', label: 'All Events' },
                 { id: 'attendance', label: 'Attendance & Shifts' },
+                { id: 'tasks', label: 'Tasks' },
                 { id: 'leaves', label: 'Leaves' },
                 { id: 'milestones', label: 'Project Deadlines & Milestones' },
                 { id: 'meetings', label: 'Meetings' },
@@ -1128,9 +1283,34 @@ export default function EmployeePersonalCalendar({
                       <Clock className="w-3.5 h-3.5 text-[#38bdf8]" />
                       Shift Log
                     </span>
-                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${selectedDayStatus.badgeBg}`}>
-                      {selectedDayStatus.checkIn} {selectedDayStatus.isOnlineNow ? '- Online Now' : selectedDayStatus.statusLabel}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${selectedDayStatus.badgeBg}`}>
+                        {selectedDayStatus.checkIn} {selectedDayStatus.isOnlineNow ? '- Online Now' : selectedDayStatus.statusLabel}
+                      </span>
+                      {selectedDayStatus.statusTag !== 'OFF' && selectedDayStatus.statusTag !== 'FUTURE' && (
+                        <a
+                          href={buildGoogleCalendarUrl({
+                            title: `Shift: ${selectedDayStatus.statusLabel}`,
+                            date: selectedDateStr,
+                            startTime:
+                              selectedDayStatus.checkIn !== '—' ? selectedDayStatus.checkIn : undefined,
+                            endTime:
+                              selectedDayStatus.checkOut !== '—' &&
+                              selectedDayStatus.checkOut !== 'In Progress'
+                                ? selectedDayStatus.checkOut
+                                : undefined,
+                            description: selectedDayStatus.notes,
+                          })}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded skeuo-well text-[9px] font-mono font-bold text-[#0284c7] dark:text-[#38bdf8] hover:underline"
+                          title="Add shift log to Google Calendar"
+                        >
+                          <span>GCal</span>
+                          <ExternalLink className="w-2.5 h-2.5" />
+                        </a>
+                      )}
+                    </div>
                   </div>
                   <div className="grid grid-cols-2 gap-2 text-[11px] font-mono text-slate-600 dark:text-slate-300">
                     <div className="p-2 rounded-lg skeuo-well">
@@ -1179,17 +1359,48 @@ export default function EmployeePersonalCalendar({
                       <div className="font-bold text-slate-900 dark:text-white truncate">{m.projectName}</div>
                       <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{m.title}</div>
                     </div>
-                    <span className={`px-2 py-0.5 rounded-full text-[9px] font-mono font-bold shrink-0 ${m.isCompleted ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300' : 'bg-amber-500/20 text-amber-800 dark:text-amber-300'}`}>
-                      {m.isCompleted ? 'On Track' : 'Deadline'}
-                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className={`px-2 py-0.5 rounded-full text-[9px] font-mono font-bold ${m.isCompleted ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300' : 'bg-amber-500/20 text-amber-800 dark:text-amber-300'}`}>
+                        {m.isCompleted ? 'On Track' : 'Deadline'}
+                      </span>
+                      <a
+                        href={buildGoogleCalendarUrl({
+                          title: `${m.projectName}: ${m.title}`,
+                          date: m.date,
+                          description: m.isCompleted ? 'Milestone On Track' : 'Milestone Deadline',
+                        })}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded skeuo-well text-[9px] font-mono font-bold text-[#0284c7] dark:text-[#38bdf8] hover:underline"
+                      >
+                        <span>GCal</span>
+                        <ExternalLink className="w-2.5 h-2.5" />
+                      </a>
+                    </div>
                   </div>
                 ))}
 
                 {selectedDayMeetings.map((mtg) => (
                   <div key={mtg.id} className="glass-card rounded-xl p-3 text-xs space-y-0.5">
-                    <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                      <Briefcase className="w-3.5 h-3.5 text-[#38bdf8]" />
-                      <span>{mtg.title}</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5 min-w-0">
+                        <Briefcase className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />
+                        <span className="truncate">{mtg.title}</span>
+                      </div>
+                      <a
+                        href={buildGoogleCalendarUrl({
+                          title: `Meeting: ${mtg.title}`,
+                          date: mtg.date,
+                          startTime: mtg.time,
+                          description: `Project: ${mtg.projectName}`,
+                        })}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded skeuo-well text-[9px] font-mono font-bold text-[#0284c7] dark:text-[#38bdf8] hover:underline shrink-0"
+                      >
+                        <span>GCal</span>
+                        <ExternalLink className="w-2.5 h-2.5" />
+                      </a>
                     </div>
                     <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
                       {mtg.projectName} {mtg.time ? `• ${mtg.time}` : ''}
@@ -1197,15 +1408,48 @@ export default function EmployeePersonalCalendar({
                   </div>
                 ))}
 
-                {/* Daily Tasks */}
+                {/* Daily Tasks (Interactive Toggle + GCal Sync Link) */}
                 {selectedDayTasks.map((t) => (
                   <div key={t.id} className="glass-card rounded-xl p-2.5 flex items-center justify-between gap-2 text-xs">
-                    <span className={`truncate font-medium ${t.is_completed ? 'line-through text-slate-400' : 'text-slate-900 dark:text-white'}`}>
-                      {t.title}
-                    </span>
-                    <span className="text-[9px] font-mono px-1.5 py-0.5 rounded skeuo-well text-slate-700 dark:text-slate-300 shrink-0">
-                      {t.priority}
-                    </span>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <button
+                        type="button"
+                        disabled={togglingTaskId === t.id}
+                        onClick={() => handleToggleTask(t)}
+                        className="shrink-0 text-slate-400 hover:text-emerald-600 cursor-pointer disabled:opacity-50"
+                        title={t.is_completed ? 'Mark task pending' : 'Mark task complete'}
+                      >
+                        {togglingTaskId === t.id ? (
+                          <Loader2 className="w-4 h-4 animate-spin text-[#38bdf8]" />
+                        ) : t.is_completed ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+                        ) : (
+                          <Circle className="w-4 h-4" />
+                        )}
+                      </button>
+                      <span className={`truncate font-medium ${t.is_completed ? 'line-through text-slate-400' : 'text-slate-900 dark:text-white'}`}>
+                        {t.title}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="text-[9px] font-mono px-1.5 py-0.5 rounded skeuo-well text-slate-700 dark:text-slate-300">
+                        {t.priority}
+                      </span>
+                      <a
+                        href={buildGoogleCalendarUrl({
+                          title: `[Task] ${t.title}`,
+                          date: t.task_date,
+                          description: `Priority: ${t.priority} | Synced from My Schedule`,
+                        })}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded skeuo-well text-[9px] font-mono font-bold text-[#0284c7] dark:text-[#38bdf8] hover:underline"
+                        title="Sync this task directly to Google Calendar"
+                      >
+                        <span>GCal</span>
+                        <ExternalLink className="w-2.5 h-2.5" />
+                      </a>
+                    </div>
                   </div>
                 ))}
 
@@ -1239,15 +1483,45 @@ export default function EmployeePersonalCalendar({
                 <span>Add task on {formatShortDayHeader(selectedDateStr)}</span>
               </button>
             ) : (
-              <form onSubmit={handleQuickAddTask} className="p-3 rounded-xl skeuo-well space-y-2">
-                <input
-                  type="text"
-                  required
-                  value={quickTitle}
-                  onChange={(e) => setQuickTitle(e.target.value)}
-                  placeholder="Task title..."
-                  className="w-full px-3 py-1.5 rounded-lg bg-white/85 dark:bg-slate-900/75 border border-slate-300/60 dark:border-slate-400/20 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-[#38bdf8]"
-                />
+              <form onSubmit={handleQuickAddTask} className="p-3 rounded-xl skeuo-well space-y-2 relative">
+                <div className="relative">
+                  <MentionSuggestionPopover
+                    query={quickMentionToken ? quickMentionToken.query : null}
+                    profiles={teamProfiles}
+                    onSelect={(profile) => {
+                      if (!quickMentionToken) return;
+                      const { nextValue, nextCursor } = insertMentionIntoText(
+                        quickTitle,
+                        quickMentionToken,
+                        profile
+                      );
+                      setQuickTitle(nextValue);
+                      setQuickMentionToken(null);
+                      window.setTimeout(() => {
+                        quickTaskInputRef.current?.focus();
+                        quickTaskInputRef.current?.setSelectionRange(nextCursor, nextCursor);
+                      }, 0);
+                    }}
+                  />
+                  <input
+                    ref={quickTaskInputRef}
+                    type="text"
+                    required
+                    value={quickTitle}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setQuickTitle(val);
+                      setQuickMentionToken(getActiveMentionToken(val, e.target.selectionStart));
+                    }}
+                    onClick={(e) =>
+                      setQuickMentionToken(
+                        getActiveMentionToken(e.currentTarget.value, e.currentTarget.selectionStart)
+                      )
+                    }
+                    placeholder="Task title (type @ to mention a teammate)..."
+                    className="w-full px-3 py-1.5 rounded-lg bg-white/85 dark:bg-slate-900/75 border border-slate-300/60 dark:border-slate-400/20 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-[#38bdf8]"
+                  />
+                </div>
                 <div className="flex items-center gap-2">
                   <select
                     value={quickPriority}
@@ -1293,6 +1567,19 @@ export default function EmployeePersonalCalendar({
           <strong>First Login = Check-In &bull; Last Logout = Check-Out.</strong> Only if you log out in between sessions for more than <strong>3.5 hours (&gt; 210 mins)</strong> is the workday marked Half Day.
         </div>
       </div>
+
+      {/* Personal Google Calendar & Tasks Sync Modal */}
+      <GoogleCalendarSyncModal
+        isOpen={isSyncModalOpen}
+        onClose={() => setIsSyncModalOpen(false)}
+        userId={user?.id}
+        events={personalSyncEventsPayload}
+        lastSyncedAt={lastSyncedAt}
+        onSyncCompleted={(summary) => {
+          setIsSynced(true);
+          setLastSyncedAt(summary.syncedAt);
+        }}
+      />
     </div>
   );
 }

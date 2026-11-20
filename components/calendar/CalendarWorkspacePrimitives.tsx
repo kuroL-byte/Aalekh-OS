@@ -135,6 +135,7 @@ export function syncCalendarIcs(events: CalendarIcsEventInput[], filePrefix = 'a
 
 /**
  * Builds a single-event Google Calendar quick-add template URL (`Asia/Kolkata`).
+ * Pre-fills `&add=emp1@...,emp2@...` when employee emails are provided.
  */
 export function buildGoogleCalendarUrl({
   title,
@@ -142,12 +143,14 @@ export function buildGoogleCalendarUrl({
   startTime,
   endTime,
   description,
+  attendees,
 }: {
   title: string;
   date: string; // YYYY-MM-DD
   startTime?: string | null;
   endTime?: string | null;
   description?: string;
+  attendees?: string[];
 }): string {
   const cleanDate = (date || '').slice(0, 10);
   const compactDate = cleanDate.replace(/-/g, '');
@@ -191,6 +194,17 @@ export function buildGoogleCalendarUrl({
     details: description || 'Scheduled in Archemist Studio OS v2',
     ctz: 'Asia/Kolkata',
   });
+
+  const cleanAttendees = Array.from(
+    new Set(
+      (attendees || [])
+        .filter((e): e is string => typeof e === 'string' && e.includes('@'))
+        .map((e) => e.trim())
+    )
+  );
+  if (cleanAttendees.length > 0) {
+    params.set('add', cleanAttendees.join(','));
+  }
 
   return `https://calendar.google.com/calendar/render?${params.toString()}`;
 }

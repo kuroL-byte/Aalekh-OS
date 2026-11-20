@@ -2315,6 +2315,8 @@ export default function PeopleAndHRHub() {
               staffList={staffList}
               leaveRequests={leaveRequests as any}
               currentDepartment={user?.department}
+              currentRoleTitle={user?.role_title}
+              currentDesignation={user?.designation}
               currentUserName={user?.full_name}
             />
           )}

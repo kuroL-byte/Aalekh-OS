@@ -573,36 +573,55 @@ export default function ProjectDossierDrawer({
         }
       }
 
-      // 3. Notify mentioned employees via /api/notifications (plus calendar sync when meeting date exists)
-      if (finalMentions.length > 0) {
+      // 3. Notify mentioned employees via /api/notifications + /api/notifications/mention (email & employee_notifications)
+      if (finalMentions.length > 0 || rawBody.includes('@')) {
         try {
-          await fetch('/api/notifications', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              userIds: finalMentions.map((m) => m.id),
-              type: entryMode === 'meeting' ? 'meeting_scheduled' : 'milestone_tag',
-              title:
-                entryMode === 'meeting'
-                  ? `Meeting Scheduled: ${meetingTitle.trim() || project.project_name}`
-                  : entryMode === 'meeting_notes'
-                  ? `Meeting Notes Tagged: ${project.project_name}`
-                  : `Mentioned in ${project.project_name}`,
-              message:
-                rawBody ||
-                `${authorName} tagged you in ${modeConfig.label} for ${project.project_name}`,
-              projectId: project.id,
-              projectName: project.project_name,
-              reviewDate: isMeetingFlow ? meetingDate : undefined,
-              actorId: actorId || undefined,
-              actorName: authorName,
-              syncDailyTask: entryMode === 'meeting' || Boolean(isMeetingFlow && meetingDate),
-              taskTitle:
-                isMeetingFlow
-                  ? `${meetingTitle.trim() || 'Meeting'}${meetingTime ? ` (${meetingTime})` : ''} — ${project.project_name}`
-                  : undefined,
+          await Promise.all([
+            finalMentions.length > 0
+              ? fetch('/api/notifications', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    userIds: finalMentions.map((m) => m.id),
+                    type: entryMode === 'meeting' ? 'meeting_scheduled' : 'milestone_tag',
+                    title:
+                      entryMode === 'meeting'
+                        ? `Meeting Scheduled: ${meetingTitle.trim() || project.project_name}`
+                        : entryMode === 'meeting_notes'
+                        ? `Meeting Notes Tagged: ${project.project_name}`
+                        : `Mentioned in ${project.project_name}`,
+                    message:
+                      rawBody ||
+                      `${authorName} tagged you in ${modeConfig.label} for ${project.project_name}`,
+                    projectId: project.id,
+                    projectName: project.project_name,
+                    reviewDate: isMeetingFlow ? meetingDate : undefined,
+                    actorId: actorId || undefined,
+                    actorName: authorName,
+                    syncDailyTask: entryMode === 'meeting' || Boolean(isMeetingFlow && meetingDate),
+                    taskTitle:
+                      isMeetingFlow
+                        ? `${meetingTitle.trim() || 'Meeting'}${meetingTime ? ` (${meetingTime})` : ''} — ${project.project_name}`
+                        : undefined,
+                  }),
+                })
+              : Promise.resolve(),
+            fetch('/api/notifications/mention', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                text: rawBody || formattedContent,
+                taskTitle: `${project.project_name} · ${modeConfig.label}`,
+                dueDate: isMeetingFlow ? meetingDate : undefined,
+                priority: selectedSubOptions.includes('Site Escalation') ? 'Urgent' : 'Normal',
+                senderId: actorId || null,
+                senderName: authorName,
+                linkUrl: `/projects/${project.id}`,
+                projectId: project.id,
+                explicitRecipientIds: finalMentions.map((m) => m.id),
+              }),
             }),
-          });
+          ]);
         } catch (notifyErr) {
           console.warn('Non-blocking mention notification failure:', notifyErr);
         }

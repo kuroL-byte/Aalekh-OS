@@ -7,6 +7,10 @@ import { useAuth } from '@/context/AuthContext';
 import { studioToast } from '@/lib/toast';
 import { dispatchCeoUpdate } from '@/lib/ceoNotifications';
 import CompanyAutocompleteInput, { CompanySuggestionOption } from '@/components/CompanyAutocompleteInput';
+import MentionSuggestionPopover, {
+  getActiveMentionToken,
+  insertMentionIntoText,
+} from '@/components/MentionSuggestionPopover';
 import {
   X,
   Building2,
@@ -32,7 +36,10 @@ import {
   DollarSign,
   IndianRupee,
   Play,
-  Square
+  Square,
+  MessageSquare,
+  Send,
+  Loader2,
 } from 'lucide-react';
 
 export interface PipelineProjectData {
@@ -163,6 +170,19 @@ export default function ProjectDetailsModal({
     can_view_users: [],
   });
 
+  // Activity Stream & @Mention Comments
+  const [activityNotes, setActivityNotes] = useState<
+    Array<{ id: string; content: string; author_name: string; created_at: string; category?: string }>
+  >([]);
+  const [commentInput, setCommentInput] = useState('');
+  const [postingComment, setPostingComment] = useState(false);
+  const [commentMentionToken, setCommentMentionToken] = useState<{
+    start: number;
+    end: number;
+    query: string;
+  } | null>(null);
+  const commentBoxRef = React.useRef<HTMLTextAreaElement>(null);
+
   // Determine permissions
   const userDept = (user?.department || '').toLowerCase().trim();
   const isCEO = userDept === 'ceo';
@@ -217,7 +237,15 @@ export default function ProjectDetailsModal({
     async function loadExtendedDetails() {
       setLoading(true);
       try {
-        const res = await fetch(`/api/project-details?projectId=${encodeURIComponent(currentProjectId)}`);
+        const [res, notesRes] = await Promise.all([
+          fetch(`/api/project-details?projectId=${encodeURIComponent(currentProjectId)}`),
+          supabase
+            .from('project_notes')
+            .select('id, content, author_name, created_at, category')
+            .eq('project_id', currentProjectId)
+            .order('created_at', { ascending: false })
+            .limit(30),
+        ]);
         const json = await res.json();
         if (json.success && json.details) {
           const d = json.details;
@@ -228,6 +256,9 @@ export default function ProjectDetailsModal({
           setNextSteps(d.next_steps || '');
           setMeetingNotes(d.meeting_notes || '');
           setPermissions(d.permissions || { can_edit_users: [], can_view_users: [] });
+        }
+        if (notesRes.data) {
+          setActivityNotes(notesRes.data);
         }
       } catch (err) {
         console.error('Failed to load extended project details:', err);
@@ -352,11 +383,113 @@ export default function ProjectDetailsModal({
         priority: formData.priority === 'Critical' || formData.priority === 'Urgent' ? formData.priority : 'Normal',
       });
 
+      const combinedNotes = `${notes}\n${nextSteps}\n${meetingNotes}`;
+      if (combinedNotes.includes('@')) {
+        fetch('/api/notifications/mention', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            text: combinedNotes,
+            taskTitle: `Project Dossier · ${formData.project_name.trim()}`,
+            priority: formData.priority,
+            senderId: user?.id || null,
+            senderName: user?.full_name || user?.email || 'Studio Leadership',
+            senderEmail: user?.email,
+            linkUrl: `/projects/${project.id}`,
+            projectId: project.id,
+          }),
+        }).catch(() => {});
+      }
+
       studioToast.success('Project Saved', `"${formData.project_name}" updated successfully.`);
     } catch (err: any) {
       studioToast.error('Save Failed', err.message || 'Could not update project details.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handlePostComment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const text = commentInput.trim();
+    if (!text || !project?.id) return;
+
+    setPostingComment(true);
+    try {
+      const authorName = user?.full_name || user?.email || 'Studio Member';
+      const { data: insertedNote, error } = await supabase
+        .from('project_notes')
+        .insert({
+          project_id: project.id,
+          content: text,
+          author_name: authorName,
+          category: 'comment',
+        })
+        .select('id, content, author_name, created_at, category')
+        .maybeSingle();
+
+      if (!error && insertedNote) {
+        setActivityNotes((prev) => [insertedNote, ...prev]);
+      } else {
+        setActivityNotes((prev) => [
+          {
+            id: `local-${Date.now()}`,
+            content: text,
+            author_name: authorName,
+            created_at: new Date().toISOString(),
+            category: 'comment',
+          },
+          ...prev,
+        ]);
+      }
+
+      let notifiedNames: string[] = [];
+      if (text.includes('@')) {
+        try {
+          const mRes = await fetch('/api/notifications/mention', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              text,
+              taskTitle: `Project Comment · ${formData.project_name || project.project_name}`,
+              priority: formData.priority,
+              senderId: user?.id || null,
+              senderName: authorName,
+              senderEmail: user?.email,
+              linkUrl: `/projects/${project.id}`,
+              projectId: project.id,
+            }),
+          });
+          const mData = await mRes.json();
+          if (mData?.success && Array.isArray(mData.notifiedNames)) {
+            notifiedNames = mData.notifiedNames;
+          }
+        } catch {
+          // non-blocking
+        }
+      }
+
+      await dispatchCeoUpdate({
+        projectId: project.id,
+        senderId: user?.id || null,
+        sourceModule: 'PROJECT_COMMENT',
+        title: `${formData.project_name || project.project_name} · Comment`,
+        message: `${authorName}: ${text}`,
+        priority: formData.priority === 'Critical' || formData.priority === 'Urgent' ? formData.priority : 'Normal',
+      });
+
+      setCommentInput('');
+      setCommentMentionToken(null);
+      studioToast.success(
+        'Comment Posted',
+        notifiedNames.length > 0
+          ? `Posted & sent email alerts to ${notifiedNames.join(', ')}.`
+          : 'Added to project activity stream.'
+      );
+    } catch (err: any) {
+      studioToast.error('Post Failed', err?.message || 'Could not post comment.');
+    } finally {
+      setPostingComment(false);
     }
   };
 
@@ -891,6 +1024,102 @@ export default function ProjectDetailsModal({
           {/* TAB 3: NOTES & INTELLIGENCE */}
           {activeTab === 'intelligence' && (
             <div className="space-y-6">
+              {/* Right-Hand / Activity Comment Stream with @Mention Notifications */}
+              <div className="bg-white dark:bg-slate-900/60 border border-[#A78D78]/25 dark:border-sky-400/20 rounded-2xl p-5 space-y-3.5 shadow-2xs">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <MessageSquare className="w-4 h-4 text-sky-600 dark:text-[#38bdf8]" />
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-[#053229] dark:text-white">
+                      Project Activity Stream &amp; @Mention Alerts
+                    </h3>
+                  </div>
+                  <span className="text-[10px] font-mono text-[#355E58] dark:text-sky-300">
+                    Type @Name to notify &amp; email teammates
+                  </span>
+                </div>
+
+                <form onSubmit={handlePostComment} className="space-y-2 relative">
+                  <MentionSuggestionPopover
+                    query={commentMentionToken ? commentMentionToken.query : null}
+                    profiles={teamProfiles}
+                    onSelect={(profile) => {
+                      if (!commentMentionToken) return;
+                      const { nextValue, nextCursor } = insertMentionIntoText(
+                        commentInput,
+                        commentMentionToken,
+                        profile
+                      );
+                      setCommentInput(nextValue);
+                      setCommentMentionToken(null);
+                      window.setTimeout(() => {
+                        commentBoxRef.current?.focus();
+                        commentBoxRef.current?.setSelectionRange(nextCursor, nextCursor);
+                      }, 0);
+                    }}
+                  />
+
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <textarea
+                      ref={commentBoxRef}
+                      rows={2}
+                      value={commentInput}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setCommentInput(val);
+                        setCommentMentionToken(getActiveMentionToken(val, e.target.selectionStart));
+                      }}
+                      onClick={(e) =>
+                        setCommentMentionToken(
+                          getActiveMentionToken(e.currentTarget.value, e.currentTarget.selectionStart)
+                        )
+                      }
+                      placeholder="Write a project update or @Mention a team member (e.g. @Rohit review GFC drawings)..."
+                      className="flex-1 px-3.5 py-2 bg-[#FAF8F5] dark:bg-slate-950/70 border border-[#A78D78]/30 dark:border-slate-700 rounded-xl text-xs text-[#053229] dark:text-white focus:outline-none focus:ring-1 focus:ring-sky-500"
+                    />
+                    <button
+                      type="submit"
+                      disabled={postingComment || !commentInput.trim()}
+                      className="px-4 py-2 bg-[#053229] hover:bg-[#074337] dark:bg-sky-600 dark:hover:bg-sky-500 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0 self-end sm:self-stretch"
+                    >
+                      {postingComment ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Send className="w-3.5 h-3.5" />
+                      )}
+                      <span>Post &amp; Notify</span>
+                    </button>
+                  </div>
+                </form>
+
+                {activityNotes.length > 0 && (
+                  <div className="space-y-2 max-h-48 overflow-y-auto pr-1 pt-1">
+                    {activityNotes.map((note) => (
+                      <div
+                        key={note.id}
+                        className="p-3 rounded-xl bg-[#FAF8F5] dark:bg-slate-950/60 border border-[#A78D78]/20 dark:border-white/10 space-y-1"
+                      >
+                        <div className="flex items-center justify-between text-[10px] font-mono text-[#355E58] dark:text-slate-400">
+                          <span className="font-bold text-[#053229] dark:text-sky-300">
+                            {note.author_name}
+                          </span>
+                          <span>
+                            {new Date(note.created_at).toLocaleString('en-IN', {
+                              month: 'short',
+                              day: 'numeric',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                        </div>
+                        <p className="text-xs text-[#053229] dark:text-slate-200 whitespace-pre-wrap leading-relaxed">
+                          {note.content}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               {/* Internal Notes */}
               <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-5 space-y-3 shadow-2xs">
                 <div className="flex items-center gap-2">

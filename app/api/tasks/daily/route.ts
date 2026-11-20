@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { dispatchMentionNotifications } from '@/lib/mentionNotifications';
 
 export interface DailyTask {
   id: string;
@@ -84,7 +85,19 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { userId, title, task_text, priority = 'Normal', date, task_date } = body;
+    const {
+      userId,
+      title,
+      task_text,
+      priority = 'Normal',
+      date,
+      task_date,
+      senderId,
+      senderName,
+      senderEmail,
+      linkUrl,
+      explicitRecipientIds,
+    } = body;
     const finalTitle = (title || task_text || '').trim();
 
     if (!userId || !finalTitle) {
@@ -125,7 +138,40 @@ export async function POST(req: NextRequest) {
       date_assigned: data.task_date,
     };
 
-    return NextResponse.json({ success: true, task: mappedTask });
+    // Resolve @mentions & dispatch instant in-app + email notifications (non-blocking)
+    let mentionResult = { notifiedCount: 0, notifiedNames: [] as string[], emailSentCount: 0 };
+    try {
+      let resolvedSenderName = senderName ? String(senderName).trim() : '';
+      let resolvedSenderEmail = senderEmail ? String(senderEmail).trim() : '';
+      const effectiveSenderId = senderId || userId;
+
+      if (!resolvedSenderName && effectiveSenderId) {
+        const { data: senderProf } = await supabase
+          .from('user_profiles')
+          .select('full_name, email')
+          .eq('id', effectiveSenderId)
+          .maybeSingle();
+        resolvedSenderName = senderProf?.full_name || 'Studio Colleague';
+        if (!resolvedSenderEmail) resolvedSenderEmail = senderProf?.email || '';
+      }
+
+      mentionResult = await dispatchMentionNotifications({
+        supabaseAdmin: supabase,
+        text: finalTitle,
+        taskTitle: finalTitle,
+        dueDate: targetDate,
+        priority: formattedPriority,
+        senderId: effectiveSenderId,
+        senderName: resolvedSenderName || 'Studio Colleague',
+        senderEmail: resolvedSenderEmail || undefined,
+        linkUrl: linkUrl || '/dashboard',
+        explicitRecipientIds: Array.isArray(explicitRecipientIds) ? explicitRecipientIds : [],
+      });
+    } catch (mentionErr) {
+      console.warn('[API tasks/daily POST] Non-blocking mention dispatch notice:', mentionErr);
+    }
+
+    return NextResponse.json({ success: true, task: mappedTask, mentionResult });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Failed to create task';
     return NextResponse.json({ success: false, error: msg }, { status: 500 });

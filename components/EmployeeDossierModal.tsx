@@ -29,10 +29,13 @@ import {
   CalendarDays,
   RefreshCw,
   LogOut,
-  Laptop
+  Laptop,
+  Save,
 } from 'lucide-react';
 import { EmployeeExtendedRecord } from '@/app/api/hr/employees/route';
 import { createClient } from '@/lib/supabaseClient';
+import { useAuth } from '@/context/AuthContext';
+import { isExecutiveRole } from '@/lib/projectAccess';
 import {
   getISTNow,
   formatISTTime,
@@ -69,9 +72,29 @@ export default function EmployeeDossierModal({
   onEdit,
   onRemove,
 }: EmployeeDossierModalProps) {
+  const { user } = useAuth();
   const supabase = createClient();
   const [activeTab, setActiveTab] = useState<'details' | 'sessions'>('details');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const canEditTimestamps = useMemo(() => {
+    const d = (user?.department || '').toLowerCase().trim();
+    return (
+      d === 'hr' ||
+      d === 'super_admin' ||
+      d === 'admin' ||
+      isExecutiveRole(user?.department, user?.role_title, user?.designation)
+    );
+  }, [user]);
+
+  const [isEditingTimestamp, setIsEditingTimestamp] = useState(false);
+  const [savingTimestamp, setSavingTimestamp] = useState(false);
+  const [timestampForm, setTimestampForm] = useState({
+    status: 'present',
+    check_in: '09:30 AM',
+    check_out: '06:30 PM',
+    notes: '',
+  });
 
   // 1-second live ticking clock in IST
   const [liveIST, setLiveIST] = useState(() => getISTNow());
@@ -177,6 +200,79 @@ export default function EmployeeDossierModal({
     todayAttendance?.check_in || (firstSession ? formatISTTime(firstSession.login_at, false) : null),
     todayAttendance?.check_out || (sessionsList[0]?.logout_at ? formatISTTime(sessionsList[0].logout_at, false) : null)
   );
+
+  const handleOpenTimestampEditor = () => {
+    const resolvedIn = todayAttendance?.check_in
+      ? formatISTTime(todayAttendance.check_in, false)
+      : firstSession
+      ? formatISTTime(firstSession.login_at, false)
+      : '09:30 AM';
+    const resolvedOut = todayAttendance?.check_out
+      ? formatISTTime(todayAttendance.check_out, false)
+      : sessionsList[0]?.logout_at
+      ? formatISTTime(sessionsList[0].logout_at, false)
+      : '06:30 PM';
+
+    setTimestampForm({
+      status: String(todayAttendance?.status || 'present').toLowerCase(),
+      check_in: resolvedIn !== '—' ? resolvedIn : '09:30 AM',
+      check_out: resolvedOut !== '—' ? resolvedOut : '06:30 PM',
+      notes: todayAttendance?.notes || `Timestamp updated by ${user?.full_name || 'HR / Executive'}`,
+    });
+    setIsEditingTimestamp(true);
+  };
+
+  const handleSaveTimestamp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!employee?.id || !canEditTimestamps) return;
+    setSavingTimestamp(true);
+    try {
+      const lateEval = evaluateShiftClockIn(timestampForm.check_in);
+      const isLate =
+        timestampForm.status === 'late'
+          ? true
+          : timestampForm.status === 'present'
+          ? lateEval.isLate
+          : false;
+      const actor = user?.full_name || user?.email || 'HR / Executive';
+
+      const res = await fetch('/api/hr/attendance', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          user_id: employee.id,
+          date: sessionDate,
+          status: timestampForm.status,
+          check_in: timestampForm.check_in.trim(),
+          check_out: timestampForm.check_out.trim(),
+          notes: timestampForm.notes.trim(),
+          is_late: isLate,
+          system_remarks: lateEval.badgeLabel,
+          updated_by: actor,
+          is_manual_override: true,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to update timestamp');
+      }
+
+      setTodayAttendance(data.record);
+      setIsEditingTimestamp(false);
+      await fetchSessions();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('archemist_attendance_updated'));
+      }
+      studioToast.success(
+        'Timestamp Updated',
+        `Saved ${employee.full_name} attendance on ${sessionDate}.`
+      );
+    } catch (err: any) {
+      studioToast.error('Update Failed', err?.message || 'Unable to update timestamp');
+    } finally {
+      setSavingTimestamp(false);
+    }
+  };
 
   return (
     <div className="fixed inset-0 z-[100] bg-[#053229]/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 md:p-8 animate-in fade-in duration-150">
@@ -568,8 +664,108 @@ export default function EmployeeDossierModal({
                   <span className="px-3 py-1.5 rounded-xl bg-[#FAF8F5] border border-[#A78D78]/25 text-xs font-mono font-bold text-[#053229]">
                     Shift: 09:30 AM &ndash; 06:30 PM
                   </span>
+                  {canEditTimestamps && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        isEditingTimestamp ? setIsEditingTimestamp(false) : handleOpenTimestampEditor()
+                      }
+                      className="px-3 py-1.5 rounded-xl bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+                    >
+                      <Edit2 className="w-3.5 h-3.5 text-[#72B0AB]" />
+                      <span>{isEditingTimestamp ? 'Close Editor' : 'Edit Timestamps'}</span>
+                    </button>
+                  )}
                 </div>
               </div>
+
+              {canEditTimestamps && isEditingTimestamp && (
+                <form
+                  onSubmit={handleSaveTimestamp}
+                  className="bg-white border border-emerald-300 rounded-2xl p-4 space-y-3 shadow-xs animate-in fade-in duration-150"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-[#053229] uppercase tracking-wide">
+                      HR / Executive Timestamp Override &bull; {sessionDate}
+                    </span>
+                    <span className="text-[10px] font-mono text-emerald-700 font-bold">
+                      Preserved across logins
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div>
+                      <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
+                        Status
+                      </label>
+                      <select
+                        value={timestampForm.status}
+                        onChange={(e) =>
+                          setTimestampForm((prev) => ({ ...prev, status: e.target.value }))
+                        }
+                        className="w-full px-2.5 py-1.5 rounded-xl border border-[#A78D78]/30 bg-[#FAF8F5] text-xs font-bold text-[#053229]"
+                      >
+                        <option value="present">Present</option>
+                        <option value="late">Late In</option>
+                        <option value="half_day">Half Day</option>
+                        <option value="ot">Overtime</option>
+                        <option value="site">On-Site</option>
+                        <option value="wfh">WFH</option>
+                        <option value="leave">Leave</option>
+                        <option value="absent">Absent</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
+                        Check-In Time
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={timestampForm.check_in}
+                        onChange={(e) =>
+                          setTimestampForm((prev) => ({ ...prev, check_in: e.target.value }))
+                        }
+                        placeholder="09:30 AM"
+                        className="w-full px-2.5 py-1.5 rounded-xl border border-[#A78D78]/30 bg-[#FAF8F5] text-xs font-mono font-bold text-[#053229]"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
+                        Check-Out Time
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={timestampForm.check_out}
+                        onChange={(e) =>
+                          setTimestampForm((prev) => ({ ...prev, check_out: e.target.value }))
+                        }
+                        placeholder="06:30 PM"
+                        className="w-full px-2.5 py-1.5 rounded-xl border border-[#A78D78]/30 bg-[#FAF8F5] text-xs font-mono font-bold text-[#053229]"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <input
+                      type="text"
+                      value={timestampForm.notes}
+                      onChange={(e) =>
+                        setTimestampForm((prev) => ({ ...prev, notes: e.target.value }))
+                      }
+                      placeholder="Adjustment remarks..."
+                      className="flex-1 px-2.5 py-1.5 rounded-xl border border-[#A78D78]/30 bg-[#FAF8F5] text-xs text-[#053229]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={savingTimestamp}
+                      className="px-4 py-1.5 rounded-xl bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <Save className="w-3.5 h-3.5 text-[#72B0AB]" />
+                      <span>{savingTimestamp ? 'Saving...' : 'Save Timestamp'}</span>
+                    </button>
+                  </div>
+                </form>
+              )}
 
               {/* Workday Summary & Compliance Cards */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

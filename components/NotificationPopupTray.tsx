@@ -56,19 +56,27 @@ export default function NotificationPopupTray({
     >
       {displayed.map((notif, idx) => {
         const isDelegation = notif.kind === 'delegation_request';
-        const isApproved = !isDelegation && notif.status === 'approved';
-        const isRejected = !isDelegation && notif.status === 'rejected';
+        const isCalendarInvite = notif.kind === 'calendar_invite';
+        const isMention = notif.kind === 'task_mention';
+        const isApproved = !isDelegation && !isCalendarInvite && !isMention && notif.status === 'approved';
+        const isRejected = !isDelegation && !isCalendarInvite && !isMention && notif.status === 'rejected';
         const isBusy = busyId === notif.id;
 
         const accentStripe = isDelegation
           ? 'from-sky-400 via-cyan-400 to-emerald-400'
+          : isMention
+          ? 'from-violet-500 via-sky-400 to-emerald-400'
+          : isCalendarInvite
+          ? 'from-blue-500 via-sky-400 to-teal-400'
           : isApproved
           ? 'from-emerald-400 via-teal-400 to-cyan-400'
           : isRejected
           ? 'from-rose-500 via-red-400 to-amber-400'
           : 'from-amber-400 via-sky-400 to-emerald-400';
 
-        const iconWrapClass = isDelegation
+        const iconWrapClass = isMention
+          ? 'bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-400/35'
+          : isDelegation || isCalendarInvite
           ? 'bg-sky-500/15 text-sky-600 dark:text-sky-300 border-sky-400/35'
           : isApproved
           ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border-emerald-400/35'
@@ -131,6 +139,10 @@ export default function NotificationPopupTray({
                     <span className="text-[11px] font-extrabold tracking-tight text-slate-900 dark:text-white">
                       {isDelegation
                         ? 'Leave Task Delegation'
+                        : isMention
+                        ? notif.leave_type || 'You Were @Mentioned'
+                        : isCalendarInvite
+                        ? notif.leave_type || 'Meeting / Schedule Invite'
                         : isApproved
                         ? 'Leave Approved by CEO'
                         : isRejected
@@ -139,14 +151,22 @@ export default function NotificationPopupTray({
                     </span>
                     <span
                       className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[9px] font-mono font-bold uppercase tracking-wider ${
-                        isDelegation
+                        isMention
+                          ? 'bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-400/30'
+                          : isDelegation || isCalendarInvite
                           ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-400/30'
                           : isApproved
                           ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-400/30'
                           : 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-400/30'
                       }`}
                     >
-                      {isDelegation ? 'Needs Approval' : notif.status}
+                      {isDelegation
+                        ? 'Needs Approval'
+                        : isMention
+                        ? '@Mention'
+                        : isCalendarInvite
+                        ? 'Calendar Invite'
+                        : notif.status}
                     </span>
                   </div>
 
@@ -176,6 +196,8 @@ export default function NotificationPopupTray({
                       </span>
                       .
                     </>
+                  ) : isCalendarInvite || isMention ? (
+                    <span>{notif.reason}</span>
                   ) : (
                     <>
                       Your{' '}
@@ -197,11 +219,21 @@ export default function NotificationPopupTray({
                 <div className="flex items-center justify-between gap-2 mt-2">
                   <span className="inline-flex items-center gap-1 text-[10px] font-mono text-slate-500 dark:text-slate-400">
                     <CalendarDays className="w-3 h-3 text-sky-500 dark:text-sky-400" />
-                    {notif.start_date} &rarr; {notif.end_date}
+                    {isCalendarInvite || isMention
+                      ? notif.start_date
+                      : `${notif.start_date} \u2192 ${notif.end_date}`}
                   </span>
 
                   <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-sky-700 dark:text-sky-300 group-hover:translate-x-0.5 transition-transform">
-                    <span>{isDelegation ? 'Open Delegation' : 'View Leave'}</span>
+                    <span>
+                      {isDelegation
+                        ? 'Open Delegation'
+                        : isMention
+                        ? 'Open Mention'
+                        : isCalendarInvite
+                        ? 'Open Calendar'
+                        : 'View Leave'}
+                    </span>
                     <ArrowUpRight className="w-3 h-3" />
                   </span>
                 </div>

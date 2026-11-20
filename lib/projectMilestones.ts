@@ -42,7 +42,10 @@ export interface ProjectMeetingItem {
   meeting_date: string; // YYYY-MM-DD
   meeting_time?: string | null;
   attendees?: string | null;
+  attendee_ids?: string[];
+  attendee_emails?: string[];
   notes?: string | null;
+  created_by_id?: string | null;
   created_by_name?: string | null;
   created_at: string;
 }

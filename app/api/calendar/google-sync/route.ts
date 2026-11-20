@@ -11,6 +11,7 @@ interface SyncEventPayload {
   date: string; // YYYY-MM-DD
   startTime?: string;
   endTime?: string;
+  attendees?: string[];
 }
 
 interface SyncRequestBody {
@@ -65,9 +66,32 @@ function formatGoogleDateTime(date: string, hours: number, minutes: number): str
   return `${date}T${hh}:${mm}:00`;
 }
 
+function normalizeAttendeeEmails(attendees?: string[]): string[] {
+  if (!Array.isArray(attendees)) return [];
+  return Array.from(
+    new Set(
+      attendees
+        .filter((e): e is string => typeof e === 'string' && e.includes('@'))
+        .map((e) => e.trim().toLowerCase())
+    )
+  );
+}
+
 function buildGoogleCalendarEventBody(ev: SyncEventPayload) {
   const startParsed = parseTimeTo24H(ev.startTime);
   const endParsed = parseTimeTo24H(ev.endTime);
+  const validEmails = normalizeAttendeeEmails(ev.attendees);
+
+  const inviteAndReminderFields = {
+    attendees: validEmails.map((email: string) => ({ email })),
+    reminders: {
+      useDefault: false,
+      overrides: [
+        { method: 'email', minutes: 60 },
+        { method: 'popup', minutes: 15 },
+      ],
+    },
+  };
 
   if (startParsed) {
     const endH = endParsed ? endParsed.hours : Math.min(23, startParsed.hours + 1);
@@ -83,6 +107,7 @@ function buildGoogleCalendarEventBody(ev: SyncEventPayload) {
         dateTime: formatGoogleDateTime(ev.date, endH, endM),
         timeZone: 'Asia/Kolkata',
       },
+      ...inviteAndReminderFields,
     };
   }
 
@@ -91,6 +116,7 @@ function buildGoogleCalendarEventBody(ev: SyncEventPayload) {
     description: ev.description || 'Synced from Archemist Studio OS v2',
     start: { date: ev.date },
     end: { date: shiftYmd(ev.date, 1) },
+    ...inviteAndReminderFields,
   };
 }
 
@@ -103,6 +129,11 @@ export async function POST(req: NextRequest) {
 
     const supabase = getSupabaseAdmin();
     const nowIso = new Date().toISOString();
+
+    const totalInvites = events.reduce(
+      (sum, ev) => sum + normalizeAttendeeEmails(ev?.attendees).length,
+      0
+    );
 
     // Backup store in case calendar_sync_mappings table does not exist on a given environment
     type CloudMappingStore = Record<string, { google_event_id?: string; last_synced_at: string }>;
@@ -143,6 +174,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({
         success: true,
         syncedCount: events.length,
+        invitedAttendeesCount: totalInvites,
         mode: 'ICS_FEED_SYNC',
         icsUrl: '/api/calendar/ics?download=true',
         subscriptionUrl: '/api/calendar/ics',
@@ -150,7 +182,7 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // Direct Google Calendar API Push Mode
+    // Direct Google Calendar API Push Mode (with ?sendUpdates=all for official RSVP emails)
     const existingMap = new Map<string, string>();
     try {
       const { data: existingRows } = await supabase
@@ -178,6 +210,7 @@ export async function POST(req: NextRequest) {
 
     let syncedCount = 0;
     let failedCount = 0;
+    let sentInvitesCount = 0;
     const upserts: {
       user_id: string;
       internal_item_key: string;
@@ -196,7 +229,7 @@ export async function POST(req: NextRequest) {
           gcalRes = await fetch(
             `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(
               existingGoogleId
-            )}`,
+            )}?sendUpdates=all`,
             {
               method: 'PATCH',
               headers: {
@@ -215,7 +248,7 @@ export async function POST(req: NextRequest) {
 
         if (!gcalRes) {
           gcalRes = await fetch(
-            'https://www.googleapis.com/calendar/v3/calendars/primary/events',
+            'https://www.googleapis.com/calendar/v3/calendars/primary/events?sendUpdates=all',
             {
               method: 'POST',
               headers: {
@@ -235,6 +268,7 @@ export async function POST(req: NextRequest) {
         const gcalData = (await gcalRes.json()) as { id?: string };
         const resolvedGoogleId = gcalData?.id || existingGoogleId || ev.key;
         syncedCount += 1;
+        sentInvitesCount += gcalPayload.attendees.length;
 
         upserts.push({
           user_id: effectiveUserId,
@@ -269,6 +303,7 @@ export async function POST(req: NextRequest) {
       success: true,
       syncedCount,
       failedCount,
+      invitedAttendeesCount: sentInvitesCount,
       mode: 'GOOGLE_API_DIRECT',
       syncedAt: nowIso,
     });

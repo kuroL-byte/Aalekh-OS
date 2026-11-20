@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import { readCloudJson, writeCloudJson } from '@/lib/cloudStorage';
 import {
   getISTNow,
+  formatISTTime,
   evaluateShiftClockIn,
   evaluateShiftClockOut,
   evaluateMiddayLogoutGap,
@@ -163,117 +164,165 @@ export async function POST(req: NextRequest) {
     const nowIso = new Date().toISOString();
     const compositeKey = `${user_id}_${todayStr}`;
 
-    // Read attendance store from cloud/local storage + fallback to Supabase DB row
+    // Read attendance store from cloud/local storage + Supabase DB + earliest session today
     const attendanceLedger = await readCloudJson<Record<string, any>>(ATTENDANCE_FILE, {});
     let existingRec = attendanceLedger[compositeKey];
 
-    if (!existingRec) {
-      try {
-        const { data: dbExisting } = await supabaseAdmin
-          .from('attendance_records')
-          .select('*')
-          .eq('id', compositeKey)
-          .maybeSingle();
-        if (dbExisting) {
-          existingRec = {
-            ...dbExisting,
-            check_in: dbExisting.clock_in,
-            check_out: dbExisting.clock_out,
-            has_half_day_gap: String(dbExisting.status || '').toLowerCase() === 'half_day',
-          };
-        }
-      } catch {
-        // ignore fallback fetch error
-      }
+    const [dbExistingRes, firstSessionRes, activeSessionsRes] = await Promise.all([
+      supabaseAdmin
+        .from('attendance_records')
+        .select('*')
+        .eq('user_id', user_id)
+        .eq('work_date', todayStr)
+        .order('updated_at', { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+      supabaseAdmin
+        .from('user_session_logs')
+        .select('login_at')
+        .eq('user_id', user_id)
+        .eq('work_date', todayStr)
+        .order('login_at', { ascending: true })
+        .limit(1)
+        .maybeSingle(),
+      supabaseAdmin
+        .from('user_session_logs')
+        .select('id')
+        .eq('user_id', user_id)
+        .eq('work_date', todayStr)
+        .eq('session_status', 'ACTIVE')
+        .limit(1),
+    ]);
+
+    const dbExisting = dbExistingRes?.data as any;
+    const dbRowId = dbExisting?.id ? String(dbExisting.id) : compositeKey;
+    const firstSessionIn = firstSessionRes?.data?.login_at
+      ? formatISTTime(firstSessionRes.data.login_at, false)
+      : null;
+    const hasOtherActiveSession = (activeSessionsRes?.data || []).length > 0;
+
+    if (!existingRec && dbExisting) {
+      existingRec = {
+        ...dbExisting,
+        check_in: dbExisting.clock_in,
+        check_out: dbExisting.clock_out,
+        has_half_day_gap: String(dbExisting.status || '').toLowerCase() === 'half_day',
+      };
     }
 
+    const isManualHrOverride = Boolean(
+      (existingRec?.updated_by &&
+        existingRec.updated_by !== 'studio_os_auth' &&
+        existingRec.updated_by !== 'system') ||
+        (dbExisting?.updated_by &&
+          dbExisting.updated_by !== 'studio_os_auth' &&
+          dbExisting.updated_by !== 'system')
+    );
+
+    const resolveValidTime = (...candidates: Array<string | null | undefined>): string | null => {
+      for (const c of candidates) {
+        if (c && c.trim() && c.trim() !== '—' && c.trim() !== '-') {
+          return c.trim();
+        }
+      }
+      return null;
+    };
+
     // =========================================================================
-    // 1. HANDLE LOGIN (First Login = Check-In; Mid-Day Gap > 3.5h = Half Day)
+    // 1. HANDLE LOGIN (First System Login = Check-In across ALL devices)
     // =========================================================================
     if (event_type === 'LOGIN') {
       const clockInTime = ist.timeShortStr;
-      const shiftEvaluation = evaluateShiftClockIn(clockInTime);
+      const earliestKnownCheckIn = resolveValidTime(
+        existingRec?.check_in,
+        existingRec?.clock_in,
+        dbExisting?.clock_in,
+        firstSessionIn
+      );
 
-      let recordStatus: string = shiftEvaluation.status; // 'PRESENT' or 'LATE'
+      const shiftEvaluation = evaluateShiftClockIn(earliestKnownCheckIn || clockInTime);
+
+      let recordStatus: string = shiftEvaluation.status;
       let isLate = shiftEvaluation.isLate;
       let systemRemarks = shiftEvaluation.badgeLabel;
-      let preservedClockIn = clockInTime;
+      const preservedClockIn = earliestKnownCheckIn || clockInTime;
       let hasHalfDayGap = Boolean(
         existingRec?.has_half_day_gap ||
           String(existingRec?.status || '').toLowerCase() === 'half_day'
       );
       let maxLogoutGapMinutes = Number(existingRec?.max_logout_gap_minutes || 0);
 
-      if (existingRec) {
-        // First login always remains check-in for the day (ignore placeholder dashes)
-        const priorIn =
-          existingRec.check_in && existingRec.check_in !== '—'
-            ? existingRec.check_in
-            : existingRec.clock_in && existingRec.clock_in !== '—'
-            ? existingRec.clock_in
-            : null;
-        preservedClockIn = priorIn || clockInTime;
-        isLate = existingRec.is_late ?? isLate;
+      if (isManualHrOverride) {
+        // Preserve HR / CEO manual timestamp edits even when user logs in on another device
+        recordStatus = String(existingRec?.status || dbExisting?.status || recordStatus).toUpperCase();
+        isLate = Boolean(existingRec?.is_late ?? dbExisting?.is_late ?? isLate);
+        systemRemarks = existingRec?.system_remarks || dbExisting?.system_remarks || systemRemarks;
+      } else if (existingRec || earliestKnownCheckIn) {
+        isLate = existingRec?.is_late ?? isLate;
 
-        // Evaluate mid-day logout gap between previous logout and this re-login
-        if (existingRec.last_logout_at) {
+        // Evaluate mid-day logout gap only if user was actually offline (no active laptop/other session)
+        if (!hasOtherActiveSession && existingRec?.last_logout_at) {
           const gapEval = evaluateMiddayLogoutGap(existingRec.last_logout_at, Date.now());
           maxLogoutGapMinutes = Math.max(maxLogoutGapMinutes, gapEval.gapMinutes);
           if (gapEval.isHalfDayGap) {
             hasHalfDayGap = true;
           }
           systemRemarks = gapEval.remarks;
+        } else if (hasOtherActiveSession) {
+          systemRemarks = `Multi-device login active - First check-in (${preservedClockIn}) preserved`;
         }
 
         recordStatus = hasHalfDayGap ? 'HALF_DAY' : isLate ? 'LATE' : 'PRESENT';
       }
 
-      const updatedRecord = {
-        id: compositeKey,
-        user_id,
-        date: todayStr,
-        work_date: todayStr,
-        status: recordStatus.toLowerCase(),
-        check_in: preservedClockIn,
-        clock_in: preservedClockIn,
-        clock_out: null, // Active session in progress
-        check_out: null,
-        is_late: isLate,
-        has_half_day_gap: hasHalfDayGap,
-        max_logout_gap_minutes: maxLogoutGapMinutes,
-        system_remarks: systemRemarks,
-        location: existingRec?.location || 'Studio',
-        last_seen_at: nowIso,
-        updated_at: nowIso,
-        updated_by: 'studio_os_auth',
-      };
+      if (!isManualHrOverride) {
+        const updatedRecord = {
+          id: compositeKey,
+          user_id,
+          date: todayStr,
+          work_date: todayStr,
+          status: recordStatus.toLowerCase(),
+          check_in: preservedClockIn,
+          clock_in: preservedClockIn,
+          clock_out: null, // Active session in progress
+          check_out: null,
+          is_late: isLate,
+          has_half_day_gap: hasHalfDayGap,
+          max_logout_gap_minutes: maxLogoutGapMinutes,
+          system_remarks: systemRemarks,
+          location: existingRec?.location || 'Studio',
+          last_seen_at: nowIso,
+          updated_at: nowIso,
+          updated_by: 'studio_os_auth',
+        };
 
-      // 1. Update attendance JSON ledger
-      attendanceLedger[compositeKey] = updatedRecord;
-      await writeCloudJson(ATTENDANCE_FILE, attendanceLedger);
+        // 1. Update attendance JSON ledger
+        attendanceLedger[compositeKey] = updatedRecord;
+        await writeCloudJson(ATTENDANCE_FILE, attendanceLedger);
 
-      // 2. Upsert into Supabase attendance_records table
-      try {
-        await supabaseAdmin.from('attendance_records').upsert(
-          {
-            id: compositeKey,
-            user_id,
-            work_date: todayStr,
-            clock_in: preservedClockIn,
-            clock_out: null,
-            status: recordStatus,
-            is_late: isLate,
-            system_remarks: systemRemarks,
-            last_seen_at: nowIso,
-            updated_at: nowIso,
-          },
-          { onConflict: 'id' }
-        );
-      } catch (dbErr) {
-        console.warn('[log-event API] DB attendance upsert notice:', dbErr);
+        // 2. Upsert into Supabase attendance_records table
+        try {
+          await supabaseAdmin.from('attendance_records').upsert(
+            {
+              id: dbRowId,
+              user_id,
+              work_date: todayStr,
+              clock_in: preservedClockIn,
+              clock_out: null,
+              status: recordStatus,
+              is_late: isLate,
+              system_remarks: systemRemarks,
+              last_seen_at: nowIso,
+              updated_at: nowIso,
+            },
+            { onConflict: 'id' }
+          );
+        } catch (dbErr) {
+          console.warn('[log-event API] DB attendance upsert notice:', dbErr);
+        }
       }
 
-      // 3. Insert active row into public.user_session_logs
+      // 3. Always insert active row into public.user_session_logs for this device login
       try {
         await supabaseAdmin.from('user_session_logs').insert({
           user_id,
@@ -308,55 +357,63 @@ export async function POST(req: NextRequest) {
         ? `Last logout at ${clockOutTime} (${event_type}) - Marked Half Day due to > 3.5h gap between sessions`
         : `Last logout at ${clockOutTime} (${event_type}) - ${shiftOutEval.remarks}`;
 
-      const preservedIn = existingRec?.check_in || existingRec?.clock_in || clockOutTime;
+      const preservedIn =
+        resolveValidTime(
+          existingRec?.check_in,
+          existingRec?.clock_in,
+          dbExisting?.clock_in,
+          firstSessionIn
+        ) || clockOutTime;
 
-      const updatedRecord = {
-        ...(existingRec || {
-          id: compositeKey,
-          user_id,
-          date: todayStr,
-          work_date: todayStr,
-          check_in: preservedIn,
-          clock_in: preservedIn,
-        }),
-        check_in: preservedIn,
-        clock_in: preservedIn,
-        check_out: clockOutTime,
-        clock_out: clockOutTime,
-        last_logout_at: nowIso,
-        last_seen_at: nowIso,
-        logout_reason: event_type,
-        has_half_day_gap: hadMiddayHalfDayGap,
-        status: finalStatus.toLowerCase(),
-        system_remarks: remarks,
-        updated_at: nowIso,
-      };
-
-      // 1. Update attendance JSON ledger
-      attendanceLedger[compositeKey] = updatedRecord;
-      await writeCloudJson(ATTENDANCE_FILE, attendanceLedger);
-
-      // 2. Update Supabase attendance_records
-      try {
-        await supabaseAdmin.from('attendance_records').upsert(
-          {
+      if (!isManualHrOverride) {
+        const updatedRecord = {
+          ...(existingRec || {
             id: compositeKey,
             user_id,
+            date: todayStr,
             work_date: todayStr,
+            check_in: preservedIn,
             clock_in: preservedIn,
-            clock_out: clockOutTime,
-            is_late: Boolean(existingRec?.is_late),
-            last_logout_at: nowIso,
-            last_seen_at: nowIso,
-            logout_reason: event_type,
-            status: finalStatus,
-            system_remarks: remarks,
-            updated_at: nowIso,
-          },
-          { onConflict: 'id' }
-        );
-      } catch (dbErr) {
-        console.warn('[log-event API] DB attendance logout notice:', dbErr);
+          }),
+          check_in: preservedIn,
+          clock_in: preservedIn,
+          check_out: clockOutTime,
+          clock_out: clockOutTime,
+          last_logout_at: nowIso,
+          last_seen_at: nowIso,
+          logout_reason: event_type,
+          has_half_day_gap: hadMiddayHalfDayGap,
+          status: finalStatus.toLowerCase(),
+          system_remarks: remarks,
+          updated_at: nowIso,
+        };
+
+        // 1. Update attendance JSON ledger
+        attendanceLedger[compositeKey] = updatedRecord;
+        await writeCloudJson(ATTENDANCE_FILE, attendanceLedger);
+
+        // 2. Update Supabase attendance_records
+        try {
+          await supabaseAdmin.from('attendance_records').upsert(
+            {
+              id: dbRowId,
+              user_id,
+              work_date: todayStr,
+              clock_in: preservedIn,
+              clock_out: clockOutTime,
+              is_late: Boolean(existingRec?.is_late),
+              last_logout_at: nowIso,
+              last_seen_at: nowIso,
+              logout_reason: event_type,
+              status: finalStatus,
+              system_remarks: remarks,
+              updated_at: nowIso,
+            },
+            { onConflict: 'id' }
+          );
+        } catch (dbErr) {
+          console.warn('[log-event API] DB attendance logout notice:', dbErr);
+        }
       }
 
       // 3. Close active session in public.user_session_logs

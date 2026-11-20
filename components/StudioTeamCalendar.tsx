@@ -6,6 +6,7 @@ import { createClient } from '@/lib/supabaseClient';
 import { useAuth } from '@/context/AuthContext';
 import { studioToast } from '@/lib/toast';
 import { extractDelegationInfo } from '@/lib/delegationUtils';
+import { isExecutiveRole } from '@/lib/projectAccess';
 import {
   formatShortDate,
   ProjectMeetingItem,
@@ -21,6 +22,7 @@ import {
 } from '@/lib/leaveWorkflow';
 import {
   CalendarDays,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -35,6 +37,8 @@ import {
   Briefcase,
   ListTodo,
   Users2,
+  UserPlus,
+  Mail,
   ArrowUpRight,
   ExternalLink,
   Check,
@@ -50,9 +54,14 @@ import {
 import GoogleCalendarSyncModal, {
   GoogleSyncEventItem,
 } from '@/components/calendar/GoogleCalendarSyncModal';
+import MentionSuggestionPopover, {
+  getActiveMentionToken,
+  insertMentionIntoText,
+} from '@/components/MentionSuggestionPopover';
 
 type CalendarFilterMode = 'all' | 'attendance' | 'leaves' | 'milestones' | 'meetings';
 type CalendarViewMode = 'month' | 'week' | 'list';
+type CalendarVisibilityScope = 'my_schedule' | 'all_studio';
 
 interface ProfileMini {
   id: string;
@@ -121,6 +130,9 @@ interface CalendarMeetingEvent {
   projectId: string;
   projectName: string;
   title: string;
+  attendeeIds?: string[];
+  attendeeEmails?: string[];
+  createdById?: string | null;
 }
 
 interface CalendarLeaveEvent {
@@ -196,13 +208,37 @@ export default function StudioTeamCalendar() {
   const [reviewEvents, setReviewEvents] = useState<CalendarReviewEvent[]>([]);
   const [meetingEvents, setMeetingEvents] = useState<CalendarMeetingEvent[]>([]);
 
+  const isLeadershipOrHr =
+    isExecutiveRole(user?.department, user?.role_title, user?.designation) ||
+    (user?.department || '').toLowerCase().trim() === 'hr';
+
+  const [visibilityScope, setVisibilityScope] = useState<CalendarVisibilityScope>('my_schedule');
+  const scopeInitializedRef = React.useRef(false);
+
+  useEffect(() => {
+    if (user && !scopeInitializedRef.current) {
+      scopeInitializedRef.current = true;
+      setVisibilityScope(isLeadershipOrHr ? 'all_studio' : 'my_schedule');
+    }
+  }, [user, isLeadershipOrHr]);
+
   // Inline Quick-Add Composer State in Sticky Right Inspector
   const [isQuickAddOpen, setIsQuickAddOpen] = useState(false);
-  const [quickAddType, setQuickAddType] = useState<'task' | 'meeting'>('task');
+  const [quickAddType, setQuickAddType] = useState<'task' | 'meeting' | 'deadline'>('meeting');
   const [quickTitle, setQuickTitle] = useState('');
   const [quickPriority, setQuickPriority] = useState<'Normal' | 'High' | 'Urgent'>('Normal');
   const [quickProjectId, setQuickProjectId] = useState('');
   const [quickTime, setQuickTime] = useState('11:00 AM');
+  const [quickSelectedUserIds, setQuickSelectedUserIds] = useState<string[]>([]);
+  const [isInviteDropdownOpen, setIsInviteDropdownOpen] = useState(false);
+  const [inviteSearch, setInviteSearch] = useState('');
+  const [sendGoogleInviteEmail, setSendGoogleInviteEmail] = useState(true);
+  const [quickMentionToken, setQuickMentionToken] = useState<{
+    start: number;
+    end: number;
+    query: string;
+  } | null>(null);
+  const quickInputRef = React.useRef<HTMLInputElement>(null);
   const [quickSaving, setQuickSaving] = useState(false);
 
   const fetchStudioCalendarData = useCallback(async () => {
@@ -310,6 +346,14 @@ export default function StudioTeamCalendar() {
 
           (proj.scheduled_meetings || []).forEach((mtg: ProjectMeetingItem) => {
             if (!mtg.meeting_date) return;
+            const parsedCsvEmails = (mtg.attendees || '')
+              .split(',')
+              .map((s) => s.trim())
+              .filter((s) => s.includes('@'));
+            const combinedEmails = Array.from(
+              new Set([...(mtg.attendee_emails || []), ...parsedCsvEmails])
+            );
+
             meetings.push({
               id: `${projectId}-${mtg.id}`,
               date: mtg.meeting_date,
@@ -317,6 +361,9 @@ export default function StudioTeamCalendar() {
               projectId,
               projectName: projectLabel,
               title: mtg.title,
+              attendeeIds: mtg.attendee_ids || [],
+              attendeeEmails: combinedEmails,
+              createdById: mtg.created_by_id || null,
             });
           });
         });
@@ -377,20 +424,46 @@ export default function StudioTeamCalendar() {
   // Index all events cleanly by date (YYYY-MM-DD) for the active month AND selected week
   const buildBucketForDate = useCallback(
     (dateStr: string) => {
+      const isMyScope = visibilityScope === 'my_schedule' && Boolean(user?.id);
+      const userId = user?.id || '';
+      const userEmailLower = (user?.email || '').toLowerCase().trim();
+
       const reviews =
         filterMode === 'all' || filterMode === 'milestones'
-          ? reviewEvents.filter((r) => r.date === dateStr)
+          ? reviewEvents.filter((r) => {
+              if (r.date !== dateStr) return false;
+              if (!isMyScope) return true;
+              if (r.id.startsWith('proj-deadline-')) return true;
+              if (r.taggedUsers.length === 0) return true;
+              return r.taggedUsers.some(
+                (t) =>
+                  t.id === userId ||
+                  (userEmailLower && (t.email || '').toLowerCase().trim() === userEmailLower)
+              );
+            })
           : [];
 
       const meetings =
         filterMode === 'all' || filterMode === 'meetings'
-          ? meetingEvents.filter((m) => m.date === dateStr)
+          ? meetingEvents.filter((m) => {
+              if (m.date !== dateStr) return false;
+              if (!isMyScope) return true;
+              if (m.createdById && m.createdById === userId) return true;
+              const ids = m.attendeeIds || [];
+              const emails = m.attendeeEmails || [];
+              if (ids.length === 0 && emails.length === 0) return true;
+              if (ids.includes(userId)) return true;
+              if (userEmailLower && emails.some((e) => e.toLowerCase().trim() === userEmailLower)) {
+                return true;
+              }
+              return false;
+            })
           : [];
 
       const tasks =
         filterMode === 'all' || filterMode === 'meetings'
           ? taskRows
-              .filter((t) => t.task_date === dateStr)
+              .filter((t) => t.task_date === dateStr && (!isMyScope || t.user_id === userId))
               .map((t) => ({
                 id: t.id,
                 date: t.task_date,
@@ -413,6 +486,10 @@ export default function StudioTeamCalendar() {
             if (!approved && !pending) return;
 
             const delegation = extractDelegationInfo(lr);
+            if (isMyScope && lr.user_id !== userId && delegation.delegated_to_id !== userId) {
+              return;
+            }
+
             const stageLabel: CalendarLeaveEvent['stageLabel'] = approved
               ? 'APPROVED'
               : delegation.delegation_status === 'pending' && delegation.delegated_to_id
@@ -436,7 +513,7 @@ export default function StudioTeamCalendar() {
       const attendance: CalendarAttendanceEvent[] = [];
       if (filterMode === 'all' || filterMode === 'attendance') {
         attendanceRows
-          .filter((att) => att.work_date === dateStr)
+          .filter((att) => att.work_date === dateStr && (!isMyScope || att.user_id === userId))
           .forEach((att) => {
             const prof = profileMap[att.user_id];
             attendance.push({
@@ -459,7 +536,18 @@ export default function StudioTeamCalendar() {
 
       return { reviews, meetings, tasks, leaves, attendance, totalCount };
     },
-    [filterMode, reviewEvents, meetingEvents, taskRows, leaveRows, attendanceRows, profileMap]
+    [
+      visibilityScope,
+      user?.id,
+      user?.email,
+      filterMode,
+      reviewEvents,
+      meetingEvents,
+      taskRows,
+      leaveRows,
+      attendanceRows,
+      profileMap,
+    ]
   );
 
   const selectedDayBucket = useMemo(
@@ -490,7 +578,7 @@ export default function StudioTeamCalendar() {
     }
   };
 
-  // Build flat event payload for /api/calendar/google-sync
+  // Build flat event payload for /api/calendar/google-sync (including attendee emails for RSVP invites)
   const syncEventsPayload = useMemo<GoogleSyncEventItem[]>(() => {
     const items: GoogleSyncEventItem[] = [];
     for (let d = 1; d <= totalDays; d++) {
@@ -502,6 +590,9 @@ export default function StudioTeamCalendar() {
           date: dateStr,
           title: `${r.projectName}: ${r.title}`,
           description: `Status: ${r.statusTag}`,
+          attendees: r.taggedUsers
+            .map((t) => t.email)
+            .filter((e): e is string => typeof e === 'string' && e.includes('@')),
         })
       );
       b.meetings.forEach((m) =>
@@ -511,6 +602,7 @@ export default function StudioTeamCalendar() {
           title: `Meeting: ${m.title} (${m.projectName})`,
           startTime: m.time || undefined,
           description: `Project: ${m.projectName}`,
+          attendees: (m.attendeeEmails || []).filter((e) => e.includes('@')),
         })
       );
       b.leaves.forEach((l) =>
@@ -533,38 +625,217 @@ export default function StudioTeamCalendar() {
     return items;
   }, [totalDays, year, monthIndex, buildBucketForDate]);
 
+  // Helper to dispatch in-app notifications & Google Calendar RSVP email invite sync
+  const dispatchScheduleInvites = async ({
+    itemKey,
+    title,
+    description,
+    startTime,
+    projectId,
+    projectName,
+    invitedProfiles,
+  }: {
+    itemKey: string;
+    title: string;
+    description: string;
+    startTime?: string;
+    projectId?: string;
+    projectName?: string;
+    invitedProfiles: ProfileMini[];
+  }) => {
+    const invitedIds = invitedProfiles.map((p) => p.id);
+    const invitedEmails = Array.from(
+      new Set(
+        invitedProfiles
+          .map((p) => p.email)
+          .filter((e): e is string => typeof e === 'string' && e.includes('@'))
+      )
+    );
+
+    if (invitedIds.length > 0) {
+      const actorName = user?.full_name || user?.email || 'Studio Leadership';
+
+      // 1a. Create studio bell notifications (/api/notifications)
+      await fetch('/api/notifications', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userIds: invitedIds,
+          type: quickAddType === 'meeting' ? 'meeting_scheduled' : 'milestone_tag',
+          title:
+            quickAddType === 'meeting'
+              ? `Meeting Invite: ${quickTitle.trim()}`
+              : quickAddType === 'deadline'
+              ? `Deadline Assigned: ${quickTitle.trim()}`
+              : `Task Assigned: ${quickTitle.trim()}`,
+          message: `${actorName} invited you on ${formatShortDayHeader(selectedDate)}${
+            startTime ? ` at ${startTime}` : ''
+          }${projectName ? ` (${projectName})` : ''}.`,
+          projectId: projectId || '',
+          projectName: projectName || 'Studio Calendar',
+          reviewDate: selectedDate,
+          actorId: user?.id,
+          actorName,
+          syncDailyTask: false,
+        }),
+      }).catch(() => {});
+
+      // 1b. Best-effort insert into public.notifications table if present
+      try {
+        await supabase.from('notifications').insert(
+          invitedIds.map((uid) => ({
+            user_id: uid,
+            title,
+            message: description,
+            type: quickAddType,
+            is_read: false,
+          }))
+        );
+      } catch {
+        // optional SQL notifications table
+      }
+
+      // 1c. Insert into public.ceo_notifications when tied to a project
+      if (projectId) {
+        await fetch('/api/ceo-notifications', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            projectId,
+            senderId: user?.id || null,
+            sourceModule: 'CALENDAR',
+            title,
+            message: `${description} • Invited: ${invitedProfiles.map((p) => p.full_name).join(', ')}`,
+            priority: quickAddType === 'deadline' ? 'High' : 'Normal',
+          }),
+        }).catch(() => {});
+      }
+    }
+
+    // 2. Include employee emails in Google Calendar sync payload (?sendUpdates=all)
+    if (sendGoogleInviteEmail && invitedEmails.length > 0) {
+      await fetch('/api/calendar/google-sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId: user?.id,
+          events: [
+            {
+              key: itemKey,
+              title,
+              description,
+              date: selectedDate,
+              startTime,
+              attendees: invitedEmails,
+            },
+          ],
+        }),
+      }).catch(() => {});
+    }
+
+    // 3. Dispatch @mention + explicit employee_notifications & HTML emails (for meetings/deadlines)
+    if (quickAddType !== 'task' && (invitedIds.length > 0 || quickTitle.includes('@'))) {
+      await fetch('/api/notifications/mention', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: quickTitle.trim(),
+          taskTitle: title,
+          dueDate: selectedDate,
+          priority: quickPriority,
+          senderId: user?.id || null,
+          senderName: user?.full_name || user?.email || 'Studio Leadership',
+          senderEmail: user?.email,
+          linkUrl: '/calendar',
+          projectId: projectId || null,
+          explicitRecipientIds: invitedIds,
+        }),
+      }).catch(() => {});
+    }
+
+    return { invitedEmails };
+  };
+
   // Inline Quick-Add handler
   const handleQuickAddSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!quickTitle.trim() || !user?.id) return;
     setQuickSaving(true);
     try {
+      const invitedProfiles = profiles.filter((p) => quickSelectedUserIds.includes(p.id));
+      const invitedEmails = Array.from(
+        new Set(
+          invitedProfiles
+            .map((p) => p.email)
+            .filter((em): em is string => typeof em === 'string' && em.includes('@'))
+        )
+      );
+
       if (quickAddType === 'task') {
-        const res = await fetch('/api/tasks/daily', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            userId: user.id,
-            title: quickTitle.trim(),
-            priority: quickPriority,
-            task_date: selectedDate,
-          }),
+        const assigneeIds = Array.from(new Set([user.id, ...invitedProfiles.map((p) => p.id)]));
+        let mentionNames: string[] = [];
+        for (const uid of assigneeIds) {
+          const isPrimaryCreatorRow = uid === user.id;
+          const res = await fetch('/api/tasks/daily', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              userId: uid,
+              title: quickTitle.trim(),
+              priority: quickPriority,
+              task_date: selectedDate,
+              senderId: user.id,
+              senderName: user.full_name || user.email || 'Studio Colleague',
+              senderEmail: user.email,
+              linkUrl: '/calendar',
+              explicitRecipientIds: isPrimaryCreatorRow
+                ? invitedProfiles.map((p) => p.id)
+                : [],
+            }),
+          });
+          if (isPrimaryCreatorRow) {
+            const data = await res.json();
+            if (!res.ok || !data.success) throw new Error(data.error || 'Failed to add task');
+            if (Array.isArray(data?.mentionResult?.notifiedNames)) {
+              mentionNames = data.mentionResult.notifiedNames;
+            }
+          }
+        }
+
+        await dispatchScheduleInvites({
+          itemKey: `task-quick-${Date.now()}`,
+          title: `[Task] ${quickTitle.trim()}`,
+          description: `Priority: ${quickPriority} • Assigned on ${formatShortDayHeader(selectedDate)}`,
+          invitedProfiles,
         });
-        const data = await res.json();
-        if (!res.ok || !data.success) throw new Error(data.error || 'Failed to add task');
-        studioToast.success('Task Scheduled', `Added "${quickTitle.trim()}" on ${formatShortDayHeader(selectedDate)}`);
-      } else {
+
+        studioToast.success(
+          'Task Scheduled',
+          mentionNames.length > 0
+            ? `Added "${quickTitle.trim()}" & sent mention emails to ${mentionNames.join(', ')}.`
+            : invitedProfiles.length > 0
+            ? `Added "${quickTitle.trim()}" and notified ${invitedProfiles.length} employee(s).`
+            : `Added "${quickTitle.trim()}" on ${formatShortDayHeader(selectedDate)}`
+        );
+      } else if (quickAddType === 'meeting') {
         const targetProject =
           projectsList.find((p) => p.id === quickProjectId) || projectsList[0];
         if (!targetProject) {
           throw new Error('Select a studio project first to attach the meeting.');
         }
         const existing = projectDetailsMap[targetProject.id] || { id: targetProject.id };
+        const pName =
+          existing.project_name || targetProject.project_name || targetProject.name || 'Commission';
+        const meetingId = `mtg-${Date.now()}`;
         const newMtg: ProjectMeetingItem = {
-          id: `mtg-${Date.now()}`,
+          id: meetingId,
           title: quickTitle.trim(),
           meeting_date: selectedDate,
           meeting_time: quickTime.trim() || '11:00 AM',
+          attendees: invitedEmails.join(', ') || null,
+          attendee_ids: invitedProfiles.map((p) => p.id),
+          attendee_emails: invitedEmails,
+          created_by_id: user.id,
           created_by_name: user.full_name || user.email || 'Studio User',
           created_at: new Date().toISOString(),
         };
@@ -577,7 +848,7 @@ export default function StudioTeamCalendar() {
             projectId: targetProject.id,
             details: {
               ...existing,
-              project_name: existing.project_name || targetProject.project_name || targetProject.name || 'Commission',
+              project_name: pName,
               company_name: existing.company_name || targetProject.company_name || undefined,
               scheduled_meetings: nextMeetings,
             },
@@ -586,10 +857,89 @@ export default function StudioTeamCalendar() {
         });
         const data = await res.json();
         if (!res.ok || !data.success) throw new Error(data.error || 'Failed to schedule meeting');
-        studioToast.success('Meeting Scheduled', `Scheduled "${quickTitle.trim()}" on ${formatShortDayHeader(selectedDate)}`);
+
+        await dispatchScheduleInvites({
+          itemKey: `meeting-${targetProject.id}-${meetingId}`,
+          title: `Meeting: ${quickTitle.trim()} (${pName})`,
+          description: `Project: ${pName} • Time: ${newMtg.meeting_time}`,
+          startTime: newMtg.meeting_time || undefined,
+          projectId: targetProject.id,
+          projectName: pName,
+          invitedProfiles,
+        });
+
+        studioToast.success(
+          'Meeting Scheduled',
+          invitedEmails.length > 0
+            ? `Scheduled "${quickTitle.trim()}" with ${invitedEmails.length} email invite(s) & in-app alerts.`
+            : `Scheduled "${quickTitle.trim()}" on ${formatShortDayHeader(selectedDate)}`
+        );
+      } else {
+        // Deadline / Project Milestone
+        const targetProject =
+          projectsList.find((p) => p.id === quickProjectId) || projectsList[0];
+        if (!targetProject) {
+          throw new Error('Select a studio project first to attach the deadline.');
+        }
+        const existing = projectDetailsMap[targetProject.id] || { id: targetProject.id };
+        const pName =
+          existing.project_name || targetProject.project_name || targetProject.name || 'Commission';
+        const msId = `ms-${Date.now()}`;
+        const newMilestone: ProjectMilestoneItem = {
+          id: msId,
+          title: quickTitle.trim(),
+          is_completed: false,
+          review_date: selectedDate,
+          tagged_users: invitedProfiles.map((p) => ({
+            id: p.id,
+            full_name: p.full_name,
+            email: p.email,
+            department: p.department,
+          })),
+          created_by_id: user.id,
+          created_by_name: user.full_name || user.email || 'Studio User',
+          created_at: new Date().toISOString(),
+        };
+        const nextMilestones = [...(existing.milestones || []), newMilestone];
+
+        const res = await fetch('/api/project-details', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            projectId: targetProject.id,
+            details: {
+              ...existing,
+              project_name: pName,
+              company_name: existing.company_name || targetProject.company_name || undefined,
+              milestones: nextMilestones,
+            },
+            updatedBy: user.full_name || user.email || 'Studio User',
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.error || 'Failed to schedule deadline');
+
+        await dispatchScheduleInvites({
+          itemKey: `review-${targetProject.id}-${msId}`,
+          title: `${pName}: ${quickTitle.trim()}`,
+          description: `Deadline Milestone for ${pName} on ${formatShortDayHeader(selectedDate)}`,
+          projectId: targetProject.id,
+          projectName: pName,
+          invitedProfiles,
+        });
+
+        studioToast.success(
+          'Deadline Milestone Scheduled',
+          invitedEmails.length > 0
+            ? `Saved "${quickTitle.trim()}" & sent alerts/GCal invites to ${invitedEmails.length} employee(s).`
+            : `Saved "${quickTitle.trim()}" on ${formatShortDayHeader(selectedDate)}`
+        );
       }
 
       setQuickTitle('');
+      setQuickSelectedUserIds([]);
+      setIsInviteDropdownOpen(false);
+      setInviteSearch('');
       setIsQuickAddOpen(false);
       await fetchStudioCalendarData();
     } catch (err: unknown) {
@@ -804,22 +1154,49 @@ export default function StudioTeamCalendar() {
           </div>
         </div>
 
-        {/* Right: Segmented View Switcher in recessed .glass-pill-nav */}
-        <div className="inline-flex items-center p-1 rounded-full glass-pill-nav self-start xl:self-auto shrink-0">
-          {(['month', 'week', 'list'] as CalendarViewMode[]).map((vm) => (
-            <button
-              key={vm}
-              type="button"
-              onClick={() => setViewMode(vm)}
-              className={`px-3.5 py-1 rounded-full text-xs font-bold capitalize transition-all cursor-pointer ${
-                viewMode === vm
-                  ? 'bg-white text-[#053229] shadow-xs dark:bg-[#38bdf8]/20 dark:text-white dark:border dark:border-[#38bdf8]/40'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              {vm}
-            </button>
-          ))}
+        {/* Right: Role-Based Visibility Filter (My Schedule | All Studio) + View Switcher */}
+        <div className="flex flex-wrap items-center gap-2 self-start xl:self-auto shrink-0">
+          <div
+            className="inline-flex items-center p-1 rounded-full glass-pill-nav"
+            title="Switch between your personal schedule and the full studio calendar"
+          >
+            {(
+              [
+                { id: 'my_schedule', label: 'My Schedule' },
+                { id: 'all_studio', label: 'All Studio' },
+              ] as { id: CalendarVisibilityScope; label: string }[]
+            ).map((scope) => (
+              <button
+                key={scope.id}
+                type="button"
+                onClick={() => setVisibilityScope(scope.id)}
+                className={`px-3 py-1 rounded-full text-[11px] font-bold transition-all cursor-pointer ${
+                  visibilityScope === scope.id
+                    ? 'bg-emerald-600 text-white shadow-xs dark:bg-[#10b981]/25 dark:text-emerald-200 dark:border dark:border-[#10b981]/45'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {scope.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="inline-flex items-center p-1 rounded-full glass-pill-nav">
+            {(['month', 'week', 'list'] as CalendarViewMode[]).map((vm) => (
+              <button
+                key={vm}
+                type="button"
+                onClick={() => setViewMode(vm)}
+                className={`px-3.5 py-1 rounded-full text-xs font-bold capitalize transition-all cursor-pointer ${
+                  viewMode === vm
+                    ? 'bg-white text-[#053229] shadow-xs dark:bg-[#38bdf8]/20 dark:text-white dark:border dark:border-[#38bdf8]/40'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {vm}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -1077,11 +1454,14 @@ export default function StudioTeamCalendar() {
                           title: `${rev.projectName}: ${rev.title}`,
                           date: rev.date,
                           description: `Status: ${rev.statusTag}${rev.companyName ? ` | Client: ${rev.companyName}` : ''}`,
+                          attendees: rev.taggedUsers
+                            .map((t) => t.email)
+                            .filter((e): e is string => typeof e === 'string' && e.includes('@')),
                         })}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md skeuo-well text-[9px] font-mono font-bold text-[#0284c7] dark:text-[#38bdf8] hover:underline"
-                        title="Add this milestone/deadline to Google Calendar"
+                        title="Add this milestone/deadline & email invites to Google Calendar"
                       >
                         <span>GCal</span>
                         <ExternalLink className="w-2.5 h-2.5" />
@@ -1204,7 +1584,7 @@ export default function StudioTeamCalendar() {
 
               {/* 4. Scheduled Meetings */}
               {selectedDayBucket.meetings.map((mtg) => (
-                <div key={mtg.id} className="glass-card rounded-xl p-3 space-y-1">
+                <div key={mtg.id} className="glass-card rounded-xl p-3 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-slate-900 dark:text-white truncate flex items-center gap-1.5">
                       <Briefcase className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />
@@ -1220,10 +1600,12 @@ export default function StudioTeamCalendar() {
                           date: mtg.date,
                           startTime: mtg.time,
                           description: `Project: ${mtg.projectName}`,
+                          attendees: mtg.attendeeEmails,
                         })}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md skeuo-well text-[9px] font-mono font-bold text-[#0284c7] dark:text-[#38bdf8] hover:underline"
+                        title="Open in Google Calendar with pre-filled attendee email invites"
                       >
                         <span>GCal</span>
                         <ExternalLink className="w-2.5 h-2.5" />
@@ -1233,6 +1615,24 @@ export default function StudioTeamCalendar() {
                   <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
                     {mtg.projectName}
                   </div>
+                  {mtg.attendeeEmails && mtg.attendeeEmails.length > 0 && (
+                    <div className="flex flex-wrap gap-1 pt-0.5">
+                      {mtg.attendeeEmails.slice(0, 4).map((em) => (
+                        <span
+                          key={em}
+                          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md skeuo-well text-[9px] font-mono text-sky-700 dark:text-sky-300"
+                        >
+                          <Mail className="w-2.5 h-2.5" />
+                          {em.split('@')[0]}
+                        </span>
+                      ))}
+                      {mtg.attendeeEmails.length > 4 && (
+                        <span className="px-1.5 py-0.5 rounded-md skeuo-well text-[9px] font-mono text-slate-500">
+                          +{mtg.attendeeEmails.length - 4} more
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
               ))}
 
@@ -1289,48 +1689,82 @@ export default function StudioTeamCalendar() {
               </button>
             ) : (
               <form onSubmit={handleQuickAddSubmit} className="p-3 rounded-xl skeuo-well space-y-2.5">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <div className="inline-flex p-0.5 rounded-lg glass-pill-nav text-[10px] font-bold">
-                    <button
-                      type="button"
-                      onClick={() => setQuickAddType('task')}
-                      className={`px-2 py-1 rounded-md cursor-pointer ${
-                        quickAddType === 'task'
-                          ? 'bg-white text-[#053229] dark:bg-[#38bdf8]/25 dark:text-white'
-                          : 'text-slate-500 dark:text-slate-400'
-                      }`}
-                    >
-                      Task
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setQuickAddType('meeting')}
-                      className={`px-2 py-1 rounded-md cursor-pointer ${
-                        quickAddType === 'meeting'
-                          ? 'bg-white text-[#053229] dark:bg-[#38bdf8]/25 dark:text-white'
-                          : 'text-slate-500 dark:text-slate-400'
-                      }`}
-                    >
-                      Meeting
-                    </button>
+                    {(['task', 'meeting', 'deadline'] as const).map((t) => (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => setQuickAddType(t)}
+                        className={`px-2 py-1 rounded-md capitalize cursor-pointer ${
+                          quickAddType === t
+                            ? 'bg-white text-[#053229] dark:bg-[#38bdf8]/25 dark:text-white'
+                            : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        {t}
+                      </button>
+                    ))}
                   </div>
                   <button
                     type="button"
-                    onClick={() => setIsQuickAddOpen(false)}
+                    onClick={() => {
+                      setIsQuickAddOpen(false);
+                      setIsInviteDropdownOpen(false);
+                    }}
                     className="text-[10px] font-mono text-slate-400 hover:text-slate-200 cursor-pointer"
                   >
                     Cancel
                   </button>
                 </div>
 
-                <input
-                  type="text"
-                  required
-                  value={quickTitle}
-                  onChange={(e) => setQuickTitle(e.target.value)}
-                  placeholder={quickAddType === 'task' ? 'Task description...' : 'Meeting title...'}
-                  className="w-full px-3 py-1.5 rounded-lg bg-white/80 dark:bg-slate-900/70 border border-slate-300/60 dark:border-slate-400/20 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-[#38bdf8]"
-                />
+                <div className="relative">
+                  <MentionSuggestionPopover
+                    query={quickMentionToken ? quickMentionToken.query : null}
+                    profiles={profiles}
+                    onSelect={(profile) => {
+                      if (!quickMentionToken) return;
+                      const { nextValue, nextCursor } = insertMentionIntoText(
+                        quickTitle,
+                        quickMentionToken,
+                        profile
+                      );
+                      setQuickTitle(nextValue);
+                      setQuickMentionToken(null);
+                      if (!quickSelectedUserIds.includes(profile.id)) {
+                        setQuickSelectedUserIds((prev) => [...prev, profile.id]);
+                      }
+                      window.setTimeout(() => {
+                        quickInputRef.current?.focus();
+                        quickInputRef.current?.setSelectionRange(nextCursor, nextCursor);
+                      }, 0);
+                    }}
+                  />
+                  <input
+                    ref={quickInputRef}
+                    type="text"
+                    required
+                    value={quickTitle}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setQuickTitle(val);
+                      setQuickMentionToken(getActiveMentionToken(val, e.target.selectionStart));
+                    }}
+                    onClick={(e) =>
+                      setQuickMentionToken(
+                        getActiveMentionToken(e.currentTarget.value, e.currentTarget.selectionStart)
+                      )
+                    }
+                    placeholder={
+                      quickAddType === 'task'
+                        ? 'Task description (type @ to mention)...'
+                        : quickAddType === 'deadline'
+                        ? 'Deadline / milestone (type @ to mention)...'
+                        : 'Meeting title (type @ to mention)...'
+                    }
+                    className="w-full px-3 py-1.5 rounded-lg bg-white/80 dark:bg-slate-900/70 border border-slate-300/60 dark:border-slate-400/20 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-[#38bdf8]"
+                  />
+                </div>
 
                 {quickAddType === 'task' ? (
                   <select
@@ -1343,11 +1777,11 @@ export default function StudioTeamCalendar() {
                     <option value="Urgent">Priority: Urgent</option>
                   </select>
                 ) : (
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className={quickAddType === 'meeting' ? 'grid grid-cols-2 gap-2' : ''}>
                     <select
                       value={quickProjectId}
                       onChange={(e) => setQuickProjectId(e.target.value)}
-                      className="px-2 py-1.5 rounded-lg bg-white/80 dark:bg-slate-900/70 border border-slate-300/60 dark:border-slate-400/20 text-xs text-slate-900 dark:text-white truncate"
+                      className="w-full px-2 py-1.5 rounded-lg bg-white/80 dark:bg-slate-900/70 border border-slate-300/60 dark:border-slate-400/20 text-xs text-slate-900 dark:text-white truncate"
                     >
                       {projectsList.map((p) => (
                         <option key={p.id} value={p.id}>
@@ -1355,15 +1789,150 @@ export default function StudioTeamCalendar() {
                         </option>
                       ))}
                     </select>
-                    <input
-                      type="text"
-                      value={quickTime}
-                      onChange={(e) => setQuickTime(e.target.value)}
-                      placeholder="11:00 AM"
-                      className="px-2 py-1.5 rounded-lg bg-white/80 dark:bg-slate-900/70 border border-slate-300/60 dark:border-slate-400/20 text-xs text-slate-900 dark:text-white"
-                    />
+                    {quickAddType === 'meeting' && (
+                      <input
+                        type="text"
+                        value={quickTime}
+                        onChange={(e) => setQuickTime(e.target.value)}
+                        placeholder="11:00 AM"
+                        className="px-2 py-1.5 rounded-lg bg-white/80 dark:bg-slate-900/70 border border-slate-300/60 dark:border-slate-400/20 text-xs text-slate-900 dark:text-white"
+                      />
+                    )}
                   </div>
                 )}
+
+                {/* Invite / Notify Employees Multi-Select Pill Dropdown */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setIsInviteDropdownOpen((prev) => !prev)}
+                      className="flex-1 px-2.5 py-1.5 rounded-lg bg-white/85 dark:bg-slate-900/75 border border-slate-300/60 dark:border-sky-400/25 text-[11px] font-semibold text-slate-800 dark:text-slate-100 flex items-center justify-between gap-1.5 cursor-pointer hover:border-sky-400/60 transition-colors"
+                    >
+                      <span className="flex items-center gap-1.5 truncate">
+                        <UserPlus className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />
+                        <span>
+                          {quickSelectedUserIds.length === 0
+                            ? 'Invite / Notify Employees'
+                            : `${quickSelectedUserIds.length} Employee${quickSelectedUserIds.length > 1 ? 's' : ''} Invited`}
+                        </span>
+                      </span>
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
+                          isInviteDropdownOpen ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const allIds = profiles.map((p) => p.id);
+                        const isAllSelected =
+                          allIds.length > 0 && quickSelectedUserIds.length === allIds.length;
+                        setQuickSelectedUserIds(isAllSelected ? [] : allIds);
+                      }}
+                      className={`px-2 py-1.5 rounded-lg text-[10px] font-mono font-bold border transition-all cursor-pointer shrink-0 ${
+                        profiles.length > 0 && quickSelectedUserIds.length === profiles.length
+                          ? 'bg-emerald-600 text-white border-emerald-500'
+                          : 'bg-white/75 dark:bg-slate-900/70 text-sky-700 dark:text-[#38bdf8] border-sky-400/30 hover:bg-sky-500/10'
+                      }`}
+                    >
+                      All Studio Team
+                    </button>
+                  </div>
+
+                  {isInviteDropdownOpen && (
+                    <div className="p-2 rounded-xl bg-white/95 dark:bg-slate-950/90 border border-slate-300/70 dark:border-sky-400/25 space-y-1.5 shadow-lg">
+                      <input
+                        type="text"
+                        value={inviteSearch}
+                        onChange={(e) => setInviteSearch(e.target.value)}
+                        placeholder="Search by name, dept, or email..."
+                        className="w-full px-2.5 py-1 rounded-lg bg-slate-100/80 dark:bg-slate-900 border border-slate-300/50 dark:border-slate-700 text-[11px] text-slate-900 dark:text-white focus:outline-none"
+                      />
+                      <div className="max-h-36 overflow-y-auto space-y-1 pr-0.5">
+                        {profiles
+                          .filter((p) => {
+                            const q = inviteSearch.trim().toLowerCase();
+                            if (!q) return true;
+                            return (
+                              p.full_name.toLowerCase().includes(q) ||
+                              (p.email || '').toLowerCase().includes(q) ||
+                              (p.department || '').toLowerCase().includes(q)
+                            );
+                          })
+                          .map((p) => {
+                            const selected = quickSelectedUserIds.includes(p.id);
+                            return (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={() =>
+                                  setQuickSelectedUserIds((prev) =>
+                                    prev.includes(p.id)
+                                      ? prev.filter((id) => id !== p.id)
+                                      : [...prev, p.id]
+                                  )
+                                }
+                                className={`w-full px-2 py-1 rounded-lg text-left text-[11px] flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                                  selected
+                                    ? 'bg-sky-500/15 text-sky-900 dark:text-sky-200 border border-sky-400/40'
+                                    : 'hover:bg-slate-100 dark:hover:bg-white/5 text-slate-700 dark:text-slate-300'
+                                }`}
+                              >
+                                <div className="min-w-0">
+                                  <div className="font-bold truncate">{p.full_name}</div>
+                                  <div className="text-[9px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                                    {p.department || 'Studio'} &bull; {p.email}
+                                  </div>
+                                </div>
+                                {selected && <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" />}
+                              </button>
+                            );
+                          })}
+                      </div>
+                    </div>
+                  )}
+
+                  {quickSelectedUserIds.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap gap-1">
+                        {profiles
+                          .filter((p) => quickSelectedUserIds.includes(p.id))
+                          .slice(0, 6)
+                          .map((p) => (
+                            <span
+                              key={p.id}
+                              onClick={() =>
+                                setQuickSelectedUserIds((prev) => prev.filter((id) => id !== p.id))
+                              }
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-sky-500/15 border border-sky-400/35 text-[10px] font-mono text-sky-800 dark:text-sky-200 cursor-pointer hover:bg-rose-500/15"
+                              title="Click to remove"
+                            >
+                              {p.full_name.split(' ')[0]} ×
+                            </span>
+                          ))}
+                        {quickSelectedUserIds.length > 6 && (
+                          <span className="px-1.5 py-0.5 rounded-md skeuo-well text-[10px] font-mono text-slate-500">
+                            +{quickSelectedUserIds.length - 6} more
+                          </span>
+                        )}
+                      </div>
+
+                      <label className="flex items-center gap-2 text-[10px] font-mono text-slate-700 dark:text-sky-300 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={sendGoogleInviteEmail}
+                          onChange={(e) => setSendGoogleInviteEmail(e.target.checked)}
+                          className="rounded border-slate-400 text-sky-500 focus:ring-sky-400"
+                        />
+                        <Mail className="w-3 h-3 text-[#38bdf8] shrink-0" />
+                        <span>Auto-send Google Calendar email &amp; RSVP invites</span>
+                      </label>
+                    </div>
+                  )}
+                </div>
 
                 <button
                   type="submit"
@@ -1371,7 +1940,7 @@ export default function StudioTeamCalendar() {
                   className="w-full py-1.5 rounded-lg text-xs font-bold skeuo-btn bg-[#053229] text-white dark:bg-[#38bdf8]/25 dark:border dark:border-[#38bdf8]/40 flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
                   <Send className="w-3 h-3" />
-                  <span>{quickSaving ? 'Saving...' : 'Add to Schedule'}</span>
+                  <span>{quickSaving ? 'Saving & Notifying...' : 'Add to Schedule & Notify'}</span>
                 </button>
               </form>
             )}

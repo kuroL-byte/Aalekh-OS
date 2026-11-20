@@ -10,6 +10,7 @@ import {
   ExternalLink,
   Link2,
   Loader2,
+  Mail,
   Sparkles,
   X,
   Zap,
@@ -24,6 +25,7 @@ export interface GoogleSyncEventItem {
   date: string; // YYYY-MM-DD
   startTime?: string;
   endTime?: string;
+  attendees?: string[];
 }
 
 interface GoogleCalendarSyncModalProps {
@@ -50,6 +52,17 @@ export default function GoogleCalendarSyncModal({
     mode: string;
     syncedAt: string;
   } | null>(null);
+
+  const totalInvitesCount = useMemo(
+    () =>
+      events.reduce((sum, ev) => {
+        const uniq = new Set(
+          (ev.attendees || []).filter((e) => typeof e === 'string' && e.includes('@'))
+        );
+        return sum + uniq.size;
+      }, 0),
+    [events]
+  );
 
   const subscriptionUrl = useMemo(() => {
     const base = typeof window !== 'undefined' ? window.location.origin : 'https://studio.archemist.in';
@@ -159,7 +172,11 @@ export default function GoogleCalendarSyncModal({
       studioToast.success(
         `✓ ${finalCount} studio items synced to Google Calendar`,
         summary.mode === 'GOOGLE_API_DIRECT'
-          ? 'Pushed directly to your primary Google Calendar.'
+          ? totalInvitesCount > 0
+            ? `Pushed to Google Calendar & dispatched ${totalInvitesCount} RSVP email invite(s).`
+            : 'Pushed directly to your primary Google Calendar.'
+          : totalInvitesCount > 0
+          ? `Sync mapping saved with ${totalInvitesCount} attendee email invite(s) ready.`
           : 'Live studio feed & sync mapping recorded.'
       );
     } catch (err: unknown) {
@@ -205,8 +222,14 @@ export default function GoogleCalendarSyncModal({
                   Asia/Kolkata
                 </span>
               </h3>
-              <p className="text-[11px] text-slate-300 font-mono">
-                {events.length} studio deadlines, shifts, leaves &amp; tasks ready
+              <p className="text-[11px] text-slate-300 font-mono flex items-center gap-2 flex-wrap">
+                <span>{events.length} studio deadlines, shifts, leaves &amp; tasks ready</span>
+                {totalInvitesCount > 0 && (
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#38bdf8]/20 text-[#38bdf8] border border-[#38bdf8]/35 text-[10px]">
+                    <Mail className="w-3 h-3" />
+                    {totalInvitesCount} RSVP email{totalInvitesCount > 1 ? 's' : ''} (sendUpdates=all)
+                  </span>
+                )}
               </p>
             </div>
           </div>

@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { createClient } from '@/lib/supabaseClient';
 import { studioToast } from '@/lib/toast';
+import { getISTNow } from '@/lib/shiftGovernance';
 import { Clock, AlertTriangle, LogOut, CheckCircle2 } from 'lucide-react';
 
 const COUNTDOWN_DURATION_SECONDS = 60; // 60-second urgent overtime confirmation window
@@ -29,39 +30,30 @@ export default function PresenceGuardModal() {
     return stored ? Number(stored) : null;
   };
 
-  // 1. Morning System Login & Clock-in Integration
+  // 1. Morning System Login & Clock-in Integration (IST + preserves first device login)
   useEffect(() => {
     if (!user?.id) return;
 
-    const todayStr = new Date().toISOString().split('T')[0];
+    const ist = getISTNow();
+    const todayStr = ist.dateStr;
     const sessionKey = `sys_login_logged_${user.id}_${todayStr}`;
     const alreadyLogged = sessionStorage.getItem(sessionKey);
 
     if (!alreadyLogged) {
-      const now = new Date();
-      const hours = now.getHours();
-      const minutes = now.getMinutes();
-      const totalMinutes = hours * 60 + minutes;
+      const totalMinutes = ist.totalMinutes;
 
       // 09:30 AM = 570 mins, 09:45 AM = 585 mins, 10:15 AM = 615 mins
       let effectiveCheckIn = '09:30 AM';
       let notes = 'On-Time (Morning Grace Buffer Applied)';
 
       if (totalMinutes <= 585) {
-        // Up to 09:45 AM -> Effective 09:30 AM
         effectiveCheckIn = '09:30 AM';
         notes = 'On-Time: Login within morning 15-min buffer stamped at 09:30 AM';
       } else if (totalMinutes <= 615) {
-        // Between 09:46 AM and 10:15 AM
-        const period = hours >= 12 ? 'PM' : 'AM';
-        const displayHours = hours % 12 || 12;
-        effectiveCheckIn = `${String(displayHours).padStart(2, '0')}:${String(minutes).padStart(2, '0')} ${period}`;
+        effectiveCheckIn = ist.timeShortStr;
         notes = 'Grace Period: Logged in between 09:45 AM and 10:15 AM';
       } else {
-        // After 10:15 AM -> Late Remark
-        const period = hours >= 12 ? 'PM' : 'AM';
-        const displayHours = hours % 12 || 12;
-        effectiveCheckIn = `${String(displayHours).padStart(2, '0')}:${String(minutes).padStart(2, '0')} ${period}`;
+        effectiveCheckIn = ist.timeShortStr;
         notes = 'Late Remark: First login recorded after 10:15 AM';
       }
 
@@ -79,7 +71,7 @@ export default function PresenceGuardModal() {
           }
         });
 
-      // Synchronize with attendance ledger
+      // Synchronize with attendance ledger while preserving first device / laptop check-in
       fetch('/api/hr/attendance', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -88,9 +80,10 @@ export default function PresenceGuardModal() {
           date: todayStr,
           status: 'present',
           check_in: effectiveCheckIn,
-          check_out: '06:30 PM',
           location: 'Studio',
-          notes: notes,
+          notes,
+          updated_by: 'studio_os_auth',
+          preserve_existing_check_in: true,
         }),
       }).catch((e) => console.warn('Attendance sync notice:', e));
 

@@ -134,20 +134,30 @@ export function evaluateShiftClockIn(clockInTimeString: string): {
   badgeLabel: string;
 } {
   try {
-    // Parse time string e.g. "09:30 AM" or "09:24:15 AM"
-    const regex = /(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)/i;
-    const match = clockInTimeString.match(regex);
-    if (!match) {
-      return { isLate: false, minutesLate: 0, status: 'PRESENT', badgeLabel: 'On Time' };
+    // Parse 12-hour ("09:30 AM") or 24-hour ("09:30" / "14:15") time string
+    const regex12 = /(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)/i;
+    const match12 = clockInTimeString.match(regex12);
+    let h: number;
+    let m: number;
+    let s: number;
+
+    if (match12) {
+      h = parseInt(match12[1], 10);
+      m = parseInt(match12[2], 10);
+      s = match12[3] ? parseInt(match12[3], 10) : 0;
+      const period = match12[4].toUpperCase();
+      if (period === 'PM' && h < 12) h += 12;
+      if (period === 'AM' && h === 12) h = 0;
+    } else {
+      const regex24 = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/;
+      const match24 = clockInTimeString.trim().match(regex24);
+      if (!match24) {
+        return { isLate: false, minutesLate: 0, status: 'PRESENT', badgeLabel: 'On Time' };
+      }
+      h = parseInt(match24[1], 10);
+      m = parseInt(match24[2], 10);
+      s = match24[3] ? parseInt(match24[3], 10) : 0;
     }
-
-    let h = parseInt(match[1], 10);
-    const m = parseInt(match[2], 10);
-    const s = match[3] ? parseInt(match[3], 10) : 0;
-    const period = match[4].toUpperCase();
-
-    if (period === 'PM' && h < 12) h += 12;
-    if (period === 'AM' && h === 12) h = 0;
 
     const punchMinutes = h * 60 + m + s / 60;
     const shiftStartMinutes = SHIFT_CONFIG.START_MINUTES; // 565 mins (09:30:00)

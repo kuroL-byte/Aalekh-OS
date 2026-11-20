@@ -4,6 +4,11 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { createClient } from '@/lib/supabaseClient';
 import { studioToast } from '@/lib/toast';
 import { DailyTask } from '@/app/api/tasks/daily/route';
+import MentionSuggestionPopover, {
+  MentionProfileOption,
+  getActiveMentionToken,
+  insertMentionIntoText,
+} from '@/components/MentionSuggestionPopover';
 import {
   CheckCircle2,
   Circle,
@@ -62,6 +67,20 @@ export default function DailyTasksModal({
   const [newPriority, setNewPriority] = useState<'Normal' | 'High' | 'Urgent'>('Normal');
   const [addingTask, setAddingTask] = useState(false);
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
+  const [teamProfiles, setTeamProfiles] = useState<MentionProfileOption[]>([]);
+  const [mentionToken, setMentionToken] = useState<{ start: number; end: number; query: string } | null>(null);
+  const taskInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    supabase
+      .from('user_profiles')
+      .select('id, full_name, email, department')
+      .order('full_name', { ascending: true })
+      .then(({ data }) => {
+        if (data) setTeamProfiles(data as MentionProfileOption[]);
+      });
+  }, [isOpen, supabase]);
 
   // Calendar Widget state
   const [isCalendarOpen, setIsCalendarOpen] = useState(false);
@@ -185,6 +204,9 @@ export default function DailyTasksModal({
       }
 
       fetchTasksForDate(selectedDate);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('archemist_tasks_updated'));
+      }
       if (selectedDate === todayKey && onTasksUpdated) {
         onTasksUpdated();
       }
@@ -202,13 +224,14 @@ export default function DailyTasksModal({
 
     setAddingTask(true);
     try {
+      const taskText = newTaskText.trim();
       const { error } = await supabase
         .from('daily_tasks')
         .insert([
           {
             user_id: userId,
             task_date: selectedDate,
-            title: newTaskText.trim(),
+            title: taskText,
             priority: newPriority,
             is_completed: false,
           },
@@ -220,9 +243,38 @@ export default function DailyTasksModal({
         throw new Error(error.message);
       }
 
-      studioToast.success('Daily Task Added', newTaskText.trim());
+      let mentionMsg = taskText;
+      if (taskText.includes('@')) {
+        try {
+          const mRes = await fetch('/api/notifications/mention', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              text: taskText,
+              taskTitle: taskText,
+              dueDate: selectedDate,
+              priority: newPriority,
+              senderId: userId,
+              senderName: userName || 'Studio Colleague',
+              linkUrl: '/dashboard',
+            }),
+          });
+          const mData = await mRes.json();
+          if (mData?.success && mData.notifiedCount > 0) {
+            mentionMsg = `${taskText} • Mentioned: ${(mData.notifiedNames || []).join(', ')}`;
+          }
+        } catch {
+          // non-blocking
+        }
+      }
+
+      studioToast.success('Daily Task Added', mentionMsg);
       setNewTaskText('');
+      setMentionToken(null);
       fetchTasksForDate(selectedDate);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('archemist_tasks_updated'));
+      }
       if (selectedDate === todayKey && onTasksUpdated) {
         onTasksUpdated();
       }
@@ -248,6 +300,9 @@ export default function DailyTasksModal({
 
       studioToast.info('Task Removed', 'Daily task item was cleared.');
       fetchTasksForDate(selectedDate);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('archemist_tasks_updated'));
+      }
       if (selectedDate === todayKey && onTasksUpdated) {
         onTasksUpdated();
       }
@@ -666,20 +721,49 @@ export default function DailyTasksModal({
 
         {/* Add Custom Task Form Footer */}
         <form onSubmit={handleAddTask} className="p-4 bg-[#FAF8F5] border-t border-[#A78D78]/20 shrink-0 space-y-2">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 relative">
+            <MentionSuggestionPopover
+              query={mentionToken ? mentionToken.query : null}
+              profiles={teamProfiles}
+              onSelect={(profile) => {
+                if (!mentionToken) return;
+                const { nextValue, nextCursor } = insertMentionIntoText(
+                  newTaskText,
+                  mentionToken,
+                  profile
+                );
+                setNewTaskText(nextValue);
+                setMentionToken(null);
+                window.setTimeout(() => {
+                  taskInputRef.current?.focus();
+                  taskInputRef.current?.setSelectionRange(nextCursor, nextCursor);
+                }, 0);
+              }}
+            />
+
             <input
+              ref={taskInputRef}
               type="text"
               required
               placeholder={
                 isSelectedDateToday
-                  ? 'Add your own custom task for today...'
-                  : `Add your custom task for ${parseLocalDateKey(selectedDate).toLocaleDateString('en-US', {
+                  ? 'Add a task for today (type @ to mention & email a teammate)...'
+                  : `Add a task for ${parseLocalDateKey(selectedDate).toLocaleDateString('en-US', {
                       month: 'short',
                       day: 'numeric',
-                    })}...`
+                    })} (type @ to mention)...`
               }
               value={newTaskText}
-              onChange={(e) => setNewTaskText(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                setNewTaskText(val);
+                setMentionToken(getActiveMentionToken(val, e.target.selectionStart));
+              }}
+              onClick={(e) =>
+                setMentionToken(
+                  getActiveMentionToken(e.currentTarget.value, e.currentTarget.selectionStart)
+                )
+              }
               className="flex-1 px-3.5 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] bg-white focus:outline-none focus:border-[#053229]"
             />
 

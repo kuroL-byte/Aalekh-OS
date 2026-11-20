@@ -14,7 +14,11 @@ import {
   Loader2,
   UserCheck,
   ArrowUpRight,
+  AtSign,
+  Mail,
 } from 'lucide-react';
+import { createClient } from '@/lib/supabaseClient';
+import { useAuth } from '@/context/AuthContext';
 
 export interface EmployeeLeaveNotification {
   id: string;
@@ -27,11 +31,16 @@ export interface EmployeeLeaveNotification {
   created_at: string;
   reviewed_by?: string | null;
   isRead?: boolean;
-  kind?: 'own_leave' | 'delegation_request';
+  kind?: 'own_leave' | 'delegation_request' | 'calendar_invite' | 'task_mention';
   applicantName?: string;
   applicantDepartment?: string;
   delegationStatus?: 'pending' | 'accepted' | 'declined' | string;
   delegationNotes?: string;
+  actionUrl?: string;
+  actorName?: string;
+  projectName?: string;
+  senderName?: string;
+  emailSent?: boolean;
 }
 
 interface EmployeeNotificationCenterProps {
@@ -53,8 +62,72 @@ export default function EmployeeNotificationCenter({
   onOpenLeavePortal,
   onRespondDelegation,
 }: EmployeeNotificationCenterProps) {
+  const { user } = useAuth();
+  const supabase = createClient();
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [processingId, setProcessingId] = useState<string | null>(null);
+  const [localMentions, setLocalMentions] = useState<EmployeeLeaveNotification[]>([]);
+
+  // Also query public.employee_notifications directly for logged-in user (supplements parent prop)
+  useEffect(() => {
+    if (!isOpen || !user?.id) return;
+    let ignore = false;
+    const loadEmployeeMentions = async () => {
+      try {
+        const filterExpr = user.email
+          ? `recipient_user_id.eq.${user.id},recipient_email.ilike.${user.email}`
+          : `recipient_user_id.eq.${user.id}`;
+        const { data, error } = await supabase
+          .from('employee_notifications')
+          .select('*')
+          .or(filterExpr)
+          .order('created_at', { ascending: false })
+          .limit(30);
+
+        let rows: any[] = !error && Array.isArray(data) ? data : [];
+        if (error) {
+          const res = await fetch(
+            `/api/notifications/mention?userId=${encodeURIComponent(user.id)}${
+              user.email ? `&email=${encodeURIComponent(user.email)}` : ''
+            }`
+          );
+          const json = await res.json();
+          if (json?.success && Array.isArray(json.notifications)) {
+            rows = json.notifications;
+          }
+        }
+
+        if (!ignore) {
+          setLocalMentions(
+            rows.map((row: any) => ({
+              id: row.id,
+              leave_type: row.title || 'Task @Mention',
+              start_date:
+                row.due_date ||
+                (row.created_at ? String(row.created_at).slice(0, 10) : ''),
+              end_date: row.due_date || '',
+              days_count: 1,
+              reason: row.message || '',
+              status: row.type || 'TASK_MENTION',
+              created_at: row.created_at || new Date().toISOString(),
+              kind: 'task_mention' as const,
+              senderName: row.sender_name || 'Studio Colleague',
+              applicantName: row.sender_name || 'Studio Colleague',
+              actionUrl: row.link_url || '/dashboard',
+              emailSent: Boolean(row.email_sent),
+              isRead: Boolean(row.is_read),
+            }))
+          );
+        }
+      } catch {
+        // non-blocking
+      }
+    };
+    loadEmployeeMentions();
+    return () => {
+      ignore = true;
+    };
+  }, [isOpen, user?.id, user?.email, supabase]);
 
   // Close on outside click
   useEffect(() => {
@@ -84,9 +157,26 @@ export default function EmployeeNotificationCenter({
 
   if (!isOpen) return null;
 
-  const unreadCount = notifications.filter((n) => !n.isRead).length;
+  const mergedNotifications = React.useMemo(() => {
+    const existingIds = new Set(notifications.map((n) => n.id));
+    const uniqueLocal = localMentions.filter((m) => !existingIds.has(m.id));
+    return [...uniqueLocal, ...notifications];
+  }, [notifications, localMentions]);
 
-  const handleCardClick = (notif: EmployeeLeaveNotification) => {
+  const unreadCount = mergedNotifications.filter((n) => !n.isRead).length;
+
+  const handleCardClick = async (notif: EmployeeLeaveNotification) => {
+    if (notif.kind === 'task_mention' && !notif.isRead) {
+      setLocalMentions((prev) =>
+        prev.map((m) => (m.id === notif.id ? { ...m, isRead: true } : m))
+      );
+      supabase
+        .from('employee_notifications')
+        .update({ is_read: true })
+        .eq('id', notif.id)
+        .then(() => {});
+    }
+
     if (onNotificationClick) {
       onNotificationClick(notif);
     } else {
@@ -130,7 +220,10 @@ export default function EmployeeNotificationCenter({
           {unreadCount > 0 && (
             <button
               type="button"
-              onClick={onMarkAllAsRead}
+              onClick={() => {
+                setLocalMentions((prev) => prev.map((m) => ({ ...m, isRead: true })));
+                onMarkAllAsRead();
+              }}
               className="px-2 py-1 rounded-lg text-[10px] font-mono font-bold text-sky-700 dark:text-sky-300 hover:bg-sky-500/10 cursor-pointer flex items-center gap-1 transition-colors"
             >
               <Check className="w-3 h-3" /> Mark read
@@ -148,16 +241,108 @@ export default function EmployeeNotificationCenter({
 
       {/* Notification Items List */}
       <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
-        {notifications.length === 0 ? (
+        {mergedNotifications.length === 0 ? (
           <div className="py-8 text-center text-xs text-slate-500 dark:text-slate-400 border border-dashed border-slate-300 dark:border-white/15 rounded-xl p-4 bg-white/40 dark:bg-white/5">
             <Bell className="w-6 h-6 mx-auto mb-2 text-slate-400 dark:text-slate-500" />
             <p className="font-bold text-slate-700 dark:text-slate-200">All caught up</p>
             <p className="text-[10px] mt-0.5 font-mono">
-              Delegated leave tasks and CEO/HR decisions will appear here.
+              @Mentions, delegated leave tasks, and CEO/HR decisions will appear here.
             </p>
           </div>
         ) : (
-          notifications.map((notif) => {
+          mergedNotifications.map((notif) => {
+            if (notif.kind === 'task_mention') {
+              return (
+                <div
+                  key={`mention-${notif.id}`}
+                  onClick={() => handleCardClick(notif)}
+                  className={`group p-3 rounded-xl border transition-all cursor-pointer space-y-1.5 ${
+                    !notif.isRead
+                      ? 'bg-violet-500/12 dark:bg-violet-500/15 border-violet-400/50 shadow-xs hover:border-violet-400'
+                      : 'bg-white/55 dark:bg-white/5 border-slate-200/80 dark:border-white/10 hover:bg-white/80 dark:hover:bg-white/10'
+                  }`}
+                >
+                  <div className="flex items-start gap-2.5">
+                    <div className="mt-0.5 shrink-0">
+                      <div className="p-1.5 rounded-xl bg-violet-500/20 text-violet-700 dark:text-violet-300 border border-violet-400/40">
+                        <AtSign className="w-3.5 h-3.5" />
+                      </div>
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="font-extrabold text-xs text-slate-900 dark:text-white flex items-center gap-1.5 truncate">
+                          <span className="truncate">{notif.leave_type || 'Task @Mention'}</span>
+                          <ArrowUpRight className="w-3 h-3 opacity-0 group-hover:opacity-100 text-violet-500 transition-opacity shrink-0" />
+                        </span>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <span className="px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-400/30 text-[9px] font-mono font-bold uppercase">
+                            @Mention
+                          </span>
+                          {!notif.isRead && (
+                            <span className="w-2 h-2 rounded-full bg-violet-500 shrink-0 animate-pulse" />
+                          )}
+                        </div>
+                      </div>
+                      <p className="text-[11px] text-slate-700 dark:text-slate-200 mt-0.5 leading-snug">
+                        {notif.reason}
+                      </p>
+                      <div className="flex items-center justify-between text-[10px] font-mono text-slate-500 dark:text-slate-400 mt-1">
+                        <span>{notif.senderName || 'Studio Colleague'}</span>
+                        {notif.emailSent && (
+                          <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300">
+                            <Mail className="w-2.5 h-2.5" /> Email sent
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            }
+            if (notif.kind === 'calendar_invite') {
+              return (
+                <div
+                  key={`cal-${notif.id}`}
+                  onClick={() => handleCardClick(notif)}
+                  className={`group p-3 rounded-xl border transition-all cursor-pointer space-y-1.5 ${
+                    !notif.isRead
+                      ? 'bg-sky-500/10 dark:bg-sky-500/15 border-sky-400/50 shadow-xs hover:border-sky-400'
+                      : 'bg-white/55 dark:bg-white/5 border-slate-200/80 dark:border-white/10 hover:bg-white/80 dark:hover:bg-white/10'
+                  }`}
+                >
+                  <div className="flex items-start gap-2.5">
+                    <div className="mt-0.5 shrink-0">
+                      <div className="p-1.5 rounded-xl bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-400/40">
+                        <CalendarDays className="w-3.5 h-3.5" />
+                      </div>
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-extrabold text-xs text-slate-900 dark:text-white flex items-center gap-1 truncate">
+                          {notif.leave_type || 'Calendar & Meeting Invite'}
+                          <ArrowUpRight className="w-3 h-3 opacity-0 group-hover:opacity-100 text-sky-500 transition-opacity shrink-0" />
+                        </span>
+                        {!notif.isRead && (
+                          <span className="w-2 h-2 rounded-full bg-sky-500 shrink-0 animate-pulse" />
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-700 dark:text-slate-200 mt-0.5 leading-snug">
+                        {notif.reason}
+                      </p>
+                      <div className="flex items-center justify-between text-[10px] font-mono text-slate-500 dark:text-slate-400 mt-1">
+                        <span>{notif.start_date}</span>
+                        {notif.projectName && (
+                          <span className="truncate max-w-[140px] text-sky-700 dark:text-sky-300">
+                            {notif.projectName}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            }
+
             if (notif.kind === 'delegation_request') {
               const delStatus = notif.delegationStatus || 'pending';
               const isDelPending = delStatus === 'pending';

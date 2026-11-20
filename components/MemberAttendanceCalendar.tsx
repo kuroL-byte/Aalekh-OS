@@ -38,6 +38,7 @@ import { studioToast } from '@/lib/toast';
 import { StaffProfile } from '@/app/hr/page';
 import { LeaveRequestRecord } from '@/components/LeaveDetailsModal';
 import { extractDelegationInfo } from '@/lib/delegationUtils';
+import { isExecutiveRole } from '@/lib/projectAccess';
 import { createClient } from '@/lib/supabaseClient';
 import {
   getISTNow,
@@ -79,6 +80,8 @@ interface MemberAttendanceCalendarProps {
   staffList: StaffProfile[];
   leaveRequests: LeaveRequestRecord[];
   currentDepartment?: string;
+  currentRoleTitle?: string;
+  currentDesignation?: string;
   currentUserName?: string;
 }
 
@@ -86,6 +89,8 @@ export default function MemberAttendanceCalendar({
   staffList,
   leaveRequests,
   currentDepartment = 'hr',
+  currentRoleTitle,
+  currentDesignation,
   currentUserName = 'HR Lead',
 }: MemberAttendanceCalendarProps) {
   const supabase = createClient();
@@ -132,8 +137,14 @@ export default function MemberAttendanceCalendar({
 
   const canAdjustPunch = useMemo(() => {
     const d = (currentDepartment || '').toLowerCase().trim();
-    return d === 'hr' || d === 'ceo' || d === 'executive' || d === 'super_admin' || !d;
-  }, [currentDepartment]);
+    return (
+      d === 'hr' ||
+      d === 'super_admin' ||
+      d === 'admin' ||
+      !d ||
+      isExecutiveRole(currentDepartment, currentRoleTitle, currentDesignation)
+    );
+  }, [currentDepartment, currentRoleTitle, currentDesignation]);
 
   // Selected Team Member for Calendar Inspection
   const [selectedStaffId, setSelectedStaffId] = useState<string>(() => {
@@ -274,17 +285,23 @@ export default function MemberAttendanceCalendar({
       fetchActiveSessions();
     }, 15000);
 
-    // 3. Tab focus re-sync
+    // 3. Tab focus & manual override re-sync
     const onFocus = () => {
       fetchAttendance();
       fetchActiveSessions();
     };
+    const onAttendanceUpdated = () => {
+      fetchAttendance();
+      fetchActiveSessions();
+    };
     window.addEventListener('focus', onFocus);
+    window.addEventListener('archemist_attendance_updated', onAttendanceUpdated);
 
     return () => {
       supabase.removeChannel(channel);
       clearInterval(heartbeatTimer);
       window.removeEventListener('focus', onFocus);
+      window.removeEventListener('archemist_attendance_updated', onAttendanceUpdated);
     };
   }, [supabase, fetchAttendance, fetchActiveSessions]);
 
@@ -460,11 +477,14 @@ export default function MemberAttendanceCalendar({
         };
       }
 
-      // Check late evaluation against 09:30:00 AM IST
+      // Check late evaluation against 09:30:00 AM IST (preserve HR/CEO manual Present override)
       const isLateArrival =
-        recStatus === 'late' ||
-        Boolean(record.is_late) ||
-        (normalizedCheckIn ? evaluateShiftClockIn(normalizedCheckIn).isLate : false);
+        recStatus === 'late'
+          ? true
+          : isManualHrRecord && recStatus === 'present'
+          ? Boolean(record.is_late)
+          : Boolean(record.is_late) ||
+            (normalizedCheckIn ? evaluateShiftClockIn(normalizedCheckIn).isLate : false);
       const isCurrentlyOnline = isToday && (isOnlineNow || !normalizedCheckOut);
 
       const isOt = recStatus === 'ot' || (record.notes && record.notes.toLowerCase().includes('overtime'));
@@ -745,21 +765,27 @@ export default function MemberAttendanceCalendar({
     setAdjustSaving(true);
     try {
       const lateEval = evaluateShiftClockIn(adjustForm.check_in);
-      const isExplicitLate = adjustForm.status === 'late' ? true : lateEval.isLate;
-      const stampedBy = currentUserName || 'HR Manager';
+      const isExplicitLate =
+        adjustForm.status === 'late'
+          ? true
+          : adjustForm.status === 'present'
+          ? lateEval.isLate
+          : false;
+      const stampedBy = currentUserName || 'HR / Executive';
 
       if (applyToAllStaff) {
         const records = activeStaff.map((staff) => ({
           user_id: staff.id,
           date: adjustDateStr,
           status: adjustForm.status,
-          check_in: adjustForm.check_in,
-          check_out: adjustForm.check_out,
+          check_in: adjustForm.check_in.trim(),
+          check_out: adjustForm.check_out.trim(),
           location: adjustForm.location,
           notes: adjustForm.notes,
           is_late: isExplicitLate,
           system_remarks: lateEval.badgeLabel,
           updated_by: stampedBy,
+          is_manual_override: true,
         }));
 
         const res = await fetch('/api/hr/attendance', {
@@ -782,6 +808,8 @@ export default function MemberAttendanceCalendar({
           return next;
         });
 
+        await fetchAttendance();
+        window.dispatchEvent(new Event('archemist_attendance_updated'));
         studioToast.success(
           'All Studio Punches Updated',
           `Adjusted attendance for ${records.length} personnel on ${adjustDateStr}.`
@@ -794,13 +822,14 @@ export default function MemberAttendanceCalendar({
         user_id: targetStaff!.id,
         date: adjustDateStr,
         status: adjustForm.status,
-        check_in: adjustForm.check_in,
-        check_out: adjustForm.check_out,
+        check_in: adjustForm.check_in.trim(),
+        check_out: adjustForm.check_out.trim(),
         location: adjustForm.location,
         notes: adjustForm.notes,
         is_late: isExplicitLate,
         system_remarks: lateEval.badgeLabel,
         updated_by: stampedBy,
+        is_manual_override: true,
       };
 
       const res = await fetch('/api/hr/attendance', {
@@ -820,9 +849,11 @@ export default function MemberAttendanceCalendar({
       setSelectedStaffId(targetStaff!.id);
       setSelectedDateStr(adjustDateStr);
 
+      await fetchAttendance();
+      window.dispatchEvent(new Event('archemist_attendance_updated'));
       studioToast.success(
         'Punch Record Stamped',
-        `Updated attendance for ${targetStaff!.full_name} on ${adjustDateStr}`
+        `Updated timestamps for ${targetStaff!.full_name} on ${adjustDateStr}`
       );
       setIsAdjustModalOpen(false);
     } catch (err: unknown) {
