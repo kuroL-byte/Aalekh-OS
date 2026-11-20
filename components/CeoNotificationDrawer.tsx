@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabaseClient';
 import { toast } from 'sonner';
@@ -240,14 +241,16 @@ export default function CeoNotificationDrawer({
       </button>
 
       {/* Slide-Over Notification Drawer */}
-      {isOpen && (
-        <div className="fixed inset-0 z-[95] flex justify-end">
-          <div
-            onClick={() => setIsOpen(false)}
-            className="fixed inset-0 bg-black/45 backdrop-blur-md transition-opacity"
-          />
+      {isOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div className="fixed inset-0 z-[120] flex justify-end">
+            <div
+              onClick={() => setIsOpen(false)}
+              className="fixed inset-0 bg-black/45 backdrop-blur-md transition-opacity"
+            />
 
-          <aside className="relative w-full max-w-lg glass-panel text-[#053229] dark:text-[#E1D4C2] h-full shadow-2xl border-l border-white/25 dark:border-white/15 flex flex-col z-10 animate-in slide-in-from-right duration-200">
+            <aside className="relative w-full max-w-lg glass-panel text-[#053229] dark:text-[#E1D4C2] h-full shadow-2xl border-l border-white/25 dark:border-white/15 flex flex-col z-10">
             {/* Drawer Header */}
             <div className="p-5 bg-gradient-to-r from-[#053229] via-[#074337] to-[#053229] text-[#E1D4C2] border-b border-white/15 flex items-center justify-between gap-3">
               <div>
@@ -444,8 +447,9 @@ export default function CeoNotificationDrawer({
               )}
             </div>
           </aside>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
 
       <PhotoLightboxModal
         photos={lightboxPhotos}

@@ -280,7 +280,8 @@ export default function EnterpriseHeader({
         <div className="relative">
           <button
             type="button"
-            onClick={() => setIsNotificationOpen(!isNotificationOpen)}
+            data-notification-bell="true"
+            onClick={() => setIsNotificationOpen((prev) => !prev)}
             className={`relative p-2 rounded-xl border text-xs font-bold transition-all flex items-center justify-center cursor-pointer skeuo-btn ${
               unreadCount > 0
                 ? 'bg-rose-500/15 text-rose-600 dark:text-rose-300 border-rose-400/50 shadow-[0_0_16px_rgba(244,63,94,0.3)]'

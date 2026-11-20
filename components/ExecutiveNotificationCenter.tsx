@@ -53,6 +53,8 @@ export default function ExecutiveNotificationCenter({
   // Close on outside click
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
+      const target = e.target as Element | null;
+      if (target?.closest?.('[data-notification-bell="true"]')) return;
       if (panelRef.current && !panelRef.current.contains(e.target as Node)) {
         onClose();
       }
@@ -84,7 +86,7 @@ export default function ExecutiveNotificationCenter({
   return (
     <div
       ref={panelRef}
-      className="absolute right-0 top-full mt-2.5 w-96 sm:w-[420px] bg-[#FAF8F5] border border-[#A78D78]/30 rounded-3xl shadow-2xl z-[90] overflow-hidden flex flex-col text-[#053229] animate-in fade-in slide-in-from-top-2 duration-150"
+      className="absolute right-0 top-full mt-2.5 w-[calc(100vw-2rem)] sm:w-[420px] bg-[#FAF8F5] border border-[#A78D78]/30 rounded-3xl shadow-2xl z-[120] overflow-hidden flex flex-col text-[#053229]"
     >
       {/* Header */}
       <div className="bg-[#053229] text-[#E1D4C2] px-5 py-3.5 border-b border-[#A78D78]/30 flex items-center justify-between">

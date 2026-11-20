@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Bell,
   X,
@@ -63,7 +64,7 @@ export default function EmployeeNotificationCenter({
   onRespondDelegation,
 }: EmployeeNotificationCenterProps) {
   const { user } = useAuth();
-  const supabase = createClient();
+  const supabase = React.useMemo(() => createClient(), []);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [processingId, setProcessingId] = useState<string | null>(null);
   const [localMentions, setLocalMentions] = useState<EmployeeLeaveNotification[]>([]);
@@ -158,6 +159,8 @@ export default function EmployeeNotificationCenter({
   // Close on outside click
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
+      const target = e.target as Element | null;
+      if (target?.closest?.('[data-notification-bell="true"]')) return;
       if (panelRef.current && !panelRef.current.contains(e.target as Node)) {
         onClose();
       }
@@ -196,7 +199,7 @@ export default function EmployeeNotificationCenter({
   const unreadCount = unreadNotifications.length;
   const readCount = mergedNotifications.length - unreadCount;
 
-  if (!isOpen) return null;
+  if (!isOpen || typeof document === 'undefined') return null;
 
   const handleCardClick = async (notif: EmployeeLeaveNotification) => {
     if (notif.kind === 'task_mention' && !notif.isRead) {
@@ -219,11 +222,18 @@ export default function EmployeeNotificationCenter({
     onClose();
   };
 
-  return (
-    <div
-      ref={panelRef}
-      className="absolute right-0 top-full mt-2.5 w-[21rem] sm:w-[25rem] glass-panel border border-white/85 dark:border-sky-400/25 rounded-2xl shadow-[0_24px_60px_-12px_rgba(15,23,42,0.28)] dark:shadow-[0_28px_64px_-12px_rgba(0,0,0,0.88),0_0_32px_rgba(56,189,248,0.14)] z-[90] p-4 text-slate-900 dark:text-slate-100 space-y-3 animate-in fade-in slide-in-from-top-2 duration-150 font-sans overflow-hidden"
-    >
+  return createPortal(
+    <div className="fixed inset-0 z-[120] pointer-events-none">
+      <div
+        className="fixed inset-0 pointer-events-auto"
+        onClick={onClose}
+        aria-hidden="true"
+      />
+      <div
+        ref={panelRef}
+        onClick={(e) => e.stopPropagation()}
+        className="fixed top-[4.75rem] right-3 sm:right-6 w-[calc(100vw-1.5rem)] max-w-[25rem] pointer-events-auto glass-panel border border-white/85 dark:border-sky-400/25 rounded-2xl shadow-[0_24px_60px_-12px_rgba(15,23,42,0.28)] dark:shadow-[0_28px_64px_-12px_rgba(0,0,0,0.88),0_0_32px_rgba(56,189,248,0.14)] p-4 text-slate-900 dark:text-slate-100 space-y-3 font-sans overflow-hidden"
+      >
       {/* Top Ambient Accent Bar */}
       <div className="absolute top-0 inset-x-0 h-[2.5px] bg-gradient-to-r from-sky-400 via-emerald-400 to-cyan-400" />
 
@@ -611,6 +621,8 @@ export default function EmployeeNotificationCenter({
           <ExternalLink className="w-3.5 h-3.5" />
         </button>
       </div>
-    </div>
+      </div>
+    </div>,
+    document.body
   );
 }

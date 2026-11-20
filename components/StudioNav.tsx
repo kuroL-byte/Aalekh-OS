@@ -322,8 +322,9 @@ export default function StudioNav() {
                 <div className="relative">
                   <button
                     id="employee-notifications-bell"
+                    data-notification-bell="true"
                     type="button"
-                    onClick={() => setIsNotificationOpen(!isNotificationOpen)}
+                    onClick={() => setIsNotificationOpen((prev) => !prev)}
                     className={`relative p-2 rounded-xl border text-xs font-bold transition-all flex items-center justify-center cursor-pointer ${
                       isNotificationOpen
                         ? 'bg-[#355E58] text-[#E1D4C2] border-[#72B0AB]/60 shadow-xs ring-2 ring-[#72B0AB]/20'
@@ -340,14 +341,6 @@ export default function StudioNav() {
                       </span>
                     )}
                   </button>
-
-                  <EmployeeNotificationCenter
-                    isOpen={isNotificationOpen}
-                    onClose={() => setIsNotificationOpen(false)}
-                    notifications={notifications}
-                    onMarkAllAsRead={handleMarkAllAsRead}
-                    onOpenLeavePortal={handleOpenLedger}
-                  />
                 </div>
 
                 {/* My Leaves & Ledger Button */}
@@ -613,7 +606,8 @@ export default function StudioNav() {
               <>
                 <button
                   type="button"
-                  onClick={() => setIsNotificationOpen(!isNotificationOpen)}
+                  data-notification-bell="true"
+                  onClick={() => setIsNotificationOpen((prev) => !prev)}
                   className="relative p-2 rounded-xl bg-[#355E58] text-[#E1D4C2] text-xs font-bold flex items-center gap-1 cursor-pointer"
                   title="Notifications"
                 >
@@ -774,6 +768,16 @@ export default function StudioNav() {
           </div>
         )}
       </header>
+
+      {!isCEO && (
+        <EmployeeNotificationCenter
+          isOpen={isNotificationOpen}
+          onClose={() => setIsNotificationOpen(false)}
+          notifications={notifications}
+          onMarkAllAsRead={handleMarkAllAsRead}
+          onOpenLeavePortal={handleOpenLedger}
+        />
+      )}
 
       <ApplyLeaveModal
         isOpen={isLeaveModalOpen}

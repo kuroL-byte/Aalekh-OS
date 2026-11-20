@@ -3438,8 +3438,9 @@ export default function CEODashboardMaster() {
           <div className="relative">
             <button
               id="executive-notifications-bell"
+              data-notification-bell="true"
               type="button"
-              onClick={() => setIsNotificationsOpen(!isNotificationsOpen)}
+              onClick={() => setIsNotificationsOpen((prev) => !prev)}
               className={`relative px-3.5 py-1.5 rounded-xl border text-xs font-bold transition-all flex items-center gap-2 cursor-pointer shadow-2xs ${
                 isNotificationsOpen
                   ? 'bg-[#053229] text-[#E1D4C2] border-[#72B0AB]/50 shadow-md ring-2 ring-[#72B0AB]/30'
