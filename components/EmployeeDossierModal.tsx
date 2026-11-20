@@ -172,8 +172,9 @@ export default function EmployeeDossierModal({
     (employee.allocated_leaves_per_year ?? 18) - (employee.leaves_taken ?? 0);
 
   // Work progress math for session date
+  const firstSession = sessionsList.length > 0 ? sessionsList[sessionsList.length - 1] : null;
   const shiftProgress = calculateShiftProgress(
-    todayAttendance?.check_in || (sessionsList[0] ? formatISTTime(sessionsList[0].login_at, false) : null),
+    todayAttendance?.check_in || (firstSession ? formatISTTime(firstSession.login_at, false) : null),
     todayAttendance?.check_out || (sessionsList[0]?.logout_at ? formatISTTime(sessionsList[0].logout_at, false) : null)
   );
 
@@ -578,8 +579,8 @@ export default function EmployeeDossierModal({
                   <div className="font-mono font-black text-sm text-[#053229]">
                     {todayAttendance?.check_in
                       ? formatISTTime(todayAttendance.check_in, false)
-                      : sessionsList[0]
-                      ? formatISTTime(sessionsList[0].login_at, false)
+                      : firstSession
+                      ? formatISTTime(firstSession.login_at, false)
                       : '—'}
                   </div>
                   <span className="text-[9px] font-mono font-bold text-emerald-700 block">

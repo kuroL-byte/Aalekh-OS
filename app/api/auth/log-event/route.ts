@@ -205,8 +205,14 @@ export async function POST(req: NextRequest) {
       let maxLogoutGapMinutes = Number(existingRec?.max_logout_gap_minutes || 0);
 
       if (existingRec) {
-        // First login always remains check-in for the day
-        preservedClockIn = existingRec.check_in || existingRec.clock_in || clockInTime;
+        // First login always remains check-in for the day (ignore placeholder dashes)
+        const priorIn =
+          existingRec.check_in && existingRec.check_in !== '—'
+            ? existingRec.check_in
+            : existingRec.clock_in && existingRec.clock_in !== '—'
+            ? existingRec.clock_in
+            : null;
+        preservedClockIn = priorIn || clockInTime;
         isLate = existingRec.is_late ?? isLate;
 
         // Evaluate mid-day logout gap between previous logout and this re-login
