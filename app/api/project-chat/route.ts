@@ -1,0 +1,432 @@
+import { NextRequest, NextResponse } from 'next/server';
+import fs from 'fs';
+import path from 'path';
+import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
+import { dispatchMentionNotifications } from '@/lib/mentionNotifications';
+
+export const dynamic = 'force-dynamic';
+
+export interface ProjectChatAttachment {
+  id: string;
+  name: string;
+  url: string;
+  mimeType: string;
+  size: number;
+  isImage: boolean;
+}
+
+export interface ProjectChatTaskPayload {
+  taskId?: string;
+  assigneeId?: string;
+  assigneeName?: string;
+  assigneeEmail?: string;
+  assigneeDepartment?: string;
+  dueDate?: string;
+  priority?: string;
+  title?: string;
+}
+
+export interface ProjectChatMessage {
+  id: string;
+  project_id: string;
+  project_name?: string | null;
+  sender_id?: string | null;
+  sender_name: string;
+  sender_email?: string | null;
+  sender_department?: string | null;
+  message_type: 'note' | 'ceo_directive' | 'task_assigned' | string;
+  content: string;
+  bubble_color: string;
+  task_payload?: ProjectChatTaskPayload | null;
+  attachments?: ProjectChatAttachment[] | null;
+  created_at: string;
+}
+
+interface ChatFallbackStore {
+  messages: ProjectChatMessage[];
+  themes: Record<string, { chat_bubble_color?: string; chat_room_theme?: string }>;
+}
+
+const FALLBACK_FILE = 'project_chat_messages.json';
+const STORAGE_BUCKET = 'app-data';
+
+function isMissingChatRelationError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const record = err as { code?: unknown; message?: unknown };
+  const code = String(record.code || '');
+  const msg = String(record.message || '').toLowerCase();
+  return (
+    code === 'PGRST205' ||
+    code === '42P01' ||
+    code === '42703' ||
+    code === 'PGRST204' ||
+    msg.includes('project_chat_messages') ||
+    msg.includes('chat_bubble_color') ||
+    msg.includes('chat_room_theme') ||
+    msg.includes('attachments') ||
+    msg.includes('schema cache')
+  );
+}
+
+function getLocalFallbackPath(): string {
+  return path.join(process.cwd(), 'data', FALLBACK_FILE);
+}
+
+/**
+ * Reads persistent chat store directly without any stale in-memory TTL cache so
+ * newly sent messages are always visible immediately across tabs and workers.
+ */
+async function readFreshFallbackStore(): Promise<ChatFallbackStore> {
+  const localMessagesMap = new Map<string, ProjectChatMessage>();
+  let mergedThemes: Record<string, { chat_bubble_color?: string; chat_room_theme?: string }> = {};
+
+  // 1. Read local data file first (always authoritative in local/node environments)
+  try {
+    const localPath = getLocalFallbackPath();
+    if (fs.existsSync(localPath)) {
+      const raw = fs.readFileSync(localPath, 'utf8');
+      const parsed = JSON.parse(raw || '{}') as Partial<ChatFallbackStore>;
+      if (Array.isArray(parsed.messages)) {
+        parsed.messages.forEach((m) => {
+          if (m?.id) localMessagesMap.set(m.id, m);
+        });
+      }
+      if (parsed.themes && typeof parsed.themes === 'object') {
+        mergedThemes = { ...mergedThemes, ...parsed.themes };
+      }
+    }
+  } catch (err) {
+    console.warn('[project-chat] Local fallback read notice:', err);
+  }
+
+  // 2. Also read Supabase Storage app-data/project_chat_messages.json and union messages
+  try {
+    const supabase = getSupabaseAdmin();
+    const { data, error } = await supabase.storage.from(STORAGE_BUCKET).download(FALLBACK_FILE);
+    if (!error && data) {
+      const text = await data.text();
+      const parsed = JSON.parse(text || '{}') as Partial<ChatFallbackStore>;
+      if (Array.isArray(parsed.messages)) {
+        parsed.messages.forEach((m) => {
+          if (m?.id && !localMessagesMap.has(m.id)) {
+            localMessagesMap.set(m.id, m);
+          }
+        });
+      }
+      if (parsed.themes && typeof parsed.themes === 'object') {
+        mergedThemes = { ...parsed.themes, ...mergedThemes };
+      }
+    }
+  } catch {
+    // non-blocking if bucket unavailable locally
+  }
+
+  const messages = Array.from(localMessagesMap.values()).sort(
+    (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+  );
+
+  return { messages, themes: mergedThemes };
+}
+
+async function writeFreshFallbackStore(store: ChatFallbackStore): Promise<void> {
+  const serialized = JSON.stringify(store, null, 2);
+
+  // 1. Write locally synchronously so consecutive requests see it immediately
+  try {
+    const dataDir = path.join(process.cwd(), 'data');
+    if (!fs.existsSync(dataDir)) {
+      fs.mkdirSync(dataDir, { recursive: true });
+    }
+    fs.writeFileSync(getLocalFallbackPath(), serialized, 'utf8');
+  } catch {
+    // ignore on read-only serverless filesystems
+  }
+
+  // 2. Sync to Supabase Storage app-data bucket
+  try {
+    const supabase = getSupabaseAdmin();
+    await supabase.storage.from(STORAGE_BUCKET).upload(FALLBACK_FILE, Buffer.from(serialized, 'utf8'), {
+      contentType: 'application/json',
+      upsert: true,
+    });
+  } catch {
+    // non-blocking if bucket not provisioned
+  }
+}
+
+function matchesProjectFilter(
+  msg: ProjectChatMessage,
+  projectId: string,
+  projectName: string
+): boolean {
+  if (!projectId) return true;
+  if (msg.project_id === projectId) return true;
+  if (projectName && msg.project_name) {
+    return msg.project_name.toLowerCase().trim() === projectName.toLowerCase().trim();
+  }
+  return false;
+}
+
+// GET /api/project-chat?projectId=...&projectName=...&limit=500&userId=...
+export async function GET(req: NextRequest) {
+  try {
+    const { searchParams } = new URL(req.url);
+    const projectId = searchParams.get('projectId')?.trim() || '';
+    const projectName = searchParams.get('projectName')?.trim() || '';
+    const userId = searchParams.get('userId')?.trim() || '';
+    const limit = Math.min(Math.max(Number(searchParams.get('limit') || 500), 1), 1000);
+
+    const supabaseAdmin = getSupabaseAdmin();
+    const byId = new Map<string, ProjectChatMessage>();
+    let tableAvailable = true;
+
+    // Fetch newest N from Supabase table if provisioned
+    const { data, error } = await supabaseAdmin
+      .from('project_chat_messages')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(limit);
+
+    if (error) {
+      if (isMissingChatRelationError(error)) {
+        tableAvailable = false;
+      } else {
+        throw new Error(error.message);
+      }
+    } else if (Array.isArray(data)) {
+      (data as ProjectChatMessage[]).forEach((m) => {
+        if (m?.id && matchesProjectFilter(m, projectId, projectName)) {
+          byId.set(m.id, m);
+        }
+      });
+    }
+
+    // Always also merge persistent fallback store so messages and attachments never vanish across environments
+    const store = await readFreshFallbackStore();
+    store.messages.forEach((m) => {
+      if (m?.id && matchesProjectFilter(m, projectId, projectName)) {
+        const existing = byId.get(m.id);
+        if (!existing) {
+          byId.set(m.id, m);
+        } else if (
+          (!existing.attachments || existing.attachments.length === 0) &&
+          m.attachments &&
+          m.attachments.length > 0
+        ) {
+          byId.set(m.id, { ...existing, attachments: m.attachments });
+        }
+      }
+    });
+
+    const mergedAll = Array.from(byId.values()).sort((a, b) =>
+      projectId
+        ? new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+        : new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+    );
+
+    const messages = projectId
+      ? mergedAll.slice(-limit)
+      : mergedAll.slice(0, limit);
+
+    let userTheme: { chat_bubble_color: string; chat_room_theme: string } | null = null;
+    if (userId) {
+      const { data: prof, error: profErr } = await supabaseAdmin
+        .from('user_profiles')
+        .select('chat_bubble_color, chat_room_theme')
+        .eq('id', userId)
+        .maybeSingle();
+
+      if (!profErr && prof) {
+        userTheme = {
+          chat_bubble_color: prof.chat_bubble_color || store.themes[userId]?.chat_bubble_color || '#10b981',
+          chat_room_theme: prof.chat_room_theme || store.themes[userId]?.chat_room_theme || '#0c1938',
+        };
+      } else if (store.themes[userId]) {
+        userTheme = {
+          chat_bubble_color: store.themes[userId].chat_bubble_color || '#10b981',
+          chat_room_theme: store.themes[userId].chat_room_theme || '#0c1938',
+        };
+      }
+    }
+
+    return NextResponse.json({
+      success: true,
+      messages,
+      userTheme,
+      tableAvailable,
+    });
+  } catch (err: unknown) {
+    return NextResponse.json(
+      {
+        success: false,
+        error: err instanceof Error ? err.message : 'Failed to load project chat messages',
+      },
+      { status: 500 }
+    );
+  }
+}
+
+// POST /api/project-chat - Create a persistent chat note / CEO directive / assigned task card (with optional photos & files)
+export async function POST(req: NextRequest) {
+  try {
+    const body = await req.json();
+    const {
+      projectId,
+      projectName,
+      senderId,
+      senderName,
+      senderEmail,
+      senderDepartment = 'Studio',
+      messageType = 'note',
+      content = '',
+      bubbleColor = '#10b981',
+      taskPayload = {},
+      attachments = [],
+      notifyMentions = true,
+    } = body || {};
+
+    const cleanAttachments: ProjectChatAttachment[] = Array.isArray(attachments)
+      ? attachments.filter((a): a is ProjectChatAttachment => Boolean(a && a.url && a.name))
+      : [];
+
+    const cleanContent = String(content || '').trim();
+
+    if (!projectId || (!cleanContent && cleanAttachments.length === 0)) {
+      return NextResponse.json(
+        { success: false, error: 'projectId and message text or attachment are required.' },
+        { status: 400 }
+      );
+    }
+
+    const nowIso = new Date().toISOString();
+    const record: ProjectChatMessage = {
+      id: crypto.randomUUID(),
+      project_id: String(projectId),
+      project_name: projectName ? String(projectName) : null,
+      sender_id: senderId ? String(senderId) : null,
+      sender_name: String(senderName || senderEmail || 'Studio Member'),
+      sender_email: senderEmail ? String(senderEmail) : null,
+      sender_department: String(senderDepartment || 'Studio'),
+      message_type: String(messageType || 'note'),
+      content: cleanContent,
+      bubble_color: String(bubbleColor || '#10b981'),
+      task_payload: taskPayload && typeof taskPayload === 'object' ? taskPayload : {},
+      attachments: cleanAttachments,
+      created_at: nowIso,
+    };
+
+    const supabaseAdmin = getSupabaseAdmin();
+    let savedMessage: ProjectChatMessage = record;
+
+    // 1. Always persist cleanly in the fallback store so messages never disappear
+    const store = await readFreshFallbackStore();
+    store.messages.push(record);
+    await writeFreshFallbackStore(store);
+
+    // 2. Also insert into public.project_chat_messages when table is present in Supabase
+    const { data: inserted, error } = await supabaseAdmin
+      .from('project_chat_messages')
+      .insert([record])
+      .select()
+      .maybeSingle();
+
+    if (error) {
+      if (!isMissingChatRelationError(error)) {
+        console.warn('[API project-chat POST] DB insert warning (saved in store):', error.message);
+      }
+    } else if (inserted) {
+      savedMessage = inserted as ProjectChatMessage;
+    }
+
+    // 3. Trigger @mention / explicit assignee email & in-app notifications (non-blocking)
+    let mentionResult = { notifiedCount: 0, notifiedNames: [] as string[], emailSentCount: 0 };
+    if (notifyMentions && (cleanContent.includes('@') || taskPayload?.assigneeId)) {
+      try {
+        mentionResult = await dispatchMentionNotifications({
+          supabaseAdmin,
+          text: cleanContent,
+          taskTitle:
+            messageType === 'task_assigned' && taskPayload?.title
+              ? `Task Assigned (${projectName || 'Project'}): ${taskPayload.title}`
+              : `Project Chat (${projectName || 'Studio Project'}): ${(
+                  cleanContent || `${cleanAttachments.length} attachment(s)`
+                ).slice(0, 80)}`,
+          dueDate: taskPayload?.dueDate || undefined,
+          priority: taskPayload?.priority || (messageType === 'ceo_directive' ? 'High' : 'Normal'),
+          senderId: senderId ? String(senderId) : null,
+          senderName: String(senderName || 'Studio Colleague'),
+          senderEmail: senderEmail ? String(senderEmail) : undefined,
+          linkUrl: `/projects/${encodeURIComponent(String(projectId))}`,
+          projectId: String(projectId),
+          explicitRecipientIds: taskPayload?.assigneeId ? [String(taskPayload.assigneeId)] : [],
+        });
+      } catch (mentionErr) {
+        console.warn('[API project-chat POST] Mention dispatch warning:', mentionErr);
+      }
+    }
+
+    return NextResponse.json({
+      success: true,
+      message: savedMessage,
+      mentionResult,
+    });
+  } catch (err: unknown) {
+    return NextResponse.json(
+      {
+        success: false,
+        error: err instanceof Error ? err.message : 'Failed to send project chat message',
+      },
+      { status: 500 }
+    );
+  }
+}
+
+// PATCH /api/project-chat - Save user's chat_bubble_color and/or chat_room_theme
+export async function PATCH(req: NextRequest) {
+  try {
+    const body = await req.json();
+    const { userId, chatBubbleColor, chatRoomTheme } = body || {};
+
+    if (!userId) {
+      return NextResponse.json({ success: false, error: 'userId is required.' }, { status: 400 });
+    }
+
+    const updates: Record<string, string> = {};
+    if (chatBubbleColor) updates.chat_bubble_color = String(chatBubbleColor);
+    if (chatRoomTheme) updates.chat_room_theme = String(chatRoomTheme);
+
+    if (Object.keys(updates).length === 0) {
+      return NextResponse.json({ success: true });
+    }
+
+    const supabaseAdmin = getSupabaseAdmin();
+    const { error } = await supabaseAdmin
+      .from('user_profiles')
+      .update(updates)
+      .eq('id', userId);
+
+    const store = await readFreshFallbackStore();
+    store.themes[String(userId)] = {
+      ...(store.themes[String(userId)] || {}),
+      ...updates,
+    };
+    await writeFreshFallbackStore(store);
+
+    if (error && !isMissingChatRelationError(error)) {
+      console.warn('[API project-chat PATCH] Profile theme update notice:', error.message);
+    }
+
+    return NextResponse.json({
+      success: true,
+      theme: store.themes[String(userId)],
+    });
+  } catch (err: unknown) {
+    return NextResponse.json(
+      {
+        success: false,
+        error: err instanceof Error ? err.message : 'Failed to update chat theme',
+      },
+      { status: 500 }
+    );
+  }
+}

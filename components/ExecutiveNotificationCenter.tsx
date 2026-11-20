@@ -78,7 +78,8 @@ export default function ExecutiveNotificationCenter({
 
   if (!isOpen) return null;
 
-  const totalPending = pendingLeaves.length + financeAlerts.length;
+  const unreadFinanceAlerts = financeAlerts.filter((a) => !a.is_read);
+  const totalPending = pendingLeaves.length + unreadFinanceAlerts.length;
 
   return (
     <div
@@ -120,14 +121,14 @@ export default function ExecutiveNotificationCenter({
       {/* Notifications List */}
       <div className="max-h-[70vh] overflow-y-auto p-4 space-y-3">
         {/* Finance Live Updates Section */}
-        {financeAlerts.length > 0 && (
+        {unreadFinanceAlerts.length > 0 && (
           <div className="space-y-2">
             <div className="flex items-center justify-between px-1">
               <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#355E58] flex items-center gap-1">
-                <Landmark className="w-3 h-3 text-[#72B0AB]" /> Finance Activity ({financeAlerts.length})
+                <Landmark className="w-3 h-3 text-[#72B0AB]" /> Finance Activity ({unreadFinanceAlerts.length})
               </span>
             </div>
-            {financeAlerts.map((alert) => (
+            {unreadFinanceAlerts.map((alert) => (
               <div
                 key={alert.id}
                 className="bg-white border border-emerald-200 rounded-2xl p-3.5 shadow-2xs space-y-1.5"
@@ -168,7 +169,7 @@ export default function ExecutiveNotificationCenter({
         )}
 
         {/* Staff Leaves Section */}
-        {pendingLeaves.length === 0 && financeAlerts.length === 0 ? (
+        {pendingLeaves.length === 0 && unreadFinanceAlerts.length === 0 ? (
           <div className="py-10 text-center space-y-2">
             <div className="w-10 h-10 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center mx-auto border border-emerald-200">
               <UserCheck className="w-5 h-5" />

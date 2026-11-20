@@ -40,7 +40,7 @@ export default function CeoNotificationDrawer({
   const [loading, setLoading] = useState(false);
   const [notifications, setNotifications] = useState<CeoNotificationRecord[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
-  const [filterMode, setFilterMode] = useState<'all' | 'unread'>('all');
+  const [filterMode, setFilterMode] = useState<'all' | 'unread'>('unread');
   const [busyId, setBusyId] = useState<string | null>(null);
 
   // Lightbox for notification media_urls
@@ -49,21 +49,45 @@ export default function CeoNotificationDrawer({
   const [lightboxIndex, setLightboxIndex] = useState(0);
   const [lightboxTitle, setLightboxTitle] = useState('Executive Evidence');
 
+  const getLocalReadCeoIds = useCallback((): string[] => {
+    try {
+      const raw = localStorage.getItem('archemist_ceo_read_notifications');
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  }, []);
+
+  const saveLocalReadCeoIds = useCallback((ids: string[]) => {
+    try {
+      const existing = getLocalReadCeoIds();
+      const merged = Array.from(new Set([...existing, ...ids])).slice(-500);
+      localStorage.setItem('archemist_ceo_read_notifications', JSON.stringify(merged));
+    } catch {
+      // ignore storage errors
+    }
+  }, [getLocalReadCeoIds]);
+
   const fetchNotifications = useCallback(async () => {
     setLoading(true);
     try {
       const res = await fetch('/api/ceo-notifications?limit=60', { cache: 'no-store' });
       const data = await res.json();
       if (data?.success) {
-        setNotifications(data.notifications || []);
-        setUnreadCount(Number(data.unreadCount || 0));
+        const localReadIds = getLocalReadCeoIds();
+        const normalized = (data.notifications || []).map((n: CeoNotificationRecord) => ({
+          ...n,
+          is_read: Boolean(n.is_read) || localReadIds.includes(n.id),
+        }));
+        setNotifications(normalized);
+        setUnreadCount(normalized.filter((n: CeoNotificationRecord) => !n.is_read).length);
       }
     } catch (err) {
       console.error('Failed fetching CEO notifications:', err);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [getLocalReadCeoIds]);
 
   useEffect(() => {
     fetchNotifications();
@@ -111,6 +135,7 @@ export default function CeoNotificationDrawer({
   const handleMarkRead = async (notificationId: string) => {
     setBusyId(notificationId);
     try {
+      saveLocalReadCeoIds([notificationId]);
       setNotifications((prev) =>
         prev.map((n) => (n.id === notificationId ? { ...n, is_read: true } : n))
       );
@@ -128,6 +153,7 @@ export default function CeoNotificationDrawer({
   const handleMarkAllRead = async () => {
     setBusyId('ALL');
     try {
+      saveLocalReadCeoIds(notifications.map((n) => n.id));
       setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
       setUnreadCount(0);
       await fetch('/api/ceo-notifications', {

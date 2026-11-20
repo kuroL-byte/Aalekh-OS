@@ -1,5 +1,49 @@
 [
   {
+    "id": "notif-1795164326283-r0urmf",
+    "user_id": "b4105b13-b798-41c7-8948-12bf9f031bf1",
+    "type": "meeting_scheduled",
+    "title": "Meeting Scheduled: OHC",
+    "message": "@SARANG PRAMODRAO ALANDKAR Billing and measurements",
+    "project_id": "acfdfba2-3ad3-4484-8be5-4b9eba55010b",
+    "project_name": "OHC",
+    "review_date": "2026-11-21",
+    "actor_id": "9ac1c0b5-0940-4d55-94ab-d397b6156b03",
+    "actor_name": "Jayesh Kulkarni",
+    "created_at": "2026-11-20T08:45:26.254Z",
+    "is_read": false
+  },
+  {
+    "id": "notif-1794834897288-qlpqok",
+    "user_id": "21ebad23-6d3b-46c5-8dc2-735f88b2ca94",
+    "type": "milestone_tag",
+    "title": "Tagged on Aggarwal Nerul Lift",
+    "message": "Jayesh Kulkarni assigned: \"@Mayur Shinde @SARANG PRAMODRAO ALANDKAR Site Visit\" (Review Date: Nov 17, 2026).",
+    "project_id": "dea1ee9b-7d02-45ca-b961-25ea3b931982",
+    "project_name": "Aggarwal Nerul Lift",
+    "milestone_id": "ms-1794834892725-xdvea",
+    "review_date": "2026-11-17",
+    "actor_id": "9ac1c0b5-0940-4d55-94ab-d397b6156b03",
+    "actor_name": "Jayesh Kulkarni",
+    "created_at": "2026-11-16T13:14:57.120Z",
+    "is_read": false
+  },
+  {
+    "id": "notif-1794834897288-21fopc",
+    "user_id": "b4105b13-b798-41c7-8948-12bf9f031bf1",
+    "type": "milestone_tag",
+    "title": "Tagged on Aggarwal Nerul Lift",
+    "message": "Jayesh Kulkarni assigned: \"@Mayur Shinde @SARANG PRAMODRAO ALANDKAR Site Visit\" (Review Date: Nov 17, 2026).",
+    "project_id": "dea1ee9b-7d02-45ca-b961-25ea3b931982",
+    "project_name": "Aggarwal Nerul Lift",
+    "milestone_id": "ms-1794834892725-xdvea",
+    "review_date": "2026-11-17",
+    "actor_id": "9ac1c0b5-0940-4d55-94ab-d397b6156b03",
+    "actor_name": "Jayesh Kulkarni",
+    "created_at": "2026-11-16T13:14:57.120Z",
+    "is_read": false
+  },
+  {
     "id": "notif-1794476391706-y8z56j",
     "user_id": "92cf907a-c972-44a6-989f-fa00b338ee81",
     "type": "milestone_tag",
@@ -12,6 +56,6 @@
     "actor_id": "35d1b91a-cab6-4a8c-b745-17ae3340c8f3",
     "actor_name": "Anagh Kulkarni",
     "created_at": "2026-11-12T09:39:51.058Z",
-    "is_read": false
+    "is_read": true
   }
 ]

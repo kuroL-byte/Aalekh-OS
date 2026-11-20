@@ -40,6 +40,7 @@ export interface ProjectExtendedDetails {
   milestone_logs?: MilestoneActivityLog[];
   scheduled_meetings?: ProjectMeetingItem[];
   hr_notes?: HrProjectNote[];
+  segregation?: string;
   permissions?: {
     can_edit_users?: string[];
     can_view_users?: string[];

@@ -13,11 +13,13 @@ import ThemeSettingsModal from './ThemeSettingsModal';
 import AboutSystemModal from './AboutSystemModal';
 import SecuritySettingsModal from './SecuritySettingsModal';
 import EmployeePersonalCalendar from './EmployeePersonalCalendar';
-import { CalendarDays, X } from 'lucide-react';
+import ProjectChatBox from './ProjectChatBox';
+import { CalendarDays, MessageSquare, X, Loader2 } from 'lucide-react';
 import { DailyTask } from '@/app/api/tasks/daily/route';
 import { EmployeeLeaveNotification } from './EmployeeNotificationCenter';
 import NotificationPopupTray from './NotificationPopupTray';
 import { extractDelegationInfo } from '@/lib/delegationUtils';
+import { filterProjectsForUser, isExecutiveRole } from '@/lib/projectAccess';
 
 interface EnterpriseAppShellProps {
   children: React.ReactNode;
@@ -39,6 +41,113 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
   const [isSecurityModalOpen, setIsSecurityModalOpen] = useState<boolean>(false);
   const [isPersonalCalendarOpen, setIsPersonalCalendarOpen] = useState<boolean>(false);
 
+  // Assigned Project Chat Rooms Drawer State (Accessible to All Employees)
+  const [isProjectChatOpen, setIsProjectChatOpen] = useState<boolean>(false);
+  const [loadingChatProjects, setLoadingChatProjects] = useState<boolean>(false);
+  const [chatProjects, setChatProjects] = useState<
+    Array<{ id: string; name: string; company?: string; status?: string; team?: string }>
+  >([]);
+  const [selectedChatProjectId, setSelectedChatProjectId] = useState<string>('');
+
+  const openAssignedProjectChat = useCallback(async () => {
+    setIsProjectChatOpen(true);
+    if (!user) return;
+    setLoadingChatProjects(true);
+    try {
+      const [projRes, pipeRes, extRes] = await Promise.all([
+        supabase
+          .from('projects')
+          .select('id, project_name, name, company_name, client_name, status, project_owner, project_manager_id, site_lead_id, team')
+          .order('created_at', { ascending: false }),
+        supabase
+          .from('ceo_pipeline_projects')
+          .select('id, project_name, company_name, status, project_owner, team')
+          .order('created_at', { ascending: false }),
+        fetch('/api/project-details', { cache: 'no-store' })
+          .then((r) => r.json())
+          .catch(() => ({ allDetails: {} })),
+      ]);
+
+      const extMap = extRes?.allDetails || {};
+      const pipeRows = (pipeRes.data || []) as Array<Record<string, unknown>>;
+      const projRows = (projRes.data || []) as Array<Record<string, unknown>>;
+
+      const combinedRaw: Array<{
+        id: string;
+        project_name: string;
+        name: string;
+        company_name: string;
+        status: string;
+        project_owner: string;
+        project_manager_id: string | null;
+        site_lead_id: string | null;
+        team: string;
+      }> = [];
+      const seenIds = new Set<string>();
+      const seenNames = new Set<string>();
+
+      projRows.forEach((p) => {
+        const id = String(p.id || '');
+        const pName = String(p.project_name || p.name || '').trim();
+        if (!id || seenIds.has(id)) return;
+        seenIds.add(id);
+        if (pName) seenNames.add(pName.toLowerCase());
+        combinedRaw.push({
+          id,
+          project_name: pName || 'Studio Project',
+          name: pName || 'Studio Project',
+          company_name: String(p.company_name || p.client_name || ''),
+          status: String(p.status || 'Active'),
+          project_owner: String(p.project_owner || ''),
+          project_manager_id: p.project_manager_id ? String(p.project_manager_id) : null,
+          site_lead_id: p.site_lead_id ? String(p.site_lead_id) : null,
+          team: String(p.team || ''),
+        });
+      });
+
+      pipeRows.forEach((cp) => {
+        const id = String(cp.id || '');
+        const pName = String(cp.project_name || cp.company_name || '').trim();
+        if (!id || seenIds.has(id)) return;
+        if (pName && seenNames.has(pName.toLowerCase())) return;
+        seenIds.add(id);
+        if (pName) seenNames.add(pName.toLowerCase());
+        combinedRaw.push({
+          id,
+          project_name: pName || 'Commission',
+          name: pName || 'Commission',
+          company_name: String(cp.company_name || ''),
+          status: String(cp.status || 'Lead'),
+          project_owner: String(cp.project_owner || ''),
+          project_manager_id: null,
+          site_lead_id: null,
+          team: String(cp.team || ''),
+        });
+      });
+
+      const isExec = isExecutiveRole(user.department, user.role_title, user.designation);
+      const allowed = isExec
+        ? combinedRaw
+        : filterProjectsForUser(combinedRaw, user, pipeRows as never[], extMap);
+
+      const mapped = allowed.map((p) => ({
+        id: p.id,
+        name: p.project_name,
+        company: p.company_name,
+        status: p.status,
+        team: p.team,
+      }));
+      setChatProjects(mapped);
+      setSelectedChatProjectId((prev) =>
+        prev && mapped.some((m) => m.id === prev) ? prev : mapped[0]?.id || ''
+      );
+    } catch (err) {
+      console.warn('Failed to load assigned projects for chat:', err);
+    } finally {
+      setLoadingChatProjects(false);
+    }
+  }, [user, supabase]);
+
   // Overtime state
   const [isOvertimeActive, setIsOvertimeActive] = useState<boolean>(false);
 
@@ -48,6 +157,28 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
   // Notifications state
   const [notifications, setNotifications] = useState<EmployeeLeaveNotification[]>([]);
   const [dismissedPopupIds, setDismissedPopupIds] = useState<string[]>([]);
+
+  // Restore persisted popup dismissals across reloads for the signed-in user
+  useEffect(() => {
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      if (!user?.id) {
+        setDismissedPopupIds([]);
+        return;
+      }
+      try {
+        const stored = localStorage.getItem(`archemist_dismissed_popups_${user.id}`);
+        const parsed = stored ? JSON.parse(stored) : [];
+        setDismissedPopupIds(Array.isArray(parsed) ? parsed : []);
+      } catch {
+        setDismissedPopupIds([]);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id]);
 
   // Global Ctrl + K / Cmd + K keyboard shortcut
   useEffect(() => {
@@ -400,24 +531,49 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
     };
   }, [user?.id, fetchUserNotifications, fetchDailyTasks, supabase]);
 
-  const handleMarkAllAsRead = () => {
+  const persistDismissedPopupIds = useCallback(
+    (updater: string[] | ((prev: string[]) => string[])) => {
+      setDismissedPopupIds((prev) => {
+        const next = typeof updater === 'function' ? updater(prev) : updater;
+        const unique = Array.from(new Set(next)).slice(-400);
+        if (user?.id) {
+          try {
+            localStorage.setItem(`archemist_dismissed_popups_${user.id}`, JSON.stringify(unique));
+          } catch {
+            // ignore storage errors
+          }
+        }
+        return unique;
+      });
+    },
+    [user]
+  );
+
+  const handleMarkAllAsRead = useCallback(() => {
     if (!user?.id) return;
-    const readKeys = notifications
+    const newReadKeys = notifications
       .filter((n) => !(n.kind === 'delegation_request' && n.delegationStatus === 'pending'))
-      .map((n) =>
-        n.kind === 'delegation_request'
-          ? `del_${n.id}`
-          : n.kind === 'calendar_invite'
-          ? `cal_${n.id}`
-          : n.kind === 'task_mention'
-          ? `mnt_${n.id}`
-          : n.id
-      );
+      .flatMap((n) => {
+        if (n.kind === 'delegation_request') return [`del_${n.id}`, n.id];
+        if (n.kind === 'calendar_invite') return [`cal_${n.id}`, n.id];
+        if (n.kind === 'task_mention') return [`mnt_${n.id}`, n.id];
+        return [n.id];
+      });
+    const newDismissIds = notifications
+      .filter((n) => !(n.kind === 'delegation_request' && n.delegationStatus === 'pending'))
+      .map((n) => n.id);
+
     try {
-      localStorage.setItem(`archemist_read_leaves_${user.id}`, JSON.stringify(readKeys));
+      const stored = localStorage.getItem(`archemist_read_leaves_${user.id}`);
+      const existingKeys: string[] = stored ? JSON.parse(stored) : [];
+      const mergedKeys = Array.from(new Set([...existingKeys, ...newReadKeys]));
+      localStorage.setItem(`archemist_read_leaves_${user.id}`, JSON.stringify(mergedKeys));
     } catch {
       // fallback
     }
+
+    persistDismissedPopupIds((prev) => [...prev, ...newDismissIds]);
+
     fetch('/api/notifications', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -428,6 +584,7 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ userId: user.id, email: user.email, markAll: true }),
     }).catch(() => {});
+
     setNotifications((prev) =>
       prev.map((n) =>
         n.kind === 'delegation_request' && n.delegationStatus === 'pending'
@@ -435,7 +592,7 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
           : { ...n, isRead: true }
       )
     );
-  };
+  }, [notifications, persistDismissedPopupIds, user]);
 
   const handleOpenLeaveModal = (tab: 'apply' | 'history' | 'delegated' = 'history') => {
     setLeaveModalTab(tab);
@@ -445,28 +602,62 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
   const handleMarkOneAsRead = useCallback(
     (notifId: string) => {
       if (!user?.id) return;
+      const rawId = notifId.replace(/^(mnt_|cal_|del_)/, '');
       try {
         const stored = localStorage.getItem(`archemist_read_leaves_${user.id}`);
         const readIds: string[] = stored ? JSON.parse(stored) : [];
-        if (!readIds.includes(notifId)) {
-          localStorage.setItem(
-            `archemist_read_leaves_${user.id}`,
-            JSON.stringify([...readIds, notifId])
-          );
-        }
+        const nextIds = Array.from(new Set([...readIds, notifId, rawId]));
+        localStorage.setItem(`archemist_read_leaves_${user.id}`, JSON.stringify(nextIds));
       } catch {
         // ignore storage errors
       }
+      persistDismissedPopupIds((prev) => (prev.includes(rawId) ? prev : [...prev, rawId]));
       setNotifications((prev) =>
-        prev.map((n) => (n.id === notifId ? { ...n, isRead: true } : n))
+        prev.map((n) => (n.id === rawId || n.id === notifId ? { ...n, isRead: true } : n))
       );
     },
-    [user?.id]
+    [persistDismissedPopupIds, user]
   );
+
+  const handleDismissPopup = useCallback(
+    (id: string) => {
+      persistDismissedPopupIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+      const target = notifications.find((n) => n.id === id);
+      if (!target) return;
+      if (target.kind === 'delegation_request' && (target.delegationStatus || 'pending') === 'pending') {
+        return;
+      }
+      if (target.kind === 'task_mention') {
+        handleMarkOneAsRead(`mnt_${target.id}`);
+        fetch('/api/notifications/mention', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ notificationId: target.id }),
+        }).catch(() => {});
+      } else if (target.kind === 'calendar_invite') {
+        handleMarkOneAsRead(`cal_${target.id}`);
+        if (user?.id) {
+          fetch('/api/notifications', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ userId: user.id, notificationId: target.id }),
+          }).catch(() => {});
+        }
+      } else {
+        handleMarkOneAsRead(target.id);
+      }
+    },
+    [handleMarkOneAsRead, notifications, persistDismissedPopupIds, user]
+  );
+
+  const handleDismissAllPopups = useCallback(() => {
+    persistDismissedPopupIds((prev) => [...prev, ...notifications.map((n) => n.id)]);
+    handleMarkAllAsRead();
+  }, [handleMarkAllAsRead, notifications, persistDismissedPopupIds]);
 
   const handleNotificationNavigate = useCallback(
     (notif: EmployeeLeaveNotification) => {
-      setDismissedPopupIds((prev) => (prev.includes(notif.id) ? prev : [...prev, notif.id]));
+      persistDismissedPopupIds((prev) => (prev.includes(notif.id) ? prev : [...prev, notif.id]));
       if (notif.kind === 'task_mention') {
         handleMarkOneAsRead(`mnt_${notif.id}`);
         supabase
@@ -503,7 +694,7 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
         handleOpenLeaveModal('history');
       }
     },
-    [handleMarkOneAsRead, router, supabase, user?.id]
+    [handleMarkOneAsRead, persistDismissedPopupIds, router, supabase, user]
   );
 
   // If on /login or not authenticated, render without enterprise shell
@@ -565,18 +756,15 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
             isOvertimeActive={isOvertimeActive}
             onOpenSecurityModal={() => setIsSecurityModalOpen(true)}
             onOpenPersonalCalendar={() => setIsPersonalCalendarOpen(true)}
+            onOpenProjectChat={openAssignedProjectChat}
           />
 
           {/* Floating Pop-Up Notifications (Auto-visible on OS entry & real-time events) */}
           <NotificationPopupTray
             notifications={notifications}
             dismissedIds={dismissedPopupIds}
-            onDismiss={(id) =>
-              setDismissedPopupIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
-            }
-            onDismissAll={() =>
-              setDismissedPopupIds(notifications.map((n) => n.id))
-            }
+            onDismiss={handleDismissPopup}
+            onDismissAll={handleDismissAllPopups}
             onNotificationClick={handleNotificationNavigate}
             onRespondDelegation={handleRespondDelegation}
             onOpenCenter={() => {
@@ -671,6 +859,84 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
       {/* Theme Settings & System Info Modals */}
       <ThemeSettingsModal />
       <AboutSystemModal />
+
+      {/* Assigned Project Chat Rooms Drawer (Available across All Employee Portals) */}
+      {isProjectChatOpen && (
+        <div
+          onClick={() => setIsProjectChatOpen(false)}
+          className="fixed inset-0 z-[120] bg-black/55 backdrop-blur-xs flex justify-end animate-in fade-in duration-150"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-2xl bg-white dark:bg-[#0c1815] h-full shadow-2xl flex flex-col border-l border-white/20 p-4 sm:p-5 space-y-3 animate-in slide-in-from-right duration-200"
+          >
+            <div className="flex items-center justify-between gap-3 pb-3 border-b border-[#053229]/10 dark:border-white/10 shrink-0">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <MessageSquare className="w-4 h-4 text-[#38bdf8] shrink-0" />
+                <span className="text-xs font-mono font-bold uppercase tracking-wider text-[#053229] dark:text-white shrink-0">
+                  My Project Chat:
+                </span>
+                {chatProjects.length > 0 && (
+                  <select
+                    value={selectedChatProjectId}
+                    onChange={(e) => setSelectedChatProjectId(e.target.value)}
+                    className="flex-1 min-w-0 rounded-xl px-3 py-1.5 text-xs font-bold bg-[#FAF8F5] dark:bg-slate-900 border border-[#A78D78]/30 dark:border-sky-400/30 text-[#053229] dark:text-white focus:outline-none"
+                  >
+                    {chatProjects.map((proj) => (
+                      <option key={proj.id} value={proj.id}>
+                        {proj.name}
+                        {proj.company ? ` (${proj.company})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsProjectChatOpen(false)}
+                className="p-1.5 rounded-xl hover:bg-black/5 dark:hover:bg-white/10 text-slate-500 cursor-pointer shrink-0"
+                title="Close Chat Room"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {loadingChatProjects ? (
+              <div className="flex-1 flex items-center justify-center gap-2 text-xs font-mono text-[#355E58] dark:text-[#BCDDDC]">
+                <Loader2 className="w-4 h-4 animate-spin text-[#38bdf8]" />
+                <span>Loading your assigned projects...</span>
+              </div>
+            ) : chatProjects.length === 0 ? (
+              <div className="flex-1 flex flex-col items-center justify-center text-center px-6 space-y-2 text-xs text-slate-500 dark:text-slate-300 border border-dashed border-slate-300 dark:border-slate-700 rounded-2xl">
+                <MessageSquare className="w-8 h-8 opacity-40" />
+                <p className="font-bold text-slate-700 dark:text-white">
+                  No assigned project chat rooms yet
+                </p>
+                <p className="text-[11px] font-mono max-w-sm">
+                  Whichever project you are added to by CEO / HR / Project Lead will appear here automatically so you can chat with your teammates.
+                </p>
+              </div>
+            ) : (() => {
+              const activeProj =
+                chatProjects.find((p) => p.id === selectedChatProjectId) || chatProjects[0];
+              if (!activeProj) return null;
+              return (
+                <div className="flex-1 min-h-0">
+                  <ProjectChatBox
+                    projectId={activeProj.id}
+                    projectName={activeProj.name}
+                    assignedMemberNames={(activeProj.team || '')
+                      .split(',')
+                      .map((s) => s.trim())
+                      .filter(Boolean)}
+                    heightClass="h-full"
+                  />
+                </div>
+              );
+            })()}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

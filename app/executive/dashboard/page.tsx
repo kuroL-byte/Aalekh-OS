@@ -17,6 +17,9 @@ import StudioExecutionFunnel, {
   FunnelStageKey,
   resolveProjectStageTier,
 } from '@/components/StudioExecutionFunnel';
+import ProjectChatBox from '@/components/ProjectChatBox';
+import type { ProjectChatMessage } from '@/app/api/project-chat/route';
+import { formatISTTime } from '@/lib/shiftGovernance';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -24,15 +27,17 @@ import {
   Building2,
   CalendarClock,
   CheckCircle2,
+  Crown,
   Flame,
   IndianRupee,
-  Landmark,
   Layers,
   Loader2,
+  MessageSquare,
   RefreshCw,
   ShieldAlert,
   Sparkles,
   TrendingUp,
+  Zap,
 } from 'lucide-react';
 
 interface ExecutiveProjectRow {
@@ -72,6 +77,9 @@ export default function ExecutiveDashboardPage() {
 
   const [projects, setProjects] = useState<ExecutiveProjectRow[]>([]);
   const [notifications, setNotifications] = useState<CeoNotificationRecord[]>([]);
+  const [chatMessages, setChatMessages] = useState<ProjectChatMessage[]>([]);
+  const [selectedFeedProjectId, setSelectedFeedProjectId] = useState<string>('ALL');
+  const [activeReplyProjectId, setActiveReplyProjectId] = useState<string>('');
   const [pendingLeavesCount, setPendingLeavesCount] = useState<number>(0);
   const [loading, setLoading] = useState<boolean>(true);
   const [filterPriority, setFilterPriority] = useState<'ALL' | 'Critical' | 'Urgent' | 'UNREAD'>('ALL');
@@ -83,10 +91,10 @@ export default function ExecutiveDashboardPage() {
     }
   }, [authLoading, user, isExec, router]);
 
-  const fetchCockpitData = useCallback(async () => {
-    setLoading(true);
+  const fetchCockpitData = useCallback(async (withSpinner: boolean = true) => {
+    if (withSpinner) setLoading(true);
     try {
-      const [projRes, pipeRes, notifRes, leavesRes] = await Promise.all([
+      const [projRes, pipeRes, notifRes, leavesRes, chatRes] = await Promise.all([
         supabase.from('projects').select('*').order('created_at', { ascending: false }),
         supabase.from('ceo_pipeline_projects').select('*').order('created_at', { ascending: false }),
         fetch('/api/ceo-notifications?limit=40', { cache: 'no-store' })
@@ -96,12 +104,15 @@ export default function ExecutiveDashboardPage() {
           .from('leave_requests')
           .select('id', { count: 'exact', head: true })
           .in('status', ['pending', 'hr_verified']),
+        fetch('/api/project-chat?limit=60', { cache: 'no-store' })
+          .then((r) => r.json())
+          .catch(() => null),
       ]);
 
       const merged: ExecutiveProjectRow[] = [];
       const seen = new Set<string>();
 
-      (projRes.data || []).forEach((p: any) => {
+      (projRes.data || []).forEach((p: ExecutiveProjectRow) => {
         if (!p?.id || seen.has(p.id)) return;
         seen.add(p.id);
         merged.push({
@@ -110,26 +121,32 @@ export default function ExecutiveDashboardPage() {
         });
       });
 
-      (pipeRes.data || []).forEach((cp: any) => {
-        if (!cp?.id || seen.has(cp.id)) return;
-        seen.add(cp.id);
+      (pipeRes.data || []).forEach((cp: Record<string, unknown>) => {
+        const cpId = String(cp?.id || '');
+        if (!cpId || seen.has(cpId)) return;
+        seen.add(cpId);
         merged.push({
-          id: cp.id,
-          project_code: cp.sr_no || null,
-          project_name: cp.project_name || cp.company_name || 'Commission',
-          company_name: cp.company_name || null,
-          status: cp.status || 'Lead',
+          id: cpId,
+          project_code: cp.sr_no ? String(cp.sr_no) : null,
+          project_name: String(cp.project_name || cp.company_name || 'Commission'),
+          company_name: cp.company_name ? String(cp.company_name) : null,
+          status: String(cp.status || 'Lead'),
           ticket_size: Number(cp.ticket_size || 0),
-          priority: cp.priority || 'Normal',
+          priority: String(cp.priority || 'Normal'),
           has_unread_ceo_update: Boolean(cp.has_unread_ceo_update),
-          last_update_priority: cp.last_update_priority || cp.priority || 'Normal',
-          last_updated_at: cp.last_updated_at || cp.updated_at || cp.created_at,
-          updated_at: cp.updated_at,
-          created_at: cp.created_at,
+          last_update_priority: String(cp.last_update_priority || cp.priority || 'Normal'),
+          last_updated_at: String(cp.last_updated_at || cp.updated_at || cp.created_at || ''),
+          updated_at: cp.updated_at ? String(cp.updated_at) : null,
+          created_at: cp.created_at ? String(cp.created_at) : null,
         });
       });
 
-      setProjects(sortProjectsClickUpStyle(merged));
+      const sortedMerged = sortProjectsClickUpStyle(merged);
+      setProjects(sortedMerged);
+
+      if (chatRes?.success && Array.isArray(chatRes.messages)) {
+        setChatMessages(chatRes.messages);
+      }
 
       if (notifRes?.success && Array.isArray(notifRes.notifications)) {
         setNotifications(notifRes.notifications);
@@ -146,22 +163,69 @@ export default function ExecutiveDashboardPage() {
   }, [supabase]);
 
   useEffect(() => {
-    fetchCockpitData();
+    void Promise.resolve().then(() => fetchCockpitData(false));
 
     const channel = supabase
       .channel('executive-dashboard-cockpit-live')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'ceo_notifications' }, () => {
-        fetchCockpitData();
+        void fetchCockpitData(false);
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'projects' }, () => {
-        fetchCockpitData();
+        void fetchCockpitData(false);
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'project_chat_messages' }, () => {
+        fetch('/api/project-chat?limit=60', { cache: 'no-store' })
+          .then((r) => r.json())
+          .then((j) => {
+            if (j?.success && Array.isArray(j.messages)) {
+              setChatMessages(j.messages);
+            }
+          })
+          .catch(() => {});
       })
       .subscribe();
 
+    const onLocalChatUpdate = () => {
+      fetch('/api/project-chat?limit=60', { cache: 'no-store' })
+        .then((r) => r.json())
+        .then((j) => {
+          if (j?.success && Array.isArray(j.messages)) {
+            setChatMessages(j.messages);
+          }
+        })
+        .catch(() => {});
+    };
+    window.addEventListener('archemist_project_chat_updated', onLocalChatUpdate);
+
     return () => {
       supabase.removeChannel(channel);
+      window.removeEventListener('archemist_project_chat_updated', onLocalChatUpdate);
     };
   }, [supabase, fetchCockpitData]);
+
+  const effectiveReplyProjectId =
+    activeReplyProjectId || chatMessages[0]?.project_id || projects[0]?.id || '';
+
+  const activeReplyProject = useMemo(() => {
+    if (!effectiveReplyProjectId) return null;
+    const found = projects.find((p) => p.id === effectiveReplyProjectId);
+    if (found) {
+      return {
+        id: found.id,
+        name: found.project_name || found.name || 'Studio Project',
+      };
+    }
+    const fromMsg = chatMessages.find((m) => m.project_id === effectiveReplyProjectId);
+    return {
+      id: effectiveReplyProjectId,
+      name: fromMsg?.project_name || 'Studio Project',
+    };
+  }, [effectiveReplyProjectId, projects, chatMessages]);
+
+  const visibleChatMessages = useMemo(() => {
+    if (selectedFeedProjectId === 'ALL') return chatMessages;
+    return chatMessages.filter((m) => m.project_id === selectedFeedProjectId);
+  }, [chatMessages, selectedFeedProjectId]);
 
   const unreadAlerts = useMemo(() => notifications.filter((n) => !n.is_read), [notifications]);
   const criticalCount = useMemo(
@@ -228,7 +292,7 @@ export default function ExecutiveDashboardPage() {
 
           <button
             type="button"
-            onClick={fetchCockpitData}
+            onClick={() => void fetchCockpitData(true)}
             disabled={loading}
             className="px-3.5 py-2 rounded-xl text-xs font-bold skeuo-btn bg-white/80 dark:bg-slate-800/70 border border-white/80 dark:border-slate-400/20 text-slate-800 dark:text-slate-200 flex items-center gap-1.5 cursor-pointer"
           >
@@ -569,6 +633,190 @@ export default function ExecutiveDashboardPage() {
                   </article>
                 );
               })
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* LIVE INTER-DEPARTMENTAL PROJECT NOTES FEED & CEO REPLY / TASK COMPOSER */}
+      <div className="glass-card-static rounded-2xl p-5 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-[#053229]/10 dark:border-white/10">
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <MessageSquare className="w-4 h-4 text-[#38bdf8]" />
+              <h2 className="text-sm font-black uppercase tracking-wider text-[#053229] dark:text-white">
+                Live Inter-Departmental Project Notes &amp; CEO Directives Mirror
+              </h2>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-mono font-bold bg-[#10b981]/20 text-emerald-700 dark:text-emerald-300 border border-[#10b981]/35">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#10b981] animate-pulse" />
+                {chatMessages.length} Synced Notes
+              </span>
+            </div>
+            <p className="text-[11px] text-[#355E58] dark:text-[#BCDDDC]/70 mt-0.5">
+              Click any project pill or department update to reply live or dispatch tasks directly into employee project chat rooms
+            </p>
+          </div>
+
+          {/* Project Filter Pills */}
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setSelectedFeedProjectId('ALL')}
+              className={`px-2.5 py-1 rounded-xl text-[11px] font-bold transition-all cursor-pointer border ${
+                selectedFeedProjectId === 'ALL'
+                  ? 'bg-[#053229] text-[#E1D4C2] dark:bg-[#38bdf8] dark:text-slate-950 border-transparent shadow-xs'
+                  : 'bg-white/60 dark:bg-white/5 text-[#355E58] dark:text-slate-300 border-[#053229]/15 dark:border-white/15 hover:bg-white'
+              }`}
+            >
+              All Projects ({chatMessages.length})
+            </button>
+            {projects.slice(0, 8).map((p) => {
+              const pName = p.project_name || p.name || 'Project';
+              const isActivePill = selectedFeedProjectId === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedFeedProjectId(p.id);
+                    setActiveReplyProjectId(p.id);
+                  }}
+                  className={`px-2.5 py-1 rounded-xl text-[11px] font-bold transition-all cursor-pointer border truncate max-w-[160px] ${
+                    isActivePill
+                      ? 'bg-[#053229] text-[#E1D4C2] dark:bg-[#38bdf8] dark:text-slate-950 border-transparent shadow-xs'
+                      : 'bg-white/60 dark:bg-white/5 text-[#355E58] dark:text-slate-300 border-[#053229]/15 dark:border-white/15 hover:bg-white'
+                  }`}
+                  title={pName}
+                >
+                  {pName}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+          {/* LEFT: CROSS-PROJECT LIVE STREAM */}
+          <div className="xl:col-span-6 space-y-2.5 max-h-[540px] overflow-y-auto pr-1">
+            {visibleChatMessages.length === 0 ? (
+              <div className="py-16 text-center space-y-2 rounded-2xl border border-dashed border-[#053229]/20 dark:border-white/15 bg-white/40 dark:bg-white/5 text-xs text-[#355E58] dark:text-[#BCDDDC]/70">
+                <MessageSquare className="w-7 h-7 mx-auto opacity-45" />
+                <p className="font-bold">No inter-departmental project notes posted yet.</p>
+                <p className="text-[11px] font-mono opacity-80">
+                  Use the live Project Chat panel on the right to send a CEO directive or assign a task.
+                </p>
+              </div>
+            ) : (
+              visibleChatMessages.map((msg) => {
+                const tint = msg.bubble_color || '#10b981';
+                const isSelectedTarget = effectiveReplyProjectId === msg.project_id;
+                return (
+                  <button
+                    key={msg.id}
+                    type="button"
+                    onClick={() => setActiveReplyProjectId(msg.project_id)}
+                    className={`w-full text-left rounded-2xl p-3.5 border transition-all cursor-pointer space-y-1.5 ${
+                      isSelectedTarget ? 'ring-2 ring-[#38bdf8] shadow-md' : 'hover:shadow-sm'
+                    }`}
+                    style={{
+                      backgroundColor: `${tint}20`,
+                      borderColor: `${tint}55`,
+                      borderLeftWidth: '4px',
+                      borderLeftColor: tint,
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span
+                          className="px-2 py-0.5 rounded-full text-[10px] font-extrabold text-white"
+                          style={{ backgroundColor: tint }}
+                        >
+                          {msg.sender_name}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded-md text-[9px] font-mono font-bold uppercase bg-black/10 dark:bg-white/10 text-[#053229] dark:text-slate-200">
+                          {msg.sender_department || 'Studio'}
+                        </span>
+                        {msg.message_type === 'ceo_directive' && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-mono font-bold bg-gradient-to-r from-amber-500 to-emerald-600 text-white">
+                            <Crown className="w-2.5 h-2.5" />
+                            CEO Directive
+                          </span>
+                        )}
+                        {msg.message_type === 'task_assigned' && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-mono font-bold bg-sky-500 text-white">
+                            <Zap className="w-2.5 h-2.5" />
+                            Task Assigned
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[10px] font-mono text-slate-500 dark:text-slate-300">
+                        {formatISTTime(msg.created_at, false)}
+                      </span>
+                    </div>
+
+                    {msg.content && (
+                      <p className="text-xs text-[#053229] dark:text-slate-100 whitespace-pre-wrap leading-relaxed">
+                        {msg.content}
+                      </p>
+                    )}
+
+                    {Array.isArray(msg.attachments) && msg.attachments.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-0.5">
+                        {msg.attachments.map((att) => (
+                          <span
+                            key={att.id}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/75 dark:bg-slate-900/70 border border-black/10 dark:border-white/15 text-[10px] font-mono text-[#053229] dark:text-sky-300"
+                          >
+                            {att.isImage ? '🖼' : '📎'} {att.name}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between text-[10px] font-mono pt-1 opacity-80">
+                      <span className="font-bold text-[#053229] dark:text-[#38bdf8] truncate">
+                        Project: {msg.project_name || msg.project_id}
+                      </span>
+                      <span className="text-emerald-700 dark:text-emerald-300 font-bold shrink-0">
+                        {isSelectedTarget ? 'Active Reply Room' : 'Click to Reply →'}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+
+          {/* RIGHT: CEO LIVE REPLY & TASK ASSIGNMENT COMPOSER */}
+          <div className="xl:col-span-6 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#355E58] dark:text-[#38bdf8]">
+                Active Project Room:
+              </span>
+              <select
+                value={effectiveReplyProjectId}
+                onChange={(e) => setActiveReplyProjectId(e.target.value)}
+                className="flex-1 max-w-xs rounded-xl px-3 py-1.5 text-xs font-bold bg-white dark:bg-slate-900 border border-[#053229]/20 dark:border-sky-400/30 text-[#053229] dark:text-white focus:outline-none"
+              >
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.project_name || p.name || p.id}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {activeReplyProject ? (
+              <ProjectChatBox
+                projectId={activeReplyProject.id}
+                projectName={activeReplyProject.name}
+                heightClass="h-[500px]"
+                onTaskAssigned={fetchCockpitData}
+              />
+            ) : (
+              <div className="py-20 text-center text-xs text-slate-400 border border-dashed rounded-2xl">
+                Select a project above to open its live chat room.
+              </div>
             )}
           </div>
         </div>

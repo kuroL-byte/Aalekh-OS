@@ -6,6 +6,7 @@ import { createClient } from '@/lib/supabaseClient';
 import { useAuth } from '@/context/AuthContext';
 import { isExecutiveRole } from '@/lib/projectAccess';
 import type { HrProjectNote } from '@/app/api/project-details/route';
+import ProjectChatBox from '@/components/ProjectChatBox';
 import { studioToast } from '@/lib/toast';
 import { formatISTTime } from '@/lib/shiftGovernance';
 import { dispatchCeoUpdate } from '@/lib/ceoNotifications';
@@ -110,6 +111,7 @@ export default function ProjectDossierDrawer({
   const isCeoOrExec = isExecutiveRole(user?.department, user?.role_title, user?.designation);
 
   const [notes, setNotes] = useState<ProjectNoteItem[]>([]);
+  const [drawerTab, setDrawerTab] = useState<'dossier' | 'chat'>('dossier');
   const [loadingNotes, setLoadingNotes] = useState<boolean>(false);
   const [newNoteContent, setNewNoteContent] = useState<string>('');
   const [isSubmittingNote, setIsSubmittingNote] = useState<boolean>(false);
@@ -939,7 +941,49 @@ export default function ProjectDossierDrawer({
           </div>
         </div>
 
+        {/* DRAWER MODE TABS: DOSSIER vs LIVE PROJECT CHAT */}
+        <div className="px-5 py-2 bg-white dark:bg-[#0c1815] border-b border-slate-100 dark:border-slate-800 flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setDrawerTab('dossier')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+              drawerTab === 'dossier'
+                ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <FileText className="w-3.5 h-3.5" />
+            <span>Dossier &amp; HR Notes</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setDrawerTab('chat')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+              drawerTab === 'chat'
+                ? 'bg-gradient-to-r from-[#0f172a] via-[#1e3a8a] to-[#0d9488] text-white shadow-sm'
+                : 'bg-sky-50 dark:bg-sky-950/30 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800/50 hover:bg-sky-100'
+            }`}
+          >
+            <MessageSquare className="w-3.5 h-3.5" />
+            <span>💬 Live Chat Room &amp; Theme</span>
+          </button>
+        </div>
+
         {/* DRAWER BODY */}
+        {drawerTab === 'chat' ? (
+          <div className="flex-1 overflow-hidden p-4 sm:p-5 bg-slate-50/70 dark:bg-slate-950/50">
+            <ProjectChatBox
+              projectId={project.id}
+              projectName={project.project_name}
+              assignedMemberNames={(project.team || '')
+                .split(',')
+                .map((s) => s.trim())
+                .filter(Boolean)}
+              heightClass="h-full"
+            />
+          </div>
+        ) : (
         <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-6 text-xs">
           {/* TOP 3 STAT CARDS */}
           <div className="grid grid-cols-3 gap-3">
@@ -1625,6 +1669,7 @@ export default function ProjectDossierDrawer({
             </div>
           </div>
         </div>
+        )}
 
         {/* FOOTER CTA TO FULL SCRUM DASHBOARD */}
         <div className="p-4 bg-slate-50 dark:bg-slate-900/80 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">

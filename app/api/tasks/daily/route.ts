@@ -108,7 +108,9 @@ export async function POST(req: NextRequest) {
     const supabase = getSupabaseAdmin();
 
     const formattedPriority =
-      priority?.toLowerCase() === 'urgent'
+      priority?.toLowerCase() === 'critical'
+        ? 'Critical'
+        : priority?.toLowerCase() === 'urgent'
         ? 'Urgent'
         : priority?.toLowerCase() === 'high'
         ? 'High'

@@ -19,6 +19,7 @@ import {
   Clock,
   Sun,
   Moon,
+  MessageSquare,
 } from 'lucide-react';
 import GlobalProjectSwitcher from './GlobalProjectSwitcher';
 import EmployeeNotificationCenter, {
@@ -38,6 +39,7 @@ interface EnterpriseHeaderProps {
   isOvertimeActive: boolean;
   onOpenSecurityModal: () => void;
   onOpenPersonalCalendar?: () => void;
+  onOpenProjectChat?: () => void;
 }
 
 export default function EnterpriseHeader({
@@ -52,6 +54,7 @@ export default function EnterpriseHeader({
   isOvertimeActive,
   onOpenSecurityModal,
   onOpenPersonalCalendar,
+  onOpenProjectChat,
 }: EnterpriseHeaderProps) {
   const { user, signOut } = useAuth();
   const { themeMode, toggleThemeMode, openSettings } = useTheme();
@@ -257,6 +260,19 @@ export default function EnterpriseHeader({
           >
             <CalendarDays className="w-4 h-4 text-[#053229] dark:text-[#10b981]" />
             <span className="hidden sm:inline">My Schedule</span>
+          </button>
+        )}
+
+        {/* Assigned Project Chat Rooms Launcher */}
+        {onOpenProjectChat && (
+          <button
+            type="button"
+            onClick={onOpenProjectChat}
+            className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border border-sky-400/40 bg-gradient-to-r from-[#0f172a] via-[#1e3a8a] to-[#0d9488] text-white hover:brightness-110 transition-all text-xs font-bold cursor-pointer skeuo-btn shadow-xs"
+            title="Open Team Chat Room for your assigned projects"
+          >
+            <MessageSquare className="w-3.5 h-3.5 text-[#38bdf8]" />
+            <span className="hidden sm:inline">💬 Chat</span>
           </button>
         )}
 

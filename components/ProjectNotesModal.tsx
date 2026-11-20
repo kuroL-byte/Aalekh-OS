@@ -18,10 +18,12 @@ import {
   Radio,
   Filter,
   Sparkles,
-  Building2
+  Building2,
+  MessageSquare,
 } from 'lucide-react';
 import PrioritySelector from '@/components/PrioritySelector';
 import { CeoPriority, dispatchCeoUpdate } from '@/lib/ceoNotifications';
+import ProjectChatBox from '@/components/ProjectChatBox';
 
 export interface ProjectNote {
   id: string;
@@ -66,6 +68,7 @@ export default function ProjectNotesModal({
   const [selectedType, setSelectedType] = useState<'general' | 'blocker' | 'next_move' | 'material_update' | 'staffing_update'>('general');
   const [notePriority, setNotePriority] = useState<CeoPriority>('Normal');
   const [activeFilter, setActiveFilter] = useState<'all' | 'blocker' | 'next_move' | 'material_update' | 'staffing_update'>('all');
+  const [modalTab, setModalTab] = useState<'chat' | 'notes'>('chat');
 
   const notesEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -357,6 +360,45 @@ export default function ProjectNotesModal({
           </button>
         </div>
 
+        {/* Mode Switcher: Live Team Chat Room vs Structured Blocker/Stage Notes */}
+        <div className="px-4 sm:px-5 py-2 bg-[#FAF8F5] border-b border-[#A78D78]/20 flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setModalTab('chat')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+              modalTab === 'chat'
+                ? 'bg-gradient-to-r from-[#0f172a] via-[#1e3a8a] to-[#0d9488] text-white shadow-xs'
+                : 'bg-white border border-[#A78D78]/25 text-[#355E58] hover:text-[#053229]'
+            }`}
+          >
+            <MessageSquare className="w-3.5 h-3.5" />
+            <span>💬 Live Team Chat &amp; Theme</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setModalTab('notes')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+              modalTab === 'notes'
+                ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
+                : 'bg-white border border-[#A78D78]/25 text-[#355E58] hover:text-[#053229]'
+            }`}
+          >
+            <FileText className="w-3.5 h-3.5" />
+            <span>Structured Notes &amp; Blockers ({notes.length})</span>
+          </button>
+        </div>
+
+        {modalTab === 'chat' ? (
+          <div className="p-4 bg-slate-50/70 dark:bg-slate-950/60 overflow-hidden">
+            <ProjectChatBox
+              projectId={project.id}
+              projectName={projectName}
+              heightClass="h-[520px]"
+            />
+          </div>
+        ) : (
+        <>
         {/* Filter Toolbar */}
         <div className="px-4 sm:px-5 py-2.5 bg-white border-b border-[#A78D78]/15 flex items-center justify-between gap-2 flex-wrap text-xs">
           <div className="flex items-center gap-1.5 flex-wrap">
@@ -547,6 +589,8 @@ export default function ProjectNotesModal({
             </button>
           </div>
         </form>
+        </>
+        )}
       </div>
     </div>
   );

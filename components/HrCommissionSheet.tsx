@@ -6,6 +6,7 @@ import { useAuth } from '@/context/AuthContext';
 import { isExecutiveRole } from '@/lib/projectAccess';
 import { studioToast } from '@/lib/toast';
 import type { HrProjectNote } from '@/app/api/project-details/route';
+import ProjectChatBox from '@/components/ProjectChatBox';
 import {
   PROJECT_HIGHLIGHTS_EVENT,
   ProjectHighlightMap,
@@ -53,6 +54,23 @@ const STATUS_WEIGHTS: Record<string, number> = {
   shelfed: 10,
 };
 
+const SEGREGATION_WEIGHTS: Record<string, number> = {
+  'hot lead': 95,
+  'warm lead': 85,
+  'cold lead': 75,
+  design: 68,
+  approval: 66,
+  procurement: 64,
+  execution: 62,
+  interior: 60,
+  wip: 55,
+  lead: 50,
+  enq: 40,
+  ref: 30,
+  completed: 20,
+  shelfed: 10,
+};
+
 const TYPOLOGY_WEIGHTS: Record<string, number> = {
   turnkey: 50,
   'turn-key': 50,
@@ -72,6 +90,7 @@ const ALL_TIE_BREAKER_COLUMNS: SortRule[] = [
   { columnId: 'priority', field: 'priority', direction: 'desc' },
   { columnId: 'probability', field: 'probability', direction: 'desc' },
   { columnId: 'status', field: 'status', direction: 'desc' },
+  { columnId: 'segregation', field: 'segregation', direction: 'desc' },
   { columnId: 'typology', field: 'typology', direction: 'desc' },
   { columnId: 'company_name', field: 'company_name', direction: 'asc' },
   { columnId: 'project_name', field: 'project_name', direction: 'asc' },
@@ -118,6 +137,7 @@ interface SheetRow {
   probability: string;
   priority: string;
   status: string;
+  segregation?: string;
   typology: string;
   ticket_size: number;
   project_owner: string;
@@ -145,6 +165,7 @@ const SHEET_DEFAULT_COLUMNS: ColumnDef[] = [
   { id: 'probability', label: 'Probability', minWidth: '130px', align: 'center' },
   { id: 'priority', label: 'Priority', minWidth: '130px', align: 'center' },
   { id: 'status', label: 'Status', minWidth: '120px', align: 'center' },
+  { id: 'segregation', label: 'Segregation', minWidth: '140px', align: 'center' },
   { id: 'typology', label: 'Typology', minWidth: '150px', align: 'center' },
   { id: 'project_owner', label: 'Project Owner', minWidth: '130px', align: 'center' },
   { id: 'team_value', label: 'Team', minWidth: '170px', align: 'left' },
@@ -158,6 +179,7 @@ const INITIAL_SHEET_VISIBLE_COLS = [
   'probability',
   'priority',
   'status',
+  'segregation',
   'typology',
   'project_owner',
   'team_value',
@@ -196,6 +218,7 @@ export default function HrCommissionSheet() {
 
   // Viewable Project Drawer State
   const [viewProject, setViewProject] = useState<SheetRow | null>(null);
+  const [drawerTab, setDrawerTab] = useState<'details' | 'chat'>('details');
   const [viewNotes, setViewNotes] = useState<SheetNote[]>([]);
   const [loadingViewNotes, setLoadingViewNotes] = useState<boolean>(false);
 
@@ -246,6 +269,13 @@ export default function HrCommissionSheet() {
           if (!cleaned.includes('hr_notes')) {
             cleaned.push('hr_notes');
           }
+          const segSeeded = localStorage.getItem('hr_sheet_segregation_seeded_v1');
+          if (!segSeeded && !deletedSet.has('segregation') && !cleaned.includes('segregation')) {
+            const stIdx = cleaned.indexOf('status');
+            if (stIdx !== -1) cleaned.splice(stIdx + 1, 0, 'segregation');
+            else cleaned.push('segregation');
+            localStorage.setItem('hr_sheet_segregation_seeded_v1', '1');
+          }
           setVisibleColumnIds(cleaned);
         }
       }
@@ -268,14 +298,27 @@ export default function HrCommissionSheet() {
   const fetchSheetData = async () => {
     setLoading(true);
     try {
-      const { data } = await supabase
-        .from('ceo_pipeline_projects')
-        .select('*')
-        .order('created_at', { ascending: true });
+      const [{ data }, detailsRes] = await Promise.all([
+        supabase.from('ceo_pipeline_projects').select('*').order('created_at', { ascending: true }),
+        fetch('/api/project-details', { cache: 'no-store' }).catch(() => null),
+      ]);
+
+      let allDetails: Record<string, any> = {};
+      if (detailsRes && detailsRes.ok) {
+        const dJson = await detailsRes.json().catch(() => null);
+        if (dJson?.success && dJson.allDetails) {
+          allDetails = dJson.allDetails;
+        }
+      }
 
       if (data) {
         const enriched = data.map((d: any) => ({
           ...d,
+          segregation:
+            (d.segregation && String(d.segregation).trim()) ||
+            (allDetails?.[d.id]?.segregation && String(allDetails[d.id].segregation).trim()) ||
+            (d.status && String(d.status).trim()) ||
+            '',
           company_name:
             d.company_name !== undefined && d.company_name !== null
               ? d.company_name
@@ -509,7 +552,7 @@ export default function HrCommissionSheet() {
 
   const uniqueValuesByCol = useMemo(() => {
     const map: Record<string, string[]> = {};
-    ['probability', 'priority', 'status', 'typology', 'project_owner'].forEach((field) => {
+    ['probability', 'priority', 'status', 'segregation', 'typology', 'project_owner'].forEach((field) => {
       const vals = Array.from(
         new Set(rows.map((r) => String((r as any)[field] || '').trim()).filter(Boolean))
       ).sort();
@@ -568,6 +611,7 @@ export default function HrCommissionSheet() {
     if (columnId === 'priority') return PRIORITY_WEIGHTS[lower] ?? 1;
     if (columnId === 'probability') return PROBABILITY_WEIGHTS[lower] ?? 1;
     if (columnId === 'status') return STATUS_WEIGHTS[lower] ?? 1;
+    if (columnId === 'segregation') return SEGREGATION_WEIGHTS[lower] ?? 1;
     if (columnId === 'typology') return TYPOLOGY_WEIGHTS[lower] ?? 1;
     if (columnId === 'team_value') {
       return isNaN(Number(str)) ? 0 : Number(str);
@@ -717,6 +761,43 @@ export default function HrCommissionSheet() {
     }
   };
 
+  const getSegregationBadge = (seg: string) => {
+    switch ((seg || '').trim().toLowerCase()) {
+      case 'hot lead':
+        return 'bg-rose-100 text-rose-800 font-bold border border-rose-300';
+      case 'warm lead':
+        return 'bg-amber-100 text-amber-800 font-bold border border-amber-300';
+      case 'cold lead':
+        return 'bg-sky-100 text-sky-800 font-bold border border-sky-300';
+      case 'design':
+        return 'bg-violet-100 text-violet-800 font-bold border border-violet-300';
+      case 'approval':
+        return 'bg-cyan-100 text-cyan-800 font-bold border border-cyan-300';
+      case 'procurement':
+        return 'bg-orange-100 text-orange-800 font-bold border border-orange-300';
+      case 'execution':
+        return 'bg-emerald-100 text-emerald-800 font-bold border border-emerald-300';
+      case 'interior':
+        return 'bg-fuchsia-100 text-fuchsia-800 font-bold border border-fuchsia-300';
+      case 'lead':
+        return 'bg-[#fef3d6] text-[#b06000] font-bold border border-[#f9ab00]/40';
+      case 'wip':
+        return 'bg-[#e6f4ea] text-[#137333] font-bold border border-[#34a853]/40';
+      case 'enq':
+        return 'bg-[#f3e8fd] text-[#7627bb] font-bold border border-[#9334e6]/30';
+      case 'ref':
+        return 'bg-[#e0f2fe] text-[#0369a1] font-bold border border-[#0284c7]/30';
+      case 'completed':
+        return 'bg-[#053229] text-[#E1D4C2] font-bold';
+      case 'shelfed':
+        return 'bg-zinc-200 text-zinc-700 font-bold border border-zinc-300';
+      case '':
+        return 'bg-zinc-50 text-zinc-400 border-zinc-200';
+      default:
+        return 'bg-indigo-50 text-indigo-800 font-bold border border-indigo-200';
+    }
+  };
+
   const getTypologyBadge = (typ: string) => {
     switch (typ) {
       case 'Turnkey':
@@ -800,6 +881,17 @@ export default function HrCommissionSheet() {
             )}`}
           >
             {row.status || '—'}
+          </span>
+        );
+
+      case 'segregation':
+        return (
+          <span
+            className={`inline-block px-3 py-1 rounded-md text-[11px] font-black ${getSegregationBadge(
+              row.segregation || row.status || ''
+            )}`}
+          >
+            {row.segregation || row.status || '—'}
           </span>
         );
 
@@ -1109,6 +1201,7 @@ export default function HrCommissionSheet() {
                       'probability',
                       'priority',
                       'status',
+                      'segregation',
                       'typology',
                       'project_owner',
                       'team_value',
@@ -1297,6 +1390,42 @@ export default function HrCommissionSheet() {
               </button>
             </div>
 
+            <div className="px-5 py-2 border-b border-[#053229]/10 dark:border-white/10 bg-[#FAF8F5]/70 dark:bg-white/5 flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setDrawerTab('details')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  drawerTab === 'details'
+                    ? 'bg-[#053229] text-[#E1D4C2]'
+                    : 'bg-white dark:bg-white/10 text-[#355E58] dark:text-[#BCDDDC] border border-[#A78D78]/25'
+                }`}
+              >
+                Details &amp; HR Notes
+              </button>
+              <button
+                type="button"
+                onClick={() => setDrawerTab('chat')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                  drawerTab === 'chat'
+                    ? 'bg-gradient-to-r from-[#0f172a] via-[#1e3a8a] to-[#0d9488] text-white'
+                    : 'bg-white dark:bg-white/10 text-[#355E58] dark:text-[#BCDDDC] border border-[#A78D78]/25'
+                }`}
+              >
+                <MessageSquare className="w-3.5 h-3.5" />
+                <span>💬 Live Chat Room</span>
+              </button>
+            </div>
+
+            {drawerTab === 'chat' ? (
+              <div className="flex-1 overflow-hidden p-4 bg-slate-50/70 dark:bg-slate-950/50">
+                <ProjectChatBox
+                  projectId={viewProject.id}
+                  projectName={viewProject.project_name}
+                  assignedMemberNames={parseTeamMembers(viewProject.team)}
+                  heightClass="h-full"
+                />
+              </div>
+            ) : (
             <div className="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
               <div className="grid grid-cols-2 gap-3">
                 <div className="p-3 rounded-2xl skeuo-well">
@@ -1567,6 +1696,7 @@ export default function HrCommissionSheet() {
                 )}
               </div>
             </div>
+            )}
           </div>
         </div>
       )}

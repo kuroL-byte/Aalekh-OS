@@ -5,9 +5,10 @@ import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabaseClient';
 import { useAuth, getDepartmentHome } from '@/context/AuthContext';
-import { isExecutiveRole } from '@/lib/projectAccess';
+import { isExecutiveRole, isUserAssignedToProject } from '@/lib/projectAccess';
 import { studioToast } from '@/lib/toast';
 import { formatISTTime } from '@/lib/shiftGovernance';
+import ProjectChatBox from '@/components/ProjectChatBox';
 import {
   ArrowLeft,
   Kanban,
@@ -40,7 +41,8 @@ import {
   CheckCircle,
   Tag,
   Maximize2,
-  Lock
+  Lock,
+  MessageSquare,
 } from 'lucide-react';
 import { ScrumTask, ScrumBlocker, ProjectSprintInfo, ProjectScrumPayload } from '@/app/api/projects/[id]/scrum/route';
 
@@ -78,7 +80,7 @@ export default function ProjectAnalyticsScrumPage() {
   const [project, setProject] = useState<ProjectInfo | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
-  const [activeTab, setActiveTab] = useState<'cockpit' | 'kanban' | 'roadmap' | 'team' | 'site_dsr' | 'scope'>('cockpit');
+  const [activeTab, setActiveTab] = useState<'cockpit' | 'kanban' | 'roadmap' | 'team' | 'site_dsr' | 'scope' | 'chat'>('cockpit');
 
   // Scrum Data
   const [scrumData, setScrumData] = useState<ProjectScrumPayload | null>(null);
@@ -234,21 +236,66 @@ export default function ProjectAnalyticsScrumPage() {
     }
   }, [projectId, supabase]);
 
-  // Strict Executive Route Guard: Project Analytics & Scrum Dashboard is restricted to CEO and executive leadership
+  // Access Verification & Telemetry Load (CEO/Execs OR Employees explicitly assigned to this project)
   useEffect(() => {
     if (!authLoading) {
       if (!user) {
         window.location.href = '/login';
         return;
       }
-      if (!isExec) {
-        studioToast.error('Access Restricted', 'Project Analytics & Scrum Master is restricted exclusively to CEO and executive leadership.');
-        router.replace(getDepartmentHome(user.department));
+
+      if (isExec) {
+        fetchProjectData();
         return;
       }
-      fetchProjectData();
+
+      let cancelled = false;
+      (async () => {
+        try {
+          const [projRes, pipeRes, extRes] = await Promise.all([
+            supabase.from('projects').select('*').eq('id', projectId).maybeSingle(),
+            supabase.from('ceo_pipeline_projects').select('*'),
+            fetch('/api/project-details', { cache: 'no-store' })
+              .then((r) => r.json())
+              .catch(() => ({ allDetails: {} })),
+          ]);
+
+          if (cancelled) return;
+          const allPipe = (pipeRes.data || []) as Array<Record<string, unknown>>;
+          const pipeMatch = allPipe.find((p) => String(p.id || '') === projectId) || null;
+          const baseProj = (projRes.data || pipeMatch || { id: projectId }) as Record<string, unknown>;
+          const extDetails = extRes?.allDetails?.[projectId] || null;
+
+          const hasAccess = isUserAssignedToProject(
+            user,
+            baseProj as { id: string },
+            pipeMatch as { id: string } | null,
+            extDetails
+          );
+
+          if (!hasAccess) {
+            studioToast.error(
+              'Access Restricted',
+              'You can only view & chat on projects assigned to you.'
+            );
+            router.replace(getDepartmentHome(user.department));
+            return;
+          }
+
+          setActiveTab('chat');
+          fetchProjectData();
+        } catch {
+          if (!cancelled) {
+            router.replace(getDepartmentHome(user.department));
+          }
+        }
+      })();
+
+      return () => {
+        cancelled = true;
+      };
     }
-  }, [authLoading, user, isExec, router, fetchProjectData]);
+  }, [authLoading, user, isExec, projectId, router, supabase, fetchProjectData]);
 
   // Back Navigation handler
   const handleBack = () => {
@@ -527,21 +574,34 @@ export default function ProjectAnalyticsScrumPage() {
           <div className="flex items-center gap-2.5">
             <button
               type="button"
-              onClick={() => setIsLogBlockerModalOpen(true)}
-              className="px-3.5 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-rose-700 dark:text-rose-400 hover:bg-rose-100 transition-all text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer"
+              onClick={() => setActiveTab('chat')}
+              className="px-3.5 py-1.5 rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800 text-sky-700 dark:text-sky-300 hover:bg-sky-100 transition-all text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer"
             >
-              <AlertOctagon className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
-              <span>Log Blocker</span>
+              <MessageSquare className="w-3.5 h-3.5" />
+              <span>💬 Chat Room</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => setIsAddTaskModalOpen(true)}
-              className="px-3.5 py-1.5 rounded-xl bg-[#053229] hover:bg-[#074337] active:scale-95 text-[#E1D4C2] border border-[#A78D78]/30 transition-all text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5 text-[#72B0AB]" />
-              <span>Add Sprint Task</span>
-            </button>
+            {isExec && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setIsLogBlockerModalOpen(true)}
+                  className="px-3.5 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-rose-700 dark:text-rose-400 hover:bg-rose-100 transition-all text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer"
+                >
+                  <AlertOctagon className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
+                  <span>Log Blocker</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setIsAddTaskModalOpen(true)}
+                  className="px-3.5 py-1.5 rounded-xl bg-[#053229] hover:bg-[#074337] active:scale-95 text-[#E1D4C2] border border-[#A78D78]/30 transition-all text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5 text-[#72B0AB]" />
+                  <span>Add Sprint Task</span>
+                </button>
+              </>
+            )}
 
             <button
               type="button"
@@ -805,7 +865,36 @@ export default function ProjectAnalyticsScrumPage() {
             <span>6. Scope & Dossier</span>
           </button>
 
+          <button
+            type="button"
+            onClick={() => setActiveTab('chat')}
+            className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
+              activeTab === 'chat'
+                ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
+                : 'text-slate-500 hover:text-[#053229] dark:hover:text-[#E1D4C2] hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <MessageSquare className="w-4 h-4" />
+            <span>💬 Team Chat &amp; Notes</span>
+          </button>
+
         </div>
+
+        {/* LIVE INTER-DEPARTMENTAL PROJECT CHAT TAB */}
+        {activeTab === 'chat' && project && (
+          <div className="space-y-4">
+            <ProjectChatBox
+              projectId={project.id}
+              projectName={project.project_name}
+              assignedMemberNames={(project.team || '')
+                .split(',')
+                .map((s) => s.trim())
+                .filter(Boolean)}
+              heightClass="h-[600px]"
+              onTaskAssigned={fetchProjectData}
+            />
+          </div>
+        )}
 
         {/* TAB 1: SCRUM COCKPIT & BURNDOWN ANALYTICS */}
         {activeTab === 'cockpit' && (
@@ -1054,16 +1143,18 @@ export default function ProjectAnalyticsScrumPage() {
                 ))}
               </div>
 
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setIsAddTaskModalOpen(true)}
-                  className="px-3 py-1.5 rounded-xl bg-[#053229] text-[#E1D4C2] text-xs font-bold hover:bg-[#074337] flex items-center gap-1.5 shadow-xs cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5 text-[#72B0AB]" />
-                  <span>New Sprint Task</span>
-                </button>
-              </div>
+              {isExec && (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsAddTaskModalOpen(true)}
+                    className="px-3 py-1.5 rounded-xl bg-[#053229] text-[#E1D4C2] text-xs font-bold hover:bg-[#074337] flex items-center gap-1.5 shadow-xs cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5 text-[#72B0AB]" />
+                    <span>New Sprint Task</span>
+                  </button>
+                </div>
+              )}
 
             </div>
 

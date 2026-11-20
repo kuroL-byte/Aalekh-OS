@@ -67,6 +67,21 @@ export default function EmployeeNotificationCenter({
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [processingId, setProcessingId] = useState<string | null>(null);
   const [localMentions, setLocalMentions] = useState<EmployeeLeaveNotification[]>([]);
+  const [showReadHistory, setShowReadHistory] = useState(false);
+
+  const readStorageKey = user?.id ? `archemist_read_leaves_${user.id}` : null;
+
+  const persistLocalReadKeys = (keys: string[]) => {
+    if (!readStorageKey || keys.length === 0) return;
+    try {
+      const stored = localStorage.getItem(readStorageKey);
+      const existing: string[] = stored ? JSON.parse(stored) : [];
+      const merged = Array.from(new Set([...existing, ...keys]));
+      localStorage.setItem(readStorageKey, JSON.stringify(merged));
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   // Also query public.employee_notifications directly for logged-in user (supplements parent prop)
   useEffect(() => {
@@ -74,6 +89,14 @@ export default function EmployeeNotificationCenter({
     let ignore = false;
     const loadEmployeeMentions = async () => {
       try {
+        let localReadIds: string[] = [];
+        try {
+          const stored = localStorage.getItem(`archemist_read_leaves_${user.id}`);
+          localReadIds = stored ? JSON.parse(stored) : [];
+        } catch {
+          localReadIds = [];
+        }
+
         const filterExpr = user.email
           ? `recipient_user_id.eq.${user.id},recipient_email.ilike.${user.email}`
           : `recipient_user_id.eq.${user.id}`;
@@ -115,7 +138,10 @@ export default function EmployeeNotificationCenter({
               applicantName: row.sender_name || 'Studio Colleague',
               actionUrl: row.link_url || '/dashboard',
               emailSent: Boolean(row.email_sent),
-              isRead: Boolean(row.is_read),
+              isRead:
+                Boolean(row.is_read) ||
+                localReadIds.includes(`mnt_${row.id}`) ||
+                localReadIds.includes(row.id),
             }))
           );
         }
@@ -155,26 +181,34 @@ export default function EmployeeNotificationCenter({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
-  if (!isOpen) return null;
-
   const mergedNotifications = React.useMemo(() => {
     const existingIds = new Set(notifications.map((n) => n.id));
     const uniqueLocal = localMentions.filter((m) => !existingIds.has(m.id));
     return [...uniqueLocal, ...notifications];
   }, [notifications, localMentions]);
 
-  const unreadCount = mergedNotifications.filter((n) => !n.isRead).length;
+  const unreadNotifications = React.useMemo(
+    () => mergedNotifications.filter((n) => !n.isRead),
+    [mergedNotifications]
+  );
+
+  const visibleNotifications = showReadHistory ? mergedNotifications : unreadNotifications;
+  const unreadCount = unreadNotifications.length;
+  const readCount = mergedNotifications.length - unreadCount;
+
+  if (!isOpen) return null;
 
   const handleCardClick = async (notif: EmployeeLeaveNotification) => {
     if (notif.kind === 'task_mention' && !notif.isRead) {
+      persistLocalReadKeys([`mnt_${notif.id}`, notif.id]);
       setLocalMentions((prev) =>
         prev.map((m) => (m.id === notif.id ? { ...m, isRead: true } : m))
       );
-      supabase
-        .from('employee_notifications')
-        .update({ is_read: true })
-        .eq('id', notif.id)
-        .then(() => {});
+      fetch('/api/notifications/mention', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ notificationId: notif.id }),
+      }).catch(() => {});
     }
 
     if (onNotificationClick) {
@@ -221,6 +255,8 @@ export default function EmployeeNotificationCenter({
             <button
               type="button"
               onClick={() => {
+                const mentionKeys = localMentions.flatMap((m) => [`mnt_${m.id}`, m.id]);
+                persistLocalReadKeys(mentionKeys);
                 setLocalMentions((prev) => prev.map((m) => ({ ...m, isRead: true })));
                 onMarkAllAsRead();
               }}
@@ -241,7 +277,7 @@ export default function EmployeeNotificationCenter({
 
       {/* Notification Items List */}
       <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
-        {mergedNotifications.length === 0 ? (
+        {visibleNotifications.length === 0 ? (
           <div className="py-8 text-center text-xs text-slate-500 dark:text-slate-400 border border-dashed border-slate-300 dark:border-white/15 rounded-xl p-4 bg-white/40 dark:bg-white/5">
             <Bell className="w-6 h-6 mx-auto mb-2 text-slate-400 dark:text-slate-500" />
             <p className="font-bold text-slate-700 dark:text-slate-200">All caught up</p>
@@ -250,7 +286,7 @@ export default function EmployeeNotificationCenter({
             </p>
           </div>
         ) : (
-          mergedNotifications.map((notif) => {
+          visibleNotifications.map((notif) => {
             if (notif.kind === 'task_mention') {
               return (
                 <div
@@ -546,10 +582,23 @@ export default function EmployeeNotificationCenter({
       </div>
 
       {/* Footer link to Ledger */}
-      <div className="pt-2 border-t border-slate-900/10 dark:border-white/10 flex items-center justify-between">
-        <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
-          Click any item to open
-        </span>
+      <div className="pt-2 border-t border-slate-900/10 dark:border-white/10 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          {readCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowReadHistory((prev) => !prev)}
+              className="text-[10px] font-mono font-bold text-slate-500 hover:text-sky-600 dark:text-slate-400 dark:hover:text-sky-300 cursor-pointer transition-colors"
+            >
+              {showReadHistory ? 'Hide read' : `History (${readCount})`}
+            </button>
+          )}
+          {readCount === 0 && (
+            <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+              Click any item to open
+            </span>
+          )}
+        </div>
         <button
           type="button"
           onClick={() => {

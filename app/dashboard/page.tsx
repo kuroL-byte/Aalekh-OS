@@ -51,8 +51,10 @@ import {
   Kanban,
   Pencil,
   Palette,
+  MessageSquare,
 } from 'lucide-react';
 import DailyTasksModal from '@/components/DailyTasksModal';
+import ProjectChatBox from '@/components/ProjectChatBox';
 import ProjectDetailsModal, { PipelineProjectData } from '@/components/ProjectDetailsModal';
 import CompanyProjectsModal from '@/components/CompanyProjectsModal';
 import ExecutiveNotificationCenter, { CeoFinanceNotificationItem } from '@/components/ExecutiveNotificationCenter';
@@ -89,6 +91,7 @@ interface PipelineProject {
   probability: 'High' | 'Medium' | 'Low' | string;
   priority: 'Critical' | 'Urgent' | 'Important' | 'Other' | string;
   status: 'ENQ' | 'WIP' | 'REF' | 'Lead' | 'Completed' | 'Shelfed' | string;
+  segregation?: string;
   typology: 'Turnkey' | 'EPC' | 'Architectural' | 'Self Redev' | 'PMC' | string;
   ticket_size: number;
   project_owner: string;
@@ -132,6 +135,42 @@ export const STATUS_WEIGHTS: Record<string, number> = {
   shelfed: 10,
 };
 
+export const LEAD_SEGREGATION_OPTIONS = ['Hot Lead', 'Warm Lead', 'Cold Lead'] as const;
+
+export const WIP_SEGREGATION_OPTIONS = [
+  'Design',
+  'Approval',
+  'Procurement',
+  'Execution',
+  'Interior',
+] as const;
+
+export const DEFAULT_SEGREGATION_OPTIONS = [
+  ...LEAD_SEGREGATION_OPTIONS,
+  ...WIP_SEGREGATION_OPTIONS,
+  'ENQ',
+  'REF',
+  'Completed',
+  'Shelfed',
+] as const;
+
+export const SEGREGATION_WEIGHTS: Record<string, number> = {
+  'hot lead': 95,
+  'warm lead': 85,
+  'cold lead': 75,
+  design: 68,
+  approval: 66,
+  procurement: 64,
+  execution: 62,
+  interior: 60,
+  wip: 55,
+  lead: 50,
+  enq: 40,
+  ref: 30,
+  completed: 20,
+  shelfed: 10,
+};
+
 export const TYPOLOGY_WEIGHTS: Record<string, number> = {
   turnkey: 50,
   'turn-key': 50,
@@ -151,6 +190,7 @@ export const ALL_TIE_BREAKER_COLUMNS: SortRule[] = [
   { columnId: 'priority', field: 'priority', direction: 'desc' },
   { columnId: 'probability', field: 'probability', direction: 'desc' },
   { columnId: 'status', field: 'status', direction: 'desc' },
+  { columnId: 'segregation', field: 'segregation', direction: 'desc' },
   { columnId: 'ticket_size', field: 'ticket_size', direction: 'desc' },
   { columnId: 'typology', field: 'typology', direction: 'desc' },
   { columnId: 'company_name', field: 'company_name', direction: 'asc' },
@@ -180,6 +220,7 @@ const DEFAULT_COLUMNS: ColumnDef[] = [
   { id: 'probability', label: 'Probability', minWidth: '130px', align: 'center' },
   { id: 'priority', label: 'Priority', minWidth: '130px', align: 'center' },
   { id: 'status', label: 'Status', minWidth: '120px', align: 'center' },
+  { id: 'segregation', label: 'Segregation', minWidth: '140px', align: 'center' },
   { id: 'typology', label: 'Typology', minWidth: '150px', align: 'center' },
   { id: 'ticket_size', label: 'Ticket Size', minWidth: '140px', align: 'right' },
   { id: 'project_owner', label: 'Project Owner', minWidth: '130px', align: 'center' },
@@ -194,6 +235,7 @@ const INITIAL_VISIBLE_COLUMNS = [
   'probability',
   'priority',
   'status',
+  'segregation',
   'typology',
   'ticket_size',
   'project_owner',
@@ -321,9 +363,17 @@ export default function CEODashboardMaster() {
   // CSV Ingestion Modal
   const [isCsvModalOpen, setIsCsvModalOpen] = useState(false);
 
+  // Segregation Category Presets & Inline Custom Tag Editor
+  const [customSegregationOptions, setCustomSegregationOptions] = useState<string[]>([]);
+  const [editingSegregationRowId, setEditingSegregationRowId] = useState<string | null>(null);
+  const [customSegregationDraft, setCustomSegregationDraft] = useState<string>('');
+  const [isAddModalSegregationCustom, setIsAddModalSegregationCustom] = useState<boolean>(false);
+
   // Add Commission Modal
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isDailyTasksOpen, setIsDailyTasksOpen] = useState(false);
+  const [isDashboardChatOpen, setIsDashboardChatOpen] = useState(false);
+  const [dashboardChatProjectId, setDashboardChatProjectId] = useState<string>('');
   const [addingProject, setAddingProject] = useState(false);
   const [newProjectForm, setNewProjectForm] = useState({
     company_name: '',
@@ -332,6 +382,7 @@ export default function CEODashboardMaster() {
     probability: '' as any,
     priority: '' as any,
     status: '' as any,
+    segregation: '' as any,
     typology: '' as any,
     ticket_size: '' as any,
     project_owner: '',
@@ -547,11 +598,28 @@ export default function CEODashboardMaster() {
         setIsProjectLocked(savedLocked === 'true');
       }
 
+      const savedCustomSeg = localStorage.getItem('ceo_matrix_custom_segregations');
+      if (savedCustomSeg) {
+        const parsedSeg = JSON.parse(savedCustomSeg);
+        if (Array.isArray(parsedSeg)) {
+          setCustomSegregationOptions(parsedSeg.map((s: any) => String(s).trim()).filter(Boolean));
+        }
+      }
+
       const savedVisible = localStorage.getItem('ceo_matrix_visible_columns');
       if (savedVisible) {
         const parsed = JSON.parse(savedVisible);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          setVisibleColumnIds(parsed.filter((id: string) => !deletedSet.has(id)));
+          const filtered = parsed.filter((id: string) => !deletedSet.has(id));
+          const segSeeded = localStorage.getItem('ceo_matrix_segregation_seeded_v1');
+          if (!segSeeded && !deletedSet.has('segregation') && !filtered.includes('segregation')) {
+            const stIdx = filtered.indexOf('status');
+            if (stIdx !== -1) filtered.splice(stIdx + 1, 0, 'segregation');
+            else filtered.push('segregation');
+            localStorage.setItem('ceo_matrix_segregation_seeded_v1', '1');
+            localStorage.setItem('ceo_matrix_visible_columns', JSON.stringify(filtered));
+          }
+          setVisibleColumnIds(filtered);
           return;
         }
       }
@@ -615,15 +683,28 @@ export default function CEODashboardMaster() {
 
   async function fetchPipeline() {
     setLoading(true);
-    const { data } = await supabase
-      .from('ceo_pipeline_projects')
-      .select('*')
-      .order('created_at', { ascending: true });
+    const [{ data }, detailsRes] = await Promise.all([
+      supabase.from('ceo_pipeline_projects').select('*').order('created_at', { ascending: true }),
+      fetch('/api/project-details', { cache: 'no-store' }).catch(() => null),
+    ]);
+
+    let allDetails: Record<string, any> = {};
+    if (detailsRes && detailsRes.ok) {
+      const dJson = await detailsRes.json().catch(() => null);
+      if (dJson?.success && dJson.allDetails) {
+        allDetails = dJson.allDetails;
+      }
+    }
 
     if (data) {
       const enriched = data
         .map((d: any) => ({
           ...d,
+          segregation:
+            (d.segregation && String(d.segregation).trim()) ||
+            (allDetails?.[d.id]?.segregation && String(allDetails[d.id].segregation).trim()) ||
+            (d.status && String(d.status).trim()) ||
+            '',
           company_name:
             d.company_name !== undefined && d.company_name !== null
               ? d.company_name
@@ -1021,6 +1102,9 @@ export default function CEODashboardMaster() {
     }
     if (columnId === 'status') {
       return STATUS_WEIGHTS[lower] ?? 1;
+    }
+    if (columnId === 'segregation') {
+      return SEGREGATION_WEIGHTS[lower] ?? 1;
     }
     if (columnId === 'typology') {
       return TYPOLOGY_WEIGHTS[lower] ?? 1;
@@ -1726,11 +1810,33 @@ export default function CEODashboardMaster() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  const saveCustomSegregationOption = (tag: string) => {
+    const clean = tag.trim();
+    if (!clean) return;
+    setCustomSegregationOptions((prev) => {
+      if (
+        prev.some((p) => p.toLowerCase() === clean.toLowerCase()) ||
+        DEFAULT_SEGREGATION_OPTIONS.some((d) => d.toLowerCase() === clean.toLowerCase())
+      ) {
+        return prev;
+      }
+      const next = [...prev, clean];
+      try {
+        localStorage.setItem('ceo_matrix_custom_segregations', JSON.stringify(next));
+      } catch { }
+      return next;
+    });
+  };
+
   // Inline Cell Update
   const handleInlineUpdate = async (id: string, field: keyof PipelineProject, value: any) => {
     setPipelineData((prev) =>
       prev.map((item) => (item.id === id ? { ...item, [field]: value } : item))
     );
+
+    if (field === 'segregation' && value) {
+      saveCustomSegregationOption(String(value));
+    }
 
     const { error } = await supabase
       .from('ceo_pipeline_projects')
@@ -1738,9 +1844,50 @@ export default function CEODashboardMaster() {
       .eq('id', id);
 
     if (error) {
+      const msgLower = String(error.message || '').toLowerCase();
+      const code = String((error as any)?.code || '');
+      const isMissingSegregationCol =
+        field === 'segregation' &&
+        (code === 'PGRST204' ||
+          code === '42703' ||
+          msgLower.includes('segregation') ||
+          msgLower.includes('schema cache'));
+
+      if (isMissingSegregationCol) {
+        try {
+          const fallbackRes = await fetch('/api/project-details', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              projectId: id,
+              details: { segregation: String(value ?? '') },
+              updatedBy: user?.full_name || user?.email || 'CEO',
+            }),
+          });
+          if (fallbackRes.ok) {
+            studioToast.success('Saved', 'Segregation updated cleanly.');
+            return;
+          }
+        } catch {
+          // fall through to toast error
+        }
+      }
+
       studioToast.error('Update Failed', error.message);
       fetchPipeline();
     } else {
+      if (field === 'segregation') {
+        // Also mirror in project_details for cross-view reliability
+        fetch('/api/project-details', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            projectId: id,
+            details: { segregation: String(value ?? '') },
+            updatedBy: user?.full_name || user?.email || 'CEO',
+          }),
+        }).catch(() => {});
+      }
       studioToast.success('Saved', 'Cell updated successfully.');
     }
   };
@@ -1769,7 +1916,12 @@ export default function CEODashboardMaster() {
     }
     setAddingProject(true);
 
-    const payload = {
+    const resolvedSegregation = (newProjectForm.segregation || newProjectForm.status || '').trim();
+    if (resolvedSegregation) {
+      saveCustomSegregationOption(resolvedSegregation);
+    }
+
+    const basePayload: Record<string, any> = {
       company_name: newProjectForm.company_name.trim(),
       project_name: newProjectForm.project_name.trim(),
       referred_by: newProjectForm.referred_by.trim(),
@@ -1785,23 +1937,52 @@ export default function CEODashboardMaster() {
     };
 
     try {
-      const { data, error } = await supabase
+      let { data, error } = await supabase
         .from('ceo_pipeline_projects')
-        .insert([payload])
+        .insert([{ ...basePayload, segregation: resolvedSegregation }])
         .select();
+
+      if (
+        error &&
+        (String((error as any)?.code || '') === 'PGRST204' ||
+          String(error.message || '').toLowerCase().includes('segregation'))
+      ) {
+        const retry = await supabase
+          .from('ceo_pipeline_projects')
+          .insert([basePayload])
+          .select();
+        data = retry.data;
+        error = retry.error;
+      }
 
       if (error) throw error;
 
       if (data && data.length > 0) {
-        setPipelineData((prev) => [...prev, data[0] as PipelineProject]);
+        const created = data[0] as PipelineProject;
+        if (resolvedSegregation) {
+          await fetch('/api/project-details', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              projectId: created.id,
+              details: { segregation: resolvedSegregation },
+              updatedBy: user?.full_name || user?.email || 'CEO',
+            }),
+          }).catch(() => {});
+        }
+        setPipelineData((prev) => [
+          ...prev,
+          { ...created, segregation: resolvedSegregation || created.segregation },
+        ]);
       }
 
-      studioToast.success('Commission Registered', `"${payload.project_name}" added to master matrix.`);
+      studioToast.success('Commission Registered', `"${basePayload.project_name}" added to master matrix.`);
 
       if (!keepOpen) {
         setIsAddModalOpen(false);
       }
 
+      setIsAddModalSegregationCustom(false);
       setNewProjectForm({
         company_name: '',
         project_name: '',
@@ -1809,6 +1990,7 @@ export default function CEODashboardMaster() {
         probability: '' as any,
         priority: '' as any,
         status: '' as any,
+        segregation: '' as any,
         typology: '' as any,
         ticket_size: '' as any,
         project_owner: '',
@@ -1829,7 +2011,7 @@ export default function CEODashboardMaster() {
   // Quick Blank Row Append directly into Matrix
   const handleQuickAddRow = async () => {
     const nextIdx = pipelineData.length + 1;
-    const payload = {
+    const basePayload: Record<string, any> = {
       company_name: '',
       project_name: '',
       referred_by: '',
@@ -1845,10 +2027,23 @@ export default function CEODashboardMaster() {
     };
 
     try {
-      const { data, error } = await supabase
+      let { data, error } = await supabase
         .from('ceo_pipeline_projects')
-        .insert([payload])
+        .insert([{ ...basePayload, segregation: '' }])
         .select();
+
+      if (
+        error &&
+        (String((error as any)?.code || '') === 'PGRST204' ||
+          String(error.message || '').toLowerCase().includes('segregation'))
+      ) {
+        const retry = await supabase
+          .from('ceo_pipeline_projects')
+          .insert([basePayload])
+          .select();
+        data = retry.data;
+        error = retry.error;
+      }
 
       if (error) throw error;
 
@@ -1927,6 +2122,64 @@ export default function CEODashboardMaster() {
       default: return 'bg-zinc-50 text-zinc-400 border-zinc-200 font-normal';
     }
   };
+
+  const getSegregationBadge = (seg: string) => {
+    const clean = (seg || '').trim();
+    switch (clean.toLowerCase()) {
+      case 'hot lead': return 'bg-rose-100 text-rose-800 font-bold border border-rose-300';
+      case 'warm lead': return 'bg-amber-100 text-amber-800 font-bold border border-amber-300';
+      case 'cold lead': return 'bg-sky-100 text-sky-800 font-bold border border-sky-300';
+      case 'design': return 'bg-violet-100 text-violet-800 font-bold border border-violet-300';
+      case 'approval': return 'bg-cyan-100 text-cyan-800 font-bold border border-cyan-300';
+      case 'procurement': return 'bg-orange-100 text-orange-800 font-bold border border-orange-300';
+      case 'execution': return 'bg-emerald-100 text-emerald-800 font-bold border border-emerald-300';
+      case 'interior': return 'bg-fuchsia-100 text-fuchsia-800 font-bold border border-fuchsia-300';
+      case 'lead': return 'bg-[#fef3d6] text-[#b06000] font-bold border border-[#f9ab00]/40';
+      case 'wip': return 'bg-[#e6f4ea] text-[#137333] font-bold border border-[#34a853]/40';
+      case 'enq': return 'bg-[#f3e8fd] text-[#7627bb] font-bold border border-[#9334e6]/30';
+      case 'ref': return 'bg-[#e0f2fe] text-[#0369a1] font-bold border border-[#0284c7]/30';
+      case 'completed': return 'bg-[#053229] text-[#E1D4C2] font-bold';
+      case 'shelfed': return 'bg-zinc-200 text-zinc-700 font-bold border border-zinc-300';
+      case '': return 'bg-zinc-50 text-zinc-400 border-zinc-200 font-normal';
+      default: return 'bg-indigo-50 text-indigo-800 font-bold border border-indigo-200';
+    }
+  };
+
+  const getSegregationOptionsForStatus = (status?: string, currentVal?: string): string[] => {
+    const st = (status || '').trim().toLowerCase();
+    const base: readonly string[] =
+      st === 'lead'
+        ? LEAD_SEGREGATION_OPTIONS
+        : st === 'wip'
+        ? WIP_SEGREGATION_OPTIONS
+        : DEFAULT_SEGREGATION_OPTIONS;
+
+    const merged = new Map<string, string>();
+    base.forEach((opt) => merged.set(opt.toLowerCase(), opt));
+    customSegregationOptions.forEach((opt) => {
+      const clean = opt.trim();
+      if (clean && !merged.has(clean.toLowerCase())) merged.set(clean.toLowerCase(), clean);
+    });
+    const cur = (currentVal || '').trim();
+    if (cur && !merged.has(cur.toLowerCase())) {
+      merged.set(cur.toLowerCase(), cur);
+    }
+    return Array.from(merged.values());
+  };
+
+  const allSegregationOptions = useMemo(() => {
+    const merged = new Map<string, string>();
+    DEFAULT_SEGREGATION_OPTIONS.forEach((opt) => merged.set(opt.toLowerCase(), opt));
+    customSegregationOptions.forEach((opt) => {
+      const clean = opt.trim();
+      if (clean && !merged.has(clean.toLowerCase())) merged.set(clean.toLowerCase(), clean);
+    });
+    pipelineData.forEach((row) => {
+      const clean = (row.segregation || '').trim();
+      if (clean && !merged.has(clean.toLowerCase())) merged.set(clean.toLowerCase(), clean);
+    });
+    return Array.from(merged.values());
+  }, [customSegregationOptions, pipelineData]);
 
   const getTypologyBadge = (typ: string) => {
     switch (typ) {
@@ -2031,7 +2284,7 @@ export default function CEODashboardMaster() {
           >
             {/* Sort Controls */}
             {(() => {
-              const isRanked = ['probability', 'priority', 'status', 'typology'].includes(colDef.id);
+              const isRanked = ['probability', 'priority', 'status', 'segregation', 'typology'].includes(colDef.id);
               const isNumeric = ['ticket_size', 'team_value', 'sr_no'].includes(colDef.id);
               const primarySortLabel = isRanked
                 ? 'Sort Max → Min (High to Low)'
@@ -2254,6 +2507,7 @@ export default function CEODashboardMaster() {
       case 'probability':
       case 'typology':
       case 'status':
+      case 'segregation':
       case 'project_owner':
       case 'team_value': {
         const { values: availableValues, counts: valueCounts } = getUniqueValuesForColumn(colDef.id);
@@ -2262,6 +2516,7 @@ export default function CEODashboardMaster() {
           probability: 'All Probability',
           typology: 'All Typology',
           status: 'All Status',
+          segregation: 'All Segregation',
           project_owner: 'All Owners',
           team_value: 'All Team Members',
         };
@@ -2529,6 +2784,105 @@ export default function CEODashboardMaster() {
             <option value="Shelfed" className="bg-white text-zinc-900">Shelfed</option>
           </select>
         );
+
+      case 'segregation': {
+        const currentSeg = (row.segregation || '').trim();
+        const isEditingCustom = editingSegregationRowId === row.id;
+
+        if (isEditingCustom && canManageCRUD) {
+          return (
+            <div className="flex items-center gap-1 min-w-[125px]">
+              <input
+                type="text"
+                autoFocus
+                value={customSegregationDraft}
+                onChange={(e) => setCustomSegregationDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    const trimmed = customSegregationDraft.trim();
+                    if (trimmed) {
+                      handleInlineUpdate(row.id, 'segregation', trimmed);
+                    }
+                    setEditingSegregationRowId(null);
+                    setCustomSegregationDraft('');
+                  } else if (e.key === 'Escape') {
+                    setEditingSegregationRowId(null);
+                    setCustomSegregationDraft('');
+                  }
+                }}
+                placeholder="Custom tag..."
+                className="w-full px-2 py-1 text-[11px] font-bold text-[#053229] bg-white border border-[#053229]/40 rounded-md focus:outline-none focus:ring-1 focus:ring-[#053229]"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const trimmed = customSegregationDraft.trim();
+                  if (trimmed) {
+                    handleInlineUpdate(row.id, 'segregation', trimmed);
+                  }
+                  setEditingSegregationRowId(null);
+                  setCustomSegregationDraft('');
+                }}
+                className="p-1 rounded bg-[#053229] text-[#E1D4C2] hover:bg-[#355E58] cursor-pointer shrink-0"
+                title="Save custom segregation"
+              >
+                <Check className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingSegregationRowId(null);
+                  setCustomSegregationDraft('');
+                }}
+                className="p-1 rounded bg-zinc-100 text-zinc-500 hover:bg-zinc-200 cursor-pointer shrink-0"
+                title="Cancel"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          );
+        }
+
+        const rowSegOptions = getSegregationOptionsForStatus(row.status, currentSeg);
+        const placeholderLabel =
+          (row.status || '').toLowerCase().trim() === 'lead'
+            ? '— Lead Temp —'
+            : (row.status || '').toLowerCase().trim() === 'wip'
+            ? '— WIP Stage —'
+            : '—';
+
+        return (
+          <select
+            value={currentSeg}
+            disabled={!canManageCRUD}
+            onChange={(e) => {
+              const val = e.target.value;
+              if (val === '__ADD_CUSTOM__') {
+                setEditingSegregationRowId(row.id);
+                setCustomSegregationDraft('');
+                return;
+              }
+              handleInlineUpdate(row.id, 'segregation', val);
+            }}
+            className={`px-3 py-1 rounded-md text-[11px] font-black appearance-none text-center cursor-pointer shadow-2xs disabled:cursor-default ${getSegregationBadge(
+              currentSeg
+            )}`}
+          >
+            <option value="" className="bg-white text-zinc-400">{placeholderLabel}</option>
+            {rowSegOptions.map((opt) => (
+              <option key={opt} value={opt} className="bg-white text-zinc-900">
+                {opt === 'Lead' ? 'LEAD' : opt}
+              </option>
+            ))}
+            {canManageCRUD && (
+              <option value="__ADD_CUSTOM__" className="bg-emerald-50 text-[#053229] font-bold">
+                + Add Custom Tag...
+              </option>
+            )}
+          </select>
+        );
+      }
 
       case 'typology':
         return (
@@ -3040,6 +3394,22 @@ export default function CEODashboardMaster() {
 
         {/* Global Action Controls */}
         <div className="flex flex-wrap items-center gap-2">
+          {/* Live Inter-Departmental Project Chat Room Trigger */}
+          <button
+            type="button"
+            onClick={() => {
+              if (!dashboardChatProjectId && sortedPipeline.length > 0) {
+                setDashboardChatProjectId(sortedPipeline[0].id);
+              }
+              setIsDashboardChatOpen(true);
+            }}
+            className="px-3.5 py-1.5 rounded-xl border border-sky-400/40 bg-gradient-to-r from-[#0f172a] via-[#1e3a8a] to-[#0d9488] hover:brightness-110 text-white text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-sm"
+            title="Open live Project Chat Room & Theme Color Studio"
+          >
+            <MessageSquare className="w-3.5 h-3.5 text-[#38bdf8]" />
+            <span>💬 Chat Room</span>
+          </button>
+
           {/* Daily Tasks Button */}
           <button
             type="button"
@@ -4223,7 +4593,7 @@ export default function CEODashboardMaster() {
                   3. Pipeline Prioritization
                 </span>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                   <div>
                     <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
                       Probability
@@ -4273,12 +4643,29 @@ export default function CEODashboardMaster() {
                     </label>
                     <select
                       value={newProjectForm.status}
-                      onChange={(e) =>
-                        setNewProjectForm({
-                          ...newProjectForm,
-                          status: e.target.value as any,
-                        })
-                      }
+                      onChange={(e) => {
+                        const nextStatus = e.target.value;
+                        const nextLower = nextStatus.toLowerCase().trim();
+                        const defaultForStatus =
+                          nextLower === 'lead'
+                            ? 'Hot Lead'
+                            : nextLower === 'wip'
+                            ? 'Design'
+                            : nextStatus;
+                        setNewProjectForm((prev) => {
+                          const prevAllowed = getSegregationOptionsForStatus(nextStatus);
+                          const keepPrev =
+                            prev.segregation &&
+                            prevAllowed.some(
+                              (opt) => opt.toLowerCase() === String(prev.segregation).toLowerCase()
+                            );
+                          return {
+                            ...prev,
+                            status: nextStatus as any,
+                            segregation: (keepPrev ? prev.segregation : defaultForStatus) as any,
+                          };
+                        });
+                      }}
                       className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none"
                     >
                       <option value="">Select Status...</option>
@@ -4289,6 +4676,71 @@ export default function CEODashboardMaster() {
                       <option value="Completed">Completed</option>
                       <option value="Shelfed">Shelfed</option>
                     </select>
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                      Segregation
+                    </label>
+                    {isAddModalSegregationCustom ? (
+                      <div className="mt-1 flex items-center gap-1">
+                        <input
+                          type="text"
+                          autoFocus
+                          value={newProjectForm.segregation}
+                          onChange={(e) =>
+                            setNewProjectForm({
+                              ...newProjectForm,
+                              segregation: e.target.value as any,
+                            })
+                          }
+                          placeholder="Custom tag..."
+                          className="w-full px-2.5 py-2 border border-[#053229]/40 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setIsAddModalSegregationCustom(false)}
+                          className="p-2 rounded-xl border border-[#A78D78]/30 bg-white text-zinc-500 hover:bg-zinc-100 cursor-pointer"
+                          title="Back to list"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <select
+                        value={newProjectForm.segregation}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (val === '__ADD_CUSTOM__') {
+                            setIsAddModalSegregationCustom(true);
+                            setNewProjectForm({ ...newProjectForm, segregation: '' as any });
+                            return;
+                          }
+                          setNewProjectForm({
+                            ...newProjectForm,
+                            segregation: val as any,
+                          });
+                        }}
+                        className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none"
+                      >
+                        <option value="">
+                          {(newProjectForm.status || '').toLowerCase() === 'lead'
+                            ? 'Select Lead Temp...'
+                            : (newProjectForm.status || '').toLowerCase() === 'wip'
+                            ? 'Select WIP Stage...'
+                            : 'Auto (match Status)'}
+                        </option>
+                        {getSegregationOptionsForStatus(
+                          newProjectForm.status,
+                          newProjectForm.segregation
+                        ).map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt === 'Lead' ? 'LEAD' : opt}
+                          </option>
+                        ))}
+                        <option value="__ADD_CUSTOM__">+ Custom Tag...</option>
+                      </select>
+                    )}
                   </div>
                 </div>
               </div>
@@ -4829,6 +5281,72 @@ export default function CEODashboardMaster() {
         onClose={() => setIsDrawerOpen(false)}
         project={drawerProject}
       />
+
+      {/* Slide-Over Live Inter-Departmental Project Chat Room Drawer */}
+      {isDashboardChatOpen && (
+        <div
+          onClick={() => setIsDashboardChatOpen(false)}
+          className="fixed inset-0 z-[110] bg-black/50 backdrop-blur-xs flex justify-end animate-in fade-in duration-150"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-2xl bg-white dark:bg-[#0c1815] h-full shadow-2xl flex flex-col border-l border-white/20 p-4 sm:p-5 space-y-3 animate-in slide-in-from-right duration-200"
+          >
+            <div className="flex items-center justify-between gap-3 pb-3 border-b border-[#053229]/10 dark:border-white/10">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <MessageSquare className="w-4 h-4 text-[#38bdf8] shrink-0" />
+                <span className="text-xs font-mono font-bold uppercase tracking-wider text-[#053229] dark:text-white shrink-0">
+                  Project Chat Room:
+                </span>
+                <select
+                  value={dashboardChatProjectId || sortedPipeline[0]?.id || ''}
+                  onChange={(e) => setDashboardChatProjectId(e.target.value)}
+                  className="flex-1 min-w-0 rounded-xl px-3 py-1.5 text-xs font-bold bg-[#FAF8F5] dark:bg-slate-900 border border-[#A78D78]/30 dark:border-sky-400/30 text-[#053229] dark:text-white focus:outline-none"
+                >
+                  {sortedPipeline
+                    .filter((p) => (p.project_name || '').trim() || (p.company_name || '').trim())
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.project_name || p.company_name || p.id}
+                        {p.company_name ? ` (${p.company_name})` : ''}
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsDashboardChatOpen(false)}
+                className="p-1.5 rounded-xl hover:bg-black/5 dark:hover:bg-white/10 text-slate-500 cursor-pointer shrink-0"
+                title="Close Chat Room"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {(() => {
+              const activeChatProj =
+                pipelineData.find((p) => p.id === dashboardChatProjectId) || sortedPipeline[0];
+              if (!activeChatProj) {
+                return (
+                  <div className="flex-1 flex items-center justify-center text-xs text-slate-400">
+                    No active project selected.
+                  </div>
+                );
+              }
+              return (
+                <div className="flex-1 min-h-0">
+                  <ProjectChatBox
+                    projectId={activeChatProj.id}
+                    projectName={activeChatProj.project_name || activeChatProj.company_name || 'Studio Project'}
+                    assignedMemberNames={parseTeamMembers(activeChatProj.team)}
+                    heightClass="h-full"
+                  />
+                </div>
+              );
+            })()}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -11,6 +11,7 @@ import MentionSuggestionPopover, {
   getActiveMentionToken,
   insertMentionIntoText,
 } from '@/components/MentionSuggestionPopover';
+import ProjectChatBox from '@/components/ProjectChatBox';
 import {
   X,
   Building2,
@@ -95,7 +96,7 @@ export default function ProjectDetailsModal({
     router.push(`/finance?projectId=${encodeURIComponent(project.id)}&tab=projects`);
   };
 
-  const [activeTab, setActiveTab] = useState<'details' | 'scope' | 'intelligence' | 'permissions'>('details');
+  const [activeTab, setActiveTab] = useState<'details' | 'scope' | 'intelligence' | 'chat' | 'permissions'>('details');
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [teamProfiles, setTeamProfiles] = useState<UserProfileOption[]>([]);
@@ -657,6 +658,19 @@ export default function ProjectDetailsModal({
               <span>Notes & Next Steps</span>
             </button>
 
+            <button
+              type="button"
+              onClick={() => setActiveTab('chat')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeTab === 'chat'
+                  ? 'bg-[#053229] text-[#E1D4C2] dark:bg-[#10b981] dark:text-[#031410] skeuo-btn'
+                  : 'text-[#355E58] dark:text-[#BCDDDC]/80 hover:text-[#053229] dark:hover:text-white'
+              }`}
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+              <span>💬 Team Chat &amp; Notes</span>
+            </button>
+
             {(isCEO || isHR) && (
               <button
                 type="button"
@@ -1188,6 +1202,26 @@ export default function ProjectDetailsModal({
                   </div>
                 )}
               </div>
+            </div>
+          )}
+
+          {/* TAB 3.5: LIVE INTER-DEPARTMENTAL TEAM CHAT & THEME STUDIO */}
+          {activeTab === 'chat' && (
+            <div className="space-y-4">
+              <ProjectChatBox
+                projectId={project.id}
+                projectName={formData.project_name || project.project_name}
+                assignedMemberNames={Array.from(
+                  new Set([
+                    ...teamMembers,
+                    ...(formData.team || '')
+                      .split(',')
+                      .map((s) => s.trim())
+                      .filter(Boolean),
+                  ])
+                )}
+                heightClass="h-[520px]"
+              />
             </div>
           )}
 

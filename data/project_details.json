@@ -1,1 +1,259 @@
-{}
+{
+  "7b119947-447b-454c-8632-5f0d24544c30": {
+    "id": "7b119947-447b-454c-8632-5f0d24544c30",
+    "principal_architect": "",
+    "team_members": [],
+    "description": "",
+    "notes": "Update from Nitya needed",
+    "next_steps": "1. Update and drafting of plan of internal road sent on Friday i.e. 6th Nov \n2. process flow study and individual details study - 12th Nov\n3. Zoning - 13th Nov",
+    "meeting_notes": "last meeting on 6th Nov along with Mayur, Nitya, asmita, Ajay Nair & md Goodrich\ndiscussion on various inputs regarding road and msedcl noc",
+    "permissions": {
+      "can_edit_users": [],
+      "can_view_users": []
+    },
+    "updated_at": "2026-11-12T06:35:38.231Z",
+    "updated_by": "Jayesh Kulkarni"
+  },
+  "846cda52-0538-470e-877f-026559ef8204": {
+    "id": "846cda52-0538-470e-877f-026559ef8204",
+    "principal_architect": "",
+    "team_members": [],
+    "description": "",
+    "notes": "Need to start the project briefing with client and arrange a meet",
+    "next_steps": "update on ",
+    "meeting_notes": "",
+    "permissions": {
+      "can_edit_users": [],
+      "can_view_users": []
+    },
+    "updated_at": "2026-11-20T09:27:54.822Z",
+    "updated_by": "Gauri Potekar",
+    "project_name": "Yugantak",
+    "hr_notes": [
+      {
+        "id": "hr_note_1795166811625_ehm4",
+        "project_id": "846cda52-0538-470e-877f-026559ef8204",
+        "content": "@Mayur will confirm the meeting for the next meeting.\nDaily updates on the projects should be done.",
+        "author_id": "79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9",
+        "author_name": "Gauri Potekar",
+        "created_at": "2026-11-20T09:26:51.501Z",
+        "updated_at": "2026-11-20T09:27:54.822Z",
+        "comments": []
+      }
+    ]
+  },
+  "2e247d24-f8a9-45ae-8541-d5adc9648a99": {
+    "id": "2e247d24-f8a9-45ae-8541-d5adc9648a99",
+    "project_name": "Production Office",
+    "company_name": "Croda",
+    "principal_architect": "",
+    "team_members": [],
+    "description": "",
+    "notes": "",
+    "next_steps": "",
+    "milestones": [],
+    "milestone_logs": [
+      {
+        "id": "log-1794566930536-vi9w",
+        "milestone_id": "ms-1794476388196-0kzdz",
+        "milestone_title": "@Rohit Kadam",
+        "action": "reopened",
+        "actor_id": "35d1b91a-cab6-4a8c-b745-17ae3340c8f3",
+        "actor_name": "Anagh Kulkarni",
+        "timestamp": "2026-11-13T10:48:50.536Z",
+        "review_date": "2026-11-18"
+      },
+      {
+        "id": "log-1794566928320-vnwh",
+        "milestone_id": "ms-1794476388196-0kzdz",
+        "milestone_title": "@Rohit Kadam",
+        "action": "completed",
+        "actor_id": "35d1b91a-cab6-4a8c-b745-17ae3340c8f3",
+        "actor_name": "Anagh Kulkarni",
+        "timestamp": "2026-11-13T10:48:48.320Z",
+        "review_date": "2026-11-18"
+      },
+      {
+        "id": "log-1794476388196-56as",
+        "milestone_id": "ms-1794476388196-0kzdz",
+        "milestone_title": "@Rohit Kadam",
+        "action": "created",
+        "actor_id": "35d1b91a-cab6-4a8c-b745-17ae3340c8f3",
+        "actor_name": "Anagh Kulkarni",
+        "timestamp": "2026-11-12T09:39:48.196Z",
+        "review_date": "2026-11-18",
+        "tagged_names": [
+          "Rohit Kadam "
+        ]
+      }
+    ],
+    "scheduled_meetings": [],
+    "meeting_notes": "",
+    "permissions": {
+      "can_edit_users": [],
+      "can_view_users": []
+    },
+    "updated_at": "2026-11-13T10:49:16.840Z",
+    "updated_by": "Anagh Kulkarni"
+  },
+  "acfdfba2-3ad3-4484-8be5-4b9eba55010b": {
+    "id": "acfdfba2-3ad3-4484-8be5-4b9eba55010b",
+    "project_name": "OHC",
+    "company_name": "Croda",
+    "principal_architect": "",
+    "team_members": [],
+    "description": "renovation",
+    "notes": "",
+    "next_steps": "",
+    "milestones": [],
+    "milestone_logs": [],
+    "scheduled_meetings": [
+      {
+        "id": "mtg_1795164325138",
+        "title": "OHC Schedule Meeting",
+        "meeting_date": "2026-11-21",
+        "meeting_time": "11:00",
+        "attendees": [
+          "SARANG PRAMODRAO ALANDKAR"
+        ],
+        "notes": "@SARANG PRAMODRAO ALANDKAR Billing and measurements",
+        "created_by_name": "Jayesh Kulkarni",
+        "created_at": "2026-11-20T08:45:25.138Z"
+      }
+    ],
+    "meeting_notes": "--- OHC Schedule Meeting (2026-11-21 11:00) ---\nAttendees: SARANG PRAMODRAO ALANDKAR\n@SARANG PRAMODRAO ALANDKAR Billing and measurements",
+    "permissions": {
+      "can_edit_users": [],
+      "can_view_users": []
+    },
+    "updated_at": "2026-11-20T08:45:25.506Z",
+    "updated_by": "Jayesh Kulkarni"
+  },
+  "dea1ee9b-7d02-45ca-b961-25ea3b931982": {
+    "id": "dea1ee9b-7d02-45ca-b961-25ea3b931982",
+    "project_name": "Aggarwal Nerul Lift",
+    "company_name": "Agro Chem",
+    "principal_architect": "Mayur Shinde",
+    "team_members": [
+      "Mayur Shinde",
+      "SARANG PRAMODRAO ALANDKAR",
+      "PRANIL PURUSHOTTAM MHATRE",
+      "SHIVANI BHOSALE"
+    ],
+    "description": "",
+    "notes": "",
+    "next_steps": "• [ ] @Mayur Shinde @SARANG PRAMODRAO ALANDKAR Site Visit (Review: 2026-11-17)\n• [ ] Drg\n• [ ] Boq",
+    "milestones": [
+      {
+        "id": "ms-1794834892725-xdvea",
+        "title": "@Mayur Shinde @SARANG PRAMODRAO ALANDKAR Site Visit",
+        "is_completed": false,
+        "review_date": "2026-11-17",
+        "tagged_users": [
+          {
+            "id": "21ebad23-6d3b-46c5-8dc2-735f88b2ca94",
+            "full_name": "Mayur Shinde",
+            "email": "mayur@archemist.com",
+            "department": "architecture"
+          },
+          {
+            "id": "b4105b13-b798-41c7-8948-12bf9f031bf1",
+            "full_name": "SARANG PRAMODRAO ALANDKAR",
+            "email": "sarang@archemist.com",
+            "department": "procurement"
+          }
+        ],
+        "created_by_id": "9ac1c0b5-0940-4d55-94ab-d397b6156b03",
+        "created_by_name": "Jayesh Kulkarni",
+        "created_at": "2026-11-16T13:14:52.725Z"
+      },
+      {
+        "id": "ms-1794834925200-1acal",
+        "title": "Drg",
+        "is_completed": false,
+        "review_date": null,
+        "tagged_users": [],
+        "created_by_id": "9ac1c0b5-0940-4d55-94ab-d397b6156b03",
+        "created_by_name": "Jayesh Kulkarni",
+        "created_at": "2026-11-16T13:15:25.200Z"
+      },
+      {
+        "id": "ms-1794834933773-9jb9w",
+        "title": "Boq",
+        "is_completed": false,
+        "review_date": null,
+        "tagged_users": [],
+        "created_by_id": "9ac1c0b5-0940-4d55-94ab-d397b6156b03",
+        "created_by_name": "Jayesh Kulkarni",
+        "created_at": "2026-11-16T13:15:33.773Z"
+      }
+    ],
+    "milestone_logs": [
+      {
+        "id": "log-1794834933773-e1ip",
+        "milestone_id": "ms-1794834933773-9jb9w",
+        "milestone_title": "Boq",
+        "action": "created",
+        "actor_id": "9ac1c0b5-0940-4d55-94ab-d397b6156b03",
+        "actor_name": "Jayesh Kulkarni",
+        "timestamp": "2026-11-16T13:15:33.773Z",
+        "review_date": null,
+        "tagged_names": []
+      },
+      {
+        "id": "log-1794834925200-ukaw",
+        "milestone_id": "ms-1794834925200-1acal",
+        "milestone_title": "Drg",
+        "action": "created",
+        "actor_id": "9ac1c0b5-0940-4d55-94ab-d397b6156b03",
+        "actor_name": "Jayesh Kulkarni",
+        "timestamp": "2026-11-16T13:15:25.200Z",
+        "review_date": null,
+        "tagged_names": []
+      },
+      {
+        "id": "log-1794834892725-ovz6",
+        "milestone_id": "ms-1794834892725-xdvea",
+        "milestone_title": "@Mayur Shinde @SARANG PRAMODRAO ALANDKAR Site Visit",
+        "action": "created",
+        "actor_id": "9ac1c0b5-0940-4d55-94ab-d397b6156b03",
+        "actor_name": "Jayesh Kulkarni",
+        "timestamp": "2026-11-16T13:14:52.725Z",
+        "review_date": "2026-11-17",
+        "tagged_names": [
+          "Mayur Shinde",
+          "SARANG PRAMODRAO ALANDKAR"
+        ]
+      }
+    ],
+    "scheduled_meetings": [
+      {
+        "id": "mtg-1794835047175-tkv3",
+        "title": "On site",
+        "meeting_date": "2026-11-16",
+        "meeting_time": "15:30",
+        "created_by_name": "Jayesh Kulkarni",
+        "created_at": "2026-11-16T13:17:27.175Z"
+      }
+    ],
+    "meeting_notes": "Visited and discussed lift location and finalised the sm\nneed to deliver dwg site visit and estimation",
+    "permissions": {
+      "can_edit_users": [],
+      "can_view_users": []
+    },
+    "updated_at": "2026-11-16T13:19:28.194Z",
+    "updated_by": "Jayesh Kulkarni"
+  },
+  "e5dfcbbe-f47f-45b8-8d61-cf9269fe7416": {
+    "id": "e5dfcbbe-f47f-45b8-8d61-cf9269fe7416",
+    "segregation": "Cold Lead",
+    "updated_at": "2026-11-20T12:00:46.633Z",
+    "updated_by": "Anagh Kulkarni"
+  },
+  "f5aaaa84-4535-4dc6-89dc-f6917da6fc71": {
+    "id": "f5aaaa84-4535-4dc6-89dc-f6917da6fc71",
+    "segregation": "Procurement",
+    "updated_at": "2026-11-20T12:00:48.834Z",
+    "updated_by": "Anagh Kulkarni"
+  }
+}

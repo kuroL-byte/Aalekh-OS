@@ -1,0 +1,52 @@
+{
+  "messages": [
+    {
+      "id": "7d735a9a-d5d8-46cd-9bab-613cd1ed969f",
+      "project_id": "e5dfcbbe-f47f-45b8-8d61-cf9269fe7416",
+      "project_name": "Ulwe",
+      "sender_id": "35d1b91a-cab6-4a8c-b745-17ae3340c8f3",
+      "sender_name": "Anagh Kulkarni",
+      "sender_email": "ceo@archemist.com",
+      "sender_department": "CEO",
+      "message_type": "ceo_directive",
+      "content": "@anagh",
+      "bubble_color": "#f43f5e",
+      "task_payload": {},
+      "created_at": "2026-11-20T12:29:47.223Z"
+    },
+    {
+      "id": "b8432e1c-14e8-4c10-b0d2-853410c5b4a5",
+      "project_id": "d0d74745-c3ef-4362-83e7-293e0bbc9783",
+      "project_name": "Croda ARC",
+      "sender_id": "35d1b91a-cab6-4a8c-b745-17ae3340c8f3",
+      "sender_name": "Anagh Kulkarni",
+      "sender_email": "ceo@archemist.com",
+      "sender_department": "CEO",
+      "message_type": "ceo_directive",
+      "content": "@Anagh Kulkarni ARC update one project and details update the distribution of the rates in all master shhet",
+      "bubble_color": "#f43f5e",
+      "task_payload": {},
+      "created_at": "2026-11-20T12:30:54.245Z"
+    },
+    {
+      "id": "baf8991d-37ed-4716-81d4-d11d60de2502",
+      "project_id": "d0d74745-c3ef-4362-83e7-293e0bbc9783",
+      "project_name": "Croda ARC",
+      "sender_id": "35d1b91a-cab6-4a8c-b745-17ae3340c8f3",
+      "sender_name": "Anagh Kulkarni",
+      "sender_email": "ceo@archemist.com",
+      "sender_department": "CEO",
+      "message_type": "ceo_directive",
+      "content": "hi",
+      "bubble_color": "#f43f5e",
+      "task_payload": {},
+      "created_at": "2026-11-20T12:34:55.194Z"
+    }
+  ],
+  "themes": {
+    "35d1b91a-cab6-4a8c-b745-17ae3340c8f3": {
+      "chat_bubble_color": "#f43f5e",
+      "chat_room_theme": "#f8fafc"
+    }
+  }
+}

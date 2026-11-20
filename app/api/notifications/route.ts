@@ -1,17 +1,92 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { readCloudJson, writeCloudJson } from '@/lib/cloudStorage';
+import fs from 'fs';
+import path from 'path';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { StudioNotificationItem } from '@/lib/projectMilestones';
 
+export const dynamic = 'force-dynamic';
+
 const FILE_NAME = 'studio_notifications.json';
+const STORAGE_BUCKET = 'app-data';
 const MAX_STORED_NOTIFICATIONS = 500;
 
+function getLocalNotificationsPath(): string {
+  return path.join(process.cwd(), 'data', FILE_NAME);
+}
+
+/**
+ * Reads studio notifications directly without stale in-memory TTL caching,
+ * merging local disk and Supabase Storage copies while preserving is_read = true.
+ */
 async function readAllNotifications(): Promise<StudioNotificationItem[]> {
-  return readCloudJson<StudioNotificationItem[]>(FILE_NAME, []);
+  const byId = new Map<string, StudioNotificationItem>();
+
+  try {
+    const localPath = getLocalNotificationsPath();
+    if (fs.existsSync(localPath)) {
+      const raw = fs.readFileSync(localPath, 'utf8');
+      const parsed = JSON.parse(raw || '[]');
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (item?.id) byId.set(item.id, item as StudioNotificationItem);
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[API notifications] Local disk read failed:', err);
+  }
+
+  try {
+    const supabase = getSupabaseAdmin();
+    const { data, error } = await supabase.storage.from(STORAGE_BUCKET).download(FILE_NAME);
+    if (!error && data) {
+      const text = await data.text();
+      const cloudParsed = JSON.parse(text || '[]');
+      if (Array.isArray(cloudParsed)) {
+        for (const item of cloudParsed) {
+          if (!item?.id) continue;
+          const existing = byId.get(item.id);
+          if (!existing) {
+            byId.set(item.id, item as StudioNotificationItem);
+          } else if (item.is_read && !existing.is_read) {
+            byId.set(item.id, { ...existing, is_read: true });
+          }
+        }
+      }
+    }
+  } catch {
+    // non-blocking cloud storage fallback
+  }
+
+  return Array.from(byId.values()).sort(
+    (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+  );
 }
 
 async function writeAllNotifications(items: StudioNotificationItem[]): Promise<void> {
-  return writeCloudJson(FILE_NAME, items.slice(0, MAX_STORED_NOTIFICATIONS));
+  const trimmed = items.slice(0, MAX_STORED_NOTIFICATIONS);
+
+  try {
+    const localPath = getLocalNotificationsPath();
+    const dir = path.dirname(localPath);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    fs.writeFileSync(localPath, JSON.stringify(trimmed, null, 2), 'utf8');
+  } catch (err) {
+    console.warn('[API notifications] Local disk write failed:', err);
+  }
+
+  try {
+    const supabase = getSupabaseAdmin();
+    const buffer = Buffer.from(JSON.stringify(trimmed, null, 2), 'utf8');
+    await supabase.storage.from(STORAGE_BUCKET).upload(FILE_NAME, buffer, {
+      contentType: 'application/json',
+      upsert: true,
+    });
+  } catch {
+    // non-blocking cloud storage write
+  }
 }
 
 // GET /api/notifications?userId=...
