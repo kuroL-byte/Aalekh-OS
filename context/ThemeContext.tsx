@@ -138,23 +138,19 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
     }
   }, [applyThemeToDom]);
 
-  // 2. Load User Profile Preferences on Auth
+  // 2. Load User Auth Metadata Preferences on Auth (user_profiles has no theme_mode column in production)
   useEffect(() => {
     const currentUserId = user?.id;
     if (!currentUserId) return;
 
     async function loadUserTheme() {
       try {
-        const { data } = await supabase
-          .from('user_profiles')
-          .select('theme_mode, color_theme')
-          .eq('id', currentUserId)
-          .maybeSingle();
+        const { data } = await supabase.auth.getUser();
+        const meta = (data?.user?.user_metadata || {}) as Record<string, unknown>;
+        const remoteMode = typeof meta.theme_mode === 'string' ? normalizeThemeMode(meta.theme_mode) : null;
+        const remoteColor = (typeof meta.color_theme === 'string' ? meta.color_theme : null) as ColorTheme | null;
 
-        if (data) {
-          const remoteMode = data.theme_mode ? normalizeThemeMode(data.theme_mode) : null;
-          const remoteColor = (data.color_theme as ColorTheme) || null;
-
+        if (remoteMode || remoteColor) {
           const finalMode = remoteMode || themeMode;
           const finalColor = remoteColor || colorTheme;
 
@@ -190,13 +186,6 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
     const currentUserId = user?.id;
     if (currentUserId) {
       try {
-        await supabase
-          .from('user_profiles')
-          .update({ theme_mode: mode })
-          .eq('id', currentUserId);
-      } catch {}
-
-      try {
         await supabase.auth.updateUser({
           data: { theme_mode: mode },
         });
@@ -221,13 +210,6 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
 
     const currentUserId = user?.id;
     if (currentUserId) {
-      try {
-        await supabase
-          .from('user_profiles')
-          .update({ color_theme: theme })
-          .eq('id', currentUserId);
-      } catch {}
-
       try {
         await supabase.auth.updateUser({
           data: { color_theme: theme },

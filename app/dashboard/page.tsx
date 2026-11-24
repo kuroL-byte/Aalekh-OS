@@ -497,62 +497,28 @@ export default function CEODashboardMaster() {
       fetchEmployees();
       loadSavedViews();
 
-      // Realtime subscription for instant leave notifications on CEO dashboard
-      const leavesChannel = supabase
-        .channel('ceo-dashboard-leaves-realtime')
-        .on(
-          'postgres_changes',
-          { event: '*', schema: 'public', table: 'leave_requests' },
-          () => {
-            fetchPendingLeaves();
-          }
-        )
-        .subscribe();
-
-      // Realtime subscription for instant Finance updates on CEO dashboard
-      const financeNotificationsChannel = supabase
-        .channel('ceo-dashboard-finance-notifications-realtime')
-        .on(
-          'postgres_changes',
-          { event: '*', schema: 'public', table: 'ceo_notifications' },
-          () => {
-            fetchFinanceAlerts();
-          }
-        )
-        .subscribe();
-
       const onLocalFinanceNotify = () => fetchFinanceAlerts();
       window.addEventListener('archemist_ceo_notification_added', onLocalFinanceNotify);
 
-      // Realtime subscription for instant HR staff sync on CEO dashboard
-      const employeesChannel = supabase
-        .channel('ceo-dashboard-employees-realtime')
-        .on(
-          'postgres_changes',
-          { event: '*', schema: 'public', table: 'user_profiles' },
-          () => {
-            fetchEmployees();
-          }
-        )
-        .subscribe();
-
-      // Realtime subscription so Finance OS project updates bubble up immediately
-      const pipelineUpdatesChannel = supabase
-        .channel('ceo-dashboard-pipeline-updates-realtime')
-        .on(
-          'postgres_changes',
-          { event: '*', schema: 'public', table: 'ceo_pipeline_projects' },
-          () => {
-            fetchPipeline();
-          }
-        )
+      // Single consolidated Realtime channel for CEO Dashboard live updates
+      const dashboardChannel = supabase
+        .channel('ceo-dashboard-realtime-sync')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'leave_requests' }, () => {
+          fetchPendingLeaves();
+        })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'ceo_notifications' }, () => {
+          fetchFinanceAlerts();
+        })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'user_profiles' }, () => {
+          fetchEmployees();
+        })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'ceo_pipeline_projects' }, () => {
+          fetchPipeline();
+        })
         .subscribe();
 
       return () => {
-        supabase.removeChannel(leavesChannel);
-        supabase.removeChannel(financeNotificationsChannel);
-        supabase.removeChannel(employeesChannel);
-        supabase.removeChannel(pipelineUpdatesChannel);
+        supabase.removeChannel(dashboardChannel);
         window.removeEventListener('archemist_ceo_notification_added', onLocalFinanceNotify);
       };
     }

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { normalizeCeoPriority } from '@/lib/ceoNotifications';
+import { resolveValidProjectsFkId } from '@/lib/projectFk';
 
 // GET /api/ceo-notifications - Fetch recent CEO alerts with project & sender details
 export async function GET(req: NextRequest) {
@@ -110,12 +111,13 @@ export async function POST(req: NextRequest) {
     const summaryText = `${String(sourceModule).toUpperCase()}: ${String(message).trim()}`.slice(0, 400);
 
     const supabaseAdmin = getSupabaseAdmin();
+    const validProjectId = await resolveValidProjectsFkId(supabaseAdmin, projectId);
 
-    // 1. Insert notification record into public.ceo_notifications
+    // 1. Insert notification record into public.ceo_notifications (project_id: null if pipeline-only/non-FK)
     const { data: notifRow, error: notifError } = await supabaseAdmin
       .from('ceo_notifications')
       .insert({
-        project_id: projectId,
+        project_id: validProjectId,
         sender_id: senderId || null,
         source_module: String(sourceModule).toUpperCase().trim(),
         title: String(title).trim(),
@@ -143,31 +145,35 @@ export async function POST(req: NextRequest) {
       throw new Error(`ceo_notifications insert failed: ${notifError.message}`);
     }
 
-    // 2. Update parent row in public.projects so ClickUp dynamic board bubbles it immediately
-    const { data: updatedProject, error: projectErr } = await supabaseAdmin
-      .from('projects')
-      .update({
-        last_updated_at: nowIso,
-        last_update_priority: normalizedPriority,
-        last_update_summary: summaryText,
-        has_unread_ceo_update: true,
-        updated_at: nowIso,
-      })
-      .eq('id', projectId)
-      .select('id, project_code, project_name, last_updated_at, last_update_priority, last_update_summary, has_unread_ceo_update')
-      .maybeSingle();
+    // 2. Update parent row in public.projects when valid FK project exists
+    let updatedProject: Record<string, unknown> | null = null;
+    if (validProjectId) {
+      const { data: projUpd, error: projectErr } = await supabaseAdmin
+        .from('projects')
+        .update({
+          last_updated_at: nowIso,
+          last_update_priority: normalizedPriority,
+          last_update_summary: summaryText,
+          has_unread_ceo_update: true,
+          updated_at: nowIso,
+        })
+        .eq('id', validProjectId)
+        .select('id, project_code, project_name, last_updated_at, last_update_priority, last_update_summary, has_unread_ceo_update')
+        .maybeSingle();
 
-    if (projectErr) {
-      console.warn('projects update notice:', projectErr.message);
+      if (projectErr) {
+        console.warn('projects update notice:', projectErr.message);
+      } else {
+        updatedProject = projUpd as Record<string, unknown> | null;
+      }
     }
 
-    // Also bubble matching row in ceo_pipeline_projects for CEO Cockpit matrix
+    // Touch matching row in ceo_pipeline_projects using guaranteed updated_at column only
     try {
       await supabaseAdmin
         .from('ceo_pipeline_projects')
         .update({
-          last_updated_at: nowIso,
-          has_unread_ceo_update: true,
+          updated_at: nowIso,
         })
         .eq('id', projectId);
     } catch {

@@ -72,6 +72,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const [loading, setLoading] = useState(true);
   const supabase = createClient();
   const userRef = useRef<UserProfile | null>(null);
+  const loggedAuthSessionsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     userRef.current = user;
@@ -202,11 +203,14 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
           return;
         }
 
-        // Trigger atomic check-in on SIGNED_IN or session initialization if tab is active
+        // Trigger atomic check-in on SIGNED_IN or session initialization if tab is active (once per session)
         if (event === 'SIGNED_IN' || (event === 'INITIAL_SESSION' && isTabActive)) {
           const sessionKey = `archemist_logged_session_${session.user.id}`;
-          const isAlreadyLogged = typeof window !== 'undefined' && sessionStorage.getItem(sessionKey);
+          const isAlreadyLogged =
+            loggedAuthSessionsRef.current.has(sessionKey) ||
+            (typeof window !== 'undefined' && Boolean(sessionStorage.getItem(sessionKey)));
           if (!isAlreadyLogged) {
+            loggedAuthSessionsRef.current.add(sessionKey);
             if (typeof window !== 'undefined') {
               sessionStorage.setItem(sessionKey, session.access_token);
             }

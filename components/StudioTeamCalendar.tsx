@@ -250,7 +250,7 @@ export default function StudioTeamCalendar() {
 
       const [profilesRes, projRes, leavesRes, attRes, tasksRes, detailsRes] = await Promise.all([
         supabase.from('user_profiles').select('id, full_name, department, email'),
-        supabase.from('projects').select('id, project_name, name, company_name, status, deadline'),
+        supabase.from('projects').select('id, project_name, name, company_name, status'),
         supabase
           .from('leave_requests')
           .select('id, user_id, user_name, department, leave_type, start_date, end_date, status, reason')

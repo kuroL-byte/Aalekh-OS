@@ -235,22 +235,14 @@ export default function ProcurementMaster() {
       fetch('/api/project-details')
         .then((r) => r.json())
         .catch(() => ({ allDetails: {} })),
-      supabase.from('contractors').select('*').order('company_name', { ascending: true }),
+      supabase.from('contractors').select('*').order('created_at', { ascending: false }),
       supabase
         .from('site_deliveries')
-        .select(`
-          id, project_id, challan_number, supplier_name, material_description,
-          quantity_received, unit, received_at, vehicle_number,
-          project:projects(project_code, project_name)
-        `)
-        .order('received_at', { ascending: false }),
+        .select('*, project:projects(project_code, project_name)')
+        .order('created_at', { ascending: false }),
       supabase
         .from('material_specifications')
-        .select(`
-          id, project_id, trade_category, material_name, brand_approved,
-          finish_specification, status,
-          project:projects(project_code, project_name)
-        `)
+        .select('*, project:projects(project_code, project_name)')
         .order('material_name', { ascending: true }),
       fetch('/api/procurement/vendors').then((r) => r.json()).catch(() => null),
     ]);
@@ -295,13 +287,48 @@ export default function ProcurementMaster() {
       }
     }
 
-    if (contractorsRes.data) setContractors(contractorsRes.data as Contractor[]);
+    if (contractorsRes.data) {
+      const normalizedContractors = (contractorsRes.data as Array<Record<string, unknown>>)
+        .map((c) => ({
+          id: String(c.id || ''),
+          company_name: String(c.company_name || c.name || 'Vendor'),
+          contact_person: String(c.contact_person || c.contact_name || ''),
+          phone: String(c.phone || ''),
+          email: String(c.email || ''),
+          trade_specialization: String(c.trade_specialization || c.trade || c.category || 'General'),
+          pan_or_gstin: c.pan_or_gstin ? String(c.pan_or_gstin) : undefined,
+          rating: Number(c.rating || 5),
+        }))
+        .sort((a, b) => a.company_name.localeCompare(b.company_name));
+      setContractors(normalizedContractors);
+    }
     if (deliveriesRes.data) {
-      const rawDel = deliveriesRes.data as unknown as Delivery[];
+      const rawDel = (deliveriesRes.data as Array<Record<string, unknown>>).map((d) => ({
+        id: String(d.id || ''),
+        project_id: String(d.project_id || ''),
+        challan_number: String(d.challan_number || ''),
+        supplier_name: String(d.supplier_name || ''),
+        material_description: String(d.material_description || ''),
+        quantity_received: Number(d.quantity_received || 0),
+        unit: String(d.unit || ''),
+        received_at: String(d.received_at || d.created_at || new Date().toISOString()),
+        vehicle_number: d.vehicle_number ? String(d.vehicle_number) : undefined,
+        received_by: d.received_by ? String(d.received_by) : undefined,
+        project: d.project as Delivery['project'],
+      }));
       setDeliveries(isExec ? rawDel : rawDel.filter((d) => allowedIds.has(d.project_id)));
     }
     if (specsRes.data) {
-      const rawSpecs = specsRes.data as unknown as MaterialSpec[];
+      const rawSpecs = (specsRes.data as Array<Record<string, unknown>>).map((s) => ({
+        id: String(s.id || ''),
+        project_id: String(s.project_id || ''),
+        trade_category: String(s.trade_category || s.category || 'General'),
+        material_name: String(s.material_name || ''),
+        brand_approved: String(s.brand_approved || ''),
+        finish_specification: String(s.finish_specification || ''),
+        status: String(s.status || 'pending'),
+        project: s.project as MaterialSpec['project'],
+      }));
       setSpecs(isExec ? rawSpecs : rawSpecs.filter((s) => allowedIds.has(s.project_id)));
     }
 

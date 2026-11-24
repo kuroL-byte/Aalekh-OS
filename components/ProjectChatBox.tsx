@@ -1007,6 +1007,8 @@ export default function ProjectChatBox({
                         <img
                           src={img.url}
                           alt={img.name}
+                          loading="lazy"
+                          decoding="async"
                           className="w-full h-full object-cover transition-transform duration-200 group-hover/img:scale-105"
                         />
                         <span className="absolute inset-x-0 bottom-0 px-2 py-1 text-[9px] font-mono truncate bg-black/65 text-white opacity-0 group-hover/img:opacity-100 transition-opacity">

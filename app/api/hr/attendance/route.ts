@@ -1,7 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { readCloudJson, writeCloudJson } from '@/lib/cloudStorage';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
-import { formatISTTime } from '@/lib/shiftGovernance';
+import {
+  formatDisplayClockTime,
+  formatISTTime,
+  getMonthDateBounds,
+  normalizeDbAttendanceStatus,
+  toIstIsoTimestamp,
+} from '@/lib/shiftGovernance';
 
 export interface AttendanceRecord {
   id: string; // `${userId}_${dateStr}`
@@ -86,6 +92,8 @@ async function resolveExistingAttendanceForKey(
   ]);
 
   const dbRow = dbAttRes?.data as any;
+  const dbCheckInDisplay = formatDisplayClockTime(dbRow?.clock_in);
+  const dbCheckOutDisplay = formatDisplayClockTime(dbRow?.clock_out);
   const firstSessionClockIn = firstSessionRes?.data?.login_at
     ? formatISTTime(firstSessionRes.data.login_at, false)
     : undefined;
@@ -97,15 +105,15 @@ async function resolveExistingAttendanceForKey(
   const localNewer = localTs > dbTs;
 
   const resolvedCheckIn =
-    (localNewer ? localRec?.check_in : dbRow?.clock_in) ||
+    (localNewer ? localRec?.check_in : dbCheckInDisplay) ||
     localRec?.check_in ||
-    dbRow?.clock_in ||
+    dbCheckInDisplay ||
     firstSessionClockIn;
 
   return {
     status: ((localNewer ? localRec?.status : dbRow?.status) || localRec?.status || dbRow?.status || 'present').toLowerCase() as AttendanceRecord['status'],
     check_in: resolvedCheckIn,
-    check_out: (localNewer ? localRec?.check_out : dbRow?.clock_out) ?? localRec?.check_out ?? dbRow?.clock_out,
+    check_out: (localNewer ? localRec?.check_out : dbCheckOutDisplay) ?? localRec?.check_out ?? dbCheckOutDisplay,
     location: localRec?.location || dbRow?.location,
     notes: localRec?.notes || dbRow?.notes,
     is_late: localRec?.is_late ?? dbRow?.is_late,
@@ -239,7 +247,10 @@ export async function GET(req: NextRequest) {
     let dbQuery = supabaseAdmin.from('attendance_records').select('*');
 
     if (month) {
-      dbQuery = dbQuery.gte('work_date', `${month}-01`).lte('work_date', `${month}-31`);
+      const bounds = getMonthDateBounds(month);
+      if (bounds) {
+        dbQuery = dbQuery.gte('work_date', bounds.start).lte('work_date', bounds.end);
+      }
     }
     if (date) {
       dbQuery = dbQuery.eq('work_date', date);
@@ -277,13 +288,15 @@ export async function GET(req: NextRequest) {
         }
 
         const preferExisting = existing && existingTs > dbTs;
+        const dbClockInDisplay = formatDisplayClockTime(dbr.clock_in);
+        const dbClockOutDisplay = formatDisplayClockTime(dbr.clock_out);
         mergedMap.set(key, {
           id: key,
           user_id: dbr.user_id,
           date: dbr.work_date,
           status: ((preferExisting ? existing?.status : dbr.status) || dbr.status || 'present').toLowerCase(),
-          check_in: (preferExisting ? existing?.check_in : dbr.clock_in) || existing?.check_in || dbr.clock_in,
-          check_out: (preferExisting ? existing?.check_out : dbr.clock_out) ?? dbr.clock_out ?? existing?.check_out,
+          check_in: (preferExisting ? existing?.check_in : dbClockInDisplay) || existing?.check_in || dbClockInDisplay,
+          check_out: (preferExisting ? existing?.check_out : dbClockOutDisplay) ?? dbClockOutDisplay ?? existing?.check_out,
           location: dbr.location || existing?.location || 'Studio',
           project_id: dbr.project_id || existing?.project_id,
           is_late: preferExisting ? (existing?.is_late ?? dbr.is_late ?? false) : (dbr.is_late ?? existing?.is_late ?? false),
@@ -368,9 +381,9 @@ export async function POST(req: NextRequest) {
           id: key,
           user_id: rec.user_id,
           work_date: rec.date,
-          status: (updatedRec.status || 'present').toUpperCase(),
-          clock_in: updatedRec.check_in,
-          clock_out: updatedRec.check_out,
+          status: normalizeDbAttendanceStatus(updatedRec.status),
+          clock_in: toIstIsoTimestamp(rec.date, updatedRec.check_in),
+          clock_out: toIstIsoTimestamp(rec.date, updatedRec.check_out),
           location: updatedRec.location,
           notes: updatedRec.notes,
           is_late: updatedRec.is_late,
@@ -465,9 +478,9 @@ export async function POST(req: NextRequest) {
         id: key,
         user_id,
         work_date: date,
-        status: (updated.status || 'present').toUpperCase(),
-        clock_in: updated.check_in,
-        clock_out: updated.check_out,
+        status: normalizeDbAttendanceStatus(updated.status),
+        clock_in: toIstIsoTimestamp(date, updated.check_in),
+        clock_out: toIstIsoTimestamp(date, updated.check_out),
         location: updated.location,
         notes: updated.notes,
         is_late: updated.is_late,

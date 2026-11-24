@@ -1,9 +1,11 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabaseClient';
 import { useAuth, getDepartmentHome } from '@/context/AuthContext';
+import { cachedQuery, invalidateQueryCache } from '@/lib/queryCache';
+import { compressImage } from '@/lib/compressImage';
 import { studioToast } from '@/lib/toast';
 import ApplyLeaveModal from '@/components/ApplyLeaveModal';
 import {
@@ -18,10 +20,8 @@ import {
   X,
   Loader2,
   CalendarDays,
-  Camera,
   StickyNote,
   ListTodo,
-  Lock,
   Shield,
 } from 'lucide-react';
 import ProjectNotesModal from '@/components/ProjectNotesModal';
@@ -91,11 +91,16 @@ export default function ArchitectureStudioMaster() {
 
   const [projects, setProjects] = useState<Project[]>([]);
   const [drawings, setDrawings] = useState<Drawing[]>([]);
+  const [drawingsHasMore, setDrawingsHasMore] = useState(false);
+  const [loadingMoreDrawings, setLoadingMoreDrawings] = useState(false);
+  const [drawingsRawCount, setDrawingsRawCount] = useState(0);
   const [concepts, setConcepts] = useState<ConceptBoard[]>([]);
   const [snags, setSnags] = useState<SnagItem[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string>('all');
   const [activeTab, setActiveTab] = useState<'gfc' | 'concepts' | 'snags' | 'schedule'>('gfc');
   const [loading, setLoading] = useState(true);
+  const [tabLoading, setTabLoading] = useState(false);
+  const projectsLoadedRef = useRef(false);
 
   const [isLeaveModalOpen, setIsLeaveModalOpen] = useState(false);
   const [isDailyTasksOpen, setIsDailyTasksOpen] = useState(false);
@@ -158,117 +163,206 @@ export default function ArchitectureStudioMaster() {
     }
   }, [user, authLoading, router]);
 
+  const isExecUser = useMemo(
+    () =>
+      isExecutiveRole(
+        user?.department,
+        user?.role_title,
+        user?.designation,
+        user?.email,
+        user?.full_name
+      ),
+    [user?.department, user?.role_title, user?.designation, user?.email, user?.full_name]
+  );
+
+  const allowedProjectIds = useMemo(() => new Set(projects.map((p) => p.id)), [projects]);
+
+  const loadBaseProjects = useCallback(async () => {
+    if (!user) return;
+    setLoading(true);
+    try {
+      const [projectsRes, pipelineRes, extDetailsRes] = await cachedQuery(
+        `arch:projects:${user.id}`,
+        30_000,
+        () =>
+          Promise.all([
+            supabase
+              .from('projects')
+              .select('id, project_code, project_name, client_name, current_stage, name, company_name, status, project_owner, project_manager_id, site_lead_id')
+              .order('name', { ascending: true }),
+            supabase
+              .from('ceo_pipeline_projects')
+              .select('id, project_name, company_name, sr_no, status, typology, project_owner, team'),
+            fetch('/api/project-details')
+              .then((r) => r.json())
+              .catch(() => ({ allDetails: {} })),
+          ])
+      );
+
+      const crossReferenced = crossReferenceWithCeoMatrix(
+        projectsRes.data || [],
+        pipelineRes.data || []
+      ) as Project[];
+
+      // Enforce strict architect project assignment boundary against live CEO Matrix
+      const allowedProjects = filterProjectsForUser(
+        crossReferenced,
+        user,
+        pipelineRes.data || [],
+        extDetailsRes?.allDetails || {}
+      );
+
+      setProjects(allowedProjects);
+
+      const allowedIds = new Set(allowedProjects.map((p) => p.id));
+      const urlProjectId =
+        typeof window !== 'undefined'
+          ? new URLSearchParams(window.location.search).get('project') || ''
+          : '';
+
+      if (allowedProjects.length > 0) {
+        if (urlProjectId && allowedIds.has(urlProjectId)) {
+          setSelectedProjectId(urlProjectId);
+        } else {
+          setSelectedProjectId((prev) => (prev !== 'all' && !allowedIds.has(prev) ? 'all' : prev));
+        }
+        const preferredId =
+          urlProjectId && allowedIds.has(urlProjectId) ? urlProjectId : allowedProjects[0].id;
+        setGfcForm((prev) => ({ ...prev, project_id: prev.project_id || preferredId }));
+        setConceptForm((prev) => ({ ...prev, project_id: prev.project_id || preferredId }));
+      } else {
+        setSelectedProjectId('all');
+        setGfcForm((prev) => ({ ...prev, project_id: '' }));
+        setConceptForm((prev) => ({ ...prev, project_id: '' }));
+      }
+      projectsLoadedRef.current = true;
+    } finally {
+      setLoading(false);
+    }
+  }, [supabase, user]);
+
+  const loadDrawingsPage = useCallback(
+    async (offset = 0, append = false) => {
+      if (!user || !projectsLoadedRef.current) return;
+      if (append) {
+        setLoadingMoreDrawings(true);
+      } else {
+        setTabLoading(true);
+      }
+      try {
+        const res = await cachedQuery(`drawings:page:${offset}:50`, 30_000, async () => {
+          const { data, error } = await supabase
+            .from('architectural_drawings')
+            .select(
+              'id, project_id, drawing_code, drawing_title, drawing_type, version, file_url, status, created_at'
+            )
+            .order('created_at', { ascending: false })
+            .range(offset, offset + 50);
+          if (error) throw error;
+          return (data || []) as Drawing[];
+        });
+
+        const hasMore = res.length > 50;
+        const pageRows = res.slice(0, 50);
+        const visibleRows = isExecUser
+          ? pageRows
+          : pageRows.filter((d) => allowedProjectIds.has(d.project_id));
+
+        setDrawingsHasMore(hasMore);
+        setDrawingsRawCount(append ? offset + pageRows.length : pageRows.length);
+        setDrawings((prev) => {
+          if (!append) return visibleRows;
+          const seen = new Set(prev.map((d) => d.id));
+          return [...prev, ...visibleRows.filter((d) => !seen.has(d.id))];
+        });
+      } catch (err) {
+        console.warn('Failed to fetch architectural_drawings:', err);
+      } finally {
+        setTabLoading(false);
+        setLoadingMoreDrawings(false);
+      }
+    },
+    [allowedProjectIds, isExecUser, supabase, user]
+  );
+
+  const loadTabAssets = useCallback(
+    async (tab: 'gfc' | 'concepts' | 'snags' | 'schedule') => {
+      if (!user || !projectsLoadedRef.current || tab === 'schedule') return;
+      if (tab === 'gfc') {
+        await loadDrawingsPage(0, false);
+        return;
+      }
+
+      setTabLoading(true);
+      try {
+        if (tab === 'concepts') {
+          const rawConcepts = await cachedQuery('concepts:page:0:50', 30_000, async () => {
+            const { data } = await supabase
+              .from('design_concepts')
+              .select(
+                'id, project_id, concept_title, narrative_description, board_url, revision_round, status, created_at'
+              )
+              .order('created_at', { ascending: false })
+              .limit(50);
+            return (data || []) as ConceptBoard[];
+          });
+          setConcepts(
+            isExecUser ? rawConcepts : rawConcepts.filter((c) => allowedProjectIds.has(c.project_id))
+          );
+        } else if (tab === 'snags') {
+          const rawSnags = await cachedQuery('snags:page:0:50', 30_000, async () => {
+            const { data } = await supabase
+              .from('snag_items')
+              .select(
+                'id, project_id, location_room, trade_category, description, severity, status, photo_before_url, closed_at, created_at'
+              )
+              .order('created_at', { ascending: false })
+              .limit(50);
+            return (data || []) as SnagItem[];
+          });
+          setSnags(
+            isExecUser ? rawSnags : rawSnags.filter((s) => allowedProjectIds.has(s.project_id))
+          );
+        }
+      } finally {
+        setTabLoading(false);
+      }
+    },
+    [allowedProjectIds, isExecUser, loadDrawingsPage, supabase, user]
+  );
+
   useEffect(() => {
     const dept = (user?.department || '').toLowerCase().trim();
-    const canLoad =
-      user &&
-      (dept === 'architecture' ||
-        isExecutiveRole(
-          user.department,
-          user.role_title,
-          user.designation,
-          user.email,
-          user.full_name
-        ));
+    const canLoad = user && (dept === 'architecture' || isExecUser);
     if (canLoad) {
-      loadAllStudioData();
+      const initTimer = window.setTimeout(() => {
+        void loadBaseProjects();
+      }, 0);
 
       const ch = supabase
         .channel('architecture-ceo-sync')
         .on('postgres_changes', { event: '*', schema: 'public', table: 'ceo_pipeline_projects' }, () => {
-          loadAllStudioData();
+          invalidateQueryCache(`arch:projects:${user.id}`);
+          void loadBaseProjects();
         })
         .on('postgres_changes', { event: '*', schema: 'public', table: 'projects' }, () => {
-          loadAllStudioData();
+          invalidateQueryCache(`arch:projects:${user.id}`);
+          void loadBaseProjects();
         })
         .subscribe();
 
       return () => {
+        window.clearTimeout(initTimer);
         supabase.removeChannel(ch);
       };
     }
-  }, [user]);
+  }, [user, isExecUser, supabase, loadBaseProjects]);
 
-  async function loadAllStudioData() {
-    setLoading(true);
-
-    const isExec = isExecutiveRole(
-      user?.department,
-      user?.role_title,
-      user?.designation,
-      user?.email,
-      user?.full_name
-    );
-
-    const [projectsRes, pipelineRes, extDetailsRes, drawingsRes, conceptsRes, snagsRes] = await Promise.all([
-      supabase
-        .from('projects')
-        .select('id, project_code, project_name, client_name, current_stage, name, company_name, status, project_owner, project_manager_id, site_lead_id')
-        .order('name', { ascending: true }),
-      supabase
-        .from('ceo_pipeline_projects')
-        .select('id, project_name, company_name, sr_no, status, typology, project_owner, team'),
-      fetch('/api/project-details')
-        .then((r) => r.json())
-        .catch(() => ({ allDetails: {} })),
-      supabase.from('architectural_drawings').select('*').order('created_at', { ascending: false }).limit(2000),
-      supabase.from('design_concepts').select('*').order('created_at', { ascending: false }).limit(2000),
-      supabase.from('snag_items').select('*').order('created_at', { ascending: false }).limit(2000),
-    ]);
-
-    const crossReferenced = crossReferenceWithCeoMatrix(
-      projectsRes.data || [],
-      pipelineRes.data || []
-    ) as Project[];
-
-    // Enforce strict architect project assignment boundary against live CEO Matrix
-    const allowedProjects = filterProjectsForUser(
-      crossReferenced,
-      user,
-      pipelineRes.data || [],
-      extDetailsRes?.allDetails || {}
-    );
-
-    setProjects(allowedProjects);
-
-    const allowedIds = new Set(allowedProjects.map((p) => p.id));
-    const urlProjectId =
-      typeof window !== 'undefined'
-        ? new URLSearchParams(window.location.search).get('project') || ''
-        : '';
-
-    if (allowedProjects.length > 0) {
-      if (urlProjectId && allowedIds.has(urlProjectId)) {
-        setSelectedProjectId(urlProjectId);
-      } else if (selectedProjectId !== 'all' && !allowedIds.has(selectedProjectId)) {
-        setSelectedProjectId('all');
-      }
-      const preferredId =
-        urlProjectId && allowedIds.has(urlProjectId) ? urlProjectId : allowedProjects[0].id;
-      setGfcForm((prev) => ({ ...prev, project_id: preferredId }));
-      setConceptForm((prev) => ({ ...prev, project_id: preferredId }));
-    } else {
-      setSelectedProjectId('all');
-      setGfcForm((prev) => ({ ...prev, project_id: '' }));
-      setConceptForm((prev) => ({ ...prev, project_id: '' }));
+  useEffect(() => {
+    if (!loading && projectsLoadedRef.current) {
+      void loadTabAssets(activeTab);
     }
-
-    // Filter technical drawings, design concepts & snag items to ONLY assigned CEO-verified projects
-    if (drawingsRes.data) {
-      const rawDrawings = drawingsRes.data as Drawing[];
-      setDrawings(isExec ? rawDrawings : rawDrawings.filter((d) => allowedIds.has(d.project_id)));
-    }
-    if (conceptsRes.data) {
-      const rawConcepts = conceptsRes.data as ConceptBoard[];
-      setConcepts(isExec ? rawConcepts : rawConcepts.filter((c) => allowedIds.has(c.project_id)));
-    }
-    if (snagsRes.data) {
-      const rawSnags = snagsRes.data as SnagItem[];
-      setSnags(isExec ? rawSnags : rawSnags.filter((s) => allowedIds.has(s.project_id)));
-    }
-
-    setLoading(false);
-  }
+  }, [activeTab, loading, projects.length, loadTabAssets]);
 
   // --- GFC UPLOAD ---
   const handleGfcSubmit = async (e: React.FormEvent) => {
@@ -305,7 +399,8 @@ export default function ArchitectureStudioMaster() {
 
       if (insertErr) throw insertErr;
 
-      // Optimistic update of local drawings list
+      // Optimistic update + cache invalidation for architectural drawings
+      invalidateQueryCache('drawings');
       if (insertedDwg) {
         setDrawings((prev) => [insertedDwg as Drawing, ...prev]);
       }
@@ -365,7 +460,7 @@ export default function ArchitectureStudioMaster() {
       setIsGfcModalOpen(false);
       setGfcFile(null);
       setGfcPriority('High');
-      loadAllStudioData();
+      void loadDrawingsPage(0, false);
     } catch (err: unknown) {
       const msg = (err as { message?: string })?.message || 'Upload error';
       studioToast.error('Release Failed', msg);
@@ -381,10 +476,11 @@ export default function ArchitectureStudioMaster() {
     setConceptUploading(true);
 
     try {
-      const sanitized = conceptFile.name.replace(/[^a-zA-Z0-9.-]/g, '_');
+      const preparedBoard = await compressImage(conceptFile);
+      const sanitized = preparedBoard.name.replace(/[^a-zA-Z0-9.-]/g, '_');
       const filePath = `concepts/${conceptForm.project_id}/${Date.now()}_${sanitized}`;
 
-      const { error: storageErr } = await supabase.storage.from('design-renders').upload(filePath, conceptFile, {
+      const { error: storageErr } = await supabase.storage.from('design-renders').upload(filePath, preparedBoard, {
         cacheControl: '3600',
         upsert: true,
       });
@@ -469,7 +565,8 @@ export default function ArchitectureStudioMaster() {
       setIsConceptModalOpen(false);
       setConceptFile(null);
       setConceptPriority('Normal');
-      loadAllStudioData();
+      invalidateQueryCache('concepts');
+      void loadTabAssets('concepts');
     } catch (err: unknown) {
       const msg = (err as { message?: string })?.message || 'Upload error';
       studioToast.error('Upload Failed', msg);
@@ -508,6 +605,7 @@ export default function ArchitectureStudioMaster() {
       }
 
       studioToast.success('Snag Verified & Closed', 'Defect verified on-site and closed out.');
+      invalidateQueryCache('snags');
 
       // Update state immediately so item leaves active queue
       setSnags((prev) =>
@@ -892,6 +990,23 @@ export default function ArchitectureStudioMaster() {
                     )}
                   </tbody>
                 </table>
+                {tabLoading && drawings.length === 0 && (
+                  <div className="py-6 text-center text-xs font-mono text-[#355E58]">
+                    Loading architectural drawings...
+                  </div>
+                )}
+                {drawingsHasMore && (
+                  <div className="pt-4 flex justify-center">
+                    <button
+                      type="button"
+                      disabled={loadingMoreDrawings}
+                      onClick={() => void loadDrawingsPage(drawingsRawCount, true)}
+                      className="px-4 py-1.5 rounded-xl border border-[#A78D78]/35 bg-[#FAF8F5] hover:bg-white text-xs font-mono font-bold text-[#053229] cursor-pointer disabled:opacity-50"
+                    >
+                      {loadingMoreDrawings ? 'Loading more...' : 'Load more'}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 
@@ -908,7 +1023,13 @@ export default function ArchitectureStudioMaster() {
                       <div key={c.id} className="border border-[#A78D78]/20 rounded-2xl overflow-hidden shadow-xs flex flex-col justify-between bg-white">
                         <div>
                           <div className="aspect-video bg-[#FAF8F5] border-b border-[#A78D78]/15 overflow-hidden">
-                            <img src={c.board_url} alt={c.concept_title} className="w-full h-full object-cover" />
+                            <img
+                              src={c.board_url}
+                              alt={c.concept_title}
+                              loading="lazy"
+                              decoding="async"
+                              className="w-full h-full object-cover"
+                            />
                           </div>
                           <div className="p-4 space-y-1">
                             <div className="flex items-center justify-between">

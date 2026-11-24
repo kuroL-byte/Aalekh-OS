@@ -388,15 +388,11 @@ export default function ItCommandMatrixPage() {
       void fetchFinanceAlerts();
     }, 0);
 
-    const leavesCh = supabase
-      .channel('it-matrix-leaves')
+    const itMatrixCh = supabase
+      .channel('it-matrix-realtime-sync')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'leave_requests' }, () =>
         fetchPendingLeaves()
       )
-      .subscribe();
-
-    const alertsCh = supabase
-      .channel('it-matrix-alerts')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'ceo_notifications' }, () =>
         fetchFinanceAlerts()
       )
@@ -404,8 +400,7 @@ export default function ItCommandMatrixPage() {
 
     return () => {
       window.clearTimeout(timer);
-      supabase.removeChannel(leavesCh);
-      supabase.removeChannel(alertsCh);
+      supabase.removeChannel(itMatrixCh);
     };
   }, [
     user,

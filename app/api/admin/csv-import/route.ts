@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import { readCloudJson, writeCloudJson } from '@/lib/cloudStorage';
 import { TargetModule } from '@/lib/csvParser';
 import { syncCeoRowToProjects } from '@/lib/projectSync';
+import { normalizeDbAttendanceStatus, toIstIsoTimestamp } from '@/lib/shiftGovernance';
 
 const getSupabaseAdmin = () => {
   return createClient(
@@ -345,9 +346,9 @@ export async function POST(req: NextRequest) {
           id: compositeKey,
           user_id: uId,
           work_date: workDate,
-          clock_in: row.clock_in || row.check_in || '09:30',
-          clock_out: row.clock_out || row.check_out || '18:30',
-          status: row.status || 'present',
+          clock_in: toIstIsoTimestamp(workDate, row.clock_in || row.check_in || '09:30'),
+          clock_out: toIstIsoTimestamp(workDate, row.clock_out || row.check_out || '18:30'),
+          status: normalizeDbAttendanceStatus(row.status),
           is_late: false,
           system_remarks: row.system_remarks || row.notes || '',
           updated_at: new Date().toISOString(),

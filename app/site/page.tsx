@@ -30,6 +30,7 @@ import QuotationPage from '@/components/finance/views/CustomModuleView';
 import PrioritySelector from '@/components/PrioritySelector';
 import { CeoPriority, dispatchCeoUpdate } from '@/lib/ceoNotifications';
 import { compressImage } from '@/lib/compressImage';
+import { decodeDsrGeneralNotes, encodeDsrGeneralNotes, extractDsrPhotoUrls } from '@/lib/dsrUtils';
 import {
   crossReferenceWithCeoMatrix,
   filterProjectsForUser,
@@ -211,6 +212,38 @@ export default function CivilSiteMaster() {
     }
   }, [user]);
 
+  const SITE_DSR_SELECT = `
+    id, project_id, supervisor_id, submitted_by, report_date, labor_count,
+    total_labor_count, site_photos, photo_urls, general_notes, work_completed_notes,
+    report_status, created_at, project:projects(project_code, project_name)
+  `;
+
+  const mapSiteDsrRow = (row: Record<string, unknown>): DailyReport => {
+    const meta = decodeDsrGeneralNotes(
+      row.general_notes ? String(row.general_notes) : null,
+      Number(row.total_labor_count ?? row.labor_count ?? 0)
+    );
+    const photos = extractDsrPhotoUrls({
+      photo_urls: Array.isArray(row.photo_urls) ? (row.photo_urls as string[]) : null,
+      site_photos: Array.isArray(row.site_photos) ? (row.site_photos as string[]) : null,
+    });
+    return {
+      id: String(row.id || ''),
+      project_id: String(row.project_id || ''),
+      report_date: String(row.report_date || ''),
+      weather_conditions: meta.weather_conditions,
+      labor_count_civil: meta.labor_count_civil,
+      labor_count_carpentry: meta.labor_count_carpentry,
+      labor_count_electrical: meta.labor_count_electrical,
+      machinery_active: meta.machinery_active,
+      work_completed_today: String(row.work_completed_notes || meta.general_remarks || ''),
+      delays_or_impediments: meta.delays_or_impediments || undefined,
+      photos,
+      created_at: String(row.created_at || new Date().toISOString()),
+      project: row.project as DailyReport['project'],
+    };
+  };
+
   async function loadSiteData() {
     setLoading(true);
     const isExec = isExecutiveRole(
@@ -234,12 +267,7 @@ export default function CivilSiteMaster() {
         .catch(() => ({ allDetails: {} })),
       supabase
         .from('daily_site_reports')
-        .select(`
-          id, project_id, report_date, weather_conditions, labor_count_civil,
-          labor_count_carpentry, labor_count_electrical, machinery_active,
-          work_completed_today, delays_or_impediments, photos, created_at,
-          project:projects(project_code, project_name)
-        `)
+        .select(SITE_DSR_SELECT)
         .order('report_date', { ascending: false })
         .limit(51),
       supabase
@@ -252,11 +280,7 @@ export default function CivilSiteMaster() {
         .order('created_at', { ascending: false }),
       supabase
         .from('site_surveys')
-        .select(`
-          id, project_id, survey_type, surveyor_agency, benchmark_datum,
-          file_url, conducted_at, notes,
-          project:projects(project_code, project_name)
-        `)
+        .select('*, project:projects(project_code, project_name)')
         .order('conducted_at', { ascending: false }),
     ]);
 
@@ -294,7 +318,7 @@ export default function CivilSiteMaster() {
     }
 
     if (reportsRes.data) {
-      const fetched = reportsRes.data as unknown as DailyReport[];
+      const fetched = (reportsRes.data as Array<Record<string, unknown>>).map(mapSiteDsrRow);
       const hasMore = fetched.length > 50;
       const pageRows = fetched.slice(0, 50);
       setReportsHasMore(hasMore);
@@ -306,7 +330,21 @@ export default function CivilSiteMaster() {
       setSnags(isExec ? rawSnags : rawSnags.filter((s) => allowedIds.has(s.project_id)));
     }
     if (surveysRes.data) {
-      const rawSurveys = surveysRes.data as unknown as SiteSurvey[];
+      const rawSurveys = (surveysRes.data as Array<Record<string, unknown>>).map((sv) => {
+        const rawNotes = String(sv.notes || '');
+        const typeMatch = rawNotes.match(/^\[([^\]]+)\]/);
+        return {
+          id: String(sv.id || ''),
+          project_id: String(sv.project_id || ''),
+          survey_type: String(sv.survey_type || sv.type || typeMatch?.[1] || 'topographic'),
+          surveyor_agency: String(sv.surveyor_agency || ''),
+          benchmark_datum: sv.benchmark_datum ? String(sv.benchmark_datum) : undefined,
+          file_url: String(sv.file_url || ''),
+          conducted_at: String(sv.conducted_at || sv.created_at || ''),
+          notes: rawNotes || undefined,
+          project: sv.project as SiteSurvey['project'],
+        };
+      });
       setSurveys(isExec ? rawSurveys : rawSurveys.filter((sv) => allowedIds.has(sv.project_id)));
     }
 
@@ -319,17 +357,12 @@ export default function CivilSiteMaster() {
     try {
       const { data } = await supabase
         .from('daily_site_reports')
-        .select(`
-          id, project_id, report_date, weather_conditions, labor_count_civil,
-          labor_count_carpentry, labor_count_electrical, machinery_active,
-          work_completed_today, delays_or_impediments, photos, created_at,
-          project:projects(project_code, project_name)
-        `)
+        .select(SITE_DSR_SELECT)
         .order('report_date', { ascending: false })
         .range(rawReportsOffset, rawReportsOffset + 50);
 
       if (Array.isArray(data)) {
-        const fetched = data as unknown as DailyReport[];
+        const fetched = (data as Array<Record<string, unknown>>).map(mapSiteDsrRow);
         const hasMore = fetched.length > 50;
         const pageRows = fetched.slice(0, 50);
         const isExec = isExecutiveRole(
@@ -377,26 +410,36 @@ export default function CivilSiteMaster() {
         photoUrls.push(pubData.publicUrl);
       }
 
-      const { error: insertErr } = await supabase.from('daily_site_reports').insert({
-        project_id: targetProjId,
-        report_date: dsrForm.report_date,
-        weather_conditions: dsrForm.weather_conditions,
-        labor_count_civil: Number(dsrForm.labor_count_civil),
-        labor_count_carpentry: Number(dsrForm.labor_count_carpentry),
-        labor_count_electrical: Number(dsrForm.labor_count_electrical),
-        machinery_active: dsrForm.machinery_active.trim(),
-        work_completed_today: dsrForm.work_completed_today.trim(),
-        delays_or_impediments: dsrForm.delays_or_impediments.trim() || null,
-        photos: photoUrls.length > 0 ? photoUrls : null,
-        site_engineer_id: user?.id || null,
-      });
-
-      if (insertErr) throw insertErr;
-
       const totalLabor =
         Number(dsrForm.labor_count_civil || 0) +
         Number(dsrForm.labor_count_carpentry || 0) +
         Number(dsrForm.labor_count_electrical || 0);
+
+      const encodedNotes = encodeDsrGeneralNotes({
+        priority: dsrPriority,
+        weather_conditions: dsrForm.weather_conditions,
+        labor_count_civil: Number(dsrForm.labor_count_civil) || 0,
+        labor_count_carpentry: Number(dsrForm.labor_count_carpentry) || 0,
+        labor_count_electrical: Number(dsrForm.labor_count_electrical) || 0,
+        machinery_active: dsrForm.machinery_active.trim() || 'Standard Site Tools',
+        delays_or_impediments: dsrForm.delays_or_impediments.trim(),
+        general_remarks: dsrForm.work_completed_today.trim(),
+      });
+
+      const { error: insertErr } = await supabase.from('daily_site_reports').insert({
+        project_id: targetProjId,
+        supervisor_id: user?.id || null,
+        submitted_by: user?.id || null,
+        report_date: dsrForm.report_date,
+        labor_count: totalLabor,
+        total_labor_count: totalLabor,
+        work_completed_notes: dsrForm.work_completed_today.trim(),
+        general_notes: encodedNotes,
+        photo_urls: photoUrls,
+        site_photos: photoUrls,
+      });
+
+      if (insertErr) throw insertErr;
       await dispatchCeoUpdate({
         projectId: targetProjId,
         senderId: user?.id || null,
@@ -524,14 +567,20 @@ export default function CivilSiteMaster() {
 
       const { data: pubData } = supabase.storage.from('site-logs').getPublicUrl(filePath);
 
+      const combinedNotes = [
+        `[${surveyForm.survey_type}]`,
+        surveyForm.benchmark_datum.trim() ? `Datum: ${surveyForm.benchmark_datum.trim()}` : '',
+        surveyForm.notes.trim(),
+      ]
+        .filter(Boolean)
+        .join(' • ');
+
       const { error: insertErr } = await supabase.from('site_surveys').insert({
         project_id: targetProjId,
-        survey_type: surveyForm.survey_type,
         surveyor_agency: surveyForm.surveyor_agency.trim(),
-        benchmark_datum: surveyForm.benchmark_datum.trim() || null,
         file_url: pubData.publicUrl,
         conducted_at: surveyForm.conducted_at,
-        notes: surveyForm.notes.trim() || null,
+        notes: combinedNotes || null,
         logged_by: user?.id || null,
       });
 
@@ -855,7 +904,7 @@ export default function CivilSiteMaster() {
                               rel="noreferrer"
                               className="relative w-16 h-16 rounded-xl border border-[#A78D78]/30 overflow-hidden hover:opacity-80 transition-opacity block"
                             >
-                              <img src={url} alt="Site evidence" className="w-full h-full object-cover" />
+                              <img src={url} alt="Site evidence" loading="lazy" decoding="async" className="w-full h-full object-cover" />
                             </a>
                           ))}
                         </div>

@@ -4,6 +4,9 @@ import { readCloudJson, writeCloudJson } from '@/lib/cloudStorage';
 import {
   getISTNow,
   formatISTTime,
+  formatDisplayClockTime,
+  normalizeDbAttendanceStatus,
+  toIstIsoTimestamp,
   evaluateShiftClockIn,
   evaluateShiftClockOut,
   evaluateMiddayLogoutGap,
@@ -196,6 +199,8 @@ export async function POST(req: NextRequest) {
 
     const dbExisting = dbExistingRes?.data as any;
     const dbRowId = dbExisting?.id ? String(dbExisting.id) : compositeKey;
+    const dbCheckInDisplay = formatDisplayClockTime(dbExisting?.clock_in) || null;
+    const dbCheckOutDisplay = formatDisplayClockTime(dbExisting?.clock_out) || null;
     const firstSessionIn = firstSessionRes?.data?.login_at
       ? formatISTTime(firstSessionRes.data.login_at, false)
       : null;
@@ -204,8 +209,10 @@ export async function POST(req: NextRequest) {
     if (!existingRec && dbExisting) {
       existingRec = {
         ...dbExisting,
-        check_in: dbExisting.clock_in,
-        check_out: dbExisting.clock_out,
+        check_in: dbCheckInDisplay,
+        clock_in: dbCheckInDisplay,
+        check_out: dbCheckOutDisplay,
+        clock_out: dbCheckOutDisplay,
         has_half_day_gap: String(dbExisting.status || '').toLowerCase() === 'half_day',
       };
     }
@@ -236,7 +243,7 @@ export async function POST(req: NextRequest) {
       const earliestKnownCheckIn = resolveValidTime(
         existingRec?.check_in,
         existingRec?.clock_in,
-        dbExisting?.clock_in,
+        dbCheckInDisplay,
         firstSessionIn
       );
 
@@ -307,9 +314,9 @@ export async function POST(req: NextRequest) {
               id: dbRowId,
               user_id,
               work_date: todayStr,
-              clock_in: preservedClockIn,
+              clock_in: toIstIsoTimestamp(todayStr, preservedClockIn) || nowIso,
               clock_out: null,
-              status: recordStatus,
+              status: normalizeDbAttendanceStatus(recordStatus),
               is_late: isLate,
               system_remarks: systemRemarks,
               last_seen_at: nowIso,
@@ -361,7 +368,7 @@ export async function POST(req: NextRequest) {
         resolveValidTime(
           existingRec?.check_in,
           existingRec?.clock_in,
-          dbExisting?.clock_in,
+          dbCheckInDisplay,
           firstSessionIn
         ) || clockOutTime;
 
@@ -399,13 +406,13 @@ export async function POST(req: NextRequest) {
               id: dbRowId,
               user_id,
               work_date: todayStr,
-              clock_in: preservedIn,
-              clock_out: clockOutTime,
+              clock_in: toIstIsoTimestamp(todayStr, preservedIn) || nowIso,
+              clock_out: toIstIsoTimestamp(todayStr, clockOutTime) || nowIso,
               is_late: Boolean(existingRec?.is_late),
               last_logout_at: nowIso,
               last_seen_at: nowIso,
               logout_reason: event_type,
-              status: finalStatus,
+              status: normalizeDbAttendanceStatus(finalStatus),
               system_remarks: remarks,
               updated_at: nowIso,
             },

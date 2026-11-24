@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { readCloudJson, writeCloudJson } from '@/lib/cloudStorage';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { isExecutiveRole } from '@/lib/projectAccess';
+import { resolveValidProjectsFkId } from '@/lib/projectFk';
 import type {
   HrNoteComment,
   HrProjectNote,
@@ -264,10 +265,11 @@ export async function POST(req: NextRequest) {
       // non-blocking Realtime signal
     }
 
-    // Alert CEO notifications feed if table accepts this projectId
+    // Alert CEO notifications feed if table accepts this projectId (FK-safe)
     try {
+      const validProjectId = await resolveValidProjectsFkId(supabase, projectId);
       await supabase.from('ceo_notifications').insert({
-        project_id: projectId,
+        project_id: validProjectId,
         sender_id: actor?.id || userId || null,
         source_module: 'HR_NOTE',
         title: `HR Note · ${projectName || existingDetails.project_name || 'Commission'}`,

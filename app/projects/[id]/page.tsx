@@ -592,7 +592,7 @@ export default function ProjectAnalyticsScrumPage() {
           const [projRes, pipeRes, extRes] = await Promise.all([
             supabase
               .from('projects')
-              .select('id, project_code, project_name, name, company_name, client_name, status, project_owner, project_manager_id, architect_id, site_lead_id, procurement_lead_id, team')
+              .select('id, project_code, project_name, name, company_name, client_name, status, project_owner, project_manager_id, architect_id, site_lead_id, procurement_lead_id')
               .eq('id', projectId)
               .maybeSingle(),
             supabase

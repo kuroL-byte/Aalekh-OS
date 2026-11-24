@@ -182,11 +182,11 @@ export async function GET(req: NextRequest) {
     const byId = new Map<string, ProjectChatMessage>();
     let tableAvailable = true;
 
-    // Fetch newest N from Supabase table if provisioned (explicit columns only)
+    // Fetch newest N from Supabase table if provisioned (strictly base schema columns; omit optional project_name)
     let chatQuery = supabaseAdmin
       .from('project_chat_messages')
       .select(
-        'id, project_id, project_name, sender_id, sender_name, sender_email, sender_department, message_type, content, bubble_color, attachments, task_payload, created_at'
+        'id, project_id, sender_id, sender_name, sender_email, sender_department, message_type, content, bubble_color, attachments, task_payload, created_at'
       )
       .order('created_at', { ascending: false })
       .limit(limit + 1);
@@ -340,11 +340,27 @@ export async function POST(req: NextRequest) {
     store.messages.push(record);
     await writeFreshFallbackStore(store);
 
-    // 2. Also insert into public.project_chat_messages when table is present in Supabase
+    // 2. Also insert into public.project_chat_messages (omit optional project_name for Postgres compatibility)
+    const dbRecord = {
+      id: record.id,
+      project_id: record.project_id,
+      sender_id: record.sender_id,
+      sender_name: record.sender_name,
+      sender_email: record.sender_email,
+      sender_department: record.sender_department,
+      message_type: record.message_type,
+      content: record.content,
+      bubble_color: record.bubble_color,
+      task_payload: record.task_payload,
+      attachments: record.attachments,
+      created_at: record.created_at,
+    };
     const { data: inserted, error } = await supabaseAdmin
       .from('project_chat_messages')
-      .insert([record])
-      .select()
+      .insert([dbRecord])
+      .select(
+        'id, project_id, sender_id, sender_name, sender_email, sender_department, message_type, content, bubble_color, attachments, task_payload, created_at'
+      )
       .maybeSingle();
 
     if (error) {
@@ -387,7 +403,7 @@ export async function POST(req: NextRequest) {
       const [{ data: projRow }, { data: pipeRow }, { data: allProfiles }] = await Promise.all([
         supabaseAdmin
           .from('projects')
-          .select('id, project_name, name, team, project_owner, project_manager_id, site_lead_id')
+          .select('id, project_name, name, project_owner, project_manager_id, site_lead_id')
           .eq('id', String(projectId))
           .maybeSingle(),
         supabaseAdmin
@@ -411,7 +427,6 @@ export async function POST(req: NextRequest) {
       );
 
       const teamText = [
-        projRow?.team,
         projRow?.project_owner,
         pipeRow?.team,
         pipeRow?.project_owner,

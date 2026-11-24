@@ -1,5 +1,6 @@
 import { SupabaseClient } from '@supabase/supabase-js';
 import { isExecutiveRole } from '@/lib/projectAccess';
+import { resolveValidProjectsFkId } from '@/lib/projectFk';
 
 export interface MentionableProfile {
   id: string;
@@ -389,8 +390,9 @@ export async function dispatchMentionNotifications({
     // 2. Insert into public.ceo_notifications if recipient is an executive
     if (isExecutiveRole(recipient.department, recipient.role_title, recipient.designation)) {
       try {
+        const validProjectId = await resolveValidProjectsFkId(supabaseAdmin, projectId);
         await supabaseAdmin.from('ceo_notifications').insert({
-          project_id: projectId || null,
+          project_id: validProjectId,
           sender_id: senderId || null,
           source_module: 'TASK_MENTION',
           title: `Mention Alert · ${taskTitle}`,
@@ -399,7 +401,7 @@ export async function dispatchMentionNotifications({
           is_read: false,
         });
       } catch {
-        // non-blocking if ceo_notifications requires project_id NOT NULL when no project is attached
+        // non-blocking if ceo_notifications insert differs
       }
     }
 
@@ -513,8 +515,9 @@ export async function dispatchDirectEmployeeNotifications({
     ) {
       ceoDrawerLogged = true;
       try {
+        const validProjectId = await resolveValidProjectsFkId(supabaseAdmin, projectId);
         await supabaseAdmin.from('ceo_notifications').insert({
-          project_id: projectId || null,
+          project_id: validProjectId,
           sender_id: senderId || null,
           source_module: type,
           title,

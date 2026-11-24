@@ -659,6 +659,8 @@ export default function QuickDsrPage() {
                                 <img
                                   src={url}
                                   alt={`Site evidence ${idx + 1}`}
+                                  loading="lazy"
+                                  decoding="async"
                                   className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-150"
                                 />
                                 {showMore && (

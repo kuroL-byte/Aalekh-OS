@@ -215,7 +215,7 @@ export default function EmployeePersonalCalendar({
             .lte('task_date', endOfMonthStr)
             .order('created_at', { ascending: true }),
           fetch('/api/project-details').then((r) => r.json()).catch(() => null),
-          supabase.from('projects').select('id, project_name, name, status, deadline'),
+          supabase.from('projects').select('id, project_name, name, status'),
           supabase
             .from('user_profiles')
             .select('id, full_name, email, department')
@@ -345,7 +345,10 @@ export default function EmployeePersonalCalendar({
     window.addEventListener('archemist_tasks_updated', onTasksUpdated);
     window.addEventListener('archemist_attendance_updated', onAttendanceUpdated);
 
-    const heartbeat = setInterval(() => fetchCalendarData(), 15000);
+    const heartbeat = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      void fetchCalendarData();
+    }, 60_000);
     return () => {
       supabase.removeChannel(channel);
       window.removeEventListener('archemist_tasks_updated', onTasksUpdated);

@@ -18,6 +18,7 @@ export default function PresenceGuardModal() {
   const [countdown, setCountdown] = useState(COUNTDOWN_DURATION_SECONDS);
   const [submitting, setSubmitting] = useState(false);
   const countdownIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const loggedLoginSessionKeysRef = useRef<Set<string>>(new Set());
 
   // CEO login (`jayesh@archemist.com`) always logs login time normally,
   // but is exempt from post-06:30 PM overtime popup & auto-logout restriction.
@@ -38,9 +39,13 @@ export default function PresenceGuardModal() {
     const ist = getISTNow();
     const todayStr = ist.dateStr;
     const sessionKey = `sys_login_logged_${user.id}_${todayStr}`;
-    const alreadyLogged = sessionStorage.getItem(sessionKey);
+    const alreadyLogged =
+      loggedLoginSessionKeysRef.current.has(sessionKey) ||
+      Boolean(sessionStorage.getItem(sessionKey));
 
     if (!alreadyLogged) {
+      loggedLoginSessionKeysRef.current.add(sessionKey);
+      sessionStorage.setItem(sessionKey, 'true');
       const totalMinutes = ist.totalMinutes;
 
       // 09:30 AM = 570 mins, 09:45 AM = 585 mins, 10:15 AM = 615 mins
@@ -87,8 +92,6 @@ export default function PresenceGuardModal() {
           preserve_existing_check_in: true,
         }),
       }).catch((e) => console.warn('Attendance sync notice:', e));
-
-      sessionStorage.setItem(sessionKey, 'true');
     }
   }, [user, supabase]);
 
@@ -146,7 +149,7 @@ export default function PresenceGuardModal() {
         window.location.replace('/login');
       }
     }
-  }, [isExemptCeoLogin, signOut, supabase, user?.id]);
+  }, [isExemptCeoLogin, signOut, supabase, user]);
 
   // Handler: User Confirms Overtime
   const handleConfirmOvertime = async () => {
@@ -217,8 +220,10 @@ export default function PresenceGuardModal() {
         sessionStorage.removeItem('archemist_ot_deadline');
         sessionStorage.removeItem('archemist_ot_current_slot');
       }
-      setIsOpen(false);
-      return;
+      const closeTimer = window.setTimeout(() => {
+        setIsOpen(false);
+      }, 0);
+      return () => window.clearTimeout(closeTimer);
     }
 
     const notifyOvertimeWebAlert = (slotKey: string, remainingSeconds: number) => {

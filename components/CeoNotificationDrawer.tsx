@@ -411,6 +411,8 @@ export default function CeoNotificationDrawer({
                                   <img
                                     src={url}
                                     alt={`Evidence ${idx + 1}`}
+                                    loading="lazy"
+                                    decoding="async"
                                     className="w-full h-full object-cover"
                                   />
                                   {idx === 3 && extra > 0 && (

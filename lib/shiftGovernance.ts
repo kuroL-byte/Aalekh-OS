@@ -29,6 +29,91 @@ export const SHIFT_CONFIG = {
 };
 
 /**
+ * Returns valid zero-padded YYYY-MM-DD start and end dates for a `YYYY-MM` month string
+ * using the actual last day of that month (e.g. Nov -> 30, Feb -> 28/29).
+ */
+export function getMonthDateBounds(monthStr: string): { start: string; end: string } | null {
+  const match = String(monthStr || '').trim().match(/^(\d{4})-(\d{2})$/);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const monthIndex = Number(match[2]) - 1;
+  if (!Number.isFinite(year) || monthIndex < 0 || monthIndex > 11) return null;
+  const lastDay = new Date(year, monthIndex + 1, 0).getDate();
+  const ym = `${match[1]}-${match[2]}`;
+  return {
+    start: `${ym}-01`,
+    end: `${ym}-${String(lastDay).padStart(2, '0')}`,
+  };
+}
+
+/**
+ * Converts a display clock string (`"06:30 PM"`, `"09:46 AM"`, `"18:30"`) or ISO timestamp
+ * combined with `workDate` (`YYYY-MM-DD`) into a valid ISO-8601 UTC string for Postgres `TIMESTAMPTZ`.
+ */
+export function toIstIsoTimestamp(
+  workDate: string,
+  timeOrIso?: string | null
+): string | null {
+  if (!timeOrIso) return null;
+  const raw = String(timeOrIso).trim();
+  if (!raw || raw === '—' || raw === '-' || raw === 'Pending') return null;
+
+  if (/^\d{4}-\d{2}-\d{2}T/.test(raw)) {
+    const parsed = new Date(raw);
+    return isNaN(parsed.getTime()) ? null : parsed.toISOString();
+  }
+
+  const m = raw.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?$/i);
+  if (!m) return null;
+
+  let hours = parseInt(m[1], 10);
+  const minutes = parseInt(m[2], 10);
+  const seconds = parseInt(m[3] || '0', 10);
+  const period = m[4]?.toUpperCase();
+
+  if (period === 'PM' && hours < 12) hours += 12;
+  if (period === 'AM' && hours === 12) hours = 0;
+
+  if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59 || seconds < 0 || seconds > 59) {
+    return null;
+  }
+
+  const cleanDate = /^\d{4}-\d{2}-\d{2}$/.test(workDate) ? workDate : getISTNow().dateStr;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const istIso = `${cleanDate}T${pad(hours)}:${pad(minutes)}:${pad(seconds)}+05:30`;
+  const parsed = new Date(istIso);
+  return isNaN(parsed.getTime()) ? null : parsed.toISOString();
+}
+
+/**
+ * Formats stored DB `clock_in` / `clock_out` (ISO timestamptz or legacy `"09:30 AM"`) into clean IST short display.
+ */
+export function formatDisplayClockTime(val?: string | null): string | undefined {
+  if (!val) return undefined;
+  const trimmed = String(val).trim();
+  if (!trimmed || trimmed === '—' || trimmed === '-') return undefined;
+  if (/^\d{4}-\d{2}-\d{2}T/.test(trimmed)) {
+    return formatISTTime(trimmed, false);
+  }
+  return trimmed;
+}
+
+/**
+ * Normalizes UI/API attendance status strings to the canonical uppercase values
+ * accepted by Postgres `attendance_records_status_check`.
+ */
+export function normalizeDbAttendanceStatus(
+  status?: string | null
+): 'PRESENT' | 'ABSENT' | 'HALF_DAY' | 'LEAVE' | 'LATE' {
+  const s = String(status || 'PRESENT').trim().toUpperCase();
+  if (s === 'LATE') return 'LATE';
+  if (s === 'HALF_DAY' || s === 'HALF DAY') return 'HALF_DAY';
+  if (s === 'LEAVE' || s === 'ON_LEAVE' || s === 'HOLIDAY') return 'LEAVE';
+  if (s === 'ABSENT') return 'ABSENT';
+  return 'PRESENT';
+}
+
+/**
  * Returns the current date and time components in Asia/Kolkata (IST).
  */
 export function getISTNow(): {

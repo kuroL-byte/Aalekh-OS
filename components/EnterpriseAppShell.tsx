@@ -210,7 +210,7 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
       const todayStr = new Intl.DateTimeFormat('en-CA').format(new Date());
       const { data, error } = await supabase
         .from('daily_tasks')
-        .select('id, user_id, task_date, title, priority, is_completed, subtasks, created_at, updated_at')
+        .select('id, user_id, task_date, title, priority, is_completed, created_at')
         .eq('user_id', user.id)
         .eq('task_date', todayStr)
         .order('created_at', { ascending: true });

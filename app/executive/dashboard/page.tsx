@@ -106,13 +106,13 @@ export default function ExecutiveDashboardPage() {
         supabase
           .from('projects')
           .select(
-            'id, project_code, project_name, name, company_name, status, ticket_size, budget, priority, has_unread_ceo_update, last_update_priority, last_updated_at, updated_at, created_at'
+            'id, project_code, project_name, name, company_name, status, budget, priority, has_unread_ceo_update, last_update_priority, last_updated_at, updated_at, created_at'
           )
           .order('created_at', { ascending: false }),
         supabase
           .from('ceo_pipeline_projects')
           .select(
-            'id, sr_no, project_name, company_name, status, ticket_size, priority, has_unread_ceo_update, last_update_priority, last_updated_at, updated_at, created_at'
+            'id, sr_no, project_name, company_name, status, ticket_size, priority, updated_at, created_at'
           )
           .order('created_at', { ascending: false }),
         fetch('/api/ceo-notifications?limit=40', { cache: 'no-store' })
