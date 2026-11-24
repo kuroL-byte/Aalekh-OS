@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
+import { useTheme } from '@/context/ThemeContext';
 import { createClient } from '@/lib/supabaseClient';
 import { studioToast } from '@/lib/toast';
 import EnterpriseHeader from './EnterpriseHeader';
@@ -19,7 +20,11 @@ import { DailyTask } from '@/app/api/tasks/daily/route';
 import { EmployeeLeaveNotification } from './EmployeeNotificationCenter';
 import NotificationPopupTray from './NotificationPopupTray';
 import { extractDelegationInfo } from '@/lib/delegationUtils';
-import { filterProjectsForUser, isExecutiveRole } from '@/lib/projectAccess';
+import {
+  crossReferenceWithCeoMatrix,
+  filterProjectsForUser,
+  isExecutiveRole,
+} from '@/lib/projectAccess';
 import {
   getWebNotificationPermission,
   registerStudioServiceWorker,
@@ -37,6 +42,7 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
   const pathname = usePathname();
   const router = useRouter();
   const { user, loading } = useAuth();
+  const { openSettings } = useTheme();
   const supabase = useMemo(() => createClient(), []);
 
   // Browser Web Notification (Chrome / Edge OS Popups) state
@@ -89,7 +95,7 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
       const [projRes, pipeRes, extRes] = await Promise.all([
         supabase
           .from('projects')
-          .select('id, project_name, name, company_name, client_name, status, project_owner, project_manager_id, site_lead_id, team')
+          .select('id, project_name, name, company_name, client_name, status, project_owner, project_manager_id, site_lead_id')
           .order('created_at', { ascending: false }),
         supabase
           .from('ceo_pipeline_projects')
@@ -104,60 +110,15 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
       const pipeRows = (pipeRes.data || []) as Array<Record<string, unknown>>;
       const projRows = (projRes.data || []) as Array<Record<string, unknown>>;
 
-      const combinedRaw: Array<{
-        id: string;
-        project_name: string;
-        name: string;
-        company_name: string;
-        status: string;
-        project_owner: string;
-        project_manager_id: string | null;
-        site_lead_id: string | null;
-        team: string;
-      }> = [];
-      const seenIds = new Set<string>();
-      const seenNames = new Set<string>();
+      const combinedRaw = crossReferenceWithCeoMatrix(projRows, pipeRows);
 
-      projRows.forEach((p) => {
-        const id = String(p.id || '');
-        const pName = String(p.project_name || p.name || '').trim();
-        if (!id || seenIds.has(id)) return;
-        seenIds.add(id);
-        if (pName) seenNames.add(pName.toLowerCase());
-        combinedRaw.push({
-          id,
-          project_name: pName || 'Studio Project',
-          name: pName || 'Studio Project',
-          company_name: String(p.company_name || p.client_name || ''),
-          status: String(p.status || 'Active'),
-          project_owner: String(p.project_owner || ''),
-          project_manager_id: p.project_manager_id ? String(p.project_manager_id) : null,
-          site_lead_id: p.site_lead_id ? String(p.site_lead_id) : null,
-          team: String(p.team || ''),
-        });
-      });
-
-      pipeRows.forEach((cp) => {
-        const id = String(cp.id || '');
-        const pName = String(cp.project_name || cp.company_name || '').trim();
-        if (!id || seenIds.has(id)) return;
-        if (pName && seenNames.has(pName.toLowerCase())) return;
-        seenIds.add(id);
-        if (pName) seenNames.add(pName.toLowerCase());
-        combinedRaw.push({
-          id,
-          project_name: pName || 'Commission',
-          name: pName || 'Commission',
-          company_name: String(cp.company_name || ''),
-          status: String(cp.status || 'Lead'),
-          project_owner: String(cp.project_owner || ''),
-          project_manager_id: null,
-          site_lead_id: null,
-          team: String(cp.team || ''),
-        });
-      });
-
-      const isExec = isExecutiveRole(user.department, user.role_title, user.designation);
+      const isExec = isExecutiveRole(
+        user.department,
+        user.role_title,
+        user.designation,
+        user.email,
+        user.full_name
+      );
       const allowed = isExec
         ? combinedRaw
         : filterProjectsForUser(combinedRaw, user, pipeRows as never[], extMap);
@@ -167,7 +128,7 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
         name: p.project_name,
         company: p.company_name,
         status: p.status,
-        team: p.team,
+        team: p.team || undefined,
       }));
       setChatProjects(mapped);
       setSelectedChatProjectId((prev) =>
@@ -249,13 +210,13 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
       const todayStr = new Intl.DateTimeFormat('en-CA').format(new Date());
       const { data, error } = await supabase
         .from('daily_tasks')
-        .select('*')
+        .select('id, user_id, task_date, title, priority, is_completed, subtasks, created_at, updated_at')
         .eq('user_id', user.id)
         .eq('task_date', todayStr)
         .order('created_at', { ascending: true });
 
       if (!error && data) {
-        setDailyTasks(data as any);
+        setDailyTasks(data as DailyTask[]);
       } else {
         const res = await fetch(`/api/tasks/daily?userId=${user.id}&date=${todayStr}`);
         const apiData = await res.json();
@@ -266,7 +227,7 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
     } catch (err) {
       console.warn('Failed to fetch daily tasks:', err);
     }
-  }, [user?.id, supabase]);
+  }, [user, supabase]);
 
   // Keep header Tasks count synced when tasks are added/updated in My Schedule or Tasks modal
   useEffect(() => {
@@ -277,105 +238,162 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
     return () => window.removeEventListener('archemist_tasks_updated', onTasksUpdated);
   }, [fetchDailyTasks]);
 
+  const NOTIFICATION_POLL_INTERVAL_MS = 45_000;
+  const lastNotifFetchAtRef = useRef<number>(0);
+  const inFlightNotifFetchRef = useRef<Promise<void> | null>(null);
+
   // Fetch Notifications (Own Leave Updates + Incoming Task Delegations + Studio Calendar Invites + @Mentions)
-  const fetchUserNotifications = useCallback(async () => {
-    if (!user?.id) return;
-    try {
+  // Deduplicated & throttled so unread counts fetch at most once every 45s alongside the single Realtime channel.
+  const fetchUserNotifications = useCallback(
+    async (force = false) => {
+      if (!user?.id) return;
+      if (inFlightNotifFetchRef.current) {
+        return inFlightNotifFetchRef.current;
+      }
+      const now = Date.now();
+      if (!force && lastNotifFetchAtRef.current > 0 && now - lastNotifFetchAtRef.current < NOTIFICATION_POLL_INTERVAL_MS) {
+        return;
+      }
+      lastNotifFetchAtRef.current = now;
+
+      const task = (async () => {
+        try {
       const mentionFilter = user.email
         ? `recipient_user_id.eq.${user.id},recipient_email.ilike.${user.email}`
         : `recipient_user_id.eq.${user.id}`;
 
-      const [ownLeavesRes, delegationsRes, studioNotifsRes, empMentionsDbRes] = await Promise.all([
+      const [ownLeavesRes, delegationsRes, studioNotifsRes, empMentionsApiRes] = await Promise.all([
         supabase
           .from('leave_requests')
           .select('id, leave_type, start_date, end_date, days_count, reason, status, created_at, reviewed_by')
           .eq('user_id', user.id)
           .order('created_at', { ascending: false }),
-        fetch(`/api/hr/delegation?userId=${encodeURIComponent(user.id)}`)
+        fetch(`/api/hr/delegation?userId=${encodeURIComponent(user.id)}`, { cache: 'no-store' })
           .then((r) => r.json())
           .catch(() => ({ success: false, records: [] })),
-        fetch(`/api/notifications?userId=${encodeURIComponent(user.id)}`)
+        fetch(`/api/notifications?userId=${encodeURIComponent(user.id)}`, { cache: 'no-store' })
           .then((r) => r.json())
           .catch(() => ({ success: false, notifications: [] })),
-        supabase
-          .from('employee_notifications')
-          .select('*')
-          .or(mentionFilter)
-          .order('created_at', { ascending: false })
-          .limit(30),
-      ]);
-
-      let empMentionRows: any[] =
-        !empMentionsDbRes.error && Array.isArray(empMentionsDbRes.data)
-          ? empMentionsDbRes.data
-          : [];
-      if (empMentionsDbRes.error) {
-        const fallbackMentions = await fetch(
+        fetch(
           `/api/notifications/mention?userId=${encodeURIComponent(user.id)}${
             user.email ? `&email=${encodeURIComponent(user.email)}` : ''
-          }`
+          }`,
+          { cache: 'no-store' }
         )
           .then((r) => r.json())
-          .catch(() => ({ success: false, notifications: [] }));
-        if (fallbackMentions?.success && Array.isArray(fallbackMentions.notifications)) {
-          empMentionRows = fallbackMentions.notifications;
+          .catch(() => ({ success: false, notifications: [] })),
+      ]);
+
+      let empMentionRows: Record<string, unknown>[] =
+        empMentionsApiRes?.success && Array.isArray(empMentionsApiRes.notifications)
+          ? (empMentionsApiRes.notifications as Record<string, unknown>[])
+          : [];
+      if (!empMentionsApiRes?.success) {
+        const empMentionsDbRes = await supabase
+          .from('employee_notifications')
+          .select(
+            'id, title, message, type, due_date, created_at, sender_name, link_url, email_sent, is_read, recipient_user_id, recipient_email'
+          )
+          .or(mentionFilter)
+          .order('created_at', { ascending: false })
+          .limit(30);
+        if (!empMentionsDbRes.error && Array.isArray(empMentionsDbRes.data)) {
+          empMentionRows = empMentionsDbRes.data as Record<string, unknown>[];
         }
       }
 
-      let readIds: string[] = [];
+      const serverReadIds: string[] = Array.isArray(studioNotifsRes?.readIds)
+        ? studioNotifsRes.readIds
+        : [];
+      const serverDismissedIds: string[] = Array.isArray(studioNotifsRes?.dismissedPopupIds)
+        ? studioNotifsRes.dismissedPopupIds
+        : [];
+
+      let localReadIds: string[] = [];
       try {
         const stored = localStorage.getItem(`archemist_read_leaves_${user.id}`);
         if (stored) {
-          readIds = JSON.parse(stored);
+          const parsed = JSON.parse(stored);
+          if (Array.isArray(parsed)) localReadIds = parsed;
         }
       } catch {
-        readIds = [];
+        localReadIds = [];
+      }
+
+      const readIds = Array.from(new Set([...localReadIds, ...serverReadIds]));
+      if (readIds.length > localReadIds.length) {
+        try {
+          localStorage.setItem(`archemist_read_leaves_${user.id}`, JSON.stringify(readIds));
+        } catch {
+          // ignore storage errors
+        }
+      }
+
+      if (serverDismissedIds.length > 0) {
+        setDismissedPopupIds((prev) => {
+          const merged = Array.from(new Set([...prev, ...serverDismissedIds])).slice(-400);
+          try {
+            localStorage.setItem(`archemist_dismissed_popups_${user.id}`, JSON.stringify(merged));
+          } catch {
+            // ignore storage errors
+          }
+          return merged;
+        });
       }
 
       const delegationNotifs: EmployeeLeaveNotification[] = (
-        delegationsRes?.success && Array.isArray(delegationsRes.records) ? delegationsRes.records : []
-      ).map((rec: any) => {
-        const delStatus = rec.delegation?.delegation_status || 'pending';
+        delegationsRes?.success && Array.isArray(delegationsRes.records)
+          ? (delegationsRes.records as Record<string, unknown>[])
+          : []
+      ).map((rec) => {
+        const recId = String(rec.id || '');
+        const delObj = (rec.delegation || {}) as Record<string, unknown>;
+        const recUser = (rec.user || {}) as Record<string, unknown>;
+        const delStatus = String(delObj.delegation_status || 'pending');
         const isPendingDel = delStatus === 'pending';
-        const delReadKey = `del_${rec.id}`;
+        const delReadKey = `del_${recId}`;
         return {
-          id: rec.id,
-          leave_type: rec.leave_type,
-          start_date: rec.start_date,
-          end_date: rec.end_date,
-          days_count: rec.days_count,
-          reason: rec.clean_reason || rec.reason || '',
-          status: rec.status,
-          created_at: rec.created_at,
+          id: recId,
+          leave_type: String(rec.leave_type || ''),
+          start_date: String(rec.start_date || ''),
+          end_date: String(rec.end_date || ''),
+          days_count: Number(rec.days_count || 0),
+          reason: String(rec.clean_reason || rec.reason || ''),
+          status: String(rec.status || 'pending'),
+          created_at: String(rec.created_at || new Date().toISOString()),
           kind: 'delegation_request' as const,
-          applicantName: rec.user?.full_name || 'Studio Colleague',
-          applicantDepartment: rec.user?.department || 'Studio',
+          applicantName: String(recUser.full_name || 'Studio Colleague'),
+          applicantDepartment: String(recUser.department || 'Studio'),
           delegationStatus: delStatus,
-          delegationNotes: rec.delegation?.delegation_notes || rec.clean_reason || '',
-          isRead: isPendingDel ? false : readIds.includes(delReadKey),
+          delegationNotes: String(delObj.delegation_notes || rec.clean_reason || ''),
+          isRead: isPendingDel ? false : readIds.includes(delReadKey) || readIds.includes(recId),
         };
       });
 
       const calendarInviteNotifs: EmployeeLeaveNotification[] = (
         studioNotifsRes?.success && Array.isArray(studioNotifsRes.notifications)
-          ? studioNotifsRes.notifications
+          ? (studioNotifsRes.notifications as Record<string, unknown>[])
           : []
-      ).map((sn: any) => ({
-        id: sn.id,
-        leave_type: sn.title || 'Studio Schedule Invite',
-        start_date: sn.review_date || String(sn.created_at || '').slice(0, 10),
-        end_date: sn.review_date || String(sn.created_at || '').slice(0, 10),
-        days_count: 1,
-        reason: sn.message || 'You were invited to a scheduled meeting or deadline.',
-        status: sn.type || 'meeting_scheduled',
-        created_at: sn.created_at || new Date().toISOString(),
-        kind: 'calendar_invite' as const,
-        applicantName: sn.actor_name || 'Studio Leadership',
-        actorName: sn.actor_name || 'Studio Leadership',
-        projectName: sn.project_name || 'Studio Calendar',
-        actionUrl: '/calendar',
-        isRead: Boolean(sn.is_read) || readIds.includes(`cal_${sn.id}`),
-      }));
+      ).map((sn) => {
+        const snId = String(sn.id || '');
+        const createdAt = String(sn.created_at || new Date().toISOString());
+        return {
+          id: snId,
+          leave_type: String(sn.title || 'Studio Schedule Invite'),
+          start_date: String(sn.review_date || createdAt.slice(0, 10)),
+          end_date: String(sn.review_date || createdAt.slice(0, 10)),
+          days_count: 1,
+          reason: String(sn.message || 'You were invited to a scheduled meeting or deadline.'),
+          status: String(sn.type || 'meeting_scheduled'),
+          created_at: createdAt,
+          kind: 'calendar_invite' as const,
+          applicantName: String(sn.actor_name || 'Studio Leadership'),
+          actorName: String(sn.actor_name || 'Studio Leadership'),
+          projectName: String(sn.project_name || 'Studio Calendar'),
+          actionUrl: '/calendar',
+          isRead: Boolean(sn.is_read) || readIds.includes(`cal_${snId}`) || readIds.includes(snId),
+        };
+      });
 
       const ownMapped: EmployeeLeaveNotification[] = (!ownLeavesRes.error && ownLeavesRes.data
         ? ownLeavesRes.data
@@ -390,23 +408,26 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
         };
       });
 
-      const mentionNotifs: EmployeeLeaveNotification[] = empMentionRows.map((em: any) => ({
-        id: em.id,
-        leave_type: em.title || 'Task @Mention',
-        start_date:
-          em.due_date || (em.created_at ? String(em.created_at).slice(0, 10) : ''),
-        end_date: em.due_date || '',
-        days_count: 1,
-        reason: em.message || '',
-        status: em.type || 'TASK_MENTION',
-        created_at: em.created_at || new Date().toISOString(),
-        kind: 'task_mention' as const,
-        senderName: em.sender_name || 'Studio Colleague',
-        applicantName: em.sender_name || 'Studio Colleague',
-        actionUrl: em.link_url || '/dashboard',
-        emailSent: Boolean(em.email_sent),
-        isRead: Boolean(em.is_read) || readIds.includes(`mnt_${em.id}`),
-      }));
+      const mentionNotifs: EmployeeLeaveNotification[] = empMentionRows.map((em) => {
+        const emId = String(em.id || '');
+        const createdAt = String(em.created_at || new Date().toISOString());
+        return {
+          id: emId,
+          leave_type: String(em.title || 'Task @Mention'),
+          start_date: String(em.due_date || createdAt.slice(0, 10)),
+          end_date: String(em.due_date || ''),
+          days_count: 1,
+          reason: String(em.message || ''),
+          status: String(em.type || 'TASK_MENTION'),
+          created_at: createdAt,
+          kind: 'task_mention' as const,
+          senderName: String(em.sender_name || 'Studio Colleague'),
+          applicantName: String(em.sender_name || 'Studio Colleague'),
+          actionUrl: String(em.link_url || '/dashboard'),
+          emailSent: Boolean(em.email_sent),
+          isRead: Boolean(em.is_read) || readIds.includes(`mnt_${emId}`) || readIds.includes(emId),
+        };
+      });
 
       const pendingDelegations = delegationNotifs.filter((d) => d.delegationStatus === 'pending');
       const unreadMentions = mentionNotifs.filter((m) => !m.isRead);
@@ -423,10 +444,18 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
         ...readMentions,
         ...readCalInvites,
       ]);
-    } catch (err) {
-      console.error('Failed to load employee leave notifications:', err);
-    }
-  }, [user?.id, user?.email, supabase]);
+        } catch (err) {
+          console.error('Failed to load employee leave notifications:', err);
+        }
+      })();
+
+      inFlightNotifFetchRef.current = task.finally(() => {
+        inFlightNotifFetchRef.current = null;
+      });
+      return inFlightNotifFetchRef.current;
+    },
+    [user, supabase]
+  );
 
   // Approve / Decline Incoming Leave Task Delegation directly from Notifications
   const handleRespondDelegation = useCallback(
@@ -450,24 +479,34 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
             : 'You declined the leave task delegation request.'
         );
 
-        await fetchUserNotifications();
+        await fetchUserNotifications(true);
         if (typeof window !== 'undefined') {
           window.dispatchEvent(
             new CustomEvent('archemist_delegation_updated', { detail: { leaveId, decision } })
           );
         }
-      } catch (err: any) {
-        studioToast.error('Delegation Action Failed', err?.message || 'Could not save decision.');
+      } catch (err: unknown) {
+        studioToast.error(
+          'Delegation Action Failed',
+          err instanceof Error ? err.message : 'Could not save decision.'
+        );
       }
     },
-    [user?.id, fetchUserNotifications]
+    [user, fetchUserNotifications]
   );
 
-  // Initial load and Realtime sync for employee leave updates & incoming delegations
+  // Initial load and single Realtime + 45s safety sync for employee leave updates & incoming delegations
   useEffect(() => {
     if (!user?.id) return;
-    fetchUserNotifications();
-    fetchDailyTasks();
+    const initTimer = window.setTimeout(() => {
+      void fetchUserNotifications(true);
+      void fetchDailyTasks();
+    }, 0);
+
+    const pollInterval = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      void fetchUserNotifications(false);
+    }, NOTIFICATION_POLL_INTERVAL_MS);
 
     const channel = supabase
       .channel(`employee_leaves_shell_${user.id}`)
@@ -480,53 +519,56 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
           filter: `user_id=eq.${user.id}`,
         },
         (payload) => {
-          fetchUserNotifications();
+          void fetchUserNotifications();
 
           if (payload.eventType === 'UPDATE') {
-            const newRecord = payload.new as any;
+            const newRecord = payload.new as Record<string, unknown>;
+            const leaveType = String(newRecord.leave_type || 'Leave');
+            const daysCount = Number(newRecord.days_count || 0);
+            const recordId = String(newRecord.id || '');
             if (newRecord.status === 'approved') {
               studioToast.success(
                 'Leave Approved by CEO!',
-                `Your ${newRecord.leave_type} for ${newRecord.days_count} ${
-                  newRecord.days_count === 1 ? 'day' : 'days'
+                `Your ${leaveType} for ${daysCount} ${
+                  daysCount === 1 ? 'day' : 'days'
                 } was approved by the CEO.`
               );
               void sendWebNotification({
                 title: 'Leave Approved by CEO — Archemist OS',
-                body: `Your ${newRecord.leave_type} (${newRecord.days_count} ${
-                  newRecord.days_count === 1 ? 'day' : 'days'
+                body: `Your ${leaveType} (${daysCount} ${
+                  daysCount === 1 ? 'day' : 'days'
                 }) was approved. Click to view in Studio OS.`,
                 url: '/dashboard',
-                tag: `leave-approved-${newRecord.id}`,
-                dedupeKey: `leave_app_${newRecord.id}`,
+                tag: `leave-approved-${recordId}`,
+                dedupeKey: `leave_app_${recordId}`,
               });
             } else if (newRecord.status === 'hr_verified') {
               studioToast.info(
                 'Leave Verified by HR',
-                `Your ${newRecord.leave_type} for ${newRecord.days_count} ${
-                  newRecord.days_count === 1 ? 'day' : 'days'
+                `Your ${leaveType} for ${daysCount} ${
+                  daysCount === 1 ? 'day' : 'days'
                 } has been verified by HR and escalated to the CEO.`
               );
               void sendWebNotification({
                 title: 'Leave Verified by HR — Archemist OS',
-                body: `Your ${newRecord.leave_type} was verified by HR and forwarded to CEO.`,
+                body: `Your ${leaveType} was verified by HR and forwarded to CEO.`,
                 url: '/dashboard',
-                tag: `leave-hr-${newRecord.id}`,
-                dedupeKey: `leave_hr_${newRecord.id}`,
+                tag: `leave-hr-${recordId}`,
+                dedupeKey: `leave_hr_${recordId}`,
               });
             } else if (newRecord.status === 'rejected') {
               studioToast.error(
                 'Leave Denied',
-                `Your ${newRecord.leave_type} request for ${newRecord.days_count} ${
-                  newRecord.days_count === 1 ? 'day' : 'days'
+                `Your ${leaveType} request for ${daysCount} ${
+                  daysCount === 1 ? 'day' : 'days'
                 } was denied.`
               );
               void sendWebNotification({
                 title: 'Leave Update — Archemist OS',
-                body: `Your ${newRecord.leave_type} request was denied. Click to open Studio OS.`,
+                body: `Your ${leaveType} request was denied. Click to open Studio OS.`,
                 url: '/dashboard',
-                tag: `leave-rej-${newRecord.id}`,
-                dedupeKey: `leave_rej_${newRecord.id}`,
+                tag: `leave-rej-${recordId}`,
+                dedupeKey: `leave_rej_${recordId}`,
               });
             }
           }
@@ -540,22 +582,23 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
           table: 'leave_requests',
         },
         (payload) => {
-          const row = (payload.new || payload.old) as any;
+          const row = (payload.new || payload.old) as Record<string, unknown> | null;
           if (!row || row.user_id === user.id) return;
           const del = extractDelegationInfo(row);
           if (del.delegated_to_id === user.id) {
-            if (payload.eventType === 'INSERT' && row.id) {
-              setDismissedPopupIds((prev) => prev.filter((id) => id !== row.id));
+            const rowId = String(row.id || '');
+            if (payload.eventType === 'INSERT' && rowId) {
+              setDismissedPopupIds((prev) => prev.filter((id) => id !== rowId));
               void sendWebNotification({
                 title: 'New Task Delegation Request — Archemist OS',
-                body: `A colleague delegated tasks (${row.leave_type || 'Leave Cover'}) to you. Click to open Studio OS.`,
+                body: `A colleague delegated tasks (${String(row.leave_type || 'Leave Cover')}) to you. Click to open Studio OS.`,
                 url: '/dashboard',
-                tag: `delegation-${row.id}`,
+                tag: `delegation-${rowId}`,
                 requireInteraction: true,
-                dedupeKey: `del_req_${row.id}`,
+                dedupeKey: `del_req_${rowId}`,
               });
             }
-            fetchUserNotifications();
+            void fetchUserNotifications();
           }
         }
       )
@@ -567,42 +610,46 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
           table: 'employee_notifications',
         },
         (payload) => {
-          const rec = payload.new as any;
+          const rec = payload.new as Record<string, unknown> | null;
           if (!rec) return;
           const matchesUser =
             rec.recipient_user_id === user.id ||
             (user.email &&
               String(rec.recipient_email || '').toLowerCase() === user.email.toLowerCase());
           if (matchesUser) {
-            if (rec.id) {
-              setDismissedPopupIds((prev) => prev.filter((id) => id !== rec.id));
+            const recId = String(rec.id || '');
+            if (recId) {
+              setDismissedPopupIds((prev) => prev.filter((id) => id !== recId));
             }
             void sendWebNotification({
-              title: rec.title || 'New Alert in Archemist OS',
-              body:
+              title: String(rec.title || 'New Alert in Archemist OS'),
+              body: String(
                 rec.message ||
-                'You were mentioned or assigned a task. Click to open Archemist Studio OS.',
-              url: rec.link_url || '/dashboard',
-              tag: `emp-notif-${rec.id || Date.now()}`,
+                  'You were mentioned or assigned a task. Click to open Archemist Studio OS.'
+              ),
+              url: String(rec.link_url || '/dashboard'),
+              tag: `emp-notif-${recId || Date.now()}`,
               requireInteraction: rec.type === 'TASK_ASSIGNED',
-              dedupeKey: rec.id ? `emp_${rec.id}` : undefined,
+              dedupeKey: recId ? `emp_${recId}` : undefined,
             });
-            fetchUserNotifications();
+            void fetchUserNotifications();
           }
         }
       )
       .subscribe();
 
     const handleDelegationEvent = () => {
-      fetchUserNotifications();
+      void fetchUserNotifications(true);
     };
     window.addEventListener('archemist_delegation_updated', handleDelegationEvent);
 
     return () => {
+      window.clearTimeout(initTimer);
+      window.clearInterval(pollInterval);
       supabase.removeChannel(channel);
       window.removeEventListener('archemist_delegation_updated', handleDelegationEvent);
     };
-  }, [user?.id, fetchUserNotifications, fetchDailyTasks, supabase]);
+  }, [user, fetchUserNotifications, fetchDailyTasks, supabase]);
 
   const persistDismissedPopupIds = useCallback(
     (updater: string[] | ((prev: string[]) => string[])) => {
@@ -618,6 +665,24 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
         }
         return unique;
       });
+    },
+    [user]
+  );
+
+  const syncReadStateToServer = useCallback(
+    (payload: {
+      notificationId?: string;
+      markAll?: boolean;
+      readKeys?: string[];
+      dismissedPopupIds?: string[];
+    }) => {
+      if (!user?.id) return;
+      fetch('/api/notifications', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: user.id, ...payload }),
+        keepalive: true,
+      }).catch(() => {});
     },
     [user]
   );
@@ -647,15 +712,16 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
 
     persistDismissedPopupIds((prev) => [...prev, ...newDismissIds]);
 
-    fetch('/api/notifications', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId: user.id, markAll: true }),
-    }).catch(() => {});
+    syncReadStateToServer({
+      markAll: true,
+      readKeys: newReadKeys,
+      dismissedPopupIds: newDismissIds,
+    });
     fetch('/api/notifications/mention', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ userId: user.id, email: user.email, markAll: true }),
+      keepalive: true,
     }).catch(() => {});
 
     setNotifications((prev) =>
@@ -665,7 +731,7 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
           : { ...n, isRead: true }
       )
     );
-  }, [notifications, persistDismissedPopupIds, user]);
+  }, [notifications, persistDismissedPopupIds, syncReadStateToServer, user]);
 
   const handleOpenLeaveModal = (tab: 'apply' | 'history' | 'delegated' = 'history') => {
     setLeaveModalTab(tab);
@@ -676,28 +742,37 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
     (notifId: string) => {
       if (!user?.id) return;
       const rawId = notifId.replace(/^(mnt_|cal_|del_)/, '');
+      const keysToPersist = Array.from(new Set([notifId, rawId]));
       try {
         const stored = localStorage.getItem(`archemist_read_leaves_${user.id}`);
         const readIds: string[] = stored ? JSON.parse(stored) : [];
-        const nextIds = Array.from(new Set([...readIds, notifId, rawId]));
+        const nextIds = Array.from(new Set([...readIds, ...keysToPersist]));
         localStorage.setItem(`archemist_read_leaves_${user.id}`, JSON.stringify(nextIds));
       } catch {
         // ignore storage errors
       }
       persistDismissedPopupIds((prev) => (prev.includes(rawId) ? prev : [...prev, rawId]));
+      syncReadStateToServer({
+        readKeys: keysToPersist,
+        dismissedPopupIds: [rawId],
+      });
       setNotifications((prev) =>
         prev.map((n) => (n.id === rawId || n.id === notifId ? { ...n, isRead: true } : n))
       );
     },
-    [persistDismissedPopupIds, user]
+    [persistDismissedPopupIds, syncReadStateToServer, user]
   );
 
   const handleDismissPopup = useCallback(
     (id: string) => {
       persistDismissedPopupIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
       const target = notifications.find((n) => n.id === id);
-      if (!target) return;
+      if (!target) {
+        syncReadStateToServer({ dismissedPopupIds: [id] });
+        return;
+      }
       if (target.kind === 'delegation_request' && (target.delegationStatus || 'pending') === 'pending') {
+        syncReadStateToServer({ dismissedPopupIds: [id] });
         return;
       }
       if (target.kind === 'task_mention') {
@@ -706,21 +781,16 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ notificationId: target.id }),
+          keepalive: true,
         }).catch(() => {});
       } else if (target.kind === 'calendar_invite') {
         handleMarkOneAsRead(`cal_${target.id}`);
-        if (user?.id) {
-          fetch('/api/notifications', {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ userId: user.id, notificationId: target.id }),
-          }).catch(() => {});
-        }
+        syncReadStateToServer({ notificationId: target.id });
       } else {
         handleMarkOneAsRead(target.id);
       }
     },
-    [handleMarkOneAsRead, notifications, persistDismissedPopupIds, user]
+    [handleMarkOneAsRead, notifications, persistDismissedPopupIds, syncReadStateToServer]
   );
 
   const handleDismissAllPopups = useCallback(() => {
@@ -733,15 +803,11 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
       persistDismissedPopupIds((prev) => (prev.includes(notif.id) ? prev : [...prev, notif.id]));
       if (notif.kind === 'task_mention') {
         handleMarkOneAsRead(`mnt_${notif.id}`);
-        supabase
-          .from('employee_notifications')
-          .update({ is_read: true })
-          .eq('id', notif.id)
-          .then(() => {});
         fetch('/api/notifications/mention', {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ notificationId: notif.id }),
+          keepalive: true,
         }).catch(() => {});
         setNotifications((prev) =>
           prev.map((n) => (n.id === notif.id ? { ...n, isRead: true } : n))
@@ -749,25 +815,20 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
         router.push(notif.actionUrl || '/dashboard');
       } else if (notif.kind === 'calendar_invite') {
         handleMarkOneAsRead(`cal_${notif.id}`);
-        if (user?.id) {
-          fetch('/api/notifications', {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ userId: user.id, notificationId: notif.id }),
-          }).catch(() => {});
-        }
+        syncReadStateToServer({ notificationId: notif.id });
         setNotifications((prev) =>
           prev.map((n) => (n.id === notif.id ? { ...n, isRead: true } : n))
         );
         router.push(notif.actionUrl || '/calendar');
       } else if (notif.kind === 'delegation_request') {
+        handleMarkOneAsRead(`del_${notif.id}`);
         handleOpenLeaveModal('delegated');
       } else {
         handleMarkOneAsRead(notif.id);
         handleOpenLeaveModal('history');
       }
     },
-    [handleMarkOneAsRead, persistDismissedPopupIds, router, supabase, user]
+    [handleMarkOneAsRead, persistDismissedPopupIds, router, syncReadStateToServer]
   );
 
   // If on /login or not authenticated, render without enterprise shell
@@ -899,6 +960,7 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
         onClose={() => setIsCommandPaletteOpen(false)}
         onOpenLeaveModal={() => handleOpenLeaveModal('apply')}
         onOpenDailyTasks={() => setIsDailyTasksOpen(true)}
+        onOpenThemeSettings={() => openSettings()}
         onOpenSecuritySettings={() => setIsSecurityModalOpen(true)}
       />
 

@@ -8,6 +8,14 @@ export const dynamic = 'force-dynamic';
 
 export type DailyTaskStatus = 'pending' | 'wip' | 'completed';
 
+export interface DailySubtask {
+  id: string;
+  title: string;
+  is_completed: boolean;
+  created_at: string;
+  completed_at?: string | null;
+}
+
 export interface DailyTask {
   id: string;
   user_id: string;
@@ -21,6 +29,7 @@ export interface DailyTask {
   carried_from_date?: string | null;
   completed_at?: string | null;
   created_at?: string;
+  subtasks?: DailySubtask[];
   // Compatibility aliases
   task_text?: string;
   date_assigned?: string;
@@ -33,6 +42,50 @@ interface DailyTaskMetaRecord {
   start_date?: string | null;
   due_date?: string | null;
   carried_from_date?: string | null;
+  subtasks?: DailySubtask[];
+}
+
+function normalizeSubtasksInput(raw: unknown): DailySubtask[] {
+  if (!Array.isArray(raw)) return [];
+  const nowIso = new Date().toISOString();
+  const out: DailySubtask[] = [];
+  raw.forEach((item, idx) => {
+    if (typeof item === 'string') {
+      const t = item.trim();
+      if (t) {
+        out.push({
+          id: `sub-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+          title: t,
+          is_completed: false,
+          created_at: nowIso,
+          completed_at: null,
+        });
+      }
+      return;
+    }
+    if (item && typeof item === 'object') {
+      const obj = item as Record<string, unknown>;
+      const t = String(obj.title || obj.task_text || '').trim();
+      if (t) {
+        const done = Boolean(obj.is_completed);
+        out.push({
+          id:
+            typeof obj.id === 'string' && obj.id
+              ? obj.id
+              : `sub-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+          title: t,
+          is_completed: done,
+          created_at: typeof obj.created_at === 'string' ? obj.created_at : nowIso,
+          completed_at: done
+            ? typeof obj.completed_at === 'string'
+              ? obj.completed_at
+              : nowIso
+            : null,
+        });
+      }
+    }
+  });
+  return out;
 }
 
 const META_FILE = 'daily_tasks_meta.json';
@@ -146,6 +199,7 @@ function hydrateTask(row: Record<string, unknown>, metaMap: Record<string, Daily
     carried_from_date: (meta.carried_from_date ?? (row.carried_from_date as string | null) ?? null),
     completed_at: (row.completed_at as string | null) ?? null,
     created_at: (row.created_at as string | undefined),
+    subtasks: Array.isArray(meta.subtasks) ? meta.subtasks : [],
     task_text: String(row.title || row.task_text || ''),
     date_assigned: String(row.task_date || row.date_assigned || ''),
   };
@@ -302,6 +356,7 @@ export async function POST(req: NextRequest) {
             start_date: src.start_date || src.task_date,
             due_date: src.due_date || null,
             carried_from_date: src.task_date,
+            subtasks: Array.isArray(src.subtasks) ? src.subtasks.filter((s) => !s.is_completed) : [],
           };
           createdTasks.push(hydrateTask(inserted as Record<string, unknown>, metaMap));
         }
@@ -329,6 +384,7 @@ export async function POST(req: NextRequest) {
       due_date,
       status = 'pending',
       carried_from_date,
+      subtasks,
       senderId,
       senderName,
       senderEmail,
@@ -369,6 +425,7 @@ export async function POST(req: NextRequest) {
       start_date: start_date || targetDate,
       due_date: due_date || null,
       carried_from_date: carried_from_date || null,
+      subtasks: normalizeSubtasksInput(subtasks),
     };
     await writeTaskMetaMap(metaMap);
 
@@ -423,9 +480,14 @@ export async function PATCH(req: NextRequest) {
       status,
       title,
       task_text,
+      priority,
       start_date,
       due_date,
       task_date,
+      subtasks,
+      subtaskAction,
+      subtaskId,
+      subtaskTitle,
     } = body;
 
     if (!taskId) {
@@ -449,6 +511,10 @@ export async function PATCH(req: NextRequest) {
 
     if (title || task_text) {
       updates.title = String(title || task_text).trim();
+    }
+
+    if (priority) {
+      updates.priority = formatPriority(String(priority));
     }
 
     if (task_date) {
@@ -489,6 +555,38 @@ export async function PATCH(req: NextRequest) {
 
     if (start_date !== undefined) nextMeta.start_date = start_date;
     if (due_date !== undefined) nextMeta.due_date = due_date;
+
+    const existingSubtasks = Array.isArray(prevMeta.subtasks) ? [...prevMeta.subtasks] : [];
+    if (Array.isArray(subtasks)) {
+      nextMeta.subtasks = normalizeSubtasksInput(subtasks);
+    } else if (subtaskAction === 'add' && String(subtaskTitle || '').trim()) {
+      nextMeta.subtasks = [
+        ...existingSubtasks,
+        {
+          id: `sub-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          title: String(subtaskTitle).trim(),
+          is_completed: false,
+          created_at: new Date().toISOString(),
+          completed_at: null,
+        },
+      ];
+    } else if (subtaskAction === 'toggle' && subtaskId) {
+      nextMeta.subtasks = existingSubtasks.map((s) =>
+        s.id === subtaskId
+          ? {
+              ...s,
+              is_completed: !s.is_completed,
+              completed_at: !s.is_completed ? new Date().toISOString() : null,
+            }
+          : s
+      );
+    } else if (subtaskAction === 'edit' && subtaskId && String(subtaskTitle || '').trim()) {
+      nextMeta.subtasks = existingSubtasks.map((s) =>
+        s.id === subtaskId ? { ...s, title: String(subtaskTitle).trim() } : s
+      );
+    } else if (subtaskAction === 'delete' && subtaskId) {
+      nextMeta.subtasks = existingSubtasks.filter((s) => s.id !== subtaskId);
+    }
 
     metaMap[String(taskId)] = nextMeta;
     await writeTaskMetaMap(metaMap);

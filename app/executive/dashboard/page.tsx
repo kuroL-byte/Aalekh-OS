@@ -73,11 +73,19 @@ export default function ExecutiveDashboardPage() {
   const { user, loading: authLoading } = useAuth();
   const supabase = useMemo(() => createClient(), []);
 
-  const isExec = isExecutiveRole(user?.department, user?.role_title, user?.designation);
+  const isExec = isExecutiveRole(
+    user?.department,
+    user?.role_title,
+    user?.designation,
+    user?.email,
+    user?.full_name
+  );
 
   const [projects, setProjects] = useState<ExecutiveProjectRow[]>([]);
   const [notifications, setNotifications] = useState<CeoNotificationRecord[]>([]);
   const [chatMessages, setChatMessages] = useState<ProjectChatMessage[]>([]);
+  const [chatHasMore, setChatHasMore] = useState<boolean>(false);
+  const [loadingOlderChat, setLoadingOlderChat] = useState<boolean>(false);
   const [selectedFeedProjectId, setSelectedFeedProjectId] = useState<string>('ALL');
   const [activeReplyProjectId, setActiveReplyProjectId] = useState<string>('');
   const [pendingLeavesCount, setPendingLeavesCount] = useState<number>(0);
@@ -95,8 +103,18 @@ export default function ExecutiveDashboardPage() {
     if (withSpinner) setLoading(true);
     try {
       const [projRes, pipeRes, notifRes, leavesRes, chatRes] = await Promise.all([
-        supabase.from('projects').select('*').order('created_at', { ascending: false }),
-        supabase.from('ceo_pipeline_projects').select('*').order('created_at', { ascending: false }),
+        supabase
+          .from('projects')
+          .select(
+            'id, project_code, project_name, name, company_name, status, ticket_size, budget, priority, has_unread_ceo_update, last_update_priority, last_updated_at, updated_at, created_at'
+          )
+          .order('created_at', { ascending: false }),
+        supabase
+          .from('ceo_pipeline_projects')
+          .select(
+            'id, sr_no, project_name, company_name, status, ticket_size, priority, has_unread_ceo_update, last_update_priority, last_updated_at, updated_at, created_at'
+          )
+          .order('created_at', { ascending: false }),
         fetch('/api/ceo-notifications?limit=40', { cache: 'no-store' })
           .then((r) => r.json())
           .catch(() => null),
@@ -104,7 +122,7 @@ export default function ExecutiveDashboardPage() {
           .from('leave_requests')
           .select('id', { count: 'exact', head: true })
           .in('status', ['pending', 'hr_verified']),
-        fetch('/api/project-chat?limit=60', { cache: 'no-store' })
+        fetch('/api/project-chat?limit=50', { cache: 'no-store' })
           .then((r) => r.json())
           .catch(() => null),
       ]);
@@ -146,6 +164,7 @@ export default function ExecutiveDashboardPage() {
 
       if (chatRes?.success && Array.isArray(chatRes.messages)) {
         setChatMessages(chatRes.messages);
+        setChatHasMore(Boolean(chatRes.hasMore));
       }
 
       if (notifRes?.success && Array.isArray(notifRes.notifications)) {
@@ -174,11 +193,12 @@ export default function ExecutiveDashboardPage() {
         void fetchCockpitData(false);
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'project_chat_messages' }, () => {
-        fetch('/api/project-chat?limit=60', { cache: 'no-store' })
+        fetch('/api/project-chat?limit=50', { cache: 'no-store' })
           .then((r) => r.json())
           .then((j) => {
             if (j?.success && Array.isArray(j.messages)) {
               setChatMessages(j.messages);
+              setChatHasMore(Boolean(j.hasMore));
             }
           })
           .catch(() => {});
@@ -186,11 +206,12 @@ export default function ExecutiveDashboardPage() {
       .subscribe();
 
     const onLocalChatUpdate = () => {
-      fetch('/api/project-chat?limit=60', { cache: 'no-store' })
+      fetch('/api/project-chat?limit=50', { cache: 'no-store' })
         .then((r) => r.json())
         .then((j) => {
           if (j?.success && Array.isArray(j.messages)) {
             setChatMessages(j.messages);
+            setChatHasMore(Boolean(j.hasMore));
           }
         })
         .catch(() => {});
@@ -784,6 +805,39 @@ export default function ExecutiveDashboardPage() {
                   </button>
                 );
               })
+            )}
+            {chatHasMore && (
+              <div className="pt-1 flex justify-center">
+                <button
+                  type="button"
+                  disabled={loadingOlderChat}
+                  onClick={async () => {
+                    const oldest = chatMessages[chatMessages.length - 1]?.created_at;
+                    if (!oldest || loadingOlderChat) return;
+                    setLoadingOlderChat(true);
+                    try {
+                      const res = await fetch(
+                        `/api/project-chat?limit=50&before=${encodeURIComponent(oldest)}`,
+                        { cache: 'no-store' }
+                      );
+                      const j = await res.json().catch(() => null);
+                      if (j?.success && Array.isArray(j.messages)) {
+                        const older = j.messages as ProjectChatMessage[];
+                        setChatMessages((prev) => {
+                          const seen = new Set(prev.map((m) => m.id));
+                          return [...prev, ...older.filter((m) => !seen.has(m.id))];
+                        });
+                        setChatHasMore(Boolean(j.hasMore));
+                      }
+                    } finally {
+                      setLoadingOlderChat(false);
+                    }
+                  }}
+                  className="px-3.5 py-1.5 rounded-xl text-[11px] font-mono font-bold border border-[#053229]/20 dark:border-sky-400/30 bg-white/75 dark:bg-white/10 text-[#053229] dark:text-sky-300 hover:bg-white dark:hover:bg-white/15 cursor-pointer disabled:opacity-50"
+                >
+                  {loadingOlderChat ? 'Loading older...' : 'Load older'}
+                </button>
+              </div>
             )}
           </div>
 

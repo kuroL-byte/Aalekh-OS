@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation';
 import { useAuth, getDepartmentHome } from '@/context/AuthContext';
 import { createClient } from '@/lib/supabaseClient';
 import { studioToast } from '@/lib/toast';
+import { isExecutiveRole, canAccessItCommandDashboard } from '@/lib/projectAccess';
 import ApplyLeaveModal from '@/components/ApplyLeaveModal';
 import DailyTasksModal from '@/components/DailyTasksModal';
 import ThemeSettingsModal from '@/components/ThemeSettingsModal';
@@ -32,10 +33,10 @@ import {
   Palette,
   ShieldCheck,
   ChevronDown,
-  User,
   Wallet,
   Landmark,
   Lock,
+  Terminal,
 } from 'lucide-react';
 
 interface NavItem {
@@ -47,6 +48,7 @@ interface NavItem {
 
 const ALL_NAV_ITEMS: NavItem[] = [
   { name: 'Executive Cockpit', href: '/dashboard', icon: LayoutDashboard, deptKey: 'ceo' },
+  { name: 'IT Hub', href: '/it', icon: Terminal, deptKey: 'it' },
   { name: 'Architecture', href: '/architecture', icon: Compass, deptKey: 'architecture' },
   { name: 'Civil & Site', href: '/site', icon: HardHat, deptKey: 'site_engineering' },
   { name: 'Procurement', href: '/procurement', icon: Truck, deptKey: 'procurement' },
@@ -105,13 +107,13 @@ export default function StudioNav() {
       const todayStr = new Intl.DateTimeFormat('en-CA').format(new Date());
       const { data, error } = await supabase
         .from('daily_tasks')
-        .select('*')
+        .select('id, user_id, task_date, title, priority, is_completed, subtasks, created_at, updated_at')
         .eq('user_id', user.id)
         .eq('task_date', todayStr)
         .order('created_at', { ascending: true });
 
       if (!error && data) {
-        setDailyTasks(data as any);
+        setDailyTasks(data as DailyTask[]);
       } else {
         const res = await fetch(`/api/tasks/daily?userId=${user.id}&date=${todayStr}`);
         const apiData = await res.json();
@@ -122,7 +124,7 @@ export default function StudioNav() {
     } catch (err) {
       console.warn('Failed to fetch daily tasks:', err);
     }
-  }, [user?.id, supabase]);
+  }, [user, supabase]);
 
   // Employee Notification State
   const [notifications, setNotifications] = useState<EmployeeLeaveNotification[]>([]);
@@ -131,11 +133,18 @@ export default function StudioNav() {
   const fetchUserNotifications = useCallback(async () => {
     if (!user?.id) return;
     try {
-      const { data, error } = await supabase
-        .from('leave_requests')
-        .select('id, leave_type, start_date, end_date, days_count, reason, status, created_at, reviewed_by')
-        .eq('user_id', user.id)
-        .order('created_at', { ascending: false });
+      const [leavesRes, studioNotifsRes] = await Promise.all([
+        supabase
+          .from('leave_requests')
+          .select('id, leave_type, start_date, end_date, days_count, reason, status, created_at, reviewed_by')
+          .eq('user_id', user.id)
+          .order('created_at', { ascending: false }),
+        fetch(`/api/notifications?userId=${encodeURIComponent(user.id)}`, { cache: 'no-store' })
+          .then((r) => r.json())
+          .catch(() => ({ success: false, readIds: [] })),
+      ]);
+
+      const { data, error } = leavesRes;
 
       if (error) {
         console.error('Error fetching employee leave notifications:', error);
@@ -143,15 +152,20 @@ export default function StudioNav() {
       }
 
       if (data) {
-        let readIds: string[] = [];
+        const serverReadIds: string[] = Array.isArray(studioNotifsRes?.readIds)
+          ? studioNotifsRes.readIds
+          : [];
+        let localReadIds: string[] = [];
         try {
           const stored = localStorage.getItem(`archemist_read_leaves_${user.id}`);
           if (stored) {
-            readIds = JSON.parse(stored);
+            const parsed = JSON.parse(stored);
+            if (Array.isArray(parsed)) localReadIds = parsed;
           }
         } catch {
-          readIds = [];
+          localReadIds = [];
         }
+        const readIds = Array.from(new Set([...localReadIds, ...serverReadIds]));
 
         const mapped: EmployeeLeaveNotification[] = data.map((item) => {
           // If pending, it's not an unread decision yet; if approved/rejected, it's unread unless in readIds
@@ -168,13 +182,15 @@ export default function StudioNav() {
     } catch (err) {
       console.error('Failed to load employee leave notifications:', err);
     }
-  }, [user?.id, supabase]);
+  }, [user, supabase]);
 
   // Initial load and Realtime sync for employee leave updates
   useEffect(() => {
     if (!user?.id) return;
-    fetchUserNotifications();
-    fetchDailyTasks();
+    const initTimer = window.setTimeout(() => {
+      void fetchUserNotifications();
+      void fetchDailyTasks();
+    }, 0);
 
     const channel = supabase
       .channel(`employee_leaves_nav_${user.id}`)
@@ -187,29 +203,31 @@ export default function StudioNav() {
           filter: `user_id=eq.${user.id}`,
         },
         (payload) => {
-          fetchUserNotifications();
+          void fetchUserNotifications();
 
           if (payload.eventType === 'UPDATE') {
-            const newRecord = payload.new as any;
+            const newRecord = payload.new as Record<string, unknown>;
+            const leaveType = String(newRecord.leave_type || 'Leave');
+            const daysCount = Number(newRecord.days_count || 0);
             if (newRecord.status === 'approved') {
               studioToast.success(
                 'Leave Approved by CEO!',
-                `Your ${newRecord.leave_type} for ${newRecord.days_count} ${
-                  newRecord.days_count === 1 ? 'day' : 'days'
+                `Your ${leaveType} for ${daysCount} ${
+                  daysCount === 1 ? 'day' : 'days'
                 } was approved by the CEO. Quota recorded in your ledger.`
               );
             } else if (newRecord.status === 'hr_verified') {
               studioToast.info(
                 'Leave Verified by HR',
-                `Your ${newRecord.leave_type} for ${newRecord.days_count} ${
-                  newRecord.days_count === 1 ? 'day' : 'days'
+                `Your ${leaveType} for ${daysCount} ${
+                  daysCount === 1 ? 'day' : 'days'
                 } has been verified by HR and escalated to the CEO for final approval.`
               );
             } else if (newRecord.status === 'rejected') {
               studioToast.error(
                 'Leave Denied',
-                `Your ${newRecord.leave_type} request for ${newRecord.days_count} ${
-                  newRecord.days_count === 1 ? 'day' : 'days'
+                `Your ${leaveType} request for ${daysCount} ${
+                  daysCount === 1 ? 'day' : 'days'
                 } was denied.`
               );
             }
@@ -219,18 +237,39 @@ export default function StudioNav() {
       .subscribe();
 
     return () => {
+      window.clearTimeout(initTimer);
       supabase.removeChannel(channel);
     };
-  }, [user?.id, fetchUserNotifications, supabase]);
+  }, [user, fetchUserNotifications, fetchDailyTasks, supabase]);
 
   const handleMarkAllAsRead = () => {
     if (!user?.id) return;
     const allIds = notifications.map((n) => n.id);
     try {
-      localStorage.setItem(`archemist_read_leaves_${user.id}`, JSON.stringify(allIds));
+      const stored = localStorage.getItem(`archemist_read_leaves_${user.id}`);
+      const existing: string[] = stored ? JSON.parse(stored) : [];
+      const merged = Array.from(new Set([...existing, ...allIds]));
+      localStorage.setItem(`archemist_read_leaves_${user.id}`, JSON.stringify(merged));
     } catch {
       // fallback
     }
+    fetch('/api/notifications', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        userId: user.id,
+        markAll: true,
+        readKeys: allIds,
+        dismissedPopupIds: allIds,
+      }),
+      keepalive: true,
+    }).catch(() => {});
+    fetch('/api/notifications/mention', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId: user.id, email: user.email, markAll: true }),
+      keepalive: true,
+    }).catch(() => {});
     setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
   };
 
@@ -244,16 +283,17 @@ export default function StudioNav() {
     setIsLeaveModalOpen(true);
   };
 
-  // SUPPRESS top navbar completely on /dashboard (CEO Cockpit has its own dynamic left dropdown)
-  if (loading || !user || pathname === '/login' || pathname === '/dashboard') {
+  // SUPPRESS top navbar completely on /dashboard and /it (Executive / IT Command Matrix have their own studio header)
+  if (loading || !user || pathname === '/login' || pathname === '/dashboard' || pathname === '/it') {
     return null;
   }
 
   const userDept = (user.department || '').toLowerCase().trim();
   const isSuperAdmin = userDept === 'super_admin';
-  const isCEO = userDept === 'ceo' || isSuperAdmin;
+  const isCEO = isExecutiveRole(user.department, user.role_title, user.designation, user.email, user.full_name);
 
   const visibleNavItems = ALL_NAV_ITEMS.filter((item) => {
+    if (item.deptKey === 'it') return canAccessItCommandDashboard(user);
     if (isSuperAdmin || isCEO) return true;
     if (item.deptKey === userDept) return true;
     if (userDept === 'hr' && item.deptKey === 'admin') return true;

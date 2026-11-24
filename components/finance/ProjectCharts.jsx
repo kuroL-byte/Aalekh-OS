@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState, useEffect } from 'react';
+import { useMemo, useState, useSyncExternalStore } from 'react';
 import {
   ResponsiveContainer,
   ComposedChart,
@@ -49,14 +49,20 @@ function GlassChartTooltip({ active, payload, label }) {
   );
 }
 
+const emptySubscribe = () => () => {};
+function useHydrated() {
+  return useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
+}
+
 // ============================================================================
 // RECHARTS COMPOSED BAR + TREND LINE CHART (Cyan-Emerald Gradients)
 // ============================================================================
 export function ProjectFinancialBarChart({ projects = [] }) {
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+  const mounted = useHydrated();
 
   const chartData = useMemo(() => {
     return (projects || []).slice(0, 8).map((p) => {
@@ -89,7 +95,7 @@ export function ProjectFinancialBarChart({ projects = [] }) {
           </div>
           <div>
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-              Commission Inflow, Burn &amp; Net Margin Trend
+              Project Inflow, Burn &amp; Net Margin Trend
             </h3>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
               Cyan-Emerald Income vs. Spend Bars with Net Margin Trend Overlay
@@ -179,10 +185,7 @@ export function ProjectFinancialBarChart({ projects = [] }) {
 // RECHARTS AREA SPLINE CHART (Portfolio Inflow vs Outflow Spline)
 // ============================================================================
 export function PortfolioCashflowAreaChart({ projectsList = [] }) {
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+  const mounted = useHydrated();
 
   const splineData = useMemo(() => {
     return (projectsList || []).slice(0, 7).map((p, idx) => {
@@ -210,7 +213,7 @@ export function PortfolioCashflowAreaChart({ projectsList = [] }) {
               Portfolio Cashflow &amp; Burn Telemetry
             </h3>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
-              Multi-project spline trend across active commissions
+              Multi-project spline trend across active projects
             </p>
           </div>
         </div>
@@ -284,26 +287,55 @@ export function PortfolioCashflowAreaChart({ projectsList = [] }) {
 // ============================================================================
 // BUDGET ALLOCATION BURN COHORT MATRIX (Translucent Cobalt-Cyan Heatmap Grid)
 // ============================================================================
-export function BudgetCohortMatrix({ projectsList = [], budgetIncomes = [], budgetExpenses = [] }) {
+export function BudgetCohortMatrix({
+  projectsList = [],
+  budgetIncomes = [],
+  budgetExpenses = [],
+  projectFilter = 'ALL',
+}) {
   const rows = useMemo(() => {
-    const projectRows = (projectsList || []).slice(0, 5).map((p) => {
+    const filteredList = (projectsList || []).filter(
+      (p) => projectFilter === 'ALL' || p.name === projectFilter
+    );
+
+    const prioritized = [...filteredList].sort((a, b) => {
+      const aActivity =
+        (Number(a.expense) || 0) +
+        (Number(a.income) || 0) +
+        (Number(a.total_sanctioned_budget) || 0);
+      const bActivity =
+        (Number(b.expense) || 0) +
+        (Number(b.income) || 0) +
+        (Number(b.total_sanctioned_budget) || 0);
+      return bActivity - aActivity;
+    });
+
+    const projectRows = prioritized.slice(0, 6).map((p) => {
       const inc = Number(p.income) || 0;
+      const sanctioned = Number(p.total_sanctioned_budget ?? p.ticket_size ?? 0);
       const mat = Number(p.material) || 0;
       const lab = Number(p.labour) || 0;
-      const exp = mat + lab || Number(p.expense) || 0;
-      const base = Math.max(inc, exp, 1);
+      const other = Number(p.otherExpense) || 0;
+      const exp = mat + lab + other || Number(p.expense) || 0;
+      const base = Math.max(inc, sanctioned, exp, 1);
 
       const matPct = Math.min(100, Math.round((mat / base) * 100));
       const labPct = Math.min(100, Math.round((lab / base) * 100));
+      const otherPct = Math.min(100, Math.round((other / base) * 100));
       const burnPct = Math.min(100, Math.round((exp / base) * 100));
-      const reservePct = Math.max(0, Math.min(100, Math.round(((inc - exp) / base) * 100)));
+      const reserveRef = inc > 0 ? inc : sanctioned;
+      const reservePct =
+        reserveRef > 0
+          ? Math.max(0, Math.min(100, Math.round(((reserveRef - exp) / reserveRef) * 100)))
+          : 0;
 
       return {
         id: p.id || p.code || p.name,
-        label: p.name || p.code || 'Commission',
+        label: p.name || p.code || 'Project',
         cells: [
           { key: 'Material', pct: matPct },
           { key: 'Labour', pct: labPct },
+          { key: 'Overhead', pct: otherPct },
           { key: 'Total Burn', pct: burnPct },
           { key: 'Margin', pct: reservePct },
         ],
@@ -333,7 +365,7 @@ export function BudgetCohortMatrix({ projectsList = [], budgetIncomes = [], budg
         ],
       },
     ];
-  }, [projectsList, budgetIncomes, budgetExpenses]);
+  }, [projectsList, budgetIncomes, budgetExpenses, projectFilter]);
 
   if (rows.length === 0) return null;
 
@@ -362,7 +394,7 @@ export function BudgetCohortMatrix({ projectsList = [], budgetIncomes = [], budg
         <table className="w-full text-left border-separate border-spacing-1.5 text-xs">
           <thead>
             <tr className="text-[10px] font-mono uppercase text-slate-500 dark:text-slate-400">
-              <th className="py-1.5 px-2.5">Commission / Cohort</th>
+              <th className="py-1.5 px-2.5">Project / Cohort</th>
               {rows[0].cells.map((c) => (
                 <th key={c.key} className="py-1.5 px-2.5 text-center">
                   {c.key}
@@ -439,33 +471,35 @@ export function SinglePieChart({ title, badgeText, badgeClass, slices = [], help
     [slices]
   );
 
-  // Calculate slice angles and percentages
+  // Calculate slice angles and percentages purely without mutating closure state
   const computedSlices = useMemo(() => {
-    let currentAngle = 0;
-    return slices.map((slice, idx) => {
-      const val = Number(slice.value) || 0;
-      const pct = total > 0 ? (val / total) * 100 : 0;
-      const sweep = total > 0 ? (val / total) * 360 : 0;
-      const startAngle = currentAngle;
-      const endAngle = currentAngle + sweep;
-      const midAngle = startAngle + sweep / 2;
-      currentAngle = endAngle;
+    return slices.reduce(
+      (acc, slice, idx) => {
+        const val = Number(slice.value) || 0;
+        const pct = total > 0 ? (val / total) * 100 : 0;
+        const sweep = total > 0 ? (val / total) * 360 : 0;
+        const startAngle = acc.nextAngle;
+        const endAngle = startAngle + sweep;
+        const midAngle = startAngle + sweep / 2;
+        const labelPos = polarToCartesian(90, 90, 48, midAngle);
 
-      const labelPos = polarToCartesian(90, 90, 48, midAngle);
-
-      return {
-        ...slice,
-        index: idx,
-        value: val,
-        percentage: pct,
-        formattedPct: `${pct.toFixed(1)}%`,
-        startAngle,
-        endAngle,
-        sweep,
-        midAngle,
-        labelPos,
-      };
-    });
+        acc.items.push({
+          ...slice,
+          index: idx,
+          value: val,
+          percentage: pct,
+          formattedPct: `${pct.toFixed(1)}%`,
+          startAngle,
+          endAngle,
+          sweep,
+          midAngle,
+          labelPos,
+        });
+        acc.nextAngle = endAngle;
+        return acc;
+      },
+      { nextAngle: 0, items: [] }
+    ).items;
   }, [slices, total]);
 
   return (
@@ -609,14 +643,14 @@ export function SinglePieChart({ title, badgeText, badgeClass, slices = [], help
 
 // Unified Project Card containing BOTH required Pie Charts
 export default function ProjectBlockCard({ project }) {
-  const isCroda = project.name?.toLowerCase().includes('croda') || project.code?.includes('CRODA');
-
   const materialAmount = Number(project.material) || 0;
   const labourAmount = Number(project.labour) || 0;
-  const totalExpense = materialAmount + labourAmount;
+  const otherAmount = Number(project.otherExpense) || 0;
+  const totalExpense = materialAmount + labourAmount + otherAmount;
 
   const incomeAmount = Number(project.income) || 0;
   const isIncomePending = incomeAmount === 0;
+  const isLedgerVerified = incomeAmount > 0 && totalExpense > 0;
 
   const incomeExpenseSlices = useMemo(
     () => [
@@ -636,8 +670,8 @@ export default function ProjectBlockCard({ project }) {
     [incomeAmount, totalExpense]
   );
 
-  const expenseSplitSlices = useMemo(
-    () => [
+  const expenseSplitSlices = useMemo(() => {
+    const slices = [
       {
         key: 'material',
         label: 'Material',
@@ -650,9 +684,17 @@ export default function ProjectBlockCard({ project }) {
         value: labourAmount,
         color: '#f59e0b',
       },
-    ],
-    [materialAmount, labourAmount]
-  );
+    ];
+    if (otherAmount > 0) {
+      slices.push({
+        key: 'overhead',
+        label: 'Overhead',
+        value: otherAmount,
+        color: '#38bdf8',
+      });
+    }
+    return slices;
+  }, [materialAmount, labourAmount, otherAmount]);
 
   return (
     <div className="glass-card rounded-2xl p-5 sm:p-6 flex flex-col justify-between space-y-5">
@@ -665,10 +707,10 @@ export default function ProjectBlockCard({ project }) {
           <div>
             <h3 className="text-base sm:text-lg font-bold text-[#053229] dark:text-white tracking-tight flex items-center gap-2">
               <span>{project.name}</span>
-              {isCroda && (
+              {isLedgerVerified && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
                   <CheckCircle2 className="w-3 h-3" />
-                  Expenses Verified
+                  Active Ledger
                 </span>
               )}
             </h3>
@@ -676,10 +718,10 @@ export default function ProjectBlockCard({ project }) {
               {isIncomePending ? (
                 <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400 font-medium">
                   <AlertCircle className="w-3 h-3" />
-                  Income Excel sheet not uploaded yet (Expense = Material + Labour)
+                  No client income or invoices recorded yet
                 </span>
               ) : (
-                'Income vs. Expense and Material vs. Labour breakdown'
+                'Income vs. Expense and Material / Labour / Overhead breakdown'
               )}
             </p>
           </div>
@@ -689,7 +731,7 @@ export default function ProjectBlockCard({ project }) {
           {incomeAmount > 0 && (
             <div className="px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-400/35 text-right">
               <div className="text-[10px] uppercase font-bold text-emerald-700 dark:text-emerald-300">
-                Total Income
+                Total Income / Billed
               </div>
               <div className="text-sm font-extrabold font-mono text-emerald-800 dark:text-emerald-200">
                 {formatCurrency(incomeAmount)}
@@ -698,7 +740,7 @@ export default function ProjectBlockCard({ project }) {
           )}
           <div className="px-3 py-1.5 rounded-xl skeuo-well text-right">
             <div className="text-[10px] uppercase font-bold text-[#355E58] dark:text-[#BCDDDC]/70">
-              Total Expense (Mat + Lab)
+              Total Expense
             </div>
             <div className="text-sm font-extrabold font-mono text-[#053229] dark:text-white">
               {formatCurrency(totalExpense)}
@@ -714,7 +756,7 @@ export default function ProjectBlockCard({ project }) {
           badgeText="Income vs Expense"
           badgeClass="bg-emerald-500/15 text-emerald-800 dark:text-emerald-300"
           slices={incomeExpenseSlices}
-          helperText={isIncomePending ? 'Income sheet pending upload' : undefined}
+          helperText={isIncomePending ? 'Income sheet or invoice pending' : undefined}
         />
 
         <SinglePieChart
@@ -722,7 +764,7 @@ export default function ProjectBlockCard({ project }) {
           badgeText="Expense Split"
           badgeClass="bg-amber-500/15 text-amber-800 dark:text-amber-300"
           slices={expenseSplitSlices}
-          helperText="Material vs Labour"
+          helperText={otherAmount > 0 ? 'Material / Labour / Overhead' : 'Material vs Labour'}
         />
       </div>
     </div>

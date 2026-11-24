@@ -80,9 +80,9 @@ export default function ThemeSettingsModal() {
   };
 
   const handleResetDefaults = () => {
-    setSelectedMode('midnight-glass');
+    setSelectedMode('frosted-light');
     setSelectedColor('classic');
-    previewTheme('midnight-glass', 'classic');
+    previewTheme('frosted-light', 'classic');
   };
 
   return (

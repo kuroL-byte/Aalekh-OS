@@ -17,7 +17,6 @@ import {
   User,
   Radio,
   Filter,
-  Sparkles,
   Building2,
   MessageSquare,
 } from 'lucide-react';
@@ -62,6 +61,8 @@ export default function ProjectNotesModal({
   const supabase = createClient();
 
   const [notes, setNotes] = useState<ProjectNote[]>([]);
+  const [hasMoreNotes, setHasMoreNotes] = useState(false);
+  const [loadingOlderNotes, setLoadingOlderNotes] = useState(false);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [content, setContent] = useState('');
@@ -78,24 +79,28 @@ export default function ProjectNotesModal({
 
   // Load existing notes & bind real-time channel
   useEffect(() => {
-    if (!isOpen || !project?.id) return;
+    const targetProjectId = project?.id;
+    if (!isOpen || !targetProjectId) return;
 
     let isMounted = true;
-    setLoading(true);
 
     async function fetchNotes() {
+      if (isMounted) setLoading(true);
       try {
         const { data, error } = await supabase
           .from('project_notes')
-          .select('*')
-          .eq('project_id', project!.id)
-          .order('created_at', { ascending: false });
+          .select('id, project_id, user_id, author_name, department, note_type, content, created_at, updated_at')
+          .eq('project_id', targetProjectId)
+          .order('created_at', { ascending: false })
+          .limit(51);
 
         if (error) {
           console.error('Error fetching project_notes:', error);
           studioToast.error('Failed to load notes', error.message);
         } else if (isMounted && data) {
-          setNotes(data as ProjectNote[]);
+          const rows = data as ProjectNote[];
+          setHasMoreNotes(rows.length > 50);
+          setNotes(rows.slice(0, 50));
         }
       } catch (err: unknown) {
         console.error('Fetch notes exception:', err);
@@ -104,18 +109,20 @@ export default function ProjectNotesModal({
       }
     }
 
-    fetchNotes();
+    const initTimer = window.setTimeout(() => {
+      void fetchNotes();
+    }, 0);
 
     // Setup Supabase Realtime channel for live multi-user synchronization
     const channel = supabase
-      .channel(`project-notes-${project.id}`)
+      .channel(`project-notes-${targetProjectId}`)
       .on(
         'postgres_changes',
         {
           event: 'INSERT',
           schema: 'public',
           table: 'project_notes',
-          filter: `project_id=eq.${project.id}`,
+          filter: `project_id=eq.${targetProjectId}`,
         },
         (payload) => {
           const newNote = payload.new as ProjectNote;
@@ -129,6 +136,7 @@ export default function ProjectNotesModal({
 
     return () => {
       isMounted = false;
+      window.clearTimeout(initTimer);
       supabase.removeChannel(channel);
     };
   }, [isOpen, project?.id, supabase]);
@@ -157,9 +165,10 @@ export default function ProjectNotesModal({
     setSubmitting(true);
 
     // Compute author name
+    const metadataFullName = (user as { user_metadata?: { full_name?: string } } | null)?.user_metadata?.full_name;
     const authorName =
       user?.full_name ||
-      (user as any)?.user_metadata?.full_name ||
+      metadataFullName ||
       user?.email?.split('@')[0] ||
       (currentDepartment === 'ceo' ? 'Executive Director' : 'Studio Member');
 
@@ -495,6 +504,40 @@ export default function ProjectNotesModal({
                 </div>
               );
             })
+          )}
+          {hasMoreNotes && (
+            <div className="pt-1 flex justify-center">
+              <button
+                type="button"
+                disabled={loadingOlderNotes}
+                onClick={async () => {
+                  if (!project?.id || loadingOlderNotes) return;
+                  setLoadingOlderNotes(true);
+                  try {
+                    const { data } = await supabase
+                      .from('project_notes')
+                      .select('id, project_id, user_id, author_name, department, note_type, content, created_at, updated_at')
+                      .eq('project_id', project.id)
+                      .order('created_at', { ascending: false })
+                      .range(notes.length, notes.length + 50);
+                    if (Array.isArray(data)) {
+                      const rows = data as ProjectNote[];
+                      setHasMoreNotes(rows.length > 50);
+                      const pageRows = rows.slice(0, 50);
+                      setNotes((prev) => {
+                        const seen = new Set(prev.map((n) => n.id));
+                        return [...prev, ...pageRows.filter((n) => !seen.has(n.id))];
+                      });
+                    }
+                  } finally {
+                    setLoadingOlderNotes(false);
+                  }
+                }}
+                className="px-3.5 py-1.5 rounded-xl border border-[#A78D78]/35 bg-white hover:bg-[#FAF8F5] text-xs font-mono font-bold text-[#053229] cursor-pointer disabled:opacity-50"
+              >
+                {loadingOlderNotes ? 'Loading older...' : 'Load older'}
+              </button>
+            </div>
           )}
           <div ref={notesEndRef} />
         </div>

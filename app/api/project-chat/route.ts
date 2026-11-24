@@ -167,25 +167,40 @@ function matchesProjectFilter(
   return false;
 }
 
-// GET /api/project-chat?projectId=...&projectName=...&limit=500&userId=...
+// GET /api/project-chat?projectId=...&projectName=...&limit=50&before=...&offset=0&userId=...
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const projectId = searchParams.get('projectId')?.trim() || '';
     const projectName = searchParams.get('projectName')?.trim() || '';
     const userId = searchParams.get('userId')?.trim() || '';
-    const limit = Math.min(Math.max(Number(searchParams.get('limit') || 500), 1), 1000);
+    const before = searchParams.get('before')?.trim() || '';
+    const offset = Math.max(Number(searchParams.get('offset') || 0), 0);
+    const limit = Math.min(Math.max(Number(searchParams.get('limit') || 50), 1), 200);
 
     const supabaseAdmin = getSupabaseAdmin();
     const byId = new Map<string, ProjectChatMessage>();
     let tableAvailable = true;
 
-    // Fetch newest N from Supabase table if provisioned
-    const { data, error } = await supabaseAdmin
+    // Fetch newest N from Supabase table if provisioned (explicit columns only)
+    let chatQuery = supabaseAdmin
       .from('project_chat_messages')
-      .select('*')
+      .select(
+        'id, project_id, project_name, sender_id, sender_name, sender_email, sender_department, message_type, content, bubble_color, attachments, task_payload, created_at'
+      )
       .order('created_at', { ascending: false })
-      .limit(limit);
+      .limit(limit + 1);
+
+    if (projectId) {
+      chatQuery = chatQuery.eq('project_id', projectId);
+    }
+    if (before) {
+      chatQuery = chatQuery.lt('created_at', before);
+    } else if (offset > 0) {
+      chatQuery = chatQuery.range(offset, offset + limit);
+    }
+
+    const { data, error } = await chatQuery;
 
     if (error) {
       if (isMissingChatRelationError(error)) {
@@ -205,6 +220,9 @@ export async function GET(req: NextRequest) {
     const store = await readFreshFallbackStore();
     store.messages.forEach((m) => {
       if (m?.id && matchesProjectFilter(m, projectId, projectName)) {
+        if (before && new Date(m.created_at).getTime() >= new Date(before).getTime()) {
+          return;
+        }
         const existing = byId.get(m.id);
         if (!existing) {
           byId.set(m.id, m);
@@ -218,15 +236,12 @@ export async function GET(req: NextRequest) {
       }
     });
 
-    const mergedAll = Array.from(byId.values()).sort((a, b) =>
-      projectId
-        ? new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
-        : new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+    const descSorted = Array.from(byId.values()).sort(
+      (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
     );
-
-    const messages = projectId
-      ? mergedAll.slice(-limit)
-      : mergedAll.slice(0, limit);
+    const pagedDesc = before ? descSorted.slice(0, limit) : descSorted.slice(offset, offset + limit);
+    const hasMore = before ? descSorted.length > limit : descSorted.length > offset + limit;
+    const messages = projectId ? [...pagedDesc].reverse() : pagedDesc;
 
     let userTheme: { chat_bubble_color: string; chat_room_theme: string } | null = null;
     if (userId) {
@@ -252,6 +267,8 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       success: true,
       messages,
+      hasMore,
+      totalCount: descSorted.length,
       userTheme,
       tableAvailable,
     });

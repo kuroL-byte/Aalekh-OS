@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useMemo, useRef } from 'react';
 import {
   Upload,
   Home,
@@ -8,15 +8,14 @@ import {
   FileSpreadsheet,
   Save,
   Plus,
-  Receipt,
   TrendingUp,
   TrendingDown,
   Search,
   Building2,
-  CheckCircle2,
   Loader2,
   IndianRupee,
   FileUp,
+  Trash2,
 } from 'lucide-react';
 import ProjectBlockCard, { ProjectFinancialBarChart } from '@/components/finance/ProjectCharts';
 import { formatCurrency } from '@/lib/finance/finance';
@@ -35,8 +34,16 @@ import { formatCurrency } from '@/lib/finance/finance';
  *   projectExpenses?: any[],
  *   onSaveProjectBudget?: (project: any, budgetPayload: { total_sanctioned_budget: number, allocated_material_budget: number, allocated_labour_budget: number }) => Promise<void>,
  *   onUploadProjectSpecificExcel?: (project: any, file: File, sheetKind: 'income' | 'expense') => Promise<void>,
+ *   onUploadProjectUnifiedExcel?: (project: any, file: File) => Promise<void>,
+ *   onDeleteProjectExcel?: (project: any, sheetKind: 'income' | 'expense') => Promise<void>,
+ *   importedExcelCount?: number,
+ *   onClearImportedWorkbooks?: () => void,
  *   onLogInvoice?: (project: any, invoicePayload: any) => Promise<void>,
+ *   onToggleInvoiceStatus?: (inv: any) => Promise<void>,
+ *   onDeleteInvoice?: (inv: any) => Promise<void>,
  *   onLogExpense?: (project: any, expensePayload: any) => Promise<void>,
+ *   onToggleExpenseStatus?: (exp: any) => Promise<void>,
+ *   onDeleteExpense?: (exp: any) => Promise<void>,
  * }} props
  */
 export default function ProjectsView({
@@ -52,12 +59,19 @@ export default function ProjectsView({
   projectExpenses = [],
   onSaveProjectBudget,
   onUploadProjectSpecificExcel,
+  onUploadProjectUnifiedExcel,
+  onDeleteProjectExcel,
+  importedExcelCount = 0,
+  onClearImportedWorkbooks,
   onLogInvoice,
+  onToggleInvoiceStatus,
+  onDeleteInvoice,
   onLogExpense,
+  onToggleExpenseStatus,
+  onDeleteExpense,
 }) {
   const [searchQuery, setSearchQuery] = useState('');
-  const incomeFileRef = useRef(null);
-  const expenseFileRef = useRef(null);
+  const unifiedFileRef = useRef(null);
 
   const filteredProjects = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -84,13 +98,28 @@ export default function ProjectsView({
     return projectsList[0];
   }, [projectsList, selectedProjectId]);
 
-  // Budget Edit State synced to activeProject
-  const [budgetForm, setBudgetForm] = useState({
-    total_sanctioned_budget: '',
-    allocated_material_budget: '',
-    allocated_labour_budget: '',
-  });
+  // Per-project budget draft state (falls back dynamically to activeProject values without useEffect setState)
+  const [budgetDrafts, setBudgetDrafts] = useState({});
   const [savingBudget, setSavingBudget] = useState(false);
+
+  const activeBudgetKey = activeProject?.id || 'default';
+  const activeDraft = budgetDrafts[activeBudgetKey];
+  const budgetForm = {
+    total_sanctioned_budget:
+      activeDraft?.total_sanctioned_budget ??
+      String(activeProject?.total_sanctioned_budget ?? activeProject?.ticket_size ?? 0),
+    allocated_material_budget:
+      activeDraft?.allocated_material_budget ?? String(activeProject?.allocated_material_budget ?? 0),
+    allocated_labour_budget:
+      activeDraft?.allocated_labour_budget ?? String(activeProject?.allocated_labour_budget ?? 0),
+  };
+
+  const setBudgetForm = (nextValues) => {
+    setBudgetDrafts((prev) => ({
+      ...prev,
+      [activeBudgetKey]: nextValues,
+    }));
+  };
 
   // Invoice & Expense quick forms
   const [activeLedgerTab, setActiveLedgerTab] = useState('invoices');
@@ -119,20 +148,6 @@ export default function ProjectsView({
     expense_date: new Date().toISOString().slice(0, 10),
     remarks: '',
   });
-
-  useEffect(() => {
-    if (activeProject) {
-      setBudgetForm({
-        total_sanctioned_budget: String(activeProject.total_sanctioned_budget ?? activeProject.ticket_size ?? 0),
-        allocated_material_budget: String(activeProject.allocated_material_budget ?? 0),
-        allocated_labour_budget: String(activeProject.allocated_labour_budget ?? 0),
-      });
-      setInvoiceForm((prev) => ({
-        ...prev,
-        client_name: activeProject.company_name || activeProject.client_name || activeProject.name || '',
-      }));
-    }
-  }, [activeProject]);
 
   const activeProjectInvoices = useMemo(() => {
     if (!activeProject) return [];
@@ -176,6 +191,7 @@ export default function ProjectsView({
     try {
       await onLogInvoice(activeProject, {
         ...invoiceForm,
+        client_name: invoiceForm.client_name || activeProject.company_name || activeProject.client_name || activeProject.name || '',
         amount: Number(invoiceForm.amount) || 0,
         gst_amount: Number(invoiceForm.gst_amount) || 0,
       });
@@ -232,11 +248,11 @@ export default function ProjectsView({
               Module 2
             </span>
             <h2 className="text-xl sm:text-2xl font-bold text-[#053229] dark:text-white tracking-tight">
-              Projects Financial Control &amp; Excel Ledgers
+              Projects Financial Control &amp; Ledgers
             </h2>
           </div>
           <p className="text-xs sm:text-sm text-[#355E58] dark:text-slate-400 mt-1">
-            Live synced with CEO Dashboard projects (`public.project_budgets`, `finance_invoices`, `finance_expenses`) &amp; Excel workbooks.
+            Live synced with CEO Dashboard projects, budgets, invoices &amp; expense ledgers.
           </p>
         </div>
 
@@ -265,8 +281,19 @@ export default function ProjectsView({
             className="px-3.5 py-2 text-xs font-semibold rounded-xl text-[#E1D4C2] bg-[#053229] hover:bg-[#355E58] flex items-center gap-1.5 transition shadow-sm cursor-pointer"
           >
             <Upload className="w-4 h-4 text-[#72B0AB]" />
-            <span>Import Multi-Project Excel</span>
+            <span>Import Multi-Project Sheet</span>
           </button>
+          {importedExcelCount > 0 && onClearImportedWorkbooks && (
+            <button
+              type="button"
+              onClick={onClearImportedWorkbooks}
+              className="px-3 py-2 text-xs font-semibold rounded-xl border border-rose-300 dark:border-rose-800/60 bg-rose-50 dark:bg-rose-950/30 hover:bg-rose-100 text-rose-700 dark:text-rose-300 flex items-center gap-1.5 transition cursor-pointer"
+              title="Delete imported multi-project Excel workbook"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Delete Imported Excel ({importedExcelCount})</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => switchTab('home')}
@@ -278,13 +305,13 @@ export default function ProjectsView({
         </div>
       </div>
 
-      {/* PROJECT SELECTOR BAR (All CEO Dashboard + Excel Projects) */}
+      {/* PROJECT SELECTOR BAR */}
       <div className="glass-card rounded-2xl p-4 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Building2 className="w-4 h-4 text-[#72B0AB]" />
             <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-[#053229] dark:text-[#E1D4C2]">
-              Select Commission to Manage Budget, Invoices &amp; Excel ({projectsList.length} Indexed)
+              Select Project to Manage Budget &amp; Invoices ({projectsList.length} Indexed)
             </h3>
           </div>
           <div className="relative w-full sm:w-64">
@@ -293,7 +320,7 @@ export default function ProjectsView({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Filter commissions..."
+              placeholder="Filter projects..."
               className="w-full pl-8 pr-3 py-1.5 text-xs rounded-xl border border-[#A78D78]/30 bg-[#FAF8F5] dark:bg-slate-800 text-[#053229] dark:text-white focus:outline-none focus:ring-1 focus:ring-[#053229]"
             />
           </div>
@@ -320,7 +347,7 @@ export default function ProjectsView({
                     {proj.code || 'PRJ'}
                   </span>
                   {proj.source === 'supabase' && (
-                    <span className="text-[9px] font-mono text-emerald-500 font-bold">CEO DB</span>
+                    <span className="text-[9px] font-mono text-emerald-500 font-bold">Live Project</span>
                   )}
                 </div>
                 <div className="font-bold text-xs truncate mt-1">{proj.name}</div>
@@ -333,7 +360,7 @@ export default function ProjectsView({
         </div>
       </div>
 
-      {/* ACTIVE PROJECT LIVE SUPABASE WORKSPACE */}
+      {/* ACTIVE PROJECT FINANCIAL WORKSPACE */}
       {activeProject && (
         <div className="glass-card-static rounded-2xl p-5 sm:p-6 space-y-6">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-[#A78D78]/20">
@@ -352,34 +379,25 @@ export default function ProjectsView({
                 )}
               </div>
               <p className="text-xs text-[#355E58] dark:text-slate-400 mt-1">
-                Manage sanctioned budget allocations, per-project Excel income/expense uploads, and live invoices/expenses.
+                Manage sanctioned budget allocations, per-project income/expense sheet uploads, and live invoices/expenses.
               </p>
             </div>
 
-            {/* Per-Project Income & Expense Excel Uploaders */}
+            {/* Unified Single-Document Auto-Classified Excel / CSV Uploader */}
             <div className="flex items-center flex-wrap gap-2">
               <input
                 type="file"
-                ref={incomeFileRef}
+                ref={unifiedFileRef}
                 accept=".xlsx,.xls,.csv"
                 className="hidden"
                 onChange={async (e) => {
                   const file = e.target.files?.[0];
-                  if (file && onUploadProjectSpecificExcel) {
-                    await onUploadProjectSpecificExcel(activeProject, file, 'income');
-                  }
-                  if (e.target) e.target.value = '';
-                }}
-              />
-              <input
-                type="file"
-                ref={expenseFileRef}
-                accept=".xlsx,.xls,.csv"
-                className="hidden"
-                onChange={async (e) => {
-                  const file = e.target.files?.[0];
-                  if (file && onUploadProjectSpecificExcel) {
-                    await onUploadProjectSpecificExcel(activeProject, file, 'expense');
+                  if (file) {
+                    if (onUploadProjectUnifiedExcel) {
+                      await onUploadProjectUnifiedExcel(activeProject, file);
+                    } else if (onUploadProjectSpecificExcel) {
+                      await onUploadProjectSpecificExcel(activeProject, file, 'expense');
+                    }
                   }
                   if (e.target) e.target.value = '';
                 }}
@@ -387,34 +405,127 @@ export default function ProjectsView({
 
               <button
                 type="button"
-                onClick={() => incomeFileRef.current?.click()}
-                className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer transition"
+                onClick={() => unifiedFileRef.current?.click()}
+                disabled={isLoadingExcel}
+                title="Upload one .xlsx or .csv file — automatically detects Income and Expense sections"
+                className="px-3.5 py-2 rounded-xl bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer transition disabled:opacity-50"
               >
-                <FileUp className="w-3.5 h-3.5" />
-                <span>Upload Income .xlsx</span>
+                <FileUp className="w-3.5 h-3.5 text-[#72B0AB]" />
+                <span>{isLoadingExcel ? 'Processing...' : 'Upload Finance Sheet (.xlsx / .csv)'}</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => expenseFileRef.current?.click()}
-                className="px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer transition"
-              >
-                <FileUp className="w-3.5 h-3.5" />
-                <span>Upload Expense .xlsx</span>
-              </button>
+              {Array.isArray(activeProject.excel_income_data) &&
+                activeProject.excel_income_data.length > 0 &&
+                onDeleteProjectExcel && (
+                  <button
+                    type="button"
+                    disabled={isLoadingExcel}
+                    onClick={() => onDeleteProjectExcel(activeProject, 'income')}
+                    className="px-3 py-2 rounded-xl border border-rose-300 dark:border-rose-800/60 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 text-rose-700 dark:text-rose-300 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition disabled:opacity-50"
+                    title={`Delete uploaded Income Excel (${activeProject.excel_income_data.length} rows)`}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete Income ({activeProject.excel_income_data.length})</span>
+                  </button>
+                )}
+
+              {Array.isArray(activeProject.excel_expense_data) &&
+                activeProject.excel_expense_data.length > 0 &&
+                onDeleteProjectExcel && (
+                  <button
+                    type="button"
+                    disabled={isLoadingExcel}
+                    onClick={() => onDeleteProjectExcel(activeProject, 'expense')}
+                    className="px-3 py-2 rounded-xl border border-rose-300 dark:border-rose-800/60 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 text-rose-700 dark:text-rose-300 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition disabled:opacity-50"
+                    title={`Delete uploaded Expense Excel (${activeProject.excel_expense_data.length} rows)`}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete Expense ({activeProject.excel_expense_data.length})</span>
+                  </button>
+                )}
             </div>
           </div>
 
-          {/* 1. SANCTIONED BUDGET FORM (persisted to `public.project_budgets`) */}
+          {/* ACTIVE PROJECT COMMERCIAL TELEMETRY STRIP */}
+          {(() => {
+            const sanctioned = Number(activeProject.total_sanctioned_budget ?? activeProject.ticket_size ?? 0);
+            const spent = Number(activeProject.expense || 0);
+            const burnPct = sanctioned > 0 ? Math.min(100, Math.round((spent / sanctioned) * 100)) : 0;
+            const invoicedAmt = Number(activeProject.invoicedAmount ?? 0);
+            const receivedAmt = Number(activeProject.receivedAmount ?? 0);
+            const pendingAmt = Number(activeProject.pendingReceivable ?? 0);
+            return (
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+                <div className="rounded-xl p-3.5 bg-[#FAF8F5] dark:bg-slate-800/60 border border-[#A78D78]/20">
+                  <div className="flex items-center justify-between text-[10px] font-mono uppercase text-[#355E58] dark:text-slate-400">
+                    <span>Budget Utilization</span>
+                    <span className={burnPct >= 90 ? 'text-rose-600 font-bold' : 'text-emerald-700 font-bold'}>{burnPct}%</span>
+                  </div>
+                  <div className="text-sm font-black font-mono text-[#053229] dark:text-white mt-1">
+                    {formatCurrency(spent)} <span className="text-[11px] font-normal text-[#A78D78]">/ {formatCurrency(sanctioned)}</span>
+                  </div>
+                  <div className="mt-2 h-1.5 w-full rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all ${
+                        burnPct >= 90 ? 'bg-rose-500' : burnPct >= 70 ? 'bg-amber-500' : 'bg-emerald-500'
+                      }`}
+                      style={{ width: `${burnPct}%` }}
+                    />
+                  </div>
+                </div>
+
+                <div className="rounded-xl p-3.5 bg-[#FAF8F5] dark:bg-slate-800/60 border border-[#A78D78]/20">
+                  <span className="text-[10px] font-mono uppercase text-[#355E58] dark:text-slate-400 block">
+                    Invoiced (Billed to Client)
+                  </span>
+                  <div className="text-sm font-black font-mono text-[#053229] dark:text-white mt-1">
+                    {formatCurrency(invoicedAmt)}
+                  </div>
+                  <span className="text-[10px] font-mono text-[#A78D78] mt-1 block">
+                    {activeProjectInvoices.length} invoice(s) logged
+                  </span>
+                </div>
+
+                <div className="rounded-xl p-3.5 bg-[#FAF8F5] dark:bg-slate-800/60 border border-[#A78D78]/20">
+                  <span className="text-[10px] font-mono uppercase text-[#355E58] dark:text-slate-400 block">
+                    Received vs Pending
+                  </span>
+                  <div className="text-sm font-black font-mono text-emerald-700 dark:text-emerald-400 mt-1">
+                    {formatCurrency(receivedAmt)}
+                  </div>
+                  <span className="text-[10px] font-mono text-amber-700 dark:text-amber-400 mt-1 block">
+                    Pending: {formatCurrency(pendingAmt)}
+                  </span>
+                </div>
+
+                <div className="rounded-xl p-3.5 bg-[#FAF8F5] dark:bg-slate-800/60 border border-[#A78D78]/20">
+                  <span className="text-[10px] font-mono uppercase text-[#355E58] dark:text-slate-400 block">
+                    Expense Breakdown {activeProject.vendorSheetSummary?.loiTotal > 0 ? '& Vendor Balances' : ''}
+                  </span>
+                  <div className="text-[11px] font-mono font-bold text-[#053229] dark:text-white mt-1 space-y-0.5">
+                    <div>Mat: {formatCurrency(activeProject.material || 0)}</div>
+                    <div>Lab: {formatCurrency(activeProject.labour || 0)} &bull; OH: {formatCurrency(activeProject.otherExpense || 0)}</div>
+                    {activeProject.vendorSheetSummary?.loiTotal > 0 && (
+                      <div className="text-[10px] text-amber-700 dark:text-amber-400 pt-0.5">
+                        LOI: {formatCurrency(activeProject.vendorSheetSummary.loiTotal)} &bull; PI Bal: {formatCurrency(activeProject.vendorSheetSummary.piBalTotal)}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* 1. SANCTIONED BUDGET FORM */}
           <form onSubmit={handleBudgetSubmit} className="bg-[#FAF8F5] dark:bg-slate-800/50 border border-[#A78D78]/25 rounded-2xl p-4 space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between flex-wrap gap-2">
               <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#053229] dark:text-[#72B0AB] flex items-center gap-1.5">
                 <IndianRupee className="w-3.5 h-3.5" />
-                Supabase Project Budget Allocation (`public.project_budgets`)
+                Project Budget Allocation
               </span>
               <div className="flex items-center gap-3 text-[11px] font-mono text-[#355E58] dark:text-slate-400">
-                <span>Excel Income Rows: <strong>{Array.isArray(activeProject.excel_income_data) ? activeProject.excel_income_data.length : 0}</strong></span>
-                <span>Excel Expense Rows: <strong>{Array.isArray(activeProject.excel_expense_data) ? activeProject.excel_expense_data.length : 0}</strong></span>
+                <span>Uploaded Income Rows: <strong>{Array.isArray(activeProject.excel_income_data) ? activeProject.excel_income_data.length : 0}</strong></span>
+                <span>Uploaded Expense Rows: <strong>{Array.isArray(activeProject.excel_expense_data) ? activeProject.excel_expense_data.length : 0}</strong></span>
               </div>
             </div>
 
@@ -496,6 +607,23 @@ export default function ProjectsView({
                 >
                   <TrendingDown className="w-3.5 h-3.5 text-rose-400" />
                   <span>Expenses ({activeProjectExpenses.length})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveLedgerTab('excel-vendor')}
+                  className={`px-3 py-1.5 rounded-lg transition cursor-pointer flex items-center gap-1.5 ${
+                    activeLedgerTab === 'excel-vendor'
+                      ? 'bg-[#053229] text-[#E1D4C2] dark:bg-[#10b981] dark:text-[#031410] skeuo-btn'
+                      : 'text-[#355E58] dark:text-[#BCDDDC] hover:text-[#053229] dark:hover:text-white'
+                  }`}
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-sky-400" />
+                  <span>
+                    Work / Vendor Excel (
+                    {(activeProject.excel_expense_data?.length || 0) +
+                      (activeProject.excel_income_data?.length || 0)}
+                    )
+                  </span>
                 </button>
               </div>
 
@@ -666,34 +794,60 @@ export default function ProjectsView({
                       <th className="py-2.5 px-3 text-right">GST</th>
                       <th className="py-2.5 px-3">Date</th>
                       <th className="py-2.5 px-3">Status</th>
+                      <th className="py-2.5 px-3 text-center">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#A78D78]/15">
                     {activeProjectInvoices.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="py-6 text-center text-[#A78D78]">
-                          No invoices logged in `public.finance_invoices` for {activeProject.name} yet.
+                        <td colSpan={7} className="py-6 text-center text-[#A78D78]">
+                          No invoices logged for {activeProject.name} yet.
                         </td>
                       </tr>
                     ) : (
-                      activeProjectInvoices.map((inv) => (
-                        <tr key={inv.id} className="hover:bg-[#FAF8F5]/60">
-                          <td className="py-2.5 px-3 font-mono font-bold text-[#053229] dark:text-white">{inv.invoice_number}</td>
-                          <td className="py-2.5 px-3">{inv.client_name || activeProject.company_name || 'Client'}</td>
-                          <td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-700">{formatCurrency(inv.amount)}</td>
-                          <td className="py-2.5 px-3 text-right font-mono text-[#355E58]">{formatCurrency(inv.gst_amount || 0)}</td>
-                          <td className="py-2.5 px-3 font-mono text-[#A78D78]">{inv.invoice_date || '—'}</td>
-                          <td className="py-2.5 px-3">
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                              {inv.status}
-                            </span>
-                          </td>
-                        </tr>
-                      ))
+                      activeProjectInvoices.map((inv) => {
+                        const statusClass =
+                          inv.status === 'Received'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300'
+                            : inv.status === 'Overdue'
+                              ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300'
+                              : 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300';
+                        return (
+                          <tr key={inv.id} className="hover:bg-[#FAF8F5]/60 dark:hover:bg-slate-800/40">
+                            <td className="py-2.5 px-3 font-mono font-bold text-[#053229] dark:text-white">{inv.invoice_number}</td>
+                            <td className="py-2.5 px-3">{inv.client_name || activeProject.company_name || 'Client'}</td>
+                            <td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-700 dark:text-emerald-400">{formatCurrency(inv.amount)}</td>
+                            <td className="py-2.5 px-3 text-right font-mono text-[#355E58] dark:text-slate-300">{formatCurrency(inv.gst_amount || 0)}</td>
+                            <td className="py-2.5 px-3 font-mono text-[#A78D78]">{inv.invoice_date || '—'}</td>
+                            <td className="py-2.5 px-3">
+                              <button
+                                type="button"
+                                onClick={() => onToggleInvoiceStatus && onToggleInvoiceStatus(inv)}
+                                title="Click to cycle status (Pending → Received → Overdue)"
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold border cursor-pointer transition hover:opacity-80 ${statusClass}`}
+                              >
+                                {inv.status}
+                              </button>
+                            </td>
+                            <td className="py-2.5 px-3 text-center">
+                              {onDeleteInvoice && (
+                                <button
+                                  type="button"
+                                  onClick={() => onDeleteInvoice(inv)}
+                                  title="Delete invoice"
+                                  className="p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer transition"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
                     )}
                   </tbody>
                 </table>
-              ) : (
+              ) : activeLedgerTab === 'expenses' ? (
                 <table className="w-full text-left text-xs">
                   <thead className="bg-[#FAF8F5] dark:bg-slate-800 text-[10px] uppercase font-mono text-[#355E58] border-b border-[#A78D78]/20">
                     <tr>
@@ -702,39 +856,134 @@ export default function ProjectsView({
                       <th className="py-2.5 px-3 text-right">Amount</th>
                       <th className="py-2.5 px-3">Date</th>
                       <th className="py-2.5 px-3">Status</th>
+                      <th className="py-2.5 px-3 text-center">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#A78D78]/15">
                     {activeProjectExpenses.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="py-6 text-center text-[#A78D78]">
-                          No expenses logged in `public.finance_expenses` for {activeProject.name} yet.
+                        <td colSpan={6} className="py-6 text-center text-[#A78D78]">
+                          No expenses logged for {activeProject.name} yet.
                         </td>
                       </tr>
                     ) : (
-                      activeProjectExpenses.map((exp) => (
-                        <tr key={exp.id} className="hover:bg-[#FAF8F5]/60">
-                          <td className="py-2.5 px-3 font-semibold text-[#053229] dark:text-white">{exp.particular}</td>
-                          <td className="py-2.5 px-3 font-mono">{exp.category}</td>
-                          <td className="py-2.5 px-3 text-right font-mono font-bold text-rose-700">{formatCurrency(exp.amount)}</td>
-                          <td className="py-2.5 px-3 font-mono text-[#A78D78]">{exp.expense_date || '—'}</td>
-                          <td className="py-2.5 px-3">
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
-                              {exp.status}
-                            </span>
-                          </td>
-                        </tr>
-                      ))
+                      activeProjectExpenses.map((exp) => {
+                        const expClass =
+                          exp.status === 'Paid'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300'
+                            : exp.status === 'Approved'
+                              ? 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/50 dark:text-blue-300'
+                              : 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300';
+                        return (
+                          <tr key={exp.id} className="hover:bg-[#FAF8F5]/60 dark:hover:bg-slate-800/40">
+                            <td className="py-2.5 px-3 font-semibold text-[#053229] dark:text-white">{exp.particular}</td>
+                            <td className="py-2.5 px-3 font-mono">{exp.category}</td>
+                            <td className="py-2.5 px-3 text-right font-mono font-bold text-rose-700 dark:text-rose-400">{formatCurrency(exp.amount)}</td>
+                            <td className="py-2.5 px-3 font-mono text-[#A78D78]">{exp.expense_date || '—'}</td>
+                            <td className="py-2.5 px-3">
+                              <button
+                                type="button"
+                                onClick={() => onToggleExpenseStatus && onToggleExpenseStatus(exp)}
+                                title="Click to cycle status (Paid → Pending → Approved)"
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold border cursor-pointer transition hover:opacity-80 ${expClass}`}
+                              >
+                                {exp.status}
+                              </button>
+                            </td>
+                            <td className="py-2.5 px-3 text-center">
+                              {onDeleteExpense && (
+                                <button
+                                  type="button"
+                                  onClick={() => onDeleteExpense(exp)}
+                                  title="Delete expense"
+                                  className="p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer transition"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
                     )}
                   </tbody>
                 </table>
-              )}
+              ) : (() => {
+                const expRows = Array.isArray(activeProject.excel_expense_data) ? activeProject.excel_expense_data : [];
+                const incRows = Array.isArray(activeProject.excel_income_data) ? activeProject.excel_income_data : [];
+                const allExcelRows = [
+                  ...expRows.map((r) => ({ ...r, _kind: 'Expense' })),
+                  ...incRows.map((r) => ({ ...r, _kind: 'Income' })),
+                ];
+                return (
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-[#FAF8F5] dark:bg-slate-800 text-[10px] uppercase font-mono text-[#355E58] border-b border-[#A78D78]/20">
+                      <tr>
+                        <th className="py-2.5 px-2.5">Type</th>
+                        <th className="py-2.5 px-2.5">Po Date</th>
+                        <th className="py-2.5 px-2.5">Vendor Name</th>
+                        <th className="py-2.5 px-2.5">Work / Item Description</th>
+                        <th className="py-2.5 px-2.5 text-right">LOI Amt</th>
+                        <th className="py-2.5 px-2.5 text-right">PI/Bill Amt</th>
+                        <th className="py-2.5 px-2.5 text-right">Paid Amt</th>
+                        <th className="py-2.5 px-2.5 text-right">GST</th>
+                        <th className="py-2.5 px-2.5 text-right">TDS</th>
+                        <th className="py-2.5 px-2.5">Remarks</th>
+                        <th className="py-2.5 px-2.5 text-right">PI Bal Amt</th>
+                        <th className="py-2.5 px-2.5 text-right">LOI Bal Amt</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#A78D78]/15">
+                      {allExcelRows.length === 0 ? (
+                        <tr>
+                          <td colSpan={12} className="py-6 text-center text-[#A78D78]">
+                            No Work / Vendor Excel rows uploaded for {activeProject.name} yet.
+                          </td>
+                        </tr>
+                      ) : (
+                        allExcelRows.map((r, idx) => (
+                          <tr key={r.id || idx} className="hover:bg-[#FAF8F5]/60 dark:hover:bg-slate-800/40">
+                            <td className="py-2 px-2.5">
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                  r._kind === 'Income'
+                                    ? 'bg-emerald-50 text-emerald-700'
+                                    : 'bg-rose-50 text-rose-700'
+                                }`}
+                              >
+                                {r._kind}
+                              </span>
+                            </td>
+                            <td className="py-2 px-2.5 font-mono text-[#A78D78] whitespace-nowrap">{r.date || '—'}</td>
+                            <td className="py-2 px-2.5 font-semibold text-[#053229] dark:text-white">{r.vendor || '—'}</td>
+                            <td className="py-2 px-2.5 text-[#355E58] dark:text-slate-300">{r.work_description || r.category || '—'}</td>
+                            <td className="py-2 px-2.5 text-right font-mono">{formatCurrency(r.loi_amt || 0)}</td>
+                            <td className="py-2 px-2.5 text-right font-mono">{formatCurrency(r.pi_bill_amt || 0)}</td>
+                            <td className="py-2 px-2.5 text-right font-mono font-bold text-[#053229] dark:text-emerald-300">
+                              {formatCurrency(r.paid_amt ?? r.amount ?? 0)}
+                            </td>
+                            <td className="py-2 px-2.5 text-right font-mono text-[#355E58]">{formatCurrency(r.gst || 0)}</td>
+                            <td className="py-2 px-2.5 text-right font-mono text-[#355E58]">{formatCurrency(r.tds || 0)}</td>
+                            <td className="py-2 px-2.5 text-[#355E58] dark:text-slate-400">{r.remarks || '—'}</td>
+                            <td className="py-2 px-2.5 text-right font-mono text-amber-700 dark:text-amber-400">
+                              {formatCurrency(r.pi_bal_amt || 0)}
+                            </td>
+                            <td className="py-2 px-2.5 text-right font-mono text-[#355E58]">
+                              {formatCurrency(r.loi_bal_amt || 0)}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                );
+              })()}
             </div>
           </div>
         </div>
       )}
 
-      {/* Recharts Commission Comparison Bar Chart */}
+      {/* Project Financial Comparison Bar Chart */}
       {filteredProjects.length > 0 && (
         <ProjectFinancialBarChart projects={filteredProjects} />
       )}
@@ -743,8 +992,8 @@ export default function ProjectsView({
       {filteredProjects.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-[#A78D78]/40 bg-white dark:bg-slate-900 p-10 text-center space-y-2">
           <FileSpreadsheet className="w-8 h-8 mx-auto text-[#72B0AB]" />
-          <p className="text-sm font-bold text-[#053229] dark:text-white">No project financial workbooks match your filter</p>
-          <p className="text-xs text-[#355E58]">Clear search or import an Excel sheet.</p>
+          <p className="text-sm font-bold text-[#053229] dark:text-white">No project financial ledgers match your filter</p>
+          <p className="text-xs text-[#355E58]">Clear search or import a spreadsheet.</p>
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

@@ -7,6 +7,7 @@ export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const projectId = searchParams.get('projectId')?.trim();
+    const sourceModule = searchParams.get('sourceModule')?.trim();
     const unreadOnly = searchParams.get('unreadOnly') === 'true';
     const limitParam = parseInt(searchParams.get('limit') || '50', 10);
     const limit = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(limitParam, 150) : 50;
@@ -35,11 +36,14 @@ export async function GET(req: NextRequest) {
     if (projectId) {
       query = query.eq('project_id', projectId);
     }
+    if (sourceModule) {
+      query = query.eq('source_module', sourceModule);
+    }
     if (unreadOnly) {
       query = query.eq('is_read', false);
     }
 
-    let notifications: any[] = [];
+    let notifications: Record<string, unknown>[] = [];
     const { data, error } = await query;
     if (error) {
       // Graceful fallback if optional FK columns or relations aren't in schema cache yet
@@ -49,6 +53,7 @@ export async function GET(req: NextRequest) {
         .order('created_at', { ascending: false })
         .limit(limit);
       if (projectId) fallbackQuery = fallbackQuery.eq('project_id', projectId);
+      if (sourceModule) fallbackQuery = fallbackQuery.eq('source_module', sourceModule);
       if (unreadOnly) fallbackQuery = fallbackQuery.eq('is_read', false);
 
       const { data: fbData, error: fbErr } = await fallbackQuery;
@@ -198,10 +203,13 @@ export async function PATCH(req: NextRequest) {
     const supabaseAdmin = getSupabaseAdmin();
 
     if (markAllRead) {
-      await supabaseAdmin
+      const { error: notifErr } = await supabaseAdmin
         .from('ceo_notifications')
         .update({ is_read: true })
         .eq('is_read', false);
+      if (notifErr) {
+        return NextResponse.json({ success: false, error: notifErr.message }, { status: 500 });
+      }
 
       await supabaseAdmin
         .from('projects')
@@ -212,11 +220,14 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (projectId && markProjectRead) {
-      await supabaseAdmin
+      const { error: projNotifErr } = await supabaseAdmin
         .from('ceo_notifications')
         .update({ is_read: true })
         .eq('project_id', projectId)
         .eq('is_read', false);
+      if (projNotifErr) {
+        return NextResponse.json({ success: false, error: projNotifErr.message }, { status: 500 });
+      }
 
       await supabaseAdmin
         .from('projects')
@@ -227,12 +238,15 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (notificationId) {
-      const { data: row } = await supabaseAdmin
+      const { data: row, error: singleErr } = await supabaseAdmin
         .from('ceo_notifications')
         .update({ is_read: true })
         .eq('id', notificationId)
         .select('id, project_id')
         .maybeSingle();
+      if (singleErr) {
+        return NextResponse.json({ success: false, error: singleErr.message }, { status: 500 });
+      }
 
       // If no other unread notifications exist for this project, clear the project's unread badge
       if (row?.project_id) {

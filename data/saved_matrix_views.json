@@ -1,1 +1,218 @@
-[]
+[
+  {
+    "id": "5de37833-9027-47be-bc9c-d8d9c05e45f7",
+    "name": "Croda",
+    "createdAt": "2026-11-03T09:53:54.521Z",
+    "sortRules": [
+      {
+        "columnId": "status",
+        "field": "status",
+        "direction": "desc"
+      },
+      {
+        "columnId": "typology",
+        "field": "typology",
+        "direction": "desc"
+      },
+      {
+        "columnId": "priority",
+        "field": "priority",
+        "direction": "desc"
+      },
+      {
+        "columnId": "probability",
+        "field": "probability",
+        "direction": "desc"
+      },
+      {
+        "columnId": "company_name",
+        "field": "company_name",
+        "direction": "asc"
+      }
+    ],
+    "columnActiveFilters": {
+      "company_name": [
+        "Croda"
+      ]
+    },
+    "visibleColumnIds": [
+      "project_name",
+      "probability",
+      "priority",
+      "status",
+      "typology",
+      "ticket_size",
+      "project_owner",
+      "team_value",
+      "custom_1793684831014"
+    ],
+    "isProjectLocked": true,
+    "isTicketSizeHidden": true,
+    "isDefault": false,
+    "createdBy": "Jayesh Kulkarni"
+  },
+  {
+    "id": "6ff31171-e66b-45f4-b85e-d2ed5b3e6dea",
+    "name": "Office Discussion",
+    "createdAt": "2026-11-12T06:18:05.562Z",
+    "sortRules": [
+      {
+        "columnId": "status",
+        "field": "status",
+        "direction": "desc"
+      },
+      {
+        "columnId": "priority",
+        "field": "priority",
+        "direction": "desc"
+      },
+      {
+        "columnId": "probability",
+        "field": "probability",
+        "direction": "desc"
+      },
+      {
+        "columnId": "company_name",
+        "field": "company_name",
+        "direction": "asc"
+      }
+    ],
+    "columnActiveFilters": {},
+    "visibleColumnIds": [
+      "company_name",
+      "project_name",
+      "probability",
+      "priority",
+      "status",
+      "team_value",
+      "sr_no",
+      "custom_1794464225746"
+    ],
+    "isProjectLocked": true,
+    "isTicketSizeHidden": true,
+    "isDefault": false,
+    "createdBy": "Jayesh Kulkarni"
+  },
+  {
+    "id": "c6e7ea86-34bb-4c19-99d2-1441e95bf0fd",
+    "name": "Team 1",
+    "createdAt": "2026-11-12T06:28:52.704Z",
+    "sortRules": [
+      {
+        "columnId": "status",
+        "field": "status",
+        "direction": "desc"
+      },
+      {
+        "columnId": "priority",
+        "field": "priority",
+        "direction": "desc"
+      },
+      {
+        "columnId": "probability",
+        "field": "probability",
+        "direction": "desc"
+      },
+      {
+        "columnId": "company_name",
+        "field": "company_name",
+        "direction": "asc"
+      }
+    ],
+    "columnActiveFilters": {
+      "team_value": [
+        "Mayur Shinde",
+        "ASMITA DISHANT PAGAR",
+        "GEETANJALI JAIN"
+      ]
+    },
+    "visibleColumnIds": [
+      "company_name",
+      "project_name",
+      "probability",
+      "priority",
+      "status",
+      "team_value",
+      "sr_no",
+      "custom_1794464225746"
+    ],
+    "isProjectLocked": true,
+    "isTicketSizeHidden": true,
+    "isDefault": false,
+    "createdBy": "Jayesh Kulkarni"
+  },
+  {
+    "id": "35834f77-8702-461b-a84e-0f7acbd442ce",
+    "name": ".",
+    "createdAt": "2026-11-16T13:42:29.247Z",
+    "sortRules": [
+      {
+        "columnId": "custom_1794835999944",
+        "field": "custom_1794835999944",
+        "direction": "asc"
+      },
+      {
+        "columnId": "company_name",
+        "field": "company_name",
+        "direction": "asc"
+      }
+    ],
+    "columnActiveFilters": {},
+    "visibleColumnIds": [
+      "company_name",
+      "project_name",
+      "probability",
+      "priority",
+      "status",
+      "team_value",
+      "custom_1794464225746",
+      "custom_1794835999944"
+    ],
+    "isProjectLocked": true,
+    "isTicketSizeHidden": true,
+    "isDefault": true,
+    "createdBy": "Jayesh Kulkarni"
+  },
+  {
+    "id": "5663d4e1-6146-4dfe-ae7f-f5dec307ebfb",
+    "name": "finance view",
+    "createdAt": "2026-11-23T09:31:53.457Z",
+    "sortRules": [
+      {
+        "columnId": "status",
+        "field": "status",
+        "direction": "desc"
+      },
+      {
+        "columnId": "segregation",
+        "field": "segregation",
+        "direction": "desc"
+      },
+      {
+        "columnId": "custom_1794835999944",
+        "field": "custom_1794835999944",
+        "direction": "asc"
+      },
+      {
+        "columnId": "company_name",
+        "field": "company_name",
+        "direction": "asc"
+      }
+    ],
+    "columnActiveFilters": {},
+    "visibleColumnIds": [
+      "company_name",
+      "project_name",
+      "status",
+      "custom_1794464225746",
+      "custom_1794835999944",
+      "segregation",
+      "ticket_size",
+      "created_at"
+    ],
+    "isProjectLocked": true,
+    "isTicketSizeHidden": false,
+    "isDefault": false,
+    "createdBy": "Anagh Kulkarni"
+  }
+]

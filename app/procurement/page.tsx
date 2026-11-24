@@ -32,6 +32,11 @@ import ProjectNotesModal from '@/components/ProjectNotesModal';
 import DailyTasksModal from '@/components/DailyTasksModal';
 import EmployeePersonalCalendar from '@/components/EmployeePersonalCalendar';
 import { dispatchCeoUpdate } from '@/lib/ceoNotifications';
+import {
+  crossReferenceWithCeoMatrix,
+  filterProjectsForUser,
+  isExecutiveRole,
+} from '@/lib/projectAccess';
 
 interface Project {
   id: string;
@@ -162,27 +167,74 @@ export default function ProcurementMaster() {
         return;
       }
       const dept = (user.department || '').toLowerCase().trim();
-      if (dept !== 'procurement' && dept !== 'ceo') {
-        studioToast.error('Access Restricted', 'Procurement hub is restricted to Procurement & CEO.');
+      const canEnter =
+        dept === 'procurement' ||
+        isExecutiveRole(
+          user.department,
+          user.role_title,
+          user.designation,
+          user.email,
+          user.full_name
+        );
+      if (!canEnter) {
+        studioToast.error('Access Restricted', 'Procurement hub is restricted to Procurement & Executive leadership.');
         router.replace(getDepartmentHome(dept));
       }
     }
   }, [user, authLoading, router]);
 
   useEffect(() => {
-    if (user && (user.department === 'procurement' || user.department === 'ceo')) {
+    const dept = (user?.department || '').toLowerCase().trim();
+    const canLoad =
+      user &&
+      (dept === 'procurement' ||
+        isExecutiveRole(
+          user.department,
+          user.role_title,
+          user.designation,
+          user.email,
+          user.full_name
+        ));
+    if (canLoad) {
       loadProcurementData();
+
+      const ch = supabase
+        .channel('procurement-ceo-sync')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'ceo_pipeline_projects' }, () => {
+          loadProcurementData();
+        })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'projects' }, () => {
+          loadProcurementData();
+        })
+        .subscribe();
+
+      return () => {
+        supabase.removeChannel(ch);
+      };
     }
   }, [user]);
 
   async function loadProcurementData() {
     setLoading(true);
+    const isExec = isExecutiveRole(
+      user?.department,
+      user?.role_title,
+      user?.designation,
+      user?.email,
+      user?.full_name
+    );
 
-    const [projectsRes, contractorsRes, deliveriesRes, specsRes, vendorsApiRes] = await Promise.all([
+    const [projectsRes, pipelineRes, extDetailsRes, contractorsRes, deliveriesRes, specsRes, vendorsApiRes] = await Promise.all([
       supabase
         .from('projects')
-        .select('id, project_code, project_name, name, company_name, status')
+        .select('id, project_code, project_name, name, company_name, client_name, status, project_owner, project_manager_id, site_lead_id')
         .order('name', { ascending: true }),
+      supabase
+        .from('ceo_pipeline_projects')
+        .select('id, project_name, company_name, sr_no, status, typology, project_owner, team'),
+      fetch('/api/project-details')
+        .then((r) => r.json())
+        .catch(() => ({ allDetails: {} })),
       supabase.from('contractors').select('*').order('company_name', { ascending: true }),
       supabase
         .from('site_deliveries')
@@ -203,44 +255,70 @@ export default function ProcurementMaster() {
       fetch('/api/procurement/vendors').then((r) => r.json()).catch(() => null),
     ]);
 
+    const crossReferenced = crossReferenceWithCeoMatrix(
+      projectsRes.data || [],
+      pipelineRes.data || []
+    ) as Project[];
+
+    const allowedProjects = filterProjectsForUser(
+      crossReferenced,
+      user,
+      pipelineRes.data || [],
+      extDetailsRes?.allDetails || {}
+    );
+
     const projectMap: Record<string, Project> = {};
-    if (projectsRes.data) {
-      const pData = (projectsRes.data as any[]).map((p) => ({
-        id: p.id,
-        project_code: p.project_code || (p.name ? p.name.substring(0, 4).toUpperCase() : 'PRJ'),
-        project_name: p.name || p.project_name || 'Untitled Commission',
-        name: p.name || p.project_name || 'Untitled Commission',
-        company_name: p.company_name || '',
-        status: p.status || 'Active',
-      })) as Project[];
-      setProjects(pData);
-      pData.forEach((p) => {
-        projectMap[p.id] = p;
-      });
-      if (pData.length > 0) {
-        if (!deliveryForm.project_id) {
-          setDeliveryForm((prev) => ({ ...prev, project_id: pData[0].id }));
-        }
-        if (!vendorForm.project_id) {
-          setVendorForm((prev) => ({ ...prev, project_id: pData[0].id }));
-        }
+    setProjects(allowedProjects);
+    allowedProjects.forEach((p) => {
+      projectMap[p.id] = p;
+    });
+
+    const allowedIds = new Set(allowedProjects.map((p) => p.id));
+    const urlProjectId =
+      typeof window !== 'undefined'
+        ? new URLSearchParams(window.location.search).get('project') || ''
+        : '';
+
+    if (allowedProjects.length > 0) {
+      if (urlProjectId && allowedIds.has(urlProjectId)) {
+        setSelectedProjectId(urlProjectId);
+      } else if (selectedProjectId !== 'all' && !allowedIds.has(selectedProjectId)) {
+        setSelectedProjectId('all');
+      }
+      const preferredId =
+        urlProjectId && allowedIds.has(urlProjectId) ? urlProjectId : allowedProjects[0].id;
+      if (!deliveryForm.project_id) {
+        setDeliveryForm((prev) => ({ ...prev, project_id: preferredId }));
+      }
+      if (!vendorForm.project_id) {
+        setVendorForm((prev) => ({ ...prev, project_id: preferredId }));
       }
     }
 
     if (contractorsRes.data) setContractors(contractorsRes.data as Contractor[]);
-    if (deliveriesRes.data) setDeliveries(deliveriesRes.data as unknown as Delivery[]);
-    if (specsRes.data) setSpecs(specsRes.data as unknown as MaterialSpec[]);
+    if (deliveriesRes.data) {
+      const rawDel = deliveriesRes.data as unknown as Delivery[];
+      setDeliveries(isExec ? rawDel : rawDel.filter((d) => allowedIds.has(d.project_id)));
+    }
+    if (specsRes.data) {
+      const rawSpecs = specsRes.data as unknown as MaterialSpec[];
+      setSpecs(isExec ? rawSpecs : rawSpecs.filter((s) => allowedIds.has(s.project_id)));
+    }
 
     if (vendorsApiRes?.success && Array.isArray(vendorsApiRes.allVendors) && vendorsApiRes.allVendors.length > 0) {
-      const mapped: ProjectVendorItem[] = vendorsApiRes.allVendors.map((v: any) => ({
-        ...v,
-        project_code: v.project_code || projectMap[v.project_id]?.project_code || 'PRJ',
-        project_name: v.project_name || projectMap[v.project_id]?.project_name || 'Commission',
-      }));
+      const mapped: ProjectVendorItem[] = vendorsApiRes.allVendors
+        .filter((v: any) => isExec || allowedIds.has(v.project_id))
+        .map((v: any) => ({
+          ...v,
+          project_code: v.project_code || projectMap[v.project_id]?.project_code || 'PRJ',
+          project_name: v.project_name || projectMap[v.project_id]?.project_name || 'Commission',
+        }));
       setProjectVendors(mapped);
     } else if (deliveriesRes.data) {
       // Fallback mapping if project_vendors is empty
-      const generatedVendors: ProjectVendorItem[] = deliveriesRes.data.map((d: any, idx: number) => ({
+      const generatedVendors: ProjectVendorItem[] = deliveriesRes.data
+        .filter((d: any) => isExec || allowedIds.has(d.project_id))
+        .map((d: any, idx: number) => ({
         id: d.id || String(idx),
         project_id: d.project_id,
         project_code: d.project?.project_code || projectMap[d.project_id]?.project_code || 'PRJ',

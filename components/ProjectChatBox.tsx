@@ -6,6 +6,7 @@ import { useAuth } from '@/context/AuthContext';
 import { isExecutiveRole } from '@/lib/projectAccess';
 import { formatISTTime } from '@/lib/shiftGovernance';
 import { studioToast } from '@/lib/toast';
+import { compressImage } from '@/lib/compressImage';
 import MentionSuggestionPopover, {
   MentionProfileOption,
   getActiveMentionToken,
@@ -108,12 +109,16 @@ export default function ProjectChatBox({
   const isCeoCommandEnabled = isExecutiveRole(
     user?.department,
     user?.role_title,
-    user?.designation
+    user?.designation,
+    user?.email,
+    user?.full_name
   );
 
   // Messages & loading
   const [messages, setMessages] = useState<ProjectChatMessage[]>([]);
   const [loadingMessages, setLoadingMessages] = useState<boolean>(true);
+  const [loadingOlder, setLoadingOlder] = useState<boolean>(false);
+  const [hasMoreMessages, setHasMoreMessages] = useState<boolean>(false);
   const [sending, setSending] = useState<boolean>(false);
 
   // Photos & Files upload state
@@ -261,7 +266,7 @@ export default function ProjectChatBox({
 
       const qs = new URLSearchParams({
         projectId,
-        limit: '500',
+        limit: '50',
         ...(projectName ? { projectName } : {}),
         ...(currentUserId ? { userId: currentUserId } : {}),
       });
@@ -269,6 +274,7 @@ export default function ProjectChatBox({
       const json = await res.json().catch(() => null);
       if (json?.success && Array.isArray(json.messages)) {
         setMessages(json.messages);
+        setHasMoreMessages(Boolean(json.hasMore));
         if (json.userTheme) {
           if (json.userTheme.chat_bubble_color) {
             setBubbleColor(json.userTheme.chat_bubble_color);
@@ -284,6 +290,36 @@ export default function ProjectChatBox({
       setLoadingMessages(false);
     }
   }, [projectId, projectName, currentUserId]);
+
+  const handleLoadOlderMessages = useCallback(async () => {
+    if (!projectId || loadingOlder || messages.length === 0) return;
+    const oldestCreatedAt = messages[0]?.created_at;
+    if (!oldestCreatedAt) return;
+    setLoadingOlder(true);
+    shouldScrollToBottomRef.current = false;
+    try {
+      const qs = new URLSearchParams({
+        projectId,
+        limit: '50',
+        before: oldestCreatedAt,
+        ...(projectName ? { projectName } : {}),
+      });
+      const res = await fetch(`/api/project-chat?${qs.toString()}`, { cache: 'no-store' });
+      const json = await res.json().catch(() => null);
+      if (json?.success && Array.isArray(json.messages)) {
+        const older = json.messages as ProjectChatMessage[];
+        setMessages((prev) => {
+          const seen = new Set(prev.map((m) => m.id));
+          return [...older.filter((m) => !seen.has(m.id)), ...prev];
+        });
+        setHasMoreMessages(Boolean(json.hasMore));
+      }
+    } catch {
+      // ignore load older error
+    } finally {
+      setLoadingOlder(false);
+    }
+  }, [projectId, projectName, loadingOlder, messages]);
 
   useEffect(() => {
     shouldScrollToBottomRef.current = true;
@@ -386,7 +422,8 @@ export default function ProjectChatBox({
 
     try {
       const results = await Promise.all(
-        files.map(async (file) => {
+        files.map(async (rawFile) => {
+          const file = await compressImage(rawFile);
           const fd = new FormData();
           fd.append('file', file);
           fd.append('projectId', projectId);
@@ -815,7 +852,24 @@ export default function ProjectChatBox({
             </p>
           </div>
         ) : (
-          messages.map((msg) => {
+          <>
+          {hasMoreMessages && (
+            <div className="flex justify-center pb-1">
+              <button
+                type="button"
+                onClick={handleLoadOlderMessages}
+                disabled={loadingOlder}
+                className={`px-3 py-1 rounded-full text-[11px] font-mono font-bold border transition-colors cursor-pointer disabled:opacity-50 ${
+                  isLightRoom
+                    ? 'bg-white/80 text-slate-700 border-slate-300 hover:bg-white'
+                    : 'bg-slate-900/70 text-sky-300 border-sky-400/30 hover:bg-slate-900'
+                }`}
+              >
+                {loadingOlder ? 'Loading older...' : 'Load older'}
+              </button>
+            </div>
+          )}
+          {messages.map((msg) => {
             const msgColor = msg.bubble_color || '#10b981';
             const isDirective = msg.message_type === 'ceo_directive';
             const isTaskCard = msg.message_type === 'task_assigned';
@@ -993,7 +1047,8 @@ export default function ProjectChatBox({
                 )}
               </div>
             );
-          })
+          })}
+          </>
         )}
         <div ref={scrollBottomRef} />
       </div>

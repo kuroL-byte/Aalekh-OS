@@ -101,12 +101,12 @@ export default function HomeView({
                   <Briefcase className="w-5 h-5" />
                 </div>
                 <span className="inline-flex items-center text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full bg-teal-500/15 text-teal-700 dark:text-teal-300">
-                  {projectsList.length} Workbooks
+                  {projectsList.length} Projects
                 </span>
               </div>
               <h4 className="font-bold text-[#053229] dark:text-white text-base">Projects Ledger</h4>
               <p className="text-xs text-[#355E58] dark:text-[#BCDDDC]/75 mt-1">
-                Croda, Keni &amp; Shelly expenditure, Material vs. Labour splits, and live Excel ingestion.
+                Project expenditure, Material vs. Labour splits, and spreadsheet imports.
               </p>
 
               {/* Quick teaser metric */}
@@ -233,7 +233,7 @@ export default function HomeView({
               Recent Financial Operations &amp; CEO Stream
             </h3>
             <p className="text-xs text-[#355E58] dark:text-slate-400">
-              Audit entries synced in real time with `public.ceo_notifications`
+              Audit entries synced in real time with executive notifications
             </p>
           </div>
           <span className="text-xs text-[#72B0AB] font-mono font-bold flex items-center gap-1.5">
@@ -292,13 +292,13 @@ export default function HomeView({
                   </tr>
                   <tr className="hover:bg-[#FAF8F5] dark:hover:bg-slate-800/40">
                     <td className="py-3 px-3 font-semibold text-[#053229] dark:text-white flex items-center gap-2">
-                      <span className="w-2 h-2 rounded-full bg-blue-500"></span> Croda, Keni &amp; Shelly Excel Workbooks
+                      <span className="w-2 h-2 rounded-full bg-blue-500"></span> Project Financial Ledgers
                     </td>
                     <td className="py-3 px-3 text-[#355E58] dark:text-slate-400">Projects Ledger</td>
                     <td className="py-3 px-3 font-mono text-[#053229] dark:text-slate-300">
-                      {projectsList.length} Workbooks Loaded
+                      {projectsList.length} Projects Loaded
                     </td>
-                    <td className="py-3 px-3 text-[#A78D78]">Synced from /data/finance/</td>
+                    <td className="py-3 px-3 text-[#A78D78]">Synced Automatically</td>
                     <td className="py-3 px-3">
                       <span className="px-2 py-0.5 rounded text-[10px] bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300">
                         Live

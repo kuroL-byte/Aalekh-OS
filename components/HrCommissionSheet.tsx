@@ -1275,6 +1275,7 @@ export default function HrCommissionSheet() {
                     return (
                       <tr
                         key={row.id}
+                        data-highlighted={isHighlighted ? 'true' : undefined}
                         style={isHighlighted ? { backgroundColor: hlTheme.rowBgHex } : undefined}
                         className={`transition-colors group ${
                           isHighlighted ? '' : 'hover:bg-[#FAF8F5]'

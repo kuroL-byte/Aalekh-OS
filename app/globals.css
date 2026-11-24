@@ -256,7 +256,7 @@ body {
   background-color: var(--studio-accent-light) !important;
 }
 
-/* Midnight Cobalt Dark Glass Global Harmonization */
+/* Midnight Cobalt Dark Glass Global Harmonization & Contrast Guards */
 html[data-theme="midnight-glass"] body,
 html[data-theme="dark"] body,
 html.dark body {
@@ -265,9 +265,24 @@ html.dark body {
 }
 
 html[data-theme="midnight-glass"] .bg-\[\#FAF8F5\],
+html[data-theme="midnight-glass"] .bg-\[\#FAF8F5\]\/60,
+html[data-theme="midnight-glass"] .bg-\[\#FAF8F5\]\/80,
 html[data-theme="dark"] .bg-\[\#FAF8F5\],
+html[data-theme="dark"] .bg-\[\#FAF8F5\]\/60,
+html[data-theme="dark"] .bg-\[\#FAF8F5\]\/80,
 html.dark .bg-\[\#FAF8F5\] {
-  background-color: rgba(15, 23, 42, 0.62) !important;
+  background-color: rgba(15, 23, 42, 0.78) !important;
+}
+
+html[data-theme="midnight-glass"] .bg-\[\#FFF8D6\],
+html[data-theme="midnight-glass"] .bg-\[\#FDF4C4\],
+html[data-theme="dark"] .bg-\[\#FFF8D6\],
+html[data-theme="dark"] .bg-\[\#FDF4C4\],
+html.dark .bg-\[\#FFF8D6\],
+html.dark .bg-\[\#FDF4C4\] {
+  background-color: #16233b !important;
+  color: #f8fafc !important;
+  border-color: rgba(56, 189, 248, 0.25) !important;
 }
 
 html[data-theme="midnight-glass"] .bg-\[\#E1D4C2\],
@@ -277,10 +292,72 @@ html.dark .bg-\[\#E1D4C2\] {
 }
 
 html[data-theme="midnight-glass"] .bg-white,
+html[data-theme="midnight-glass"] .bg-white\/80,
+html[data-theme="midnight-glass"] .bg-white\/90,
 html[data-theme="dark"] .bg-white,
 html.dark .bg-white {
   background-color: var(--studio-card) !important;
   color: var(--studio-text) !important;
+}
+
+html[data-theme="midnight-glass"] .bg-zinc-50,
+html[data-theme="midnight-glass"] .bg-zinc-100,
+html[data-theme="midnight-glass"] .bg-slate-50,
+html[data-theme="midnight-glass"] .bg-slate-100,
+html[data-theme="dark"] .bg-zinc-50,
+html[data-theme="dark"] .bg-zinc-100,
+html[data-theme="dark"] .bg-slate-50,
+html[data-theme="dark"] .bg-slate-100,
+html.dark .bg-zinc-50,
+html.dark .bg-slate-50 {
+  background-color: rgba(15, 23, 42, 0.85) !important;
+  color: #e2e8f0 !important;
+}
+
+/* Pastel status & alert badges in Dark Mode: keep crisp dark translucent backgrounds with luminous text */
+html[data-theme="midnight-glass"] .bg-emerald-50,
+html[data-theme="midnight-glass"] .bg-emerald-50\/70,
+html[data-theme="midnight-glass"] .bg-emerald-100,
+html[data-theme="dark"] .bg-emerald-50,
+html.dark .bg-emerald-50 {
+  background-color: rgba(16, 185, 129, 0.16) !important;
+  border-color: rgba(16, 185, 129, 0.35) !important;
+}
+
+html[data-theme="midnight-glass"] .bg-amber-50,
+html[data-theme="midnight-glass"] .bg-amber-50\/70,
+html[data-theme="midnight-glass"] .bg-amber-50\/80,
+html[data-theme="midnight-glass"] .bg-amber-100,
+html[data-theme="dark"] .bg-amber-50,
+html.dark .bg-amber-50 {
+  background-color: rgba(245, 158, 11, 0.16) !important;
+  border-color: rgba(245, 158, 11, 0.35) !important;
+}
+
+html[data-theme="midnight-glass"] .bg-rose-50,
+html[data-theme="midnight-glass"] .bg-rose-50\/70,
+html[data-theme="midnight-glass"] .bg-red-50,
+html[data-theme="midnight-glass"] .bg-red-50\/60,
+html[data-theme="midnight-glass"] .bg-red-100,
+html[data-theme="dark"] .bg-rose-50,
+html[data-theme="dark"] .bg-red-50,
+html.dark .bg-rose-50,
+html.dark .bg-red-50 {
+  background-color: rgba(244, 63, 94, 0.16) !important;
+  border-color: rgba(244, 63, 94, 0.35) !important;
+}
+
+html[data-theme="midnight-glass"] .bg-sky-50,
+html[data-theme="midnight-glass"] .bg-sky-50\/75,
+html[data-theme="midnight-glass"] .bg-sky-50\/90,
+html[data-theme="midnight-glass"] .bg-blue-50,
+html[data-theme="midnight-glass"] .bg-cyan-50,
+html[data-theme="dark"] .bg-sky-50,
+html[data-theme="dark"] .bg-blue-50,
+html.dark .bg-sky-50,
+html.dark .bg-blue-50 {
+  background-color: rgba(56, 189, 248, 0.15) !important;
+  border-color: rgba(56, 189, 248, 0.35) !important;
 }
 
 html[data-theme="midnight-glass"] .hover\:bg-\[\#FAF8F5\]:hover,
@@ -295,19 +372,96 @@ html.dark .hover\:bg-zinc-50:hover {
   background-color: rgba(56, 189, 248, 0.08) !important;
 }
 
+/* Text contrast harmonization inside dark containers */
 html[data-theme="midnight-glass"] .text-\[\#053229\],
 html[data-theme="midnight-glass"] .text-\[\#1E293B\],
+html[data-theme="midnight-glass"] .text-zinc-900,
+html[data-theme="midnight-glass"] .text-zinc-800,
+html[data-theme="midnight-glass"] .text-slate-900,
+html[data-theme="midnight-glass"] .text-slate-800,
+html[data-theme="midnight-glass"] .text-black,
 html[data-theme="dark"] .text-\[\#053229\],
 html[data-theme="dark"] .text-\[\#1E293B\],
+html[data-theme="dark"] .text-zinc-900,
+html[data-theme="dark"] .text-zinc-800,
 html.dark .text-\[\#053229\],
-html.dark .text-\[\#1E293B\] {
+html.dark .text-\[\#1E293B\],
+html.dark .text-zinc-900,
+html.dark .text-zinc-800 {
   color: var(--studio-text) !important;
 }
 
 html[data-theme="midnight-glass"] .text-\[\#355E58\],
+html[data-theme="midnight-glass"] .text-zinc-700,
+html[data-theme="midnight-glass"] .text-zinc-600,
+html[data-theme="midnight-glass"] .text-slate-700,
+html[data-theme="midnight-glass"] .text-slate-600,
 html[data-theme="dark"] .text-\[\#355E58\],
-html.dark .text-\[\#355E58\] {
+html[data-theme="dark"] .text-zinc-700,
+html[data-theme="dark"] .text-zinc-600,
+html.dark .text-\[\#355E58\],
+html.dark .text-zinc-700,
+html.dark .text-zinc-600 {
   color: var(--studio-text-muted) !important;
+}
+
+html[data-theme="midnight-glass"] .text-zinc-500,
+html[data-theme="midnight-glass"] .text-slate-500,
+html[data-theme="dark"] .text-zinc-500,
+html.dark .text-zinc-500 {
+  color: #94a3b8 !important;
+}
+
+html[data-theme="midnight-glass"] .text-emerald-900,
+html[data-theme="midnight-glass"] .text-emerald-800,
+html[data-theme="midnight-glass"] .text-emerald-700,
+html[data-theme="dark"] .text-emerald-800,
+html.dark .text-emerald-800 {
+  color: #6ee7b7 !important;
+}
+
+html[data-theme="midnight-glass"] .text-amber-950,
+html[data-theme="midnight-glass"] .text-amber-900,
+html[data-theme="midnight-glass"] .text-amber-800,
+html[data-theme="midnight-glass"] .text-amber-700,
+html[data-theme="dark"] .text-amber-800,
+html.dark .text-amber-800 {
+  color: #fcd34d !important;
+}
+
+html[data-theme="midnight-glass"] .text-rose-800,
+html[data-theme="midnight-glass"] .text-rose-700,
+html[data-theme="midnight-glass"] .text-red-900,
+html[data-theme="midnight-glass"] .text-red-800,
+html[data-theme="midnight-glass"] .text-red-700,
+html[data-theme="dark"] .text-red-700,
+html.dark .text-red-700 {
+  color: #fda4af !important;
+}
+
+html[data-theme="midnight-glass"] .text-sky-950,
+html[data-theme="midnight-glass"] .text-sky-800,
+html[data-theme="midnight-glass"] .text-sky-700,
+html[data-theme="midnight-glass"] .text-blue-800,
+html[data-theme="midnight-glass"] .text-blue-700,
+html[data-theme="midnight-glass"] .text-cyan-800,
+html[data-theme="dark"] .text-sky-800,
+html.dark .text-sky-800 {
+  color: #7dd3fc !important;
+}
+
+/* Preserve crisp dark ink inside explicitly pastel-highlighted matrix rows in Dark Mode */
+html[data-theme="midnight-glass"] tr[data-highlighted="true"] *,
+html[data-theme="dark"] tr[data-highlighted="true"] *,
+html.dark tr[data-highlighted="true"] * {
+  color: #0f172a !important;
+}
+html[data-theme="midnight-glass"] tr[data-highlighted="true"] select,
+html[data-theme="midnight-glass"] tr[data-highlighted="true"] input,
+html[data-theme="dark"] tr[data-highlighted="true"] select,
+html[data-theme="dark"] tr[data-highlighted="true"] input {
+  background-color: rgba(255, 255, 255, 0.72) !important;
+  color: #0f172a !important;
 }
 
 html[data-theme="midnight-glass"] .border-\[\#A78D78\]\/25,

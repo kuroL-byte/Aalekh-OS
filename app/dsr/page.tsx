@@ -65,6 +65,8 @@ export default function QuickDsrPage() {
 
   const [projects, setProjects] = useState<DsrProjectOption[]>([]);
   const [recentReports, setRecentReports] = useState<DailySiteReportRow[]>([]);
+  const [hasMoreReports, setHasMoreReports] = useState(false);
+  const [loadingOlderReports, setLoadingOlderReports] = useState(false);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
 
@@ -106,7 +108,7 @@ export default function QuickDsrPage() {
             'id, project_id, supervisor_id, submitted_by, report_date, labor_count, total_labor_count, site_photos, photo_urls, general_notes, work_completed_notes, report_status, created_at'
           )
           .order('created_at', { ascending: false })
-          .limit(25),
+          .limit(51),
       ]);
 
       const projList = (projData || []) as DsrProjectOption[];
@@ -114,7 +116,9 @@ export default function QuickDsrPage() {
       if (projList.length > 0 && !projectId) {
         setProjectId(projList[0].id);
       }
-      setRecentReports((rptData || []) as DailySiteReportRow[]);
+      const fetchedReports = (rptData || []) as DailySiteReportRow[];
+      setHasMoreReports(fetchedReports.length > 50);
+      setRecentReports(fetchedReports.slice(0, 50));
     } catch (err) {
       console.error('Failed loading DSR workspace:', err);
       toast.error('Failed to load studio projects or DSR feed.');
@@ -122,6 +126,32 @@ export default function QuickDsrPage() {
       setLoading(false);
     }
   }, [supabase, projectId]);
+
+  const handleLoadOlderReports = useCallback(async () => {
+    if (loadingOlderReports || !hasMoreReports) return;
+    setLoadingOlderReports(true);
+    try {
+      const { data } = await supabase
+        .from('daily_site_reports')
+        .select(
+          'id, project_id, supervisor_id, submitted_by, report_date, labor_count, total_labor_count, site_photos, photo_urls, general_notes, work_completed_notes, report_status, created_at'
+        )
+        .order('created_at', { ascending: false })
+        .range(recentReports.length, recentReports.length + 50);
+
+      if (Array.isArray(data)) {
+        const fetched = data as DailySiteReportRow[];
+        setHasMoreReports(fetched.length > 50);
+        const pageRows = fetched.slice(0, 50);
+        setRecentReports((prev) => {
+          const seen = new Set(prev.map((r) => r.id));
+          return [...prev, ...pageRows.filter((r) => !seen.has(r.id))];
+        });
+      }
+    } finally {
+      setLoadingOlderReports(false);
+    }
+  }, [supabase, loadingOlderReports, hasMoreReports, recentReports.length]);
 
   useEffect(() => {
     loadData();
@@ -644,6 +674,18 @@ export default function QuickDsrPage() {
                     </article>
                   );
                 })}
+                {hasMoreReports && (
+                  <div className="pt-2 flex justify-center">
+                    <button
+                      type="button"
+                      onClick={handleLoadOlderReports}
+                      disabled={loadingOlderReports}
+                      className="px-4 py-1.5 rounded-xl bg-slate-900 border border-slate-700 hover:border-emerald-500/50 text-xs font-mono font-bold text-emerald-300 cursor-pointer disabled:opacity-50"
+                    >
+                      {loadingOlderReports ? 'Loading older...' : 'Load older'}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </section>

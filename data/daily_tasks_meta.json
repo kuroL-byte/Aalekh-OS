@@ -1,0 +1,598 @@
+{
+  "7141bb70-d1e5-4e5a-b7b3-ef840cf9b441": {
+    "status": "completed",
+    "start_date": "2026-11-09",
+    "due_date": null,
+    "carried_from_date": "2026-11-09"
+  },
+  "9fbbfd66-e259-4f4d-9553-d38b17c4c375": {
+    "status": "completed",
+    "start_date": "2026-11-09",
+    "due_date": null,
+    "carried_from_date": "2026-11-09"
+  },
+  "6d9b7e83-e40d-46fd-b863-3d5f77e33391": {
+    "status": "wip",
+    "start_date": "2026-11-17",
+    "due_date": null,
+    "carried_from_date": "2026-11-17"
+  },
+  "280c5789-4720-468e-96c9-102e920b8821": {
+    "status": "pending",
+    "start_date": "2026-11-20",
+    "due_date": null,
+    "carried_from_date": "2026-11-20"
+  },
+  "46d0037e-2bc5-45da-a6d3-9461d854d75f": {
+    "status": "wip"
+  },
+  "830d08a0-aca6-4277-9f94-bdf4484899ee": {
+    "status": "pending",
+    "start_date": "2026-11-21",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "e33f9b6c-ea9a-4d5a-b790-8fd8d1f56cfd": {
+    "status": "pending",
+    "start_date": "2026-11-21",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "990bb6ce-5e7b-4e69-a2bc-ce0e564eb74c": {
+    "status": "wip",
+    "start_date": "2026-11-09",
+    "due_date": null,
+    "carried_from_date": "2026-11-09"
+  },
+  "59c209df-f505-40b7-b2b8-d495dc5e127e": {
+    "status": "wip",
+    "start_date": "2026-11-09",
+    "due_date": null,
+    "carried_from_date": "2026-11-09"
+  },
+  "4b2012c5-eb15-4e75-ae05-ca3e3ae597d6": {
+    "status": "wip",
+    "start_date": "2026-11-17",
+    "due_date": null,
+    "carried_from_date": "2026-11-17"
+  },
+  "6a205258-803a-42a2-83ed-b9782f85123b": {
+    "status": "pending",
+    "start_date": "2026-11-21",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "5c7e4d8b-9032-4751-ba70-7a58a5aaca1c": {
+    "status": "pending",
+    "start_date": "2026-11-21",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "5388f1cd-a2dd-41e6-a292-ec7e673fcc90": {
+    "status": "pending",
+    "start_date": "2026-11-21",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "ec5e81da-9c43-4a8d-95e5-e67147e7c2e6": {
+    "status": "completed"
+  },
+  "776efb80-ca85-4094-ba66-19d71a620946": {
+    "status": "pending",
+    "start_date": "2026-11-21",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "47a4f75e-d2d5-4d5e-84ff-b7e0db1d737e": {
+    "status": "completed"
+  },
+  "9419173d-f048-4aaa-a5b6-17fe8f6556fe": {
+    "status": "pending",
+    "start_date": "2026-11-21",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "2414a1de-515f-402f-b998-f282564edba4": {
+    "status": "completed",
+    "start_date": "2026-11-21",
+    "due_date": null,
+    "carried_from_date": "2026-11-21"
+  },
+  "a02b496f-9c87-4f49-a442-d5ce75a76c43": {
+    "status": "completed",
+    "start_date": "2026-11-07",
+    "due_date": null,
+    "carried_from_date": "2026-11-07"
+  },
+  "91d1d12d-4962-4e93-8f4a-4902dd3efa88": {
+    "status": "completed",
+    "start_date": "2026-11-07",
+    "due_date": null,
+    "carried_from_date": "2026-11-07"
+  },
+  "4bffb581-9e6c-4e0c-8d25-8d46c3dcc083": {
+    "status": "completed",
+    "start_date": "2026-11-07",
+    "due_date": null,
+    "carried_from_date": "2026-11-07"
+  },
+  "ec398a27-543d-4b6b-8b82-452f1caf037b": {
+    "status": "completed",
+    "start_date": "2026-11-11",
+    "due_date": null,
+    "carried_from_date": "2026-11-11"
+  },
+  "6722a53f-9c94-42d0-a507-27fe08cd6676": {
+    "status": "completed",
+    "start_date": "2026-11-11",
+    "due_date": null,
+    "carried_from_date": "2026-11-11"
+  },
+  "ff5a489c-6064-4ae3-9feb-3117977b77ea": {
+    "status": "wip",
+    "start_date": "2026-11-11",
+    "due_date": null,
+    "carried_from_date": "2026-11-11"
+  },
+  "870de067-0ce3-4afc-9e36-42143544421a": {
+    "status": "wip",
+    "start_date": "2026-11-14",
+    "due_date": null,
+    "carried_from_date": "2026-11-14"
+  },
+  "4ce33533-6a81-44a6-9dfa-0ef5a4f55405": {
+    "status": "completed",
+    "start_date": "2026-11-15",
+    "due_date": null,
+    "carried_from_date": "2026-11-15"
+  },
+  "7095cde0-bbb6-4ea3-99ad-9f978ced3ac5": {
+    "status": "completed",
+    "start_date": "2026-11-15",
+    "due_date": null,
+    "carried_from_date": "2026-11-15"
+  },
+  "d52309f9-2e97-485b-8e8d-9b09e9064d08": {
+    "status": "completed",
+    "start_date": "2026-11-15",
+    "due_date": null,
+    "carried_from_date": "2026-11-15"
+  },
+  "ffda7b8d-add4-49d0-baea-81ffbb2958b9": {
+    "status": "completed",
+    "start_date": "2026-11-15",
+    "due_date": null,
+    "carried_from_date": "2026-11-15"
+  },
+  "f3a43880-3ed2-4a41-a643-7fc283aa7317": {
+    "status": "wip",
+    "start_date": "2026-11-16",
+    "due_date": null,
+    "carried_from_date": "2026-11-16"
+  },
+  "6a20ec67-a5cf-4303-afde-b48afe318b67": {
+    "status": "completed"
+  },
+  "f1c4814b-01ce-4a12-853d-81219c89a621": {
+    "status": "completed"
+  },
+  "f43b9cf1-5a2c-40a7-9c81-ab91469700a1": {
+    "status": "completed"
+  },
+  "206d59c8-8bc0-43fa-95b1-ba624025abcb": {
+    "status": "completed"
+  },
+  "4f856cf1-71a1-4fd7-94c2-af13d5c192c9": {
+    "status": "pending",
+    "start_date": "2026-11-21",
+    "due_date": null,
+    "carried_from_date": "2026-11-21"
+  },
+  "064cde4a-9aaa-4861-8d77-85ad403ed845": {
+    "status": "pending",
+    "start_date": "2026-11-21",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "ba7efbc5-c0e1-4538-b014-1ec1564dc43c": {
+    "status": "wip",
+    "start_date": "2026-11-10",
+    "due_date": null,
+    "carried_from_date": "2026-11-10"
+  },
+  "b2fa00e8-4208-46ed-8ece-f2860f90c8eb": {
+    "status": "wip",
+    "start_date": "2026-11-13",
+    "due_date": null,
+    "carried_from_date": "2026-11-13"
+  },
+  "e200eb9a-c0ea-41bf-b50c-74b3a625564a": {
+    "status": "wip",
+    "start_date": "2026-11-13",
+    "due_date": null,
+    "carried_from_date": "2026-11-13"
+  },
+  "cb5ea6ec-4825-4563-9bfd-1ff21322f1de": {
+    "status": "wip",
+    "start_date": "2026-11-14",
+    "due_date": null,
+    "carried_from_date": "2026-11-14"
+  },
+  "d84f84a5-40cc-453f-8410-f3225ccfa3e9": {
+    "status": "wip",
+    "start_date": "2026-11-20",
+    "due_date": null,
+    "carried_from_date": "2026-11-20"
+  },
+  "14649e6d-4f51-4ab7-939b-7911922f5810": {
+    "status": "wip",
+    "start_date": "2026-11-20",
+    "due_date": null,
+    "carried_from_date": "2026-11-20"
+  },
+  "8f4ecb7f-e8e2-440a-bf58-f49d59f524b4": {
+    "status": "wip",
+    "start_date": "2026-11-20",
+    "due_date": null,
+    "carried_from_date": "2026-11-20"
+  },
+  "6d8dc75e-3a92-462e-ba6e-9fd125d31292": {
+    "status": "wip",
+    "start_date": "2026-11-20",
+    "due_date": null,
+    "carried_from_date": "2026-11-20"
+  },
+  "57c31990-5f2c-4986-aa6c-50cba4638898": {
+    "status": "wip",
+    "start_date": "2026-11-20",
+    "due_date": null,
+    "carried_from_date": "2026-11-20"
+  },
+  "ebbfdbae-ece0-4660-b999-c1c411002093": {
+    "status": "wip",
+    "start_date": "2026-11-20",
+    "due_date": null,
+    "carried_from_date": "2026-11-21"
+  },
+  "87731f2f-91a9-417b-9af1-bd2ed6dda6bd": {
+    "status": "pending",
+    "start_date": "2026-11-21",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "0ef3ac85-7c22-4191-9f95-66714f169c99": {
+    "status": "pending",
+    "start_date": "2026-11-21",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "1df5a385-77c7-4881-bc08-8e6f7df877a6": {
+    "status": "completed",
+    "start_date": "2026-11-21",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "f0709403-af4d-4c20-987f-a4a8d98c5889": {
+    "status": "completed",
+    "start_date": "2026-11-21",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "542e1921-638c-49fb-82e3-d7ac85792d4b": {
+    "status": "completed"
+  },
+  "6f9b3063-ef34-486a-b6c6-1bf2f0fa0cac": {
+    "status": "completed",
+    "start_date": "2026-11-21",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "a6953203-2b57-4642-8d71-ddad0ae34703": {
+    "status": "completed"
+  },
+  "43d609a6-18f6-4f1e-8659-32049a030251": {
+    "status": "completed"
+  },
+  "c4f48ae5-f04e-49de-8910-03127f92f760": {
+    "status": "completed"
+  },
+  "75627448-0553-4de8-ace2-a904231ce811": {
+    "status": "pending",
+    "start_date": "2026-11-22",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "997e0210-e30f-4fdd-b7a1-e10fded85e7e": {
+    "status": "pending",
+    "start_date": "2026-11-22",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "ed690574-6677-49a0-b7f6-6f6f2b454741": {
+    "status": "wip",
+    "start_date": "2026-11-22",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "faae3075-3a15-4398-8c56-1209e49f327f": {
+    "status": "completed",
+    "start_date": "2026-11-22",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "94d79667-45e7-4f96-8651-2fa69a9a81cc": {
+    "status": "wip",
+    "start_date": "2026-11-22",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "e0dac3d2-5d73-43a7-bde7-6e8697616918": {
+    "status": "completed",
+    "start_date": "2026-11-22",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "ba4d9c87-51f5-48c3-ad9f-76a89fec0205": {
+    "status": "wip",
+    "start_date": "2026-11-22",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "88508119-5bc5-4512-976c-4d4e8ad026f1": {
+    "status": "pending",
+    "start_date": "2026-11-22",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "013715c0-68f1-4007-b0e9-19be6f97e871": {
+    "status": "completed"
+  },
+  "629f3c7c-4143-43ee-a0ea-ce5736d2f496": {
+    "status": "wip",
+    "start_date": "2026-11-22",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "ce1355bf-0933-4ffa-b538-ce52cd1bd408": {
+    "status": "completed"
+  },
+  "f2bdcd23-f2c5-447b-aeb2-969327fa1fc1": {
+    "status": "wip",
+    "start_date": "2026-11-23",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "8da5ab1d-d348-48ad-a227-0aa43ed26da4": {
+    "status": "pending",
+    "start_date": "2026-11-23",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "ea4e7747-9e12-4db9-a6db-6fbb5aaa7f0f": {
+    "status": "completed"
+  },
+  "1598027b-a19c-4ee2-9bc5-838229ebcfa4": {
+    "status": "pending",
+    "start_date": "2026-11-23",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "af20be07-5159-4a11-aa34-7917e9ee2163": {
+    "status": "completed"
+  },
+  "d2e50e76-8a77-4cbd-a6cf-3f33c98518ce": {
+    "status": "wip"
+  },
+  "6214c463-f142-4e22-aaf5-cde20224f79c": {
+    "status": "wip"
+  },
+  "f51014fe-095a-4dd4-aab2-ea3c019842ff": {
+    "status": "pending",
+    "start_date": "2026-11-23",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "8979f78a-04c0-4565-a37e-4c3afca9af7b": {
+    "status": "completed"
+  },
+  "b69e3187-d2ca-4b65-adf4-9d98af7ae6a9": {
+    "status": "pending",
+    "start_date": "2026-11-23",
+    "due_date": null,
+    "carried_from_date": "2026-11-23"
+  },
+  "f5c524a4-ea65-44a8-9c44-4bf21eec03dd": {
+    "status": "pending",
+    "start_date": "2026-11-23",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "dd6c4a39-a971-4afd-81b4-e2b4a27006d6": {
+    "status": "wip"
+  },
+  "5d373afe-8fb4-43d0-a783-29ed5dd4e6b8": {
+    "status": "pending",
+    "start_date": "2026-11-23",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "2b72c93d-dc6e-43b2-82c7-977daa5d820d": {
+    "status": "pending",
+    "start_date": "2026-11-21",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "8ef6287b-0557-467e-87f1-27b4696f0b3a": {
+    "status": "pending",
+    "start_date": "2026-11-23",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "0ab233e6-e516-4806-abd0-29e1cbe6f2ea": {
+    "status": "pending",
+    "start_date": "2026-11-23",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "49808954-03b4-43d2-9b86-373523e3753d": {
+    "status": "completed"
+  },
+  "b82d3827-38a3-4edf-a107-aad066b62a51": {
+    "status": "completed"
+  },
+  "9b460bcb-6f92-4954-bc78-ae6dd61cd7ce": {
+    "status": "wip",
+    "start_date": "2026-11-14",
+    "due_date": null,
+    "carried_from_date": "2026-11-14"
+  },
+  "56f73d2f-840b-479d-ac27-c2e92a1226c2": {
+    "status": "wip",
+    "start_date": "2026-11-18",
+    "due_date": null,
+    "carried_from_date": "2026-11-18"
+  },
+  "c751b41d-bf67-4660-8a64-b6de79625498": {
+    "status": "completed",
+    "start_date": "2026-11-19",
+    "due_date": null,
+    "carried_from_date": "2026-11-19"
+  },
+  "d8bc4716-6230-49aa-aee6-49d23d066f12": {
+    "status": "pending",
+    "start_date": "2026-11-23",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "53403a1c-e37f-4fe1-95c4-e86a1b9ac4eb": {
+    "status": "pending",
+    "start_date": "2026-11-23",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "83482bee-dac9-40d5-a61b-d5334d91c4c3": {
+    "status": "wip",
+    "start_date": "2026-11-14",
+    "due_date": null,
+    "carried_from_date": "2026-11-23"
+  },
+  "70821668-ebf2-4e22-aac4-31ba7739db1e": {
+    "status": "completed"
+  },
+  "649d9ef4-449f-4f40-998d-6c9aa262d193": {
+    "status": "completed"
+  },
+  "04ece479-75fb-4906-a7fc-52ae889ecf5f": {
+    "status": "completed"
+  },
+  "08e4931f-13aa-4f11-851a-807878346ab5": {
+    "status": "pending",
+    "start_date": "2026-11-24",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "a414c0db-67c9-4eba-8994-f2116ed914e6": {
+    "status": "pending",
+    "start_date": "2026-11-24",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "7a7ca540-501a-40f5-b07a-5daa6dc5c40c": {
+    "status": "pending",
+    "start_date": "2026-11-24",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "975d40b8-7b9d-4e12-ad56-94cccf3f9bcc": {
+    "status": "pending",
+    "start_date": "2026-11-24",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "95b81e99-4f38-4352-bfc5-0863a4a09ed1": {
+    "status": "pending",
+    "start_date": "2026-11-24",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "734f0db5-7760-4815-8189-ea1749235b30": {
+    "status": "pending",
+    "start_date": "2026-11-24",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "e79e83bf-4614-4881-ab41-0430ffa77b6c": {
+    "status": "completed"
+  },
+  "db644053-86b6-45d0-8b04-ff7079fe23db": {
+    "status": "pending",
+    "start_date": "2026-11-24",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "1d68f669-d06b-4335-8b4d-78701487dac2": {
+    "status": "pending",
+    "start_date": "2026-11-24",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "9e257cde-239c-4117-ac10-9e3e2596ba67": {
+    "status": "completed"
+  },
+  "138490ea-141f-40cb-beeb-a80dc6fdf7e2": {
+    "status": "pending",
+    "start_date": "2026-11-24",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "b581af0d-e8b1-4d55-9e69-febe9b072f60": {
+    "status": "pending",
+    "start_date": "2026-11-24",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "014a2c16-6bd2-485a-b551-2a5d7747d7ce": {
+    "status": "pending",
+    "start_date": "2026-11-24",
+    "due_date": "2026-11-27",
+    "carried_from_date": null
+  },
+  "e1341166-39fe-4797-8349-2762c0709a0d": {
+    "status": "pending",
+    "start_date": "2026-11-24",
+    "due_date": null,
+    "carried_from_date": null
+  },
+  "1de91303-296d-4971-95b7-802e6dcaa384": {
+    "status": "pending",
+    "start_date": "2026-11-24",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "3877c6b2-0b6e-4ce2-a291-e5cffd6aeedc": {
+    "status": "completed"
+  },
+  "91e81a66-3e2f-4dc0-8a6b-33f67165a558": {
+    "status": "pending",
+    "start_date": "2026-11-24",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": [
+      {
+        "id": "sub-1795502045514-qk1a",
+        "title": "asads",
+        "is_completed": false,
+        "created_at": "2026-11-24T06:34:05.514Z",
+        "completed_at": null
+      },
+      {
+        "id": "sub-1795502051751-vjqw",
+        "title": "dasdasd",
+        "is_completed": false,
+        "created_at": "2026-11-24T06:34:11.751Z",
+        "completed_at": null
+      }
+    ]
+  }
+}

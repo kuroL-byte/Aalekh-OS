@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { SupabaseClient } from '@supabase/supabase-js';
 import { Camera, ImagePlus, UploadCloud, X } from 'lucide-react';
+import { compressImage } from '@/lib/compressImage';
 
 interface MultiPhotoUploaderProps {
   files: File[];
@@ -28,7 +29,8 @@ export async function uploadMultipleSitePhotos(
   const batchStamp = Date.now();
 
   const uploadedUrls = await Promise.all(
-    files.map(async (file, index) => {
+    files.map(async (rawFile, index) => {
+      const file = await compressImage(rawFile);
       const sanitized = file.name.replace(/[^a-zA-Z0-9.-]/g, '_');
       const filePath = `${folder}/${projectId}/${batchStamp}_${index}_${sanitized}`;
       const { error: uploadErr } = await supabase.storage.from('site-logs').upload(filePath, file, {

@@ -31,6 +31,10 @@ export function getDepartmentHome(dept?: string): string {
     case 'superadmin':
     case 'ceo':
       return '/dashboard';
+    case 'it':
+    case 'software':
+    case 'tech':
+      return '/it';
     case 'admin':
     case 'office_admin':
       return '/admin';
@@ -77,6 +81,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     const raw = (dept || '').toLowerCase().trim();
     if (['super_admin', 'superadmin'].includes(raw)) return 'super_admin';
     if (['ceo', 'executive'].includes(raw)) return 'ceo';
+    if (['it', 'software', 'software_development', 'tech'].includes(raw)) return 'it';
     if (['admin', 'office_admin'].includes(raw)) return 'admin';
     if (['finance', 'accounts'].includes(raw)) return 'finance';
     if (['hr', 'human_resources'].includes(raw)) return 'hr';

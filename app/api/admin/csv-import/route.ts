@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { readCloudJson, writeCloudJson } from '@/lib/cloudStorage';
 import { TargetModule } from '@/lib/csvParser';
+import { syncCeoRowToProjects } from '@/lib/projectSync';
 
 const getSupabaseAdmin = () => {
   return createClient(
@@ -145,6 +146,11 @@ export async function POST(req: NextRequest) {
           console.error('[CSV Import] Batch upsert error:', upsertErr);
           return NextResponse.json({ success: false, error: upsertErr.message }, { status: 500 });
         }
+      }
+
+      // Mirror all imported CEO matrix commissions into public.projects
+      for (const pRow of payloads) {
+        await syncCeoRowToProjects(supabaseAdmin, pRow);
       }
 
       // Synchronize extended metadata to project_details.json in cloud storage

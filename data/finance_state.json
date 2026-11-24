@@ -1,0 +1,86 @@
+{
+  "bankRecords": [
+    {
+      "id": "pnb",
+      "srNo": 1,
+      "bankName": "PnB",
+      "amount": 0,
+      "credit": 0,
+      "debit": 0
+    },
+    {
+      "id": "axis",
+      "srNo": 2,
+      "bankName": "Axis",
+      "amount": 0,
+      "credit": 0,
+      "debit": 0
+    },
+    {
+      "id": "kotak",
+      "srNo": 3,
+      "bankName": "Kotak",
+      "amount": 0,
+      "credit": 0,
+      "debit": 0
+    },
+    {
+      "id": "bajaj",
+      "srNo": 4,
+      "bankName": "Bajaj",
+      "amount": 0,
+      "credit": 0,
+      "debit": 0
+    }
+  ],
+  "transactionHistory": [],
+  "budgetIncomes": [
+    {
+      "id": "inc-1795433507992",
+      "particular": "EWB",
+      "categoryProject": "",
+      "amount": 15200,
+      "priority": "Critical",
+      "status": "Pending",
+      "date": "12/11/2026"
+    },
+    {
+      "id": "inc-1795433629414",
+      "particular": "",
+      "categoryProject": "EWB",
+      "amount": 123551,
+      "priority": "Critical",
+      "status": "Pending",
+      "date": ""
+    }
+  ],
+  "budgetExpenses": [
+    {
+      "id": "exp-grp-1795433539207",
+      "heading": "New Project / Expense Group",
+      "category": "Project expenses",
+      "items": [
+        {
+          "id": "exp-item-1795433539208",
+          "particular": "EWB",
+          "amount": 12000,
+          "priority": "Others",
+          "status": "Paid",
+          "project": "EWB",
+          "remarks": "labour"
+        },
+        {
+          "id": "exp-item-1795433651263",
+          "particular": "",
+          "amount": 120025,
+          "priority": "Critical",
+          "status": "Pending",
+          "project": "EWB",
+          "remarks": ""
+        }
+      ]
+    }
+  ],
+  "updatedAt": "2026-11-23T12:59:40.349Z",
+  "updatedBy": "Anagh Kulkarni"
+}

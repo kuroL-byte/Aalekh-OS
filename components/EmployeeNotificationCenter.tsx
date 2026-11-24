@@ -76,6 +76,7 @@ export default function EmployeeNotificationCenter({
   const [localMentions, setLocalMentions] = useState<EmployeeLeaveNotification[]>([]);
   const [showReadHistory, setShowReadHistory] = useState(false);
   const [webPerm, setWebPerm] = useState<WebNotificationPermissionState>('default');
+  const lastMentionFetchAtRef = useRef<number>(0);
 
   useEffect(() => {
     const syncPerm = () => setWebPerm(getWebNotificationPermission());
@@ -101,9 +102,14 @@ export default function EmployeeNotificationCenter({
     }
   };
 
-  // Also query public.employee_notifications directly for logged-in user (supplements parent prop)
+  // Also query public.employee_notifications via admin API for logged-in user (throttled to 45s to avoid duplicate header polling)
   useEffect(() => {
     if (!isOpen || !user?.id) return;
+    const now = Date.now();
+    if (lastMentionFetchAtRef.current > 0 && now - lastMentionFetchAtRef.current < 45_000) {
+      return;
+    }
+    lastMentionFetchAtRef.current = now;
     let ignore = false;
     const loadEmployeeMentions = async () => {
       try {
@@ -115,52 +121,66 @@ export default function EmployeeNotificationCenter({
           localReadIds = [];
         }
 
-        const filterExpr = user.email
-          ? `recipient_user_id.eq.${user.id},recipient_email.ilike.${user.email}`
-          : `recipient_user_id.eq.${user.id}`;
-        const { data, error } = await supabase
-          .from('employee_notifications')
-          .select('*')
-          .or(filterExpr)
-          .order('created_at', { ascending: false })
-          .limit(30);
-
-        let rows: any[] = !error && Array.isArray(data) ? data : [];
-        if (error) {
+        let rows: Record<string, unknown>[] = [];
+        let loadedFromApi = false;
+        try {
           const res = await fetch(
             `/api/notifications/mention?userId=${encodeURIComponent(user.id)}${
               user.email ? `&email=${encodeURIComponent(user.email)}` : ''
-            }`
+            }`,
+            { cache: 'no-store' }
           );
           const json = await res.json();
-          if (json?.success && Array.isArray(json.notifications)) {
-            rows = json.notifications;
+          if (res.ok && json?.success && Array.isArray(json.notifications)) {
+            rows = json.notifications as Record<string, unknown>[];
+            loadedFromApi = true;
+          }
+        } catch {
+          // fallback to supabase browser client
+        }
+
+        if (!loadedFromApi) {
+          const filterExpr = user.email
+            ? `recipient_user_id.eq.${user.id},recipient_email.ilike.${user.email}`
+            : `recipient_user_id.eq.${user.id}`;
+          const { data, error } = await supabase
+            .from('employee_notifications')
+            .select(
+              'id, title, message, type, due_date, created_at, sender_name, link_url, email_sent, is_read, recipient_user_id, recipient_email'
+            )
+            .or(filterExpr)
+            .order('created_at', { ascending: false })
+            .limit(30);
+          if (!error && Array.isArray(data)) {
+            rows = data as Record<string, unknown>[];
           }
         }
 
         if (!ignore) {
           setLocalMentions(
-            rows.map((row: any) => ({
-              id: row.id,
-              leave_type: row.title || 'Task @Mention',
-              start_date:
-                row.due_date ||
-                (row.created_at ? String(row.created_at).slice(0, 10) : ''),
-              end_date: row.due_date || '',
-              days_count: 1,
-              reason: row.message || '',
-              status: row.type || 'TASK_MENTION',
-              created_at: row.created_at || new Date().toISOString(),
-              kind: 'task_mention' as const,
-              senderName: row.sender_name || 'Studio Colleague',
-              applicantName: row.sender_name || 'Studio Colleague',
-              actionUrl: row.link_url || '/dashboard',
-              emailSent: Boolean(row.email_sent),
-              isRead:
-                Boolean(row.is_read) ||
-                localReadIds.includes(`mnt_${row.id}`) ||
-                localReadIds.includes(row.id),
-            }))
+            rows.map((row) => {
+              const rowId = String(row.id || '');
+              const createdAt = row.created_at ? String(row.created_at) : new Date().toISOString();
+              return {
+                id: rowId,
+                leave_type: String(row.title || 'Task @Mention'),
+                start_date: String(row.due_date || createdAt.slice(0, 10)),
+                end_date: String(row.due_date || ''),
+                days_count: 1,
+                reason: String(row.message || ''),
+                status: String(row.type || 'TASK_MENTION'),
+                created_at: createdAt,
+                kind: 'task_mention' as const,
+                senderName: String(row.sender_name || 'Studio Colleague'),
+                applicantName: String(row.sender_name || 'Studio Colleague'),
+                actionUrl: String(row.link_url || '/dashboard'),
+                emailSent: Boolean(row.email_sent),
+                isRead:
+                  Boolean(row.is_read) ||
+                  localReadIds.includes(`mnt_${rowId}`) ||
+                  localReadIds.includes(rowId),
+              };
+            })
           );
         }
       } catch {
@@ -220,7 +240,8 @@ export default function EmployeeNotificationCenter({
 
   const handleCardClick = async (notif: EmployeeLeaveNotification) => {
     if (notif.kind === 'task_mention' && !notif.isRead) {
-      persistLocalReadKeys([`mnt_${notif.id}`, notif.id]);
+      const keys = [`mnt_${notif.id}`, notif.id];
+      persistLocalReadKeys(keys);
       setLocalMentions((prev) =>
         prev.map((m) => (m.id === notif.id ? { ...m, isRead: true } : m))
       );
@@ -228,7 +249,16 @@ export default function EmployeeNotificationCenter({
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ notificationId: notif.id }),
+        keepalive: true,
       }).catch(() => {});
+      if (user?.id) {
+        fetch('/api/notifications', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId: user.id, readKeys: keys, dismissedPopupIds: [notif.id] }),
+          keepalive: true,
+        }).catch(() => {});
+      }
     }
 
     if (onNotificationClick) {

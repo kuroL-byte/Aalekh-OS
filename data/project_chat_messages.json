@@ -65,11 +65,159 @@
       },
       "attachments": [],
       "created_at": "2026-11-20T13:16:37.876Z"
+    },
+    {
+      "id": "accdcd1d-ba72-42fb-a59c-3a9bb9fe6eec",
+      "project_id": "554e5d00-6d82-4919-bf4c-d26edb784a63",
+      "project_name": "Archemist _os",
+      "sender_id": "35d1b91a-cab6-4a8c-b745-17ae3340c8f3",
+      "sender_name": "Anagh Kulkarni",
+      "sender_email": "ceo@archemist.com",
+      "sender_department": "CEO",
+      "message_type": "ceo_directive",
+      "content": "@Rohit Kadam  run chat bot text fo rthe hr policy update",
+      "bubble_color": "#f43f5e",
+      "task_payload": {},
+      "attachments": [],
+      "created_at": "2026-11-21T07:13:52.746Z"
+    },
+    {
+      "id": "89d4fa96-f37b-4c61-8acb-b9079e174cc0",
+      "project_id": "0efb36d2-27c6-4c5d-9f06-e0176adffd52",
+      "project_name": "chatbot HR",
+      "sender_id": "35d1b91a-cab6-4a8c-b745-17ae3340c8f3",
+      "sender_name": "Anagh Kulkarni",
+      "sender_email": "ceo@archemist.com",
+      "sender_department": "CEO",
+      "message_type": "task_assigned",
+      "content": "we need to update this in the hr bot",
+      "bubble_color": "#f43f5e",
+      "task_payload": {
+        "title": "we need to update this in the hr bot",
+        "assigneeId": "92cf907a-c972-44a6-989f-fa00b338ee81",
+        "assigneeName": "Rohit Kadam ",
+        "assigneeEmail": "rohit@archemist.com",
+        "assigneeDepartment": "CEO",
+        "dueDate": "2026-11-23",
+        "priority": "Urgent",
+        "taskId": "5d373afe-8fb4-43d0-a783-29ed5dd4e6b8"
+      },
+      "attachments": [
+        {
+          "id": "19181ace-4b48-41d2-ae79-75f2518c49c1",
+          "name": "Copy of HR POLICY - SARVATVA  (1) (Repaired).docx",
+          "url": "https://azxptahfehttvckgwpje.supabase.co/storage/v1/object/public/project-chat-files/chat/0efb36d2-27c6-4c5d-9f06-e0176adffd52/1795416505706_60f3329c_Copy_of_HR_POLICY_-_SARVATVA___1___Repaired_.docx",
+          "mimeType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          "size": 2448040,
+          "isImage": false
+        }
+      ],
+      "created_at": "2026-11-23T06:48:41.037Z"
+    },
+    {
+      "id": "ccf094ca-429a-44df-bb53-971671ec3abf",
+      "project_id": "0efb36d2-27c6-4c5d-9f06-e0176adffd52",
+      "project_name": "chatbot HR",
+      "sender_id": "35d1b91a-cab6-4a8c-b745-17ae3340c8f3",
+      "sender_name": "Anagh Kulkarni",
+      "sender_email": "ceo@archemist.com",
+      "sender_department": "CEO",
+      "message_type": "ceo_directive",
+      "content": "@Rohit Kadam  add the hr bot when done with website",
+      "bubble_color": "#f43f5e",
+      "task_payload": {},
+      "attachments": [],
+      "created_at": "2026-11-23T06:49:03.198Z"
+    },
+    {
+      "id": "d11303d2-4d92-4768-b37a-11a7dd75e664",
+      "project_id": "cfc6aa74-7a34-4393-90e8-0ac4bd819277",
+      "project_name": "web-dev",
+      "sender_id": "35d1b91a-cab6-4a8c-b745-17ae3340c8f3",
+      "sender_name": "Anagh Kulkarni",
+      "sender_email": "ceo@archemist.com",
+      "sender_department": "CEO",
+      "message_type": "ceo_directive",
+      "content": "lets keep the current web format u have implemented on the home page through n through",
+      "bubble_color": "#f43f5e",
+      "task_payload": {},
+      "attachments": [],
+      "created_at": "2026-11-23T06:49:39.101Z"
+    },
+    {
+      "id": "904f9d86-9bc4-4672-94c7-210b144b662d",
+      "project_id": "cfc6aa74-7a34-4393-90e8-0ac4bd819277",
+      "project_name": "web-dev",
+      "sender_id": "35d1b91a-cab6-4a8c-b745-17ae3340c8f3",
+      "sender_name": "Anagh Kulkarni",
+      "sender_email": "ceo@archemist.com",
+      "sender_department": "CEO",
+      "message_type": "ceo_directive",
+      "content": "lets speculate on color comba",
+      "bubble_color": "#f43f5e",
+      "task_payload": {},
+      "attachments": [],
+      "created_at": "2026-11-23T06:49:47.215Z"
+    },
+    {
+      "id": "94e10b29-f0f2-4bf5-acc1-35ef49fb8bba",
+      "project_id": "cfc6aa74-7a34-4393-90e8-0ac4bd819277",
+      "project_name": "web-dev",
+      "sender_id": "35d1b91a-cab6-4a8c-b745-17ae3340c8f3",
+      "sender_name": "Anagh Kulkarni",
+      "sender_email": "ceo@archemist.com",
+      "sender_department": "CEO",
+      "message_type": "ceo_directive",
+      "content": "*color combo",
+      "bubble_color": "#f43f5e",
+      "task_payload": {},
+      "attachments": [],
+      "created_at": "2026-11-23T06:49:55.502Z"
+    },
+    {
+      "id": "6e262b55-75f7-45c7-bb3e-b7f7f9b1c0cc",
+      "project_id": "cfc6aa74-7a34-4393-90e8-0ac4bd819277",
+      "project_name": "web-dev",
+      "sender_id": "35d1b91a-cab6-4a8c-b745-17ae3340c8f3",
+      "sender_name": "Anagh Kulkarni",
+      "sender_email": "ceo@archemist.com",
+      "sender_department": "CEO",
+      "message_type": "ceo_directive",
+      "content": "",
+      "bubble_color": "#d44eef",
+      "task_payload": {},
+      "attachments": [
+        {
+          "id": "5e100a78-6186-4fb1-a805-1a397eb4a136",
+          "name": "Royalty-Free Stock Photos _ Stock Images & Pictures.jpg",
+          "url": "https://azxptahfehttvckgwpje.supabase.co/storage/v1/object/public/project-chat-files/chat/cfc6aa74-7a34-4393-90e8-0ac4bd819277/1795416617588_246b580e_Royalty-Free_Stock_Photos___Stock_Images___Pictures.jpg",
+          "mimeType": "image/jpeg",
+          "size": 40444,
+          "isImage": true
+        }
+      ],
+      "created_at": "2026-11-23T06:50:31.231Z"
     }
   ],
   "themes": {
     "35d1b91a-cab6-4a8c-b745-17ae3340c8f3": {
-      "chat_bubble_color": "#f43f5e",
+      "chat_bubble_color": "#d44eef",
+      "chat_room_theme": "#f8fafc"
+    },
+    "9ac1c0b5-0940-4d55-94ab-d397b6156b03": {
+      "chat_bubble_color": "#a855f7",
+      "chat_room_theme": "#f8fafc"
+    },
+    "a6adfca3-ea99-4a3b-9d4e-696fdcd8aa7e": {
+      "chat_bubble_color": "#14b8a6",
+      "chat_room_theme": "#0f172a"
+    },
+    "92cf907a-c972-44a6-989f-fa00b338ee81": {
+      "chat_bubble_color": "#14b8a6",
+      "chat_room_theme": "#0f172a"
+    },
+    "c960b738-f9a3-42e3-8cb3-01be3580b6b4": {
+      "chat_bubble_color": "#10b981",
       "chat_room_theme": "#f8fafc"
     }
   }

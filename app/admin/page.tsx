@@ -4,6 +4,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { createClient } from '@/lib/supabaseClient';
 import { useAuth } from '@/context/AuthContext';
 import { studioToast } from '@/lib/toast';
+import { isExecutiveRole } from '@/lib/projectAccess';
 import {
   Wallet,
   Receipt,
@@ -212,7 +213,13 @@ export default function AdminDepartmentPage() {
   // Roles determination
   const userDept = (user?.department || '').toLowerCase().trim();
   const isSuperAdmin = userDept === 'super_admin';
-  const isCEO = userDept === 'ceo' || isSuperAdmin;
+  const isCEO = isExecutiveRole(
+    user?.department,
+    user?.role_title,
+    user?.designation,
+    user?.email,
+    user?.full_name
+  );
   const isHR = userDept === 'hr' || isCEO;
   const isAdmin = userDept === 'admin' || isHR;
 

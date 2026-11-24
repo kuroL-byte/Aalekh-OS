@@ -1,5 +1,19 @@
 [
   {
+    "id": "notif-1795181936304-sposct",
+    "user_id": "7c3cbf60-35a7-46e0-a120-3c56c7c2dcea",
+    "type": "milestone_tag",
+    "title": "Task Assigned: @Omkar Dorage",
+    "message": "SARANG PRAMODRAO ALANDKAR invited you on Sun, Nov 29.",
+    "project_id": "",
+    "project_name": "Studio Calendar",
+    "review_date": "2026-11-29",
+    "actor_id": "b4105b13-b798-41c7-8948-12bf9f031bf1",
+    "actor_name": "SARANG PRAMODRAO ALANDKAR",
+    "created_at": "2026-11-20T13:38:55.255Z",
+    "is_read": false
+  },
+  {
     "id": "notif-1795164326283-r0urmf",
     "user_id": "b4105b13-b798-41c7-8948-12bf9f031bf1",
     "type": "meeting_scheduled",
@@ -11,7 +25,7 @@
     "actor_id": "9ac1c0b5-0940-4d55-94ab-d397b6156b03",
     "actor_name": "Jayesh Kulkarni",
     "created_at": "2026-11-20T08:45:26.254Z",
-    "is_read": false
+    "is_read": true
   },
   {
     "id": "notif-1794834897288-qlpqok",
@@ -26,7 +40,7 @@
     "actor_id": "9ac1c0b5-0940-4d55-94ab-d397b6156b03",
     "actor_name": "Jayesh Kulkarni",
     "created_at": "2026-11-16T13:14:57.120Z",
-    "is_read": false
+    "is_read": true
   },
   {
     "id": "notif-1794834897288-21fopc",
@@ -41,7 +55,7 @@
     "actor_id": "9ac1c0b5-0940-4d55-94ab-d397b6156b03",
     "actor_name": "Jayesh Kulkarni",
     "created_at": "2026-11-16T13:14:57.120Z",
-    "is_read": false
+    "is_read": true
   },
   {
     "id": "notif-1794476391706-y8z56j",

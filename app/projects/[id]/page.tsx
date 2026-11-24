@@ -20,7 +20,6 @@ import {
   TrendingUp,
   Layers,
   HardHat,
-  Compass,
   FileText,
   DollarSign,
   Users2,
@@ -31,20 +30,297 @@ import {
   RefreshCw,
   Building2,
   ShieldAlert,
-  ArrowRight,
   X,
   Check,
   Send,
-  AlertTriangle,
   MoveRight,
-  MoveLeft,
   CheckCircle,
-  Tag,
-  Maximize2,
   Lock,
   MessageSquare,
+  Circle,
 } from 'lucide-react';
-import { ScrumTask, ScrumBlocker, ProjectSprintInfo, ProjectScrumPayload } from '@/app/api/projects/[id]/scrum/route';
+import { ScrumTask, ProjectScrumPayload } from '@/app/api/projects/[id]/scrum/route';
+
+function ScrumTaskCardContent({
+  task,
+  isDone = false,
+  isBlocked = false,
+  onSubtaskAction,
+  onUpdateTask,
+}: {
+  task: ScrumTask;
+  isDone?: boolean;
+  isBlocked?: boolean;
+  onSubtaskAction: (
+    taskId: string,
+    subtaskAction: 'add' | 'toggle' | 'edit' | 'delete',
+    opts?: { subtaskId?: string; subtaskTitle?: string }
+  ) => Promise<void>;
+  onUpdateTask: (
+    taskId: string,
+    updates: { title: string; description?: string; priority: ScrumTask['priority'] }
+  ) => Promise<void>;
+}) {
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [editTitle, setEditTitle] = useState(task.title);
+  const [editDesc, setEditDesc] = useState(task.description || '');
+  const [editPriority, setEditPriority] = useState<ScrumTask['priority']>(task.priority);
+  const [savingTask, setSavingTask] = useState(false);
+  const [draftSubtaskTitle, setDraftSubtaskTitle] = useState('');
+  const [editingSubId, setEditingSubId] = useState<string | null>(null);
+  const [editingSubTitle, setEditingSubTitle] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const subtasks = Array.isArray(task.subtasks) ? task.subtasks : [];
+  const doneCount = subtasks.filter((s) => s.is_completed).length;
+
+  const openPanel = () => {
+    if (!panelOpen) {
+      setEditTitle(task.title);
+      setEditDesc(task.description || '');
+      setEditPriority(task.priority);
+    }
+    setPanelOpen((prev) => !prev);
+  };
+
+  const submitSaveTask = async () => {
+    const clean = editTitle.trim();
+    if (!clean || savingTask) return;
+    setSavingTask(true);
+    try {
+      await onUpdateTask(task.id, {
+        title: clean,
+        description: editDesc,
+        priority: editPriority,
+      });
+    } finally {
+      setSavingTask(false);
+    }
+  };
+
+  const submitNewSubtask = async () => {
+    const clean = draftSubtaskTitle.trim();
+    if (!clean || busy) return;
+    setBusy(true);
+    try {
+      await onSubtaskAction(task.id, 'add', { subtaskTitle: clean });
+      setDraftSubtaskTitle('');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-2">
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={openPanel}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            openPanel();
+          }
+        }}
+        className="cursor-pointer space-y-1 group/cardbody"
+        title="Click task to edit details & add subtasks"
+      >
+        <h5
+          className={`text-xs font-bold leading-snug group-hover/cardbody:underline decoration-[#72B0AB] ${
+            isDone
+              ? 'text-gray-900 dark:text-gray-100 line-through decoration-slate-400'
+              : isBlocked
+              ? 'text-rose-950 dark:text-rose-200'
+              : 'text-gray-900 dark:text-gray-100'
+          }`}
+        >
+          {task.title}
+        </h5>
+        {task.description && !panelOpen && (
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2">
+            {task.description}
+          </p>
+        )}
+        {task.blockerReason && (
+          <div className="p-2 rounded bg-rose-50 dark:bg-rose-950/50 border border-rose-200 text-[10px] text-rose-700 dark:text-rose-300 leading-relaxed">
+            <strong>Blocker:</strong> {task.blockerReason}
+          </div>
+        )}
+        <div className="flex items-center justify-between gap-2 pt-0.5">
+          {subtasks.length > 0 ? (
+            <span className="text-[10px] font-mono font-bold text-[#355E58] dark:text-[#72B0AB]">
+              Subtasks {doneCount}/{subtasks.length}
+            </span>
+          ) : (
+            <span className="text-[10px] font-mono text-slate-400 opacity-0 group-hover/cardbody:opacity-100 transition-opacity">
+              Click to edit / add subtasks
+            </span>
+          )}
+        </div>
+      </div>
+
+      {panelOpen && (
+        <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/80 border border-[#053229]/25 space-y-2">
+          <div className="flex items-center justify-between text-[10px] font-mono uppercase text-slate-500">
+            <span>Edit Task</span>
+            <button
+              type="button"
+              onClick={() => setPanelOpen(false)}
+              className="text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+            >
+              Close &times;
+            </button>
+          </div>
+          <input
+            type="text"
+            value={editTitle}
+            onChange={(e) => setEditTitle(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                void submitSaveTask();
+              }
+            }}
+            className="w-full px-2 py-1 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 focus:outline-none focus:border-[#053229]"
+            placeholder="Task title..."
+          />
+          <textarea
+            rows={2}
+            value={editDesc}
+            onChange={(e) => setEditDesc(e.target.value)}
+            className="w-full px-2 py-1 text-[11px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 focus:outline-none focus:border-[#053229]"
+            placeholder="Task description / notes..."
+          />
+          <div className="flex items-center justify-between gap-2">
+            <select
+              value={editPriority}
+              onChange={(e) => setEditPriority(e.target.value as ScrumTask['priority'])}
+              className="px-2 py-1 text-[10px] font-bold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 focus:outline-none"
+            >
+              <option value="Normal">Normal</option>
+              <option value="High">High</option>
+              <option value="Urgent">Urgent</option>
+              <option value="Critical">Critical</option>
+            </select>
+            <button
+              type="button"
+              disabled={savingTask || !editTitle.trim()}
+              onClick={() => void submitSaveTask()}
+              className="px-2.5 py-1 rounded-lg bg-[#053229] text-[#E1D4C2] text-[10px] font-bold cursor-pointer disabled:opacity-50"
+            >
+              {savingTask ? 'Saving...' : 'Save Task'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {(subtasks.length > 0 || panelOpen) && (
+        <div className="space-y-1 pl-2 border-l border-[#72B0AB]/40">
+          {subtasks.map((sub) => (
+            <div
+              key={sub.id}
+              className="flex items-center justify-between gap-1.5 text-[11px] bg-slate-50/80 dark:bg-slate-900/60 px-2 py-1 rounded-lg"
+            >
+              {editingSubId === sub.id ? (
+                <div className="flex items-center gap-1 flex-1 min-w-0">
+                  <input
+                    type="text"
+                    autoFocus
+                    value={editingSubTitle}
+                    onChange={(e) => setEditingSubTitle(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void onSubtaskAction(task.id, 'edit', {
+                          subtaskId: sub.id,
+                          subtaskTitle: editingSubTitle,
+                        }).then(() => setEditingSubId(null));
+                      } else if (e.key === 'Escape') {
+                        setEditingSubId(null);
+                      }
+                    }}
+                    className="flex-1 min-w-0 px-1.5 py-0.5 text-[11px] rounded border border-[#053229]/40 bg-white dark:bg-slate-950 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void onSubtaskAction(task.id, 'edit', {
+                        subtaskId: sub.id,
+                        subtaskTitle: editingSubTitle,
+                      }).then(() => setEditingSubId(null))
+                    }
+                    className="px-1.5 py-0.5 rounded bg-[#053229] text-[#E1D4C2] text-[10px] font-bold cursor-pointer"
+                  >
+                    Save
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void onSubtaskAction(task.id, 'toggle', { subtaskId: sub.id })}
+                    className="flex items-center gap-1.5 flex-1 min-w-0 text-left cursor-pointer"
+                  >
+                    {sub.is_completed ? (
+                      <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
+                    ) : (
+                      <Circle className="w-3 h-3 text-slate-400 shrink-0" />
+                    )}
+                    <span
+                      onDoubleClick={() => {
+                        setEditingSubId(sub.id);
+                        setEditingSubTitle(sub.title);
+                      }}
+                      className={`truncate ${
+                        sub.is_completed ? 'line-through text-slate-400' : 'text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      {sub.title}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void onSubtaskAction(task.id, 'delete', { subtaskId: sub.id })}
+                    className="text-slate-400 hover:text-rose-500 cursor-pointer shrink-0"
+                    title="Remove subtask"
+                  >
+                    <X className="w-2.5 h-2.5" />
+                  </button>
+                </>
+              )}
+            </div>
+          ))}
+
+          {panelOpen && (
+            <div className="flex items-center gap-1 pt-0.5">
+              <input
+                type="text"
+                value={draftSubtaskTitle}
+                onChange={(e) => setDraftSubtaskTitle(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void submitNewSubtask();
+                  }
+                }}
+                placeholder="Add subtask & press Enter..."
+                className="flex-1 min-w-0 px-2 py-1 text-[11px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:border-[#053229]"
+              />
+              <button
+                type="button"
+                disabled={busy || !draftSubtaskTitle.trim()}
+                onClick={() => void submitNewSubtask()}
+                className="px-2 py-1 rounded-lg bg-[#053229] text-[#E1D4C2] text-[10px] font-bold cursor-pointer disabled:opacity-50"
+              >
+                + Add
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 interface ProjectInfo {
   id: string;
@@ -84,21 +360,40 @@ export default function ProjectAnalyticsScrumPage() {
 
   // Scrum Data
   const [scrumData, setScrumData] = useState<ProjectScrumPayload | null>(null);
-  const [metrics, setMetrics] = useState<any>(null);
+  const [metrics, setMetrics] = useState<{
+    totalPoints: number;
+    completedPoints: number;
+    inProgressPoints: number;
+    blockedPoints: number;
+    completionPercent: number;
+    activeBlockersCount: number;
+    sprintHealth: string;
+  } | null>(null);
 
   // Modals & Forms
   const [isAddTaskModalOpen, setIsAddTaskModalOpen] = useState(false);
   const [isLogBlockerModalOpen, setIsLogBlockerModalOpen] = useState(false);
-  const [newTaskForm, setNewTaskForm] = useState({
+  const [newTaskForm, setNewTaskForm] = useState<{
+    title: string;
+    description: string;
+    category: ScrumTask['category'];
+    priority: ScrumTask['priority'];
+    storyPoints: number;
+    assigneeName: string;
+    assigneeRole: string;
+    dueDate: string;
+  }>({
     title: '',
     description: '',
-    category: 'architecture' as const,
-    priority: 'Normal' as const,
+    category: 'architecture',
+    priority: 'Normal',
     storyPoints: 3,
     assigneeName: 'Sarang Pramodrao Alandkar',
     assigneeRole: 'Lead Architect',
     dueDate: '',
   });
+  const [newTaskSubtasks, setNewTaskSubtasks] = useState<string[]>([]);
+  const [draftTaskSubtask, setDraftTaskSubtask] = useState('');
 
   const [newBlockerForm, setNewBlockerForm] = useState({
     title: '',
@@ -110,9 +405,22 @@ export default function ProjectAnalyticsScrumPage() {
   const [kanbanFilterCategory, setKanbanFilterCategory] = useState<string>('ALL');
 
   // Additional connected data
-  const [dsrLogs, setDsrLogs] = useState<any[]>([]);
-  const [snagItems, setSnagItems] = useState<any[]>([]);
-  const [projectNotes, setProjectNotes] = useState<any[]>([]);
+  const [dsrLogs, setDsrLogs] = useState<
+    Array<{
+      id?: string;
+      created_at: string;
+      labor_count?: number;
+      work_completed_notes?: string;
+    }>
+  >([]);
+  const [projectNotes, setProjectNotes] = useState<
+    Array<{
+      id: string;
+      author_name?: string;
+      created_at?: string;
+      content?: string;
+    }>
+  >([]);
   const [newNoteText, setNewNoteText] = useState('');
   const [isSubmittingNote, setIsSubmittingNote] = useState(false);
 
@@ -214,22 +522,49 @@ export default function ProjectAnalyticsScrumPage() {
 
       // 3. Fetch connected DSR, Snags, and Notes
       try {
-        const [dsrRes, snagRes, notesRes] = await Promise.all([
-          supabase.from('daily_site_reports').select('*').eq('project_id', projectId).order('created_at', { ascending: false }).limit(10),
-          supabase.from('snag_items').select('*').eq('project_id', projectId).order('created_at', { ascending: false }).limit(10),
-          supabase.from('project_notes').select('*').eq('project_id', projectId).order('created_at', { ascending: false }).limit(15),
+        const [dsrRes, notesRes] = await Promise.all([
+          supabase
+            .from('daily_site_reports')
+            .select('id, project_id, created_at, labor_count, work_completed_notes')
+            .eq('project_id', projectId)
+            .order('created_at', { ascending: false })
+            .limit(50),
+          supabase
+            .from('project_notes')
+            .select('id, project_id, author_name, created_at, content')
+            .eq('project_id', projectId)
+            .order('created_at', { ascending: false })
+            .limit(50),
         ]);
 
-        if (dsrRes.data) setDsrLogs(dsrRes.data);
-        if (snagRes.data) setSnagItems(snagRes.data);
-        if (notesRes.data) setProjectNotes(notesRes.data);
+        if (dsrRes.data) {
+          setDsrLogs(
+            dsrRes.data as Array<{
+              id?: string;
+              created_at: string;
+              labor_count?: number;
+              work_completed_notes?: string;
+            }>
+          );
+        }
+        if (notesRes.data) {
+          setProjectNotes(
+            notesRes.data as Array<{
+              id: string;
+              author_name?: string;
+              created_at?: string;
+              content?: string;
+            }>
+          );
+        }
       } catch {
         // Continue silently on auxiliary fetch
       }
 
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Could not load project telemetry.';
       console.error('Error fetching project scrum data:', err);
-      studioToast.error('Failed to sync pulse', err.message || 'Could not load project telemetry.');
+      studioToast.error('Failed to sync pulse', msg);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -240,21 +575,29 @@ export default function ProjectAnalyticsScrumPage() {
   useEffect(() => {
     if (!authLoading) {
       if (!user) {
-        window.location.href = '/login';
+        router.replace('/login');
         return;
       }
 
       if (isExec) {
-        fetchProjectData();
-        return;
+        const timer = window.setTimeout(() => {
+          void fetchProjectData();
+        }, 0);
+        return () => window.clearTimeout(timer);
       }
 
       let cancelled = false;
       (async () => {
         try {
           const [projRes, pipeRes, extRes] = await Promise.all([
-            supabase.from('projects').select('*').eq('id', projectId).maybeSingle(),
-            supabase.from('ceo_pipeline_projects').select('*'),
+            supabase
+              .from('projects')
+              .select('id, project_code, project_name, name, company_name, client_name, status, project_owner, project_manager_id, architect_id, site_lead_id, procurement_lead_id, team')
+              .eq('id', projectId)
+              .maybeSingle(),
+            supabase
+              .from('ceo_pipeline_projects')
+              .select('id, sr_no, project_name, company_name, status, project_owner, team'),
             fetch('/api/project-details', { cache: 'no-store' })
               .then((r) => r.json())
               .catch(() => ({ allDetails: {} })),
@@ -315,12 +658,14 @@ export default function ProjectAnalyticsScrumPage() {
     }
 
     try {
+      const pendingDraft = draftTaskSubtask.trim();
+      const combinedSubtasks = pendingDraft ? [...newTaskSubtasks, pendingDraft] : newTaskSubtasks;
       const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/scrum`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'create_task',
-          task: newTaskForm,
+          task: { ...newTaskForm, subtasks: combinedSubtasks },
         }),
       });
 
@@ -339,11 +684,63 @@ export default function ProjectAnalyticsScrumPage() {
             assigneeRole: 'Lead Architect',
             dueDate: '',
           });
+          setNewTaskSubtasks([]);
+          setDraftTaskSubtask('');
           fetchProjectData();
         }
       }
     } catch {
       studioToast.error('Failed to add task', 'Please try again.');
+    }
+  };
+
+  // Subtask & Task Edit Handlers for Scrum Cards
+  const handleScrumSubtaskAction = async (
+    taskId: string,
+    subtaskAction: 'add' | 'toggle' | 'edit' | 'delete',
+    opts?: { subtaskId?: string; subtaskTitle?: string }
+  ) => {
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/scrum`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'update_task_subtasks',
+          taskUpdate: {
+            taskId,
+            subtaskAction,
+            subtaskId: opts?.subtaskId,
+            subtaskTitle: opts?.subtaskTitle,
+          },
+        }),
+      });
+      if (res.ok) {
+        await fetchProjectData();
+      }
+    } catch {
+      studioToast.error('Subtask update failed', 'Please try again.');
+    }
+  };
+
+  const handleScrumTaskUpdate = async (
+    taskId: string,
+    updates: { title: string; description?: string; priority: ScrumTask['priority'] }
+  ) => {
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/scrum`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'update_task',
+          taskUpdate: { taskId, ...updates },
+        }),
+      });
+      if (res.ok) {
+        studioToast.success('Task Updated', updates.title);
+        await fetchProjectData();
+      }
+    } catch {
+      studioToast.error('Update failed', 'Could not update sprint task.');
     }
   };
 
@@ -1086,7 +1483,7 @@ export default function ProjectAnalyticsScrumPage() {
                     </div>
 
                     <div className="p-2.5 rounded-xl bg-blue-50/60 dark:bg-blue-950/20 border border-blue-200/50 dark:border-blue-900/40">
-                      <span className="font-bold text-blue-800 dark:text-blue-400">Today's primary execution focus:</span>
+                      <span className="font-bold text-blue-800 dark:text-blue-400">Today&apos;s primary execution focus:</span>
                       <p className="text-slate-600 dark:text-slate-300 mt-0.5">
                         Issuing Floor 1–3 structural GFC drawings; Minit compiling VRF unit vendor comparative bids for BOQ signoff.
                       </p>
@@ -1189,14 +1586,11 @@ export default function ProjectAnalyticsScrumPage() {
                           {task.storyPoints} pts
                         </span>
                       </div>
-                      <h5 className="text-xs font-bold text-gray-900 dark:text-gray-100 leading-snug">
-                        {task.title}
-                      </h5>
-                      {task.description && (
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2">
-                          {task.description}
-                        </p>
-                      )}
+                      <ScrumTaskCardContent
+                        task={task}
+                        onSubtaskAction={handleScrumSubtaskAction}
+                        onUpdateTask={handleScrumTaskUpdate}
+                      />
                       <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-[10px] text-slate-400">
                         <span className="truncate max-w-[120px] font-medium">{task.assigneeName}</span>
                         <button
@@ -1242,14 +1636,11 @@ export default function ProjectAnalyticsScrumPage() {
                           {task.storyPoints} pts
                         </span>
                       </div>
-                      <h5 className="text-xs font-bold text-gray-900 dark:text-gray-100 leading-snug">
-                        {task.title}
-                      </h5>
-                      {task.description && (
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2">
-                          {task.description}
-                        </p>
-                      )}
+                      <ScrumTaskCardContent
+                        task={task}
+                        onSubtaskAction={handleScrumSubtaskAction}
+                        onUpdateTask={handleScrumTaskUpdate}
+                      />
                       <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-[10px] text-slate-400">
                         <button
                           type="button"
@@ -1302,9 +1693,11 @@ export default function ProjectAnalyticsScrumPage() {
                           {task.storyPoints} pts
                         </span>
                       </div>
-                      <h5 className="text-xs font-bold text-gray-900 dark:text-gray-100 leading-snug">
-                        {task.title}
-                      </h5>
+                      <ScrumTaskCardContent
+                        task={task}
+                        onSubtaskAction={handleScrumSubtaskAction}
+                        onUpdateTask={handleScrumTaskUpdate}
+                      />
                       <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-[10px] text-slate-400">
                         <button
                           type="button"
@@ -1356,14 +1749,12 @@ export default function ProjectAnalyticsScrumPage() {
                           IMPEDIMENT
                         </span>
                       </div>
-                      <h5 className="text-xs font-bold text-rose-950 dark:text-rose-200 leading-snug">
-                        {task.title}
-                      </h5>
-                      {task.blockerReason && (
-                        <div className="p-2 rounded bg-rose-50 dark:bg-rose-950/50 border border-rose-200 text-[10px] text-rose-700 dark:text-rose-300 leading-relaxed">
-                          <strong>Blocker:</strong> {task.blockerReason}
-                        </div>
-                      )}
+                      <ScrumTaskCardContent
+                        task={task}
+                        isBlocked
+                        onSubtaskAction={handleScrumSubtaskAction}
+                        onUpdateTask={handleScrumTaskUpdate}
+                      />
                       <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-[10px] text-slate-400">
                         <button
                           type="button"
@@ -1407,9 +1798,12 @@ export default function ProjectAnalyticsScrumPage() {
                           {task.storyPoints} pts
                         </span>
                       </div>
-                      <h5 className="text-xs font-bold text-gray-900 dark:text-gray-100 line-through decoration-slate-400 leading-snug">
-                        {task.title}
-                      </h5>
+                      <ScrumTaskCardContent
+                        task={task}
+                        isDone
+                        onSubtaskAction={handleScrumSubtaskAction}
+                        onUpdateTask={handleScrumTaskUpdate}
+                      />
                       <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-[10px] text-slate-400">
                         <span className="text-emerald-600 font-medium flex items-center gap-1">
                           <CheckCircle className="w-3 h-3" /> Done
@@ -1721,7 +2115,7 @@ export default function ProjectAnalyticsScrumPage() {
                   <label className="font-bold text-slate-700 dark:text-slate-300">Category</label>
                   <select
                     value={newTaskForm.category}
-                    onChange={(e: any) => setNewTaskForm({ ...newTaskForm, category: e.target.value })}
+                    onChange={(e) => setNewTaskForm({ ...newTaskForm, category: e.target.value as ScrumTask['category'] })}
                     className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs focus:outline-none"
                   >
                     <option value="architecture">Architecture / Design</option>
@@ -1762,7 +2156,7 @@ export default function ProjectAnalyticsScrumPage() {
                   <label className="font-bold text-slate-700 dark:text-slate-300">Priority</label>
                   <select
                     value={newTaskForm.priority}
-                    onChange={(e: any) => setNewTaskForm({ ...newTaskForm, priority: e.target.value })}
+                    onChange={(e) => setNewTaskForm({ ...newTaskForm, priority: e.target.value as ScrumTask['priority'] })}
                     className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs focus:outline-none"
                   >
                     <option value="Normal">Normal</option>
@@ -1770,6 +2164,68 @@ export default function ProjectAnalyticsScrumPage() {
                     <option value="Urgent">Urgent</option>
                     <option value="Critical">Critical</option>
                   </select>
+                </div>
+              </div>
+
+              {/* Subtasks Builder inside Add Sprint Task Modal */}
+              <div className="space-y-2 pt-1">
+                <label className="font-bold text-slate-700 dark:text-slate-300 block">
+                  Subtasks (Optional{newTaskSubtasks.length > 0 ? ` • ${newTaskSubtasks.length}` : ''})
+                </label>
+                {newTaskSubtasks.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {newTaskSubtasks.map((st, idx) => (
+                      <span
+                        key={`${st}-${idx}`}
+                        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-medium"
+                      >
+                        <span className="font-mono text-[10px] text-[#72B0AB]">{idx + 1}.</span>
+                        <span>{st}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setNewTaskSubtasks((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          className="text-slate-400 hover:text-rose-500 cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={draftTaskSubtask}
+                    onChange={(e) => setDraftTaskSubtask(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        const clean = draftTaskSubtask.trim();
+                        if (clean) {
+                          setNewTaskSubtasks((prev) => [...prev, clean]);
+                          setDraftTaskSubtask('');
+                        }
+                      }
+                    }}
+                    placeholder="Add a subtask & press Enter (e.g. Check steel grade, Raise PO)..."
+                    className="flex-1 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-1.5 text-xs focus:outline-none focus:border-[#053229]"
+                  />
+                  <button
+                    type="button"
+                    disabled={!draftTaskSubtask.trim()}
+                    onClick={() => {
+                      const clean = draftTaskSubtask.trim();
+                      if (clean) {
+                        setNewTaskSubtasks((prev) => [...prev, clean]);
+                        setDraftTaskSubtask('');
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-xs font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    + Add Subtask
+                  </button>
                 </div>
               </div>
 
@@ -1839,7 +2295,7 @@ export default function ProjectAnalyticsScrumPage() {
                 <label className="font-bold text-slate-700 dark:text-slate-300">Severity Level</label>
                 <select
                   value={newBlockerForm.severity}
-                  onChange={(e: any) => setNewBlockerForm({ ...newBlockerForm, severity: e.target.value })}
+                  onChange={(e) => setNewBlockerForm({ ...newBlockerForm, severity: e.target.value as 'L1 Critical' | 'High' | 'Medium' })}
                   className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs focus:outline-none font-bold"
                 >
                   <option value="L1 Critical">L1 Critical (Work Halted On Site)</option>

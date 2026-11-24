@@ -1,7 +1,10 @@
+import { isExecutiveRole, UserAccessContext } from '@/lib/projectAccess';
+
 export type Department =
   | 'super_admin'
   | 'ceo'
   | 'executive'
+  | 'it'
   | 'architecture'
   | 'design'
   | 'site_engineering'
@@ -14,6 +17,7 @@ export const DEPARTMENT_HOME_ROUTES: Record<Department, string> = {
   super_admin: '/dashboard',
   ceo: '/dashboard',
   executive: '/dashboard',
+  it: '/it',
   hr: '/hr',
   architecture: '/architecture',
   design: '/design',
@@ -24,26 +28,45 @@ export const DEPARTMENT_HOME_ROUTES: Record<Department, string> = {
 };
 
 export const ROUTE_PERMISSIONS: Record<string, Department[]> = {
-  '/': ['super_admin', 'ceo', 'executive', 'hr', 'architecture', 'design', 'site_engineering', 'procurement', 'admin', 'finance'],
-  '/dashboard': ['super_admin', 'ceo', 'executive'],
-  '/hr': ['super_admin', 'ceo', 'executive', 'hr'],
-  '/architecture': ['super_admin', 'ceo', 'executive', 'architecture'],
-  '/design': ['super_admin', 'ceo', 'executive', 'design', 'architecture'],
-  '/site': ['super_admin', 'ceo', 'executive', 'site_engineering'],
-  '/procurement': ['super_admin', 'ceo', 'executive', 'procurement'],
-  '/admin': ['super_admin', 'ceo', 'executive', 'hr', 'admin'],
-  '/finance': ['super_admin', 'ceo', 'executive', 'finance'],
+  '/': ['super_admin', 'ceo', 'executive', 'it', 'hr', 'architecture', 'design', 'site_engineering', 'procurement', 'admin', 'finance'],
+  '/dashboard': ['super_admin', 'ceo', 'executive', 'it'],
+  '/it': ['super_admin', 'ceo', 'executive', 'it'],
+  '/hr': ['super_admin', 'ceo', 'executive', 'it', 'hr'],
+  '/architecture': ['super_admin', 'ceo', 'executive', 'it', 'architecture'],
+  '/design': ['super_admin', 'ceo', 'executive', 'it', 'design', 'architecture'],
+  '/site': ['super_admin', 'ceo', 'executive', 'it', 'site_engineering'],
+  '/procurement': ['super_admin', 'ceo', 'executive', 'it', 'procurement'],
+  '/admin': ['super_admin', 'ceo', 'executive', 'it', 'hr', 'admin'],
+  '/finance': ['super_admin', 'ceo', 'executive', 'it', 'finance'],
 };
 
-export function isRouteAllowed(pathname: string, department: Department): boolean {
+export function isRouteAllowed(
+  pathname: string,
+  department: Department,
+  user?: UserAccessContext | null
+): boolean {
   const normalized = pathname === '/' ? '/' : pathname.replace(/\/+$/, '');
   const normDept = (department || '').toLowerCase().trim() as Department;
+
+  if (
+    isExecutiveRole(
+      user?.department || normDept,
+      user?.role_title,
+      user?.designation,
+      user?.email,
+      user?.full_name
+    )
+  ) {
+    return true;
+  }
+
   if (normalized === '/finance' || normalized.startsWith('/finance/')) {
     return (
       normDept === 'finance' ||
       normDept === 'ceo' ||
       normDept === 'executive' ||
-      normDept === 'super_admin'
+      normDept === 'super_admin' ||
+      normDept === 'it'
     );
   }
   if (normDept === 'super_admin') {

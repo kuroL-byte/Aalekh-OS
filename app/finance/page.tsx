@@ -5,7 +5,7 @@ import * as XLSX from 'xlsx';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { supabase } from '@/lib/supabaseClient';
 import { useAuth, getDepartmentHome } from '@/context/AuthContext';
-import { isExecutiveRole } from '@/lib/projectAccess';
+import { isExecutiveRole, crossReferenceWithCeoMatrix } from '@/lib/projectAccess';
 import { useTheme } from '@/context/ThemeContext';
 import { studioToast } from '@/lib/toast';
 import DailyTasksModal from '@/components/DailyTasksModal';
@@ -23,19 +23,13 @@ import {
   calculateRecordCbb,
   notifyCeoFinanceEvent,
 } from '@/lib/finance/finance';
+import { ALLOWED_BANKS } from '@/lib/finance/financeData';
 import {
-  ALLOWED_BANKS,
-  DEFAULT_BANK_DATA,
-  DEFAULT_TRANSACTION_HISTORY,
-  DEFAULT_PROJECT_DATA,
-  DEFAULT_BUDGET_INCOMES,
-  DEFAULT_BUDGET_EXPENSES,
-} from '@/lib/finance/financeData';
-import {
-  loadDefaultFinanceProjects,
   parseUploadedProjectsExcel,
   parseSingleProjectExcelRows,
+  parseProjectExcelAuto,
   mergeProjectFinancialLists,
+  splitExpenseAmountByCategory,
 } from '@/lib/finance/projectExcel';
 import {
   Landmark,
@@ -66,6 +60,16 @@ const STORAGE_KEYS = {
 
 const ALLOWED_FINANCE_DEPARTMENTS = new Set(['finance', 'ceo', 'executive', 'super_admin']);
 
+const buildDefaultZeroBanks = () =>
+  ALLOWED_BANKS.map((bank, idx) => ({
+    id: bank.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
+    srNo: idx + 1,
+    bankName: bank,
+    amount: 0,
+    credit: 0,
+    debit: 0,
+  }));
+
 function FinanceHubContent() {
   const { user, loading: authLoading } = useAuth();
   const { openSettings } = useTheme();
@@ -76,7 +80,13 @@ function FinanceHubContent() {
   const urlTab = searchParams.get('tab');
 
   const userDept = (user?.department || '').toLowerCase().trim();
-  const isExec = isExecutiveRole(user?.department, user?.role_title, user?.designation);
+  const isExec = isExecutiveRole(
+    user?.department,
+    user?.role_title,
+    user?.designation,
+    user?.email,
+    user?.full_name
+  );
   const hasFinanceAccess = ALLOWED_FINANCE_DEPARTMENTS.has(userDept) || isExec;
 
   // Strict Page-Level Access Guard (accessible to Finance department & Executive Leadership)
@@ -116,14 +126,10 @@ function FinanceHubContent() {
   const [recentActivity, setRecentActivity] = useState<any[]>([]);
 
   // =========================================================================
-  // 1. BANK BALANCE STATE
+  // 1. BANK BALANCE STATE (Hydrated from shared /api/finance/state)
   // =========================================================================
-  const [bankRecords, setBankRecords] = useState<any[]>(() =>
-    JSON.parse(JSON.stringify(DEFAULT_BANK_DATA))
-  );
-  const [transactionHistory, setTransactionHistory] = useState<any[]>(() =>
-    DEFAULT_TRANSACTION_HISTORY.map((t) => ({ ...t }))
-  );
+  const [bankRecords, setBankRecords] = useState<any[]>(() => buildDefaultZeroBanks());
+  const [transactionHistory, setTransactionHistory] = useState<any[]>([]);
   const [bankSearchQuery, setBankSearchQuery] = useState('');
   const [selectedBankFilter, setSelectedBankFilter] = useState('');
   const [historyTypeFilter, setHistoryTypeFilter] = useState('ALL');
@@ -139,11 +145,9 @@ function FinanceHubContent() {
   });
 
   // =========================================================================
-  // 2. LIVE SUPABASE FINANCE STATE + EXCEL WORKBOOKS
+  // 2. LIVE SUPABASE FINANCE STATE + USER-UPLOADED EXCEL WORKBOOKS
   // =========================================================================
-  const [excelProjects, setExcelProjects] = useState<any[]>(() =>
-    JSON.parse(JSON.stringify(DEFAULT_PROJECT_DATA))
-  );
+  const [excelProjects, setExcelProjects] = useState<any[]>([]);
   const [dbProjects, setDbProjects] = useState<any[]>([]);
   const [projectBudgetsMap, setProjectBudgetsMap] = useState<Record<string, any>>({});
   const [projectInvoices, setProjectInvoices] = useState<any[]>([]);
@@ -151,16 +155,13 @@ function FinanceHubContent() {
   const [payrollRecords, setPayrollRecords] = useState<any[]>([]);
   const [isLoadingExcel, setIsLoadingExcel] = useState(false);
   const projectExcelInputRef = useRef<HTMLInputElement | null>(null);
+  const hasHydratedCloudRef = useRef(false);
 
   // =========================================================================
   // 3. BUDGET INCOMES & EXPENSES TABLES STATE
   // =========================================================================
-  const [budgetIncomes, setBudgetIncomes] = useState<any[]>(() =>
-    JSON.parse(JSON.stringify(DEFAULT_BUDGET_INCOMES))
-  );
-  const [budgetExpenses, setBudgetExpenses] = useState<any[]>(() =>
-    JSON.parse(JSON.stringify(DEFAULT_BUDGET_EXPENSES))
-  );
+  const [budgetIncomes, setBudgetIncomes] = useState<any[]>([]);
+  const [budgetExpenses, setBudgetExpenses] = useState<any[]>([]);
 
   const pushActivityAndNotifyCeo = useCallback(
     async (
@@ -206,6 +207,28 @@ function FinanceHubContent() {
     [user?.full_name, user?.email]
   );
 
+  // Shared Finance State API caller (throws explicit errors on failure)
+  const callFinanceApi = useCallback(
+    async (action: string, payload: Record<string, unknown> = {}) => {
+      const res = await fetch('/api/finance/state', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action,
+          actorId: user?.id || '',
+          actorName: user?.full_name || user?.email || 'Finance Ops',
+          payload,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || `Finance action "${action}" failed.`);
+      }
+      return json;
+    },
+    [user?.id, user?.full_name, user?.email]
+  );
+
   // Fetch live Supabase Finance tables (`project_budgets`, `projects`, `ceo_pipeline_projects`, `finance_invoices`, `finance_expenses`, `payroll_records`)
   const fetchLiveSupabaseFinanceData = useCallback(async () => {
     try {
@@ -218,60 +241,34 @@ function FinanceHubContent() {
         supabase.from('payroll_records').select('*').order('created_at', { ascending: false }),
       ]);
 
-      // Build unified live DB project list (deduped by ID and normalized name)
-      const combinedDb: any[] = [];
-      const seenIds = new Set<string>();
-      const seenNames = new Set<string>();
+      const projRows = !projRes.error && Array.isArray(projRes.data) ? projRes.data : [];
+      const pipeRows = !pipeRes.error && Array.isArray(pipeRes.data) ? pipeRes.data : [];
+      const normalizeKey = (v?: string | null) =>
+        String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
-      if (!projRes.error && Array.isArray(projRes.data)) {
-        projRes.data.forEach((p: any, idx: number) => {
-          if (!p.id || seenIds.has(p.id)) return;
-          seenIds.add(p.id);
-          const name = (p.project_name || p.name || `Project ${idx + 1}`).trim();
-          seenNames.add(name.toLowerCase());
-          combinedDb.push({
-            id: p.id,
-            supabase_project_id: p.id,
-            code: p.project_code || `PRJ-${String(idx + 1).padStart(2, '0')}`,
-            name,
-            company_name: p.company_name || p.client_name || '',
-            client_name: p.client_name || p.company_name || '',
-            ticket_size: Number(p.budget || p.ticket_size || 0),
-            status: p.status || 'Active',
-            source: 'supabase',
-          });
-        });
-      }
-
-      if (!pipeRes.error && Array.isArray(pipeRes.data)) {
-        pipeRes.data.forEach((cp: any, idx: number) => {
-          if (!cp.id || seenIds.has(cp.id)) return;
-          const name = (cp.project_name || cp.company_name || `Pipeline ${idx + 1}`).trim();
-          const normName = name.toLowerCase();
-          if (seenNames.has(normName)) {
-            const match = combinedDb.find((c) => c.name.toLowerCase() === normName);
-            if (match) {
-              match.pipeline_id = cp.id;
-              if (!match.ticket_size && cp.ticket_size) match.ticket_size = Number(cp.ticket_size) || 0;
-              if (!match.company_name && cp.company_name) match.company_name = cp.company_name;
-            }
-            return;
-          }
-          seenIds.add(cp.id);
-          seenNames.add(normName);
-          combinedDb.push({
-            id: cp.id,
-            pipeline_id: cp.id,
-            code: cp.sr_no || `PIPE-${String(idx + 1).padStart(2, '0')}`,
-            name,
-            company_name: cp.company_name || cp.referred_by || '',
-            client_name: cp.company_name || '',
-            ticket_size: Number(cp.ticket_size || 0),
-            status: cp.status || 'Lead',
-            source: 'supabase',
-          });
-        });
-      }
+      // Cross-reference strictly against CEO Matrix source of truth
+      const crossReferenced = crossReferenceWithCeoMatrix(projRows, pipeRows);
+      const combinedDb = crossReferenced.map((cr) => {
+        const key = normalizeKey(cr.project_name);
+        const matchedPipe = pipeRows.find(
+          (cp: any) => cp.id === cr.id || normalizeKey(cp.project_name || cp.company_name) === key
+        );
+        const matchedProj = projRows.find(
+          (p: any) => p.id === cr.id || normalizeKey(p.project_name || p.name) === key
+        );
+        return {
+          id: cr.id,
+          supabase_project_id: matchedProj?.id || null,
+          pipeline_id: matchedPipe?.id || null,
+          code: cr.project_code,
+          name: cr.project_name,
+          company_name: cr.company_name || matchedPipe?.company_name || '',
+          client_name: cr.client_name || matchedPipe?.company_name || '',
+          ticket_size: Number(matchedPipe?.ticket_size || matchedProj?.budget || matchedProj?.ticket_size || 0),
+          status: cr.status || 'Active',
+          source: 'supabase',
+        };
+      });
 
       setDbProjects(combinedDb);
 
@@ -299,25 +296,27 @@ function FinanceHubContent() {
     }
   }, []);
 
-  // Merge Live CEO Dashboard projects + `project_budgets` + `finance_invoices` + `finance_expenses` + Excel seed workbooks
+  // Merge Live CEO Matrix projects + `project_budgets` + `finance_invoices` + `finance_expenses` + uploaded Excel sheets
   const projectsList = useMemo(() => {
     const mergedMap = new Map<string, any>();
 
-    // Helper to sum invoices & expenses for a project ID/name
     const computeLedgerSums = (projId: string, projName: string, extraIds: string[] = []) => {
       const idSet = new Set([projId, ...extraIds].filter(Boolean));
       const normName = (projName || '').toLowerCase().trim();
 
-      const invSum = projectInvoices
-        .filter(
-          (i) =>
-            idSet.has(i.project_id) ||
-            (i.project_name && normName && i.project_name.toLowerCase().trim() === normName)
-        )
+      const matchedInvoices = projectInvoices.filter(
+        (i) =>
+          idSet.has(i.project_id) ||
+          (i.project_name && normName && i.project_name.toLowerCase().trim() === normName)
+      );
+      const invoicedSum = matchedInvoices.reduce((s, i) => s + (Number(i.amount) || 0), 0);
+      const receivedInvSum = matchedInvoices
+        .filter((i) => String(i.status || '').toLowerCase() === 'received')
         .reduce((s, i) => s + (Number(i.amount) || 0), 0);
 
       let matSum = 0;
       let labSum = 0;
+      let otherSum = 0;
       projectExpenses
         .filter(
           (e) =>
@@ -328,143 +327,120 @@ function FinanceHubContent() {
           const amt = Number(e.amount) || 0;
           const cat = String(e.category || '').toLowerCase();
           if (cat.includes('labour') || cat.includes('labor')) labSum += amt;
-          else matSum += amt;
+          else if (cat.includes('material')) matSum += amt;
+          else otherSum += amt;
         });
 
-      return { invSum, matSum, labSum };
+      return { invoicedSum, receivedInvSum, matSum, labSum, otherSum };
     };
 
-    // 1. Seed with Excel projects (`Croda`, `Prj-Keni`, `Prj-Shelly`, or user uploads)
+    const uploadedByNormName = new Map<string, any>();
     excelProjects.forEach((xp) => {
-      const budgetRow = projectBudgetsMap[xp.id];
-      const { invSum, matSum, labSum } = computeLedgerSums(xp.id, xp.name);
-      const excelIncSum = Array.isArray(budgetRow?.excel_income_data)
-        ? budgetRow.excel_income_data.reduce((s: number, r: any) => s + (Number(r.amount) || 0), 0)
-        : 0;
-      let excelMatSum = 0;
-      let excelLabSum = 0;
-      if (Array.isArray(budgetRow?.excel_expense_data)) {
-        budgetRow.excel_expense_data.forEach((r: any) => {
-          const cat = String(r.category || '').toLowerCase();
-          const amt = Number(r.amount) || 0;
-          if (cat.includes('labour') || cat.includes('labor')) excelLabSum += amt;
-          else excelMatSum += amt;
-        });
-      }
-
-      const finalIncome = (excelIncSum > 0 ? excelIncSum : Number(xp.income) || 0) + invSum;
-      const finalMaterial = (excelMatSum > 0 ? excelMatSum : Number(xp.material) || 0) + matSum;
-      const finalLabour = (excelLabSum > 0 ? excelLabSum : Number(xp.labour) || 0) + labSum;
-
-      mergedMap.set(xp.name.toLowerCase().trim(), {
-        ...xp,
-        total_sanctioned_budget: Number(budgetRow?.total_sanctioned_budget ?? xp.total_sanctioned_budget ?? 0),
-        allocated_material_budget: Number(budgetRow?.allocated_material_budget ?? xp.allocated_material_budget ?? 0),
-        allocated_labour_budget: Number(budgetRow?.allocated_labour_budget ?? xp.allocated_labour_budget ?? 0),
-        excel_income_data: budgetRow?.excel_income_data || xp.excel_income_data || [],
-        excel_expense_data: budgetRow?.excel_expense_data || xp.excel_expense_data || [],
-        income: Number(finalIncome.toFixed(2)),
-        material: Number(finalMaterial.toFixed(2)),
-        labour: Number(finalLabour.toFixed(2)),
-        expense: Number((finalMaterial + finalLabour).toFixed(2)),
-      });
+      if (xp?.name) uploadedByNormName.set(String(xp.name).toLowerCase().trim(), xp);
     });
 
-    // 2. Merge live CEO Dashboard projects from Supabase
+    // Build rows from CEO Matrix cross-referenced projects (zero duplicate seeding)
     dbProjects.forEach((dp) => {
       const budgetRow =
         projectBudgetsMap[dp.id] ||
         (dp.pipeline_id ? projectBudgetsMap[dp.pipeline_id] : null) ||
         (dp.supabase_project_id ? projectBudgetsMap[dp.supabase_project_id] : null);
 
-      const { invSum, matSum, labSum } = computeLedgerSums(
+      const { invoicedSum, receivedInvSum, matSum, labSum, otherSum } = computeLedgerSums(
         dp.id,
         dp.name,
         [dp.supabase_project_id, dp.pipeline_id]
       );
 
       let excelIncSum = 0;
+      let excelInvoicedSum = 0;
       if (Array.isArray(budgetRow?.excel_income_data)) {
-        excelIncSum = budgetRow.excel_income_data.reduce(
-          (s: number, r: any) => s + (Number(r.amount) || 0),
-          0
-        );
+        budgetRow.excel_income_data.forEach((r: any) => {
+          const recAmt = Number(r.paid_amt !== undefined ? r.paid_amt : r.amount) || 0;
+          const invAmt = Number(r.pi_bill_amt) || recAmt;
+          excelIncSum += recAmt;
+          excelInvoicedSum += invAmt;
+        });
       }
 
       let excelMatSum = 0;
       let excelLabSum = 0;
+      let excelOtherSum = 0;
+      let vendorSheetSummary = {
+        rowCount: 0,
+        loiTotal: 0,
+        piBillTotal: 0,
+        paidTotal: 0,
+        gstTotal: 0,
+        tdsTotal: 0,
+        piBalTotal: 0,
+        loiBalTotal: 0,
+      };
       if (Array.isArray(budgetRow?.excel_expense_data)) {
         budgetRow.excel_expense_data.forEach((r: any) => {
-          const cat = String(r.category || '').toLowerCase();
-          const amt = Number(r.amount) || 0;
-          if (cat.includes('labour') || cat.includes('labor')) excelLabSum += amt;
-          else excelMatSum += amt;
+          const cat = `${String(r.category || '')} ${String(r.work_description || '')}`.trim();
+          const amt = Number(r.paid_amt !== undefined && (Number(r.loi_amt) > 0 || Number(r.pi_bill_amt) > 0 || Number(r.paid_amt) > 0) ? r.paid_amt : r.amount) || 0;
+          const split = splitExpenseAmountByCategory(cat, amt);
+          excelMatSum += split.material;
+          excelLabSum += split.labour;
+          excelOtherSum += split.other;
+
+          vendorSheetSummary.rowCount += 1;
+          vendorSheetSummary.loiTotal += Number(r.loi_amt) || 0;
+          vendorSheetSummary.piBillTotal += Number(r.pi_bill_amt) || 0;
+          vendorSheetSummary.paidTotal += Number(r.paid_amt ?? amt) || 0;
+          vendorSheetSummary.gstTotal += Number(r.gst) || 0;
+          vendorSheetSummary.tdsTotal += Number(r.tds) || 0;
+          vendorSheetSummary.piBalTotal += Number(r.pi_bal_amt) || 0;
+          vendorSheetSummary.loiBalTotal += Number(r.loi_bal_amt) || 0;
         });
       }
 
       const normName = dp.name.toLowerCase().trim();
-      const existingSeed = mergedMap.get(normName);
+      const uploadedMatch = uploadedByNormName.get(normName);
 
-      if (existingSeed) {
-        mergedMap.set(normName, {
-          ...existingSeed,
-          ...dp,
-          id: dp.id, // Prefer Supabase UUID when URL routes by project.id
-          total_sanctioned_budget: Number(budgetRow?.total_sanctioned_budget ?? dp.ticket_size ?? existingSeed.total_sanctioned_budget ?? 0),
-          allocated_material_budget: Number(budgetRow?.allocated_material_budget ?? existingSeed.allocated_material_budget ?? 0),
-          allocated_labour_budget: Number(budgetRow?.allocated_labour_budget ?? existingSeed.allocated_labour_budget ?? 0),
-          excel_income_data: budgetRow?.excel_income_data?.length ? budgetRow.excel_income_data : existingSeed.excel_income_data,
-          excel_expense_data: budgetRow?.excel_expense_data?.length ? budgetRow.excel_expense_data : existingSeed.excel_expense_data,
-          income: Number(((excelIncSum > 0 ? excelIncSum : existingSeed.income) + invSum).toFixed(2)),
-          material: Number(((excelMatSum > 0 ? excelMatSum : existingSeed.material) + matSum).toFixed(2)),
-          labour: Number(((excelLabSum > 0 ? excelLabSum : existingSeed.labour) + labSum).toFixed(2)),
-          expense: Number(
-            (
-              (excelMatSum > 0 ? excelMatSum : existingSeed.material) +
-              matSum +
-              (excelLabSum > 0 ? excelLabSum : existingSeed.labour) +
-              labSum
-            ).toFixed(2)
-          ),
-        });
-      } else {
-        const finalIncome = excelIncSum + invSum;
-        const finalMat = excelMatSum + matSum;
-        const finalLab = excelLabSum + labSum;
-        mergedMap.set(dp.id, {
-          ...dp,
-          total_sanctioned_budget: Number(budgetRow?.total_sanctioned_budget ?? dp.ticket_size ?? 0),
-          allocated_material_budget: Number(budgetRow?.allocated_material_budget ?? 0),
-          allocated_labour_budget: Number(budgetRow?.allocated_labour_budget ?? 0),
-          excel_income_data: budgetRow?.excel_income_data || [],
-          excel_expense_data: budgetRow?.excel_expense_data || [],
-          income: Number(finalIncome.toFixed(2)),
-          material: Number(finalMat.toFixed(2)),
-          labour: Number(finalLab.toFixed(2)),
-          expense: Number((finalMat + finalLab).toFixed(2)),
-          hasIncomeData: finalIncome > 0,
-        });
-      }
+      const baseInc = excelIncSum > 0 ? excelIncSum : Number(uploadedMatch?.income || 0);
+      const baseMat = excelMatSum > 0 ? excelMatSum : Number(uploadedMatch?.material || 0);
+      const baseLab = excelLabSum > 0 ? excelLabSum : Number(uploadedMatch?.labour || 0);
+      const baseOther = excelOtherSum > 0 ? excelOtherSum : Number(uploadedMatch?.otherExpense || 0);
+
+      const combinedInvoiced = invoicedSum + excelInvoicedSum;
+      const finalInvoiced = Number(
+        (combinedInvoiced > 0 ? combinedInvoiced : Number(budgetRow?.total_invoiced_to_client || 0)).toFixed(2)
+      );
+      const finalReceived = Number((baseInc + receivedInvSum).toFixed(2));
+      const finalIncome = Number(Math.max(finalInvoiced, finalReceived).toFixed(2));
+      const finalMat = Number((baseMat + matSum).toFixed(2));
+      const finalLab = Number((baseLab + labSum).toFixed(2));
+      const finalOther = Number((baseOther + otherSum).toFixed(2));
+      const finalExpense = Number((finalMat + finalLab + finalOther).toFixed(2));
+
+      mergedMap.set(dp.id, {
+        ...dp,
+        total_sanctioned_budget: Number(budgetRow?.total_sanctioned_budget ?? dp.ticket_size ?? 0),
+        allocated_material_budget: Number(budgetRow?.allocated_material_budget ?? 0),
+        allocated_labour_budget: Number(budgetRow?.allocated_labour_budget ?? 0),
+        excel_income_data: budgetRow?.excel_income_data || [],
+        excel_expense_data: budgetRow?.excel_expense_data || [],
+        income: finalIncome,
+        invoicedAmount: finalInvoiced,
+        receivedAmount: finalReceived,
+        pendingReceivable: Number(Math.max(0, finalInvoiced - finalReceived).toFixed(2)),
+        material: finalMat,
+        labour: finalLab,
+        otherExpense: finalOther,
+        expense: finalExpense,
+        vendorSheetSummary,
+        hasIncomeData: finalIncome > 0 || finalReceived > 0,
+      });
     });
 
     return Array.from(mergedMap.values());
   }, [excelProjects, dbProjects, projectBudgetsMap, projectInvoices, projectExpenses]);
 
-  // Initial Hydration & Realtime Subscriptions
+  // Initial Cloud State Hydration & Realtime Subscriptions
   useEffect(() => {
     try {
-      const savedBanks = localStorage.getItem(STORAGE_KEYS.BANK_RECORDS);
-      if (savedBanks) setBankRecords(JSON.parse(savedBanks));
-
-      const savedTxs = localStorage.getItem(STORAGE_KEYS.TX_HISTORY);
-      if (savedTxs) setTransactionHistory(JSON.parse(savedTxs));
-
-      const savedIncomes = localStorage.getItem(STORAGE_KEYS.BUDGET_INCOMES);
-      if (savedIncomes) setBudgetIncomes(JSON.parse(savedIncomes));
-
-      const savedExpenses = localStorage.getItem(STORAGE_KEYS.BUDGET_EXPENSES);
-      if (savedExpenses) setBudgetExpenses(JSON.parse(savedExpenses));
-
       const savedActivity = localStorage.getItem(STORAGE_KEYS.RECENT_ACTIVITY);
       if (savedActivity) setRecentActivity(JSON.parse(savedActivity));
     } catch {
@@ -473,22 +449,29 @@ function FinanceHubContent() {
 
     let isMounted = true;
     (async () => {
-      setIsLoadingExcel(true);
       try {
-        const savedProjectsRaw = localStorage.getItem(STORAGE_KEYS.PROJECTS);
-        const savedProjects = savedProjectsRaw ? JSON.parse(savedProjectsRaw) : [];
-        const loadedExcel = await loadDefaultFinanceProjects(DEFAULT_PROJECT_DATA);
-        if (isMounted) {
-          const merged =
-            Array.isArray(savedProjects) && savedProjects.length > 0
-              ? mergeProjectFinancialLists(loadedExcel, savedProjects)
-              : loadedExcel;
-          setExcelProjects(merged);
+        const res = await fetch('/api/finance/state');
+        const json = await res.json();
+        if (isMounted && res.ok && json.success && json.state) {
+          if (Array.isArray(json.state.bankRecords)) {
+            setBankRecords(json.state.bankRecords);
+          }
+          if (Array.isArray(json.state.transactionHistory)) {
+            setTransactionHistory(json.state.transactionHistory);
+          }
+          if (Array.isArray(json.state.budgetIncomes)) {
+            setBudgetIncomes(json.state.budgetIncomes);
+          }
+          if (Array.isArray(json.state.budgetExpenses)) {
+            setBudgetExpenses(json.state.budgetExpenses);
+          }
         }
       } catch (err) {
-        console.warn('[Finance] Workbook hydration warning:', err);
+        console.warn('[Finance] Cloud state hydration warning:', err);
       } finally {
-        if (isMounted) setIsLoadingExcel(false);
+        if (isMounted) {
+          hasHydratedCloudRef.current = true;
+        }
       }
     })();
 
@@ -523,38 +506,21 @@ function FinanceHubContent() {
     };
   }, [fetchLiveSupabaseFinanceData]);
 
-  // Persist Bank & Budget updates automatically
+  // Persist Bank & Budget updates automatically to shared Supabase Storage (/api/finance/state)
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.BANK_RECORDS, JSON.stringify(bankRecords));
-    } catch {
-      // ignore
-    }
-  }, [bankRecords]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.TX_HISTORY, JSON.stringify(transactionHistory));
-    } catch {
-      // ignore
-    }
-  }, [transactionHistory]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.BUDGET_INCOMES, JSON.stringify(budgetIncomes));
-    } catch {
-      // ignore
-    }
-  }, [budgetIncomes]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.BUDGET_EXPENSES, JSON.stringify(budgetExpenses));
-    } catch {
-      // ignore
-    }
-  }, [budgetExpenses]);
+    if (!hasHydratedCloudRef.current) return;
+    const timer = setTimeout(() => {
+      callFinanceApi('save_bank_and_budget', {
+        bankRecords,
+        transactionHistory,
+        budgetIncomes,
+        budgetExpenses,
+      }).catch((err) => {
+        console.warn('[Finance] Cloud autosave warning:', err);
+      });
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [bankRecords, transactionHistory, budgetIncomes, budgetExpenses, callFinanceApi]);
 
   // Fetch Daily Tasks
   const fetchDailyTasks = useCallback(async () => {
@@ -681,37 +647,111 @@ function FinanceHubContent() {
       note:
         bankEntryForm.note.trim() ||
         (isCredit ? 'Manual credit deposit recorded' : 'Manual debit payout recorded'),
-      timestamp: now,
+      timestamp: now.toISOString(),
       monthKey: now.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }),
     };
 
-    setBankRecords(nextRecords);
-    setTransactionHistory((prev) => [newTx, ...prev]);
-    setIsBankModalOpen(false);
+    const nextHistory = [newTx, ...transactionHistory];
+    try {
+      await callFinanceApi('save_bank_and_budget', {
+        bankRecords: nextRecords,
+        transactionHistory: nextHistory,
+      });
+      setBankRecords(nextRecords);
+      setTransactionHistory(nextHistory);
+      setIsBankModalOpen(false);
 
-    studioToast.success(
-      'Bank Ledger Updated',
-      `${isCredit ? '+' : '-'}${formatCurrency(numericAmt)} on ${bankEntryForm.bankName}`
-    );
+      studioToast.success(
+        'Bank Ledger Updated',
+        `${isCredit ? '+' : '-'}${formatCurrency(numericAmt)} on ${bankEntryForm.bankName}`
+      );
 
-    await pushActivityAndNotifyCeo(
-      `Bank ${isCredit ? 'Credit' : 'Debit'}: ${bankEntryForm.bankName}`,
-      'Current Bank Balance',
-      `${isCredit ? '+' : '-'}${formatCurrency(numericAmt)} (${newTx.note})`,
-      'BANK_BALANCE_UPDATED'
+      await pushActivityAndNotifyCeo(
+        `Bank ${isCredit ? 'Credit' : 'Debit'}: ${bankEntryForm.bankName}`,
+        'Current Bank Balance',
+        `${isCredit ? '+' : '-'}${formatCurrency(numericAmt)} (${newTx.note})`,
+        'BANK_BALANCE_UPDATED'
+      );
+    } catch (err: unknown) {
+      studioToast.error('Bank Update Failed', err instanceof Error ? err.message : 'Could not save entry.');
+    }
+  };
+
+  const handleUpdateBankOpeningBalance = async (bankName: string, newOpeningAmount: number) => {
+    const cleanAmount = Number(newOpeningAmount);
+    if (!Number.isFinite(cleanAmount) || cleanAmount < 0) {
+      studioToast.error('Invalid Balance', 'Opening balance must be zero or positive.');
+      return;
+    }
+    const nextRecords = bankRecords.map((rec) =>
+      rec.bankName === bankName ? { ...rec, amount: cleanAmount } : rec
     );
+    try {
+      await callFinanceApi('save_bank_and_budget', { bankRecords: nextRecords });
+      setBankRecords(nextRecords);
+      studioToast.success('Opening Balance Updated', `${bankName} set to ${formatCurrency(cleanAmount)}.`);
+      await pushActivityAndNotifyCeo(
+        `Opening Balance Edited: ${bankName}`,
+        'Current Bank Balance',
+        `Set ${bankName} opening balance to ${formatCurrency(cleanAmount)}`,
+        'BANK_BALANCE_UPDATED'
+      );
+    } catch (err: unknown) {
+      studioToast.error('Update Failed', err instanceof Error ? err.message : 'Could not update opening balance.');
+    }
+  };
+
+  const handleDeleteBankTransaction = async (txId: string) => {
+    const targetTx = transactionHistory.find((t) => t.id === txId);
+    if (!targetTx) return;
+
+    const amt = Number(targetTx.amount) || 0;
+    const isCredit = targetTx.type === 'CREDIT';
+    const nextRecords = bankRecords.map((rec) => {
+      if (rec.bankName !== targetTx.bankName) return rec;
+      return {
+        ...rec,
+        credit: isCredit ? Math.max(0, (Number(rec.credit) || 0) - amt) : Number(rec.credit) || 0,
+        debit: !isCredit ? Math.max(0, (Number(rec.debit) || 0) - amt) : Number(rec.debit) || 0,
+      };
+    });
+    const nextHistory = transactionHistory.filter((t) => t.id !== txId);
+
+    try {
+      await callFinanceApi('save_bank_and_budget', {
+        bankRecords: nextRecords,
+        transactionHistory: nextHistory,
+      });
+      setBankRecords(nextRecords);
+      setTransactionHistory(nextHistory);
+      studioToast.success(
+        'Transaction Reversed',
+        `Removed ${targetTx.type} ${formatCurrency(amt)} on ${targetTx.bankName}.`
+      );
+    } catch (err: unknown) {
+      studioToast.error('Reverse Failed', err instanceof Error ? err.message : 'Could not delete transaction.');
+    }
   };
 
   const resetBankDataToDefaults = async () => {
-    setBankRecords(JSON.parse(JSON.stringify(DEFAULT_BANK_DATA)));
-    setTransactionHistory(DEFAULT_TRANSACTION_HISTORY.map((t) => ({ ...t })));
-    studioToast.success('Bank Data Reset', 'Restored approved bank balances to baseline.');
-    await pushActivityAndNotifyCeo(
-      'Bank Balances Reset',
-      'Current Bank Balance',
-      'Reset bank ledger values to initial baseline.',
-      'BANK_BALANCE_RESET'
-    );
+    const zeroBanks = buildDefaultZeroBanks();
+    try {
+      await callFinanceApi('save_bank_and_budget', {
+        bankRecords: zeroBanks,
+        transactionHistory: [],
+      });
+      setBankRecords(zeroBanks);
+      setTransactionHistory([]);
+      studioToast.success('Bank Ledger Cleared', 'Reset all bank balances to ₹ 0 and cleared history.');
+      await pushActivityAndNotifyCeo(
+        'Bank Balances Cleared',
+        'Current Bank Balance',
+        'Reset bank ledger values to zero baseline.',
+        'BANK_BALANCE_RESET'
+      );
+    } catch (err: unknown) {
+      studioToast.error('Reset Failed', err instanceof Error ? err.message : 'Could not reset bank ledger.');
+    }
   };
 
   const exportTableToExcel = () => {
@@ -775,7 +815,7 @@ function FinanceHubContent() {
     }
   };
 
-  // Save Project Budget (`public.project_budgets`)
+  // Save Project Budget (`public.project_budgets` via /api/finance/state)
   const handleSaveProjectBudget = async (
     project: any,
     budgetPayload: {
@@ -785,32 +825,27 @@ function FinanceHubContent() {
     }
   ) => {
     try {
+      const existing = projectBudgetsMap[project.id] || {};
       const upsertRow = {
         project_id: project.id,
         project_name: project.name,
-        project_code: project.code || '',
-        company_name: project.company_name || '',
+        client_name: project.client_name || project.company_name || null,
+        status: project.status || 'Active',
         total_sanctioned_budget: budgetPayload.total_sanctioned_budget,
         allocated_material_budget: budgetPayload.allocated_material_budget,
         allocated_labour_budget: budgetPayload.allocated_labour_budget,
-        updated_by: user?.full_name || user?.email || 'Finance Ops',
-        updated_at: new Date().toISOString(),
+        total_spent: Number(existing.total_spent ?? project.expense ?? 0),
+        total_invoiced_to_client: Number(existing.total_invoiced_to_client ?? project.invoicedAmount ?? 0),
+        total_received_from_client: Number(existing.total_received_from_client ?? project.receivedAmount ?? 0),
+        excel_income_data: Array.isArray(existing.excel_income_data) ? existing.excel_income_data : [],
+        excel_expense_data: Array.isArray(existing.excel_expense_data) ? existing.excel_expense_data : [],
       };
 
-      const { error } = await supabase
-        .from('project_budgets')
-        .upsert(upsertRow, { onConflict: 'project_id' });
-
-      if (error) {
-        console.warn('[project_budgets upsert notice]:', error.message);
-      }
+      const res = await callFinanceApi('upsert_project_budget', upsertRow);
 
       setProjectBudgetsMap((prev) => ({
         ...prev,
-        [project.id]: {
-          ...(prev[project.id] || {}),
-          ...upsertRow,
-        },
+        [project.id]: res.budget || upsertRow,
       }));
 
       studioToast.success(
@@ -831,7 +866,7 @@ function FinanceHubContent() {
     }
   };
 
-  // Upload Income or Expense .xlsx for a specific CEO Dashboard project -> saves into `project_budgets.excel_income_data` / `excel_expense_data`
+  // Upload Income or Expense .xlsx for a specific CEO Matrix project -> saves into `project_budgets` via /api/finance/state
   const handleUploadProjectSpecificExcel = async (
     project: any,
     file: File,
@@ -853,33 +888,40 @@ function FinanceHubContent() {
       }
 
       const existingBudget = projectBudgetsMap[project.id] || {};
-      const updatePayload: any = {
+      const nextExpenseRows =
+        sheetKind === 'expense' ? rows : existingBudget.excel_expense_data || [];
+      const nextIncomeRows =
+        sheetKind === 'income' ? rows : existingBudget.excel_income_data || [];
+
+      const updatePayload = {
         project_id: project.id,
         project_name: project.name,
-        project_code: project.code || '',
-        company_name: project.company_name || '',
+        client_name: project.client_name || project.company_name || null,
+        status: project.status || 'Active',
         total_sanctioned_budget: Number(existingBudget.total_sanctioned_budget ?? project.ticket_size ?? 0),
         allocated_material_budget: Number(existingBudget.allocated_material_budget ?? 0),
         allocated_labour_budget: Number(existingBudget.allocated_labour_budget ?? 0),
-        excel_income_data:
-          sheetKind === 'income' ? rows : existingBudget.excel_income_data || [],
-        excel_expense_data:
-          sheetKind === 'expense' ? rows : existingBudget.excel_expense_data || [],
-        updated_by: user?.full_name || user?.email || 'Finance Ops',
-        updated_at: new Date().toISOString(),
+        total_spent:
+          sheetKind === 'expense'
+            ? Number((summary.totalMaterial + summary.totalLabour + summary.totalOtherExpense).toFixed(2))
+            : Number(existingBudget.total_spent ?? project.expense ?? 0),
+        total_invoiced_to_client:
+          sheetKind === 'income'
+            ? Number((summary.totalPiBillAmt > 0 ? summary.totalPiBillAmt : summary.totalIncome).toFixed(2))
+            : Number(existingBudget.total_invoiced_to_client ?? project.invoicedAmount ?? 0),
+        total_received_from_client:
+          sheetKind === 'income'
+            ? Number(summary.totalIncome.toFixed(2))
+            : Number(existingBudget.total_received_from_client ?? project.receivedAmount ?? 0),
+        excel_income_data: nextIncomeRows,
+        excel_expense_data: nextExpenseRows,
       };
 
-      const { error } = await supabase
-        .from('project_budgets')
-        .upsert(updatePayload, { onConflict: 'project_id' });
-
-      if (error) {
-        console.warn('[project_budgets excel persist notice]:', error.message);
-      }
+      const res = await callFinanceApi('upsert_project_budget', updatePayload);
 
       setProjectBudgetsMap((prev) => ({
         ...prev,
-        [project.id]: updatePayload,
+        [project.id]: res.budget || updatePayload,
       }));
 
       const totalParsed =
@@ -907,6 +949,198 @@ function FinanceHubContent() {
     }
   };
 
+  // Single-Document Unified Upload: automatically classifies sections/sheets/rows into Income vs Expense
+  const handleUploadProjectUnifiedExcel = async (project: any, file: File) => {
+    setIsLoadingExcel(true);
+    try {
+      const { incomeRows, expenseRows, summary } = await parseProjectExcelAuto(file, {
+        projectName: project.name,
+      });
+
+      if (incomeRows.length === 0 && expenseRows.length === 0) {
+        studioToast.error(
+          'Empty Sheet',
+          `No valid Income or Expense rows with amounts found in ${file.name}.`
+        );
+        return;
+      }
+
+      const existingBudget =
+        projectBudgetsMap[project.id] ||
+        (project.pipeline_id ? projectBudgetsMap[project.pipeline_id] : null) ||
+        (project.supabase_project_id ? projectBudgetsMap[project.supabase_project_id] : null) ||
+        {};
+      const targetBudgetProjId = existingBudget.project_id || project.id;
+
+      const hasIncome = incomeRows.length > 0;
+      const hasExpense = expenseRows.length > 0;
+
+      const nextIncomeRows = hasIncome ? incomeRows : existingBudget.excel_income_data || [];
+      const nextExpenseRows = hasExpense ? expenseRows : existingBudget.excel_expense_data || [];
+
+      const excelExpenseTotal = Number(
+        (summary.totalMaterial + summary.totalLabour + summary.totalOtherExpense).toFixed(2)
+      );
+
+      const updatePayload = {
+        project_id: targetBudgetProjId,
+        project_name: project.name,
+        client_name: project.client_name || project.company_name || null,
+        status: project.status || 'Active',
+        total_sanctioned_budget: Number(existingBudget.total_sanctioned_budget ?? project.ticket_size ?? 0),
+        allocated_material_budget: Number(existingBudget.allocated_material_budget ?? 0),
+        allocated_labour_budget: Number(existingBudget.allocated_labour_budget ?? 0),
+        total_spent: hasExpense
+          ? excelExpenseTotal
+          : Number(existingBudget.total_spent ?? project.expense ?? 0),
+        total_invoiced_to_client: hasIncome
+          ? Number((summary.totalInvoiced > 0 ? summary.totalInvoiced : summary.totalIncome).toFixed(2))
+          : Number(existingBudget.total_invoiced_to_client ?? project.invoicedAmount ?? 0),
+        total_received_from_client: hasIncome
+          ? Number(summary.totalIncome.toFixed(2))
+          : Number(existingBudget.total_received_from_client ?? project.receivedAmount ?? 0),
+        excel_income_data: nextIncomeRows,
+        excel_expense_data: nextExpenseRows,
+      };
+
+      const res = await callFinanceApi('upsert_project_budget', updatePayload);
+
+      setProjectBudgetsMap((prev) => ({
+        ...prev,
+        [targetBudgetProjId]: res.budget || updatePayload,
+      }));
+
+      const parts: string[] = [];
+      if (hasIncome) {
+        parts.push(
+          `${incomeRows.length} Income (${formatCurrency(summary.totalIncome)} Rec / ${formatCurrency(summary.totalInvoiced)} Inv)`
+        );
+      }
+      if (hasExpense) {
+        parts.push(`${expenseRows.length} Expense (${formatCurrency(excelExpenseTotal)} Paid)`);
+      }
+      const breakdownText = parts.join(' • ');
+
+      studioToast.success('Finance Sheet Auto-Synced', `${project.name}: ${breakdownText}`);
+
+      await pushActivityAndNotifyCeo(
+        `${project.name}: Unified Finance Sheet Uploaded`,
+        'Projects Ledger',
+        `Uploaded ${file.name} — ${breakdownText}`,
+        'PROJECT_EXCEL_IMPORTED',
+        project.id,
+        project.name
+      );
+    } catch (err: unknown) {
+      studioToast.error('Upload Failed', err instanceof Error ? err.message : 'Excel parse error.');
+    } finally {
+      setIsLoadingExcel(false);
+    }
+  };
+
+  // Delete uploaded Income or Expense Excel data for a specific project (`public.project_budgets`)
+  const handleDeleteProjectExcel = async (project: any, sheetKind: 'income' | 'expense') => {
+    setIsLoadingExcel(true);
+    try {
+      const existingBudget =
+        projectBudgetsMap[project.id] ||
+        (project.pipeline_id ? projectBudgetsMap[project.pipeline_id] : null) ||
+        (project.supabase_project_id ? projectBudgetsMap[project.supabase_project_id] : null) ||
+        {};
+      const targetBudgetProjId = existingBudget.project_id || project.id;
+
+      const remainingExpensesTotal = projectExpenses
+        .filter(
+          (e) =>
+            e.project_id === project.id ||
+            e.project_id === project.pipeline_id ||
+            e.project_id === project.supabase_project_id ||
+            (e.project_name && project.name && e.project_name.toLowerCase().trim() === project.name.toLowerCase().trim())
+        )
+        .reduce((s, e) => s + (Number(e.amount) || 0), 0);
+
+      const matchedProjInvoices = projectInvoices.filter(
+        (i) =>
+          i.project_id === project.id ||
+          i.project_id === project.pipeline_id ||
+          i.project_id === project.supabase_project_id ||
+          (i.project_name && project.name && i.project_name.toLowerCase().trim() === project.name.toLowerCase().trim())
+      );
+      const remainingInvoicedTotal = matchedProjInvoices.reduce((s, i) => s + (Number(i.amount) || 0), 0);
+      const remainingReceivedTotal = matchedProjInvoices
+        .filter((i) => String(i.status || '').toLowerCase() === 'received')
+        .reduce((s, i) => s + (Number(i.amount) || 0), 0);
+
+      const updatePayload = {
+        project_id: targetBudgetProjId,
+        project_name: project.name,
+        client_name: project.client_name || project.company_name || null,
+        status: project.status || 'Active',
+        total_sanctioned_budget: Number(existingBudget.total_sanctioned_budget ?? project.ticket_size ?? 0),
+        allocated_material_budget: Number(existingBudget.allocated_material_budget ?? 0),
+        allocated_labour_budget: Number(existingBudget.allocated_labour_budget ?? 0),
+        total_spent:
+          sheetKind === 'expense'
+            ? Number(remainingExpensesTotal.toFixed(2))
+            : Number(existingBudget.total_spent ?? project.expense ?? 0),
+        total_invoiced_to_client:
+          sheetKind === 'income'
+            ? Number(remainingInvoicedTotal.toFixed(2))
+            : Number(existingBudget.total_invoiced_to_client ?? project.invoicedAmount ?? 0),
+        total_received_from_client:
+          sheetKind === 'income'
+            ? Number(remainingReceivedTotal.toFixed(2))
+            : Number(existingBudget.total_received_from_client ?? project.receivedAmount ?? 0),
+        excel_income_data: sheetKind === 'income' ? [] : existingBudget.excel_income_data || [],
+        excel_expense_data: sheetKind === 'expense' ? [] : existingBudget.excel_expense_data || [],
+      };
+
+      const res = await callFinanceApi('upsert_project_budget', updatePayload);
+
+      setProjectBudgetsMap((prev) => ({
+        ...prev,
+        [targetBudgetProjId]: res.budget || updatePayload,
+      }));
+
+      setExcelProjects((prev) =>
+        prev
+          .map((xp) => {
+            if (String(xp.name || '').toLowerCase().trim() !== String(project.name || '').toLowerCase().trim()) {
+              return xp;
+            }
+            return sheetKind === 'income'
+              ? { ...xp, income: 0, hasIncomeData: false }
+              : { ...xp, material: 0, labour: 0, otherExpense: 0, expense: 0 };
+          })
+          .filter((xp) => (xp.income || 0) > 0 || (xp.expense || 0) > 0)
+      );
+
+      studioToast.success(
+        `${sheetKind === 'income' ? 'Income' : 'Expense'} Excel Deleted`,
+        `Cleared uploaded ${sheetKind} sheet for ${project.name}.`
+      );
+
+      await pushActivityAndNotifyCeo(
+        `${project.name}: ${sheetKind === 'income' ? 'Income' : 'Expense'} Excel Deleted`,
+        'Projects Ledger',
+        `Removed uploaded ${sheetKind} Excel data from ${project.name}.`,
+        'PROJECT_EXCEL_DELETED',
+        project.id,
+        project.name
+      );
+    } catch (err: unknown) {
+      studioToast.error('Delete Failed', err instanceof Error ? err.message : 'Could not remove Excel data.');
+    } finally {
+      setIsLoadingExcel(false);
+    }
+  };
+
+  const handleClearImportedWorkbooks = () => {
+    setExcelProjects([]);
+    localStorage.removeItem(STORAGE_KEYS.PROJECTS);
+    studioToast.success('Imported Sheets Cleared', 'Removed multi-project imported Excel workbook overrides.');
+  };
+
   // Log Invoice (`public.finance_invoices`)
   const handleLogInvoice = async (project: any, invoicePayload: any) => {
     try {
@@ -915,8 +1149,8 @@ function FinanceHubContent() {
         project_name: project.name,
         invoice_number: invoicePayload.invoice_number,
         client_name: invoicePayload.client_name || project.company_name || project.name,
-        amount: invoicePayload.amount,
-        gst_amount: invoicePayload.gst_amount || 0,
+        amount: Number(invoicePayload.amount) || 0,
+        gst_amount: Number(invoicePayload.gst_amount) || 0,
         status: invoicePayload.status || 'Pending',
         priority: 'Important',
         invoice_date: invoicePayload.invoice_date || new Date().toISOString().slice(0, 10),
@@ -924,21 +1158,9 @@ function FinanceHubContent() {
         created_by: user?.full_name || user?.email || 'Finance Ops',
       };
 
-      const { data, error } = await supabase
-        .from('finance_invoices')
-        .insert([insertObj])
-        .select();
+      const res = await callFinanceApi('create_invoice', insertObj);
+      setProjectInvoices((prev) => [res.invoice, ...prev]);
 
-      if (error) {
-        console.warn('[finance_invoices insert notice]:', error.message);
-      }
-
-      const savedRow =
-        data && data[0]
-          ? data[0]
-          : { id: `inv-local-${Date.now()}`, ...insertObj, created_at: new Date().toISOString() };
-
-      setProjectInvoices((prev) => [savedRow, ...prev]);
       studioToast.success(
         'Invoice Logged',
         `${insertObj.invoice_number} (${formatCurrency(insertObj.amount)}) linked to ${project.name}.`
@@ -957,6 +1179,29 @@ function FinanceHubContent() {
     }
   };
 
+  const handleToggleInvoiceStatus = async (inv: any) => {
+    const order = ['Pending', 'Received', 'Overdue'];
+    const currentIdx = order.indexOf(inv.status);
+    const nextStatus = order[(currentIdx + 1) % order.length];
+    try {
+      const res = await callFinanceApi('update_invoice_status', { id: inv.id, status: nextStatus });
+      setProjectInvoices((prev) => prev.map((row) => (row.id === inv.id ? res.invoice || { ...row, status: nextStatus } : row)));
+      studioToast.success('Invoice Updated', `${inv.invoice_number} marked as ${nextStatus}.`);
+    } catch (err: unknown) {
+      studioToast.error('Update Failed', err instanceof Error ? err.message : 'Could not update invoice status.');
+    }
+  };
+
+  const handleDeleteInvoice = async (inv: any) => {
+    try {
+      await callFinanceApi('delete_invoice', { id: inv.id });
+      setProjectInvoices((prev) => prev.filter((row) => row.id !== inv.id));
+      studioToast.success('Invoice Deleted', `Removed ${inv.invoice_number} from ledger.`);
+    } catch (err: unknown) {
+      studioToast.error('Delete Failed', err instanceof Error ? err.message : 'Could not delete invoice.');
+    }
+  };
+
   // Log Expense (`public.finance_expenses`)
   const handleLogExpense = async (project: any, expensePayload: any) => {
     try {
@@ -966,9 +1211,9 @@ function FinanceHubContent() {
         particular: expensePayload.particular,
         vendor_name: expensePayload.vendor_name || '',
         category: expensePayload.category || 'Material',
-        amount: expensePayload.amount,
-        gst_amount: expensePayload.gst_amount || 0,
-        tds_amount: expensePayload.tds_amount || 0,
+        amount: Number(expensePayload.amount) || 0,
+        gst_amount: Number(expensePayload.gst_amount) || 0,
+        tds_amount: Number(expensePayload.tds_amount) || 0,
         status: expensePayload.status || 'Paid',
         priority: 'Important',
         expense_date: expensePayload.expense_date || new Date().toISOString().slice(0, 10),
@@ -976,21 +1221,9 @@ function FinanceHubContent() {
         created_by: user?.full_name || user?.email || 'Finance Ops',
       };
 
-      const { data, error } = await supabase
-        .from('finance_expenses')
-        .insert([insertObj])
-        .select();
+      const res = await callFinanceApi('create_expense', insertObj);
+      setProjectExpenses((prev) => [res.expense, ...prev]);
 
-      if (error) {
-        console.warn('[finance_expenses insert notice]:', error.message);
-      }
-
-      const savedRow =
-        data && data[0]
-          ? data[0]
-          : { id: `exp-local-${Date.now()}`, ...insertObj, created_at: new Date().toISOString() };
-
-      setProjectExpenses((prev) => [savedRow, ...prev]);
       studioToast.success(
         'Expense Recorded',
         `${insertObj.particular} (${formatCurrency(insertObj.amount)}) linked to ${project.name}.`
@@ -1009,18 +1242,78 @@ function FinanceHubContent() {
     }
   };
 
+  const handleToggleExpenseStatus = async (exp: any) => {
+    const order = ['Paid', 'Pending', 'Approved'];
+    const currentIdx = order.indexOf(exp.status);
+    const nextStatus = order[(currentIdx + 1) % order.length];
+    try {
+      const res = await callFinanceApi('update_expense_status', { id: exp.id, status: nextStatus });
+      setProjectExpenses((prev) => prev.map((row) => (row.id === exp.id ? res.expense || { ...row, status: nextStatus } : row)));
+      studioToast.success('Expense Updated', `${exp.particular} marked as ${nextStatus}.`);
+    } catch (err: unknown) {
+      studioToast.error('Update Failed', err instanceof Error ? err.message : 'Could not update expense status.');
+    }
+  };
+
+  const handleDeleteExpense = async (exp: any) => {
+    try {
+      await callFinanceApi('delete_expense', { id: exp.id });
+      setProjectExpenses((prev) => prev.filter((row) => row.id !== exp.id));
+      studioToast.success('Expense Deleted', `Removed ${exp.particular} from ledger.`);
+    } catch (err: unknown) {
+      studioToast.error('Delete Failed', err instanceof Error ? err.message : 'Could not delete expense.');
+    }
+  };
+
+  const handleLogPayroll = async (payrollPayload: any) => {
+    try {
+      const res = await callFinanceApi('create_payroll', payrollPayload);
+      setPayrollRecords((prev) => [res.payroll, ...prev]);
+      studioToast.success(
+        'Payroll Logged',
+        `${payrollPayload.full_name} (${formatCurrency(res.payroll?.net_payable || 0)}) recorded.`
+      );
+      await pushActivityAndNotifyCeo(
+        `Payroll Entry: ${payrollPayload.full_name}`,
+        'Payroll Ledger',
+        `Net Payable: ${formatCurrency(res.payroll?.net_payable || 0)}`,
+        'PAYROLL_LOGGED'
+      );
+    } catch (err: unknown) {
+      studioToast.error('Payroll Error', err instanceof Error ? err.message : 'Could not log payroll.');
+    }
+  };
+
+  const handleDeletePayroll = async (payrollId: string) => {
+    try {
+      await callFinanceApi('delete_payroll', { id: payrollId });
+      setPayrollRecords((prev) => prev.filter((row) => row.id !== payrollId));
+      studioToast.success('Payroll Removed', 'Payroll entry deleted cleanly.');
+    } catch (err: unknown) {
+      studioToast.error('Delete Failed', err instanceof Error ? err.message : 'Could not delete payroll entry.');
+    }
+  };
+
   const handleReloadDefaultWorkbooks = async () => {
     setIsLoadingExcel(true);
     try {
-      const freshExcel = await loadDefaultFinanceProjects(DEFAULT_PROJECT_DATA);
-      setExcelProjects(freshExcel);
+      setExcelProjects([]);
       localStorage.removeItem(STORAGE_KEYS.PROJECTS);
-      await fetchLiveSupabaseFinanceData();
-      studioToast.success('Sources Synchronized', 'Re-synced Supabase Finance tables & Excel workbooks.');
+      const [cloudRes] = await Promise.all([
+        fetch('/api/finance/state').then((r) => r.json()).catch(() => null),
+        fetchLiveSupabaseFinanceData(),
+      ]);
+      if (cloudRes?.success && cloudRes.state) {
+        if (Array.isArray(cloudRes.state.bankRecords)) setBankRecords(cloudRes.state.bankRecords);
+        if (Array.isArray(cloudRes.state.transactionHistory)) setTransactionHistory(cloudRes.state.transactionHistory);
+        if (Array.isArray(cloudRes.state.budgetIncomes)) setBudgetIncomes(cloudRes.state.budgetIncomes);
+        if (Array.isArray(cloudRes.state.budgetExpenses)) setBudgetExpenses(cloudRes.state.budgetExpenses);
+      }
+      studioToast.success('Sources Synchronized', 'Re-synced live CEO Matrix project ledgers & Finance state.');
       await pushActivityAndNotifyCeo(
         'Finance Sources Synced',
         'Projects Ledger',
-        'Synchronized live Supabase Finance ledgers & Excel workbooks.',
+        'Synchronized live CEO Matrix project ledgers & cloud financial state.',
         'WORKBOOKS_SYNCED'
       );
     } catch (err) {
@@ -1084,11 +1377,11 @@ function FinanceHubContent() {
                     Finance &amp; Commercial OS
                   </h1>
                   <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-bold bg-[#10b981]/15 text-emerald-800 dark:text-emerald-300 border border-[#10b981]/30 uppercase">
-                    Live Supabase Synced
+                    Live Cloud Synced
                   </span>
                 </div>
                 <p className="text-xs text-[#355E58] dark:text-[#BCDDDC]/80 font-mono mt-0.5">
-                  Archemist Commercial Engine &bull; CBB Treasury, Project Budgets (`project_budgets`), Invoices &amp; Quotations
+                  Archemist Commercial Engine &bull; CBB Treasury, Project Budgets, Invoices &amp; Quotations
                 </p>
               </div>
             </div>
@@ -1221,6 +1514,8 @@ function FinanceHubContent() {
             openBankModal={openBankModal}
             resetBankDataToDefaults={resetBankDataToDefaults}
             filteredBankRecords={filteredBankRecords}
+            onUpdateBankOpeningBalance={handleUpdateBankOpeningBalance}
+            onDeleteBankTransaction={handleDeleteBankTransaction}
             setHistoryTypeFilter={setHistoryTypeFilter}
             historyTypeFilter={historyTypeFilter}
             historyBankFilter={historyBankFilter}
@@ -1243,8 +1538,16 @@ function FinanceHubContent() {
             projectExpenses={projectExpenses}
             onSaveProjectBudget={handleSaveProjectBudget}
             onUploadProjectSpecificExcel={handleUploadProjectSpecificExcel}
+            onUploadProjectUnifiedExcel={handleUploadProjectUnifiedExcel}
+            onDeleteProjectExcel={handleDeleteProjectExcel}
+            importedExcelCount={excelProjects.length}
+            onClearImportedWorkbooks={handleClearImportedWorkbooks}
             onLogInvoice={handleLogInvoice}
+            onToggleInvoiceStatus={handleToggleInvoiceStatus}
+            onDeleteInvoice={handleDeleteInvoice}
             onLogExpense={handleLogExpense}
+            onToggleExpenseStatus={handleToggleExpenseStatus}
+            onDeleteExpense={handleDeleteExpense}
           />
         )}
 
@@ -1259,6 +1562,8 @@ function FinanceHubContent() {
             payrollRecords={payrollRecords}
             selectedProjectId={selectedProjectId}
             onSelectProjectId={setSelectedProjectId}
+            onLogPayroll={handleLogPayroll}
+            onDeletePayroll={handleDeletePayroll}
             showToast={showToastNotice}
             onSyncBudgetToCeo={handleBudgetSyncToCeo}
           />

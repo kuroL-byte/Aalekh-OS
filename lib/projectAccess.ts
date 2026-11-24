@@ -46,30 +46,66 @@ export interface ProjectExtendedDetails {
   } | null;
 }
 
+const EXECUTIVE_MEMBER_NAMES = ['rohit kadam', 'anagh kulkarni', 'jayesh kulkarni', 'super admin'];
+const EXECUTIVE_MEMBER_EMAILS = [
+  'jayesh@archemist.com',
+  'anagh@archemist.com',
+  'rohit@archemist.com',
+  'ceo@archemist.com',
+  'superadmin@archemist.com',
+];
+
 /**
- * Checks whether the user belongs to CEO or executive leadership.
+ * Checks whether the user belongs to CEO, IT Leadership, or executive leadership.
  */
 export function isExecutiveRole(
   department?: string | null,
   roleTitle?: string | null,
-  designation?: string | null
+  designation?: string | null,
+  email?: string | null,
+  fullName?: string | null
 ): boolean {
   const d = (department || '').toLowerCase().trim();
   const r = (roleTitle || '').toLowerCase().trim();
   const des = (designation || '').toLowerCase().trim();
+  const em = (email || '').toLowerCase().trim();
+  const fn = (fullName || '').toLowerCase().trim();
+
   return (
     d === 'ceo' ||
     d === 'super_admin' ||
     d === 'superadmin' ||
     d === 'executive' ||
+    d === 'it' ||
+    d === 'software' ||
+    d === 'tech' ||
     r === 'ceo' ||
     r.includes('executive') ||
     r.includes('managing director') ||
     r.includes('founder') ||
+    r.includes('software developer') ||
     des === 'ceo' ||
     des.includes('executive') ||
     des.includes('managing director') ||
-    des.includes('founder')
+    des.includes('founder') ||
+    des.includes('software developer') ||
+    EXECUTIVE_MEMBER_EMAILS.includes(em) ||
+    EXECUTIVE_MEMBER_NAMES.some((n) => fn === n || (fn.length > 3 && fn.includes(n)))
+  );
+}
+
+/**
+ * Verifies access to the dedicated IT Department Command Matrix (`/it`):
+ * Rohit Kadam, Anagh Kulkarni, Jayesh Kulkarni, Root Super Admin, CEO & IT Leadership.
+ */
+export function canAccessItCommandDashboard(user?: UserAccessContext | null): boolean {
+  if (!user) return false;
+  return isExecutiveRole(
+    user.department,
+    user.role_title,
+    user.designation,
+    user.email,
+    user.full_name
   );
 }
 
@@ -121,7 +157,15 @@ export function isUserAssignedToProject(
   extendedDetails?: ProjectExtendedDetails | null
 ): boolean {
   // 1. Executive Leadership has universal view access
-  if (isExecutiveRole(user.department, user.role_title, user.designation)) {
+  if (
+    isExecutiveRole(
+      user.department,
+      user.role_title,
+      user.designation,
+      user.email,
+      user.full_name
+    )
+  ) {
     return true;
   }
 
@@ -194,8 +238,16 @@ export function filterProjectsForUser<T extends MinimalProject>(
 ): T[] {
   if (!user) return [];
 
-  // CEO and Super Admin can see all projects
-  if (isExecutiveRole(user.department, user.role_title, user.designation)) {
+  // CEO and Super Admin / Executive Leadership can see all projects
+  if (
+    isExecutiveRole(
+      user.department,
+      user.role_title,
+      user.designation,
+      user.email,
+      user.full_name
+    )
+  ) {
     return projects;
   }
 
@@ -217,4 +269,87 @@ export function filterProjectsForUser<T extends MinimalProject>(
 
     return isUserAssignedToProject(user, p, pipelineMatch, extDetails);
   });
+}
+
+export interface CeoCrossReferencedProject extends MinimalProject {
+  id: string;
+  project_code: string;
+  project_name: string;
+  name: string;
+  client_name: string;
+  company_name: string;
+  current_stage: string;
+  status: string;
+  typology?: string;
+  project_owner?: string | null;
+  project_manager_id?: string | null;
+  site_lead_id?: string | null;
+  team?: string | null;
+}
+
+const normalizeProjectNameKey = (val?: string | null) =>
+  String(val || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+
+/**
+ * Cross-references public.projects rows strictly against ceo_pipeline_projects (the CEO Matrix source of truth).
+ * - Excludes any unmatched/dummy rows in public.projects that do not exist in ceo_pipeline_projects.
+ * - Includes newly added CEO Matrix rows immediately even before a separate sync completes.
+ */
+export function crossReferenceWithCeoMatrix(
+  studioProjects: Array<Record<string, any>> | null | undefined,
+  ceoPipelineProjects: Array<Record<string, any>> | null | undefined
+): CeoCrossReferencedProject[] {
+  const projList = Array.isArray(studioProjects) ? studioProjects : [];
+  const ceoList = Array.isArray(ceoPipelineProjects) ? ceoPipelineProjects : [];
+
+  const result: CeoCrossReferencedProject[] = [];
+  const seenIds = new Set<string>();
+
+  for (const cp of ceoList) {
+    const rawProjectName = String(cp.project_name || '').trim();
+    const rawCompanyName = String(cp.company_name || '').trim();
+    const displayName = rawProjectName || rawCompanyName;
+    if (!displayName) continue;
+
+    const cpKey = normalizeProjectNameKey(displayName);
+    const matchedProj = projList.find((p) => {
+      if (p.id && p.id === cp.id) return true;
+      const pKey = normalizeProjectNameKey(p.project_name || p.name);
+      return Boolean(cpKey && pKey && cpKey === pKey);
+    });
+
+    const resolvedId = String(matchedProj?.id || cp.id);
+    if (!resolvedId || seenIds.has(resolvedId)) continue;
+    seenIds.add(resolvedId);
+
+    const resolvedCode = String(
+      cp.sr_no || matchedProj?.project_code || cp.typology || 'PRJ'
+    ).trim();
+    const resolvedStatus = String(cp.status || matchedProj?.status || 'Lead').trim();
+
+    result.push({
+      id: resolvedId,
+      project_code: resolvedCode || 'PRJ',
+      project_name: displayName,
+      name: displayName,
+      client_name: rawCompanyName || String(matchedProj?.client_name || matchedProj?.company_name || ''),
+      company_name: rawCompanyName || String(matchedProj?.company_name || matchedProj?.client_name || ''),
+      current_stage: String(
+        matchedProj?.current_stage ||
+          (resolvedStatus.toLowerCase() === 'wip'
+            ? 'STAGE_04_WIP_EXECUTION'
+            : 'STAGE_01_CLIENT_BRIEF')
+      ),
+      status: resolvedStatus,
+      typology: String(cp.typology || matchedProj?.typology || 'Commission'),
+      project_owner: (cp.project_owner || matchedProj?.project_owner || null) as string | null,
+      project_manager_id: (matchedProj?.project_manager_id || null) as string | null,
+      site_lead_id: (matchedProj?.site_lead_id || null) as string | null,
+      team: (cp.team || null) as string | null,
+    });
+  }
+
+  return result.sort((a, b) => a.project_name.localeCompare(b.project_name));
 }

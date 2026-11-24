@@ -29,6 +29,12 @@ import EmployeePersonalCalendar from '@/components/EmployeePersonalCalendar';
 import QuotationPage from '@/components/finance/views/CustomModuleView';
 import PrioritySelector from '@/components/PrioritySelector';
 import { CeoPriority, dispatchCeoUpdate } from '@/lib/ceoNotifications';
+import { compressImage } from '@/lib/compressImage';
+import {
+  crossReferenceWithCeoMatrix,
+  filterProjectsForUser,
+  isExecutiveRole,
+} from '@/lib/projectAccess';
 
 interface Project {
   id: string;
@@ -87,6 +93,9 @@ export default function CivilSiteMaster() {
 
   const [projects, setProjects] = useState<Project[]>([]);
   const [reports, setReports] = useState<DailyReport[]>([]);
+  const [reportsHasMore, setReportsHasMore] = useState(false);
+  const [loadingOlderReports, setLoadingOlderReports] = useState(false);
+  const [rawReportsOffset, setRawReportsOffset] = useState(0);
   const [snags, setSnags] = useState<Snag[]>([]);
   const [surveys, setSurveys] = useState<SiteSurvey[]>([]);
 
@@ -155,8 +164,17 @@ export default function CivilSiteMaster() {
         return;
       }
       const dept = (user.department || '').toLowerCase().trim();
-      if (dept !== 'site_engineering' && dept !== 'ceo' && dept !== 'super_admin') {
-        studioToast.error('Access Restricted', 'Civil & Site Operations is restricted to Site Engineers, CEO, and Super Admin.');
+      const canEnter =
+        dept === 'site_engineering' ||
+        isExecutiveRole(
+          user.department,
+          user.role_title,
+          user.designation,
+          user.email,
+          user.full_name
+        );
+      if (!canEnter) {
+        studioToast.error('Access Restricted', 'Civil & Site Operations is restricted to Site Engineers and Executive leadership.');
         router.replace(getDepartmentHome(dept));
       }
     }
@@ -164,19 +182,56 @@ export default function CivilSiteMaster() {
 
   useEffect(() => {
     const dept = (user?.department || '').toLowerCase().trim();
-    if (user && (dept === 'site_engineering' || dept === 'ceo' || dept === 'super_admin')) {
+    const canLoad =
+      user &&
+      (dept === 'site_engineering' ||
+        isExecutiveRole(
+          user.department,
+          user.role_title,
+          user.designation,
+          user.email,
+          user.full_name
+        ));
+    if (canLoad) {
       loadSiteData();
+
+      const ch = supabase
+        .channel('site-ceo-sync')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'ceo_pipeline_projects' }, () => {
+          loadSiteData();
+        })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'projects' }, () => {
+          loadSiteData();
+        })
+        .subscribe();
+
+      return () => {
+        supabase.removeChannel(ch);
+      };
     }
   }, [user]);
 
   async function loadSiteData() {
     setLoading(true);
+    const isExec = isExecutiveRole(
+      user?.department,
+      user?.role_title,
+      user?.designation,
+      user?.email,
+      user?.full_name
+    );
 
-    const [projectsRes, reportsRes, snagsRes, surveysRes] = await Promise.all([
+    const [projectsRes, pipelineRes, extDetailsRes, reportsRes, snagsRes, surveysRes] = await Promise.all([
       supabase
         .from('projects')
-        .select('id, project_code, project_name, name, company_name, status')
+        .select('id, project_code, project_name, name, company_name, client_name, status, project_owner, project_manager_id, site_lead_id')
         .order('name', { ascending: true }),
+      supabase
+        .from('ceo_pipeline_projects')
+        .select('id, project_name, company_name, sr_no, status, typology, project_owner, team'),
+      fetch('/api/project-details')
+        .then((r) => r.json())
+        .catch(() => ({ allDetails: {} })),
       supabase
         .from('daily_site_reports')
         .select(`
@@ -185,7 +240,8 @@ export default function CivilSiteMaster() {
           work_completed_today, delays_or_impediments, photos, created_at,
           project:projects(project_code, project_name)
         `)
-        .order('report_date', { ascending: false }),
+        .order('report_date', { ascending: false })
+        .limit(51),
       supabase
         .from('snag_items')
         .select(`
@@ -204,29 +260,98 @@ export default function CivilSiteMaster() {
         .order('conducted_at', { ascending: false }),
     ]);
 
-    if (projectsRes.data) {
-      const projData = (projectsRes.data as any[]).map((p) => ({
-        id: p.id,
-        project_code: p.project_code || (p.name ? p.name.substring(0, 4).toUpperCase() : 'PROJ'),
-        project_name: p.name || p.project_name || 'Untitled Project',
-        name: p.name || p.project_name || 'Untitled Project',
-        company_name: p.company_name || '',
-        status: p.status || 'Active',
-      })) as Project[];
-      setProjects(projData);
-      if (projData.length > 0) {
-        setDsrForm((prev) => ({ ...prev, project_id: prev.project_id || projData[0].id }));
-        setSnagForm((prev) => ({ ...prev, project_id: prev.project_id || projData[0].id }));
-        setSurveyForm((prev) => ({ ...prev, project_id: prev.project_id || projData[0].id }));
+    const crossReferenced = crossReferenceWithCeoMatrix(
+      projectsRes.data || [],
+      pipelineRes.data || []
+    ) as Project[];
+
+    const allowedProjects = filterProjectsForUser(
+      crossReferenced,
+      user,
+      pipelineRes.data || [],
+      extDetailsRes?.allDetails || {}
+    );
+
+    setProjects(allowedProjects);
+
+    const allowedIds = new Set(allowedProjects.map((p) => p.id));
+    const urlProjectId =
+      typeof window !== 'undefined'
+        ? new URLSearchParams(window.location.search).get('project') || ''
+        : '';
+
+    if (allowedProjects.length > 0) {
+      if (urlProjectId && allowedIds.has(urlProjectId)) {
+        setSelectedProjectId(urlProjectId);
+      } else if (selectedProjectId !== 'all' && !allowedIds.has(selectedProjectId)) {
+        setSelectedProjectId('all');
       }
+      const preferredId =
+        urlProjectId && allowedIds.has(urlProjectId) ? urlProjectId : allowedProjects[0].id;
+      setDsrForm((prev) => ({ ...prev, project_id: prev.project_id || preferredId }));
+      setSnagForm((prev) => ({ ...prev, project_id: prev.project_id || preferredId }));
+      setSurveyForm((prev) => ({ ...prev, project_id: prev.project_id || preferredId }));
     }
 
-    if (reportsRes.data) setReports(reportsRes.data as unknown as DailyReport[]);
-    if (snagsRes.data) setSnags(snagsRes.data as unknown as Snag[]);
-    if (surveysRes.data) setSurveys(surveysRes.data as unknown as SiteSurvey[]);
+    if (reportsRes.data) {
+      const fetched = reportsRes.data as unknown as DailyReport[];
+      const hasMore = fetched.length > 50;
+      const pageRows = fetched.slice(0, 50);
+      setReportsHasMore(hasMore);
+      setRawReportsOffset(pageRows.length);
+      setReports(isExec ? pageRows : pageRows.filter((r) => allowedIds.has(r.project_id)));
+    }
+    if (snagsRes.data) {
+      const rawSnags = snagsRes.data as unknown as Snag[];
+      setSnags(isExec ? rawSnags : rawSnags.filter((s) => allowedIds.has(s.project_id)));
+    }
+    if (surveysRes.data) {
+      const rawSurveys = surveysRes.data as unknown as SiteSurvey[];
+      setSurveys(isExec ? rawSurveys : rawSurveys.filter((sv) => allowedIds.has(sv.project_id)));
+    }
 
     setLoading(false);
   }
+
+  const handleLoadOlderReports = async () => {
+    if (loadingOlderReports || !reportsHasMore) return;
+    setLoadingOlderReports(true);
+    try {
+      const { data } = await supabase
+        .from('daily_site_reports')
+        .select(`
+          id, project_id, report_date, weather_conditions, labor_count_civil,
+          labor_count_carpentry, labor_count_electrical, machinery_active,
+          work_completed_today, delays_or_impediments, photos, created_at,
+          project:projects(project_code, project_name)
+        `)
+        .order('report_date', { ascending: false })
+        .range(rawReportsOffset, rawReportsOffset + 50);
+
+      if (Array.isArray(data)) {
+        const fetched = data as unknown as DailyReport[];
+        const hasMore = fetched.length > 50;
+        const pageRows = fetched.slice(0, 50);
+        const isExec = isExecutiveRole(
+          user?.department,
+          user?.role_title,
+          user?.designation,
+          user?.email,
+          user?.full_name
+        );
+        const allowedIds = new Set(projects.map((p) => p.id));
+        const filteredOlder = isExec ? pageRows : pageRows.filter((r) => allowedIds.has(r.project_id));
+        setReports((prev) => {
+          const seen = new Set(prev.map((r) => r.id));
+          return [...prev, ...filteredOlder.filter((r) => !seen.has(r.id))];
+        });
+        setRawReportsOffset((prev) => prev + pageRows.length);
+        setReportsHasMore(hasMore);
+      }
+    } finally {
+      setLoadingOlderReports(false);
+    }
+  };
 
   // --- DSR SUBMIT ---
   const handleDsrSubmit = async (e: React.FormEvent) => {
@@ -239,9 +364,10 @@ export default function CivilSiteMaster() {
     try {
       const photoUrls: string[] = [];
       if (dsrPhoto) {
-        const sanitized = dsrPhoto.name.replace(/[^a-zA-Z0-9.-]/g, '_');
+        const compressedDsr = await compressImage(dsrPhoto);
+        const sanitized = compressedDsr.name.replace(/[^a-zA-Z0-9.-]/g, '_');
         const filePath = `dsr/${targetProjId}/${Date.now()}_${sanitized}`;
-        const { error: uploadErr } = await supabase.storage.from('site-logs').upload(filePath, dsrPhoto, {
+        const { error: uploadErr } = await supabase.storage.from('site-logs').upload(filePath, compressedDsr, {
           cacheControl: '3600',
           upsert: true,
         });
@@ -312,9 +438,10 @@ export default function CivilSiteMaster() {
     try {
       let photoUrl = '';
       if (snagPhoto) {
-        const sanitized = snagPhoto.name.replace(/[^a-zA-Z0-9.-]/g, '_');
+        const compressedSnag = await compressImage(snagPhoto);
+        const sanitized = compressedSnag.name.replace(/[^a-zA-Z0-9.-]/g, '_');
         const filePath = `snags/${targetProjId}/${Date.now()}_${sanitized}`;
-        const { error: uploadErr } = await supabase.storage.from('site-logs').upload(filePath, snagPhoto, {
+        const { error: uploadErr } = await supabase.storage.from('site-logs').upload(filePath, compressedSnag, {
           cacheControl: '3600',
           upsert: true,
         });
@@ -384,10 +511,11 @@ export default function CivilSiteMaster() {
 
     setSurveyUploading(true);
     try {
-      const sanitized = surveyFile.name.replace(/[^a-zA-Z0-9.-]/g, '_');
+      const preparedSurvey = await compressImage(surveyFile);
+      const sanitized = preparedSurvey.name.replace(/[^a-zA-Z0-9.-]/g, '_');
       const filePath = `surveys/${targetProjId}/${Date.now()}_${sanitized}`;
 
-      const { error: uploadErr } = await supabase.storage.from('site-logs').upload(filePath, surveyFile, {
+      const { error: uploadErr } = await supabase.storage.from('site-logs').upload(filePath, preparedSurvey, {
         cacheControl: '3600',
         upsert: true,
       });
@@ -734,6 +862,18 @@ export default function CivilSiteMaster() {
                       )}
                     </div>
                   ))
+                )}
+                {reportsHasMore && (
+                  <div className="pt-2 flex justify-center">
+                    <button
+                      type="button"
+                      onClick={handleLoadOlderReports}
+                      disabled={loadingOlderReports}
+                      className="px-4 py-2 rounded-xl border border-[#A78D78]/35 bg-[#FAF8F5] hover:bg-white text-xs font-mono font-bold text-[#053229] cursor-pointer disabled:opacity-50"
+                    >
+                      {loadingOlderReports ? 'Loading older...' : 'Load older'}
+                    </button>
+                  </div>
                 )}
               </div>
             )}

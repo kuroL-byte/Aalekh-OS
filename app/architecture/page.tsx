@@ -29,7 +29,11 @@ import DailyTasksModal from '@/components/DailyTasksModal';
 import EmployeePersonalCalendar from '@/components/EmployeePersonalCalendar';
 import PrioritySelector from '@/components/PrioritySelector';
 import { CeoPriority, dispatchCeoUpdate } from '@/lib/ceoNotifications';
-import { filterProjectsForUser, isExecutiveRole } from '@/lib/projectAccess';
+import {
+  crossReferenceWithCeoMatrix,
+  filterProjectsForUser,
+  isExecutiveRole,
+} from '@/lib/projectAccess';
 
 interface Project {
   id: string;
@@ -138,8 +142,17 @@ export default function ArchitectureStudioMaster() {
         return;
       }
       const dept = (user.department || '').toLowerCase().trim();
-      if (dept !== 'architecture' && dept !== 'ceo' && dept !== 'super_admin') {
-        studioToast.error('Access Restricted', 'Architecture hub is restricted to Architects, CEO, and Super Admin.');
+      const canEnter =
+        dept === 'architecture' ||
+        isExecutiveRole(
+          user.department,
+          user.role_title,
+          user.designation,
+          user.email,
+          user.full_name
+        );
+      if (!canEnter) {
+        studioToast.error('Access Restricted', 'Architecture hub is restricted to Architects and Executive leadership.');
         router.replace(getDepartmentHome(dept));
       }
     }
@@ -147,15 +160,45 @@ export default function ArchitectureStudioMaster() {
 
   useEffect(() => {
     const dept = (user?.department || '').toLowerCase().trim();
-    if (user && (dept === 'architecture' || dept === 'ceo' || dept === 'super_admin')) {
+    const canLoad =
+      user &&
+      (dept === 'architecture' ||
+        isExecutiveRole(
+          user.department,
+          user.role_title,
+          user.designation,
+          user.email,
+          user.full_name
+        ));
+    if (canLoad) {
       loadAllStudioData();
+
+      const ch = supabase
+        .channel('architecture-ceo-sync')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'ceo_pipeline_projects' }, () => {
+          loadAllStudioData();
+        })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'projects' }, () => {
+          loadAllStudioData();
+        })
+        .subscribe();
+
+      return () => {
+        supabase.removeChannel(ch);
+      };
     }
   }, [user]);
 
   async function loadAllStudioData() {
     setLoading(true);
 
-    const isExec = isExecutiveRole(user?.department);
+    const isExec = isExecutiveRole(
+      user?.department,
+      user?.role_title,
+      user?.designation,
+      user?.email,
+      user?.full_name
+    );
 
     const [projectsRes, pipelineRes, extDetailsRes, drawingsRes, conceptsRes, snagsRes] = await Promise.all([
       supabase
@@ -164,7 +207,7 @@ export default function ArchitectureStudioMaster() {
         .order('name', { ascending: true }),
       supabase
         .from('ceo_pipeline_projects')
-        .select('id, project_name, project_owner, team'),
+        .select('id, project_name, company_name, sr_no, status, typology, project_owner, team'),
       fetch('/api/project-details')
         .then((r) => r.json())
         .catch(() => ({ allDetails: {} })),
@@ -173,52 +216,55 @@ export default function ArchitectureStudioMaster() {
       supabase.from('snag_items').select('*').order('created_at', { ascending: false }).limit(2000),
     ]);
 
-    if (projectsRes.data) {
-      const rawProjects = (projectsRes.data as any[]).map((p) => ({
-        ...p,
-        name: p.name || p.project_name || 'Commission',
-        project_name: p.name || p.project_name || 'Commission',
-        client_name: p.client_name || p.company_name || '',
-        company_name: p.company_name || p.client_name || '',
-      })) as Project[];
+    const crossReferenced = crossReferenceWithCeoMatrix(
+      projectsRes.data || [],
+      pipelineRes.data || []
+    ) as Project[];
 
-      // Enforce strict architect project assignment boundary
-      const allowedProjects = filterProjectsForUser(
-        rawProjects,
-        user,
-        pipelineRes.data || [],
-        extDetailsRes?.allDetails || {}
-      );
+    // Enforce strict architect project assignment boundary against live CEO Matrix
+    const allowedProjects = filterProjectsForUser(
+      crossReferenced,
+      user,
+      pipelineRes.data || [],
+      extDetailsRes?.allDetails || {}
+    );
 
-      setProjects(allowedProjects);
+    setProjects(allowedProjects);
 
-      const allowedIds = new Set(allowedProjects.map((p) => p.id));
+    const allowedIds = new Set(allowedProjects.map((p) => p.id));
+    const urlProjectId =
+      typeof window !== 'undefined'
+        ? new URLSearchParams(window.location.search).get('project') || ''
+        : '';
 
-      if (allowedProjects.length > 0) {
-        if (selectedProjectId !== 'all' && !allowedIds.has(selectedProjectId)) {
-          setSelectedProjectId('all');
-        }
-        setGfcForm((prev) => ({ ...prev, project_id: allowedProjects[0].id }));
-        setConceptForm((prev) => ({ ...prev, project_id: allowedProjects[0].id }));
-      } else {
+    if (allowedProjects.length > 0) {
+      if (urlProjectId && allowedIds.has(urlProjectId)) {
+        setSelectedProjectId(urlProjectId);
+      } else if (selectedProjectId !== 'all' && !allowedIds.has(selectedProjectId)) {
         setSelectedProjectId('all');
-        setGfcForm((prev) => ({ ...prev, project_id: '' }));
-        setConceptForm((prev) => ({ ...prev, project_id: '' }));
       }
+      const preferredId =
+        urlProjectId && allowedIds.has(urlProjectId) ? urlProjectId : allowedProjects[0].id;
+      setGfcForm((prev) => ({ ...prev, project_id: preferredId }));
+      setConceptForm((prev) => ({ ...prev, project_id: preferredId }));
+    } else {
+      setSelectedProjectId('all');
+      setGfcForm((prev) => ({ ...prev, project_id: '' }));
+      setConceptForm((prev) => ({ ...prev, project_id: '' }));
+    }
 
-      // Filter technical drawings, design concepts & snag items to ONLY assigned projects
-      if (drawingsRes.data) {
-        const rawDrawings = drawingsRes.data as Drawing[];
-        setDrawings(isExec ? rawDrawings : rawDrawings.filter((d) => allowedIds.has(d.project_id)));
-      }
-      if (conceptsRes.data) {
-        const rawConcepts = conceptsRes.data as ConceptBoard[];
-        setConcepts(isExec ? rawConcepts : rawConcepts.filter((c) => allowedIds.has(c.project_id)));
-      }
-      if (snagsRes.data) {
-        const rawSnags = snagsRes.data as SnagItem[];
-        setSnags(isExec ? rawSnags : rawSnags.filter((s) => allowedIds.has(s.project_id)));
-      }
+    // Filter technical drawings, design concepts & snag items to ONLY assigned CEO-verified projects
+    if (drawingsRes.data) {
+      const rawDrawings = drawingsRes.data as Drawing[];
+      setDrawings(isExec ? rawDrawings : rawDrawings.filter((d) => allowedIds.has(d.project_id)));
+    }
+    if (conceptsRes.data) {
+      const rawConcepts = conceptsRes.data as ConceptBoard[];
+      setConcepts(isExec ? rawConcepts : rawConcepts.filter((c) => allowedIds.has(c.project_id)));
+    }
+    if (snagsRes.data) {
+      const rawSnags = snagsRes.data as SnagItem[];
+      setSnags(isExec ? rawSnags : rawSnags.filter((s) => allowedIds.has(s.project_id)));
     }
 
     setLoading(false);

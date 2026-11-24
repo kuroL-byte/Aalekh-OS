@@ -2,6 +2,13 @@ import { NextRequest, NextResponse } from 'next/server';
 import { readCloudJson, writeCloudJson } from '@/lib/cloudStorage';
 import { createClient } from '@supabase/supabase-js';
 
+export interface ScrumSubtask {
+  id: string;
+  title: string;
+  is_completed: boolean;
+  createdAt: string;
+}
+
 export interface ScrumTask {
   id: string;
   projectId: string;
@@ -17,6 +24,7 @@ export interface ScrumTask {
   blockerReason?: string;
   completedAt?: string;
   createdAt: string;
+  subtasks?: ScrumSubtask[];
 }
 
 export interface ScrumBlocker {
@@ -245,18 +253,21 @@ export async function GET(
         .eq('project_id', projectId);
 
       if (dbBlockers && dbBlockers.length > 0) {
-        dbBlockers.forEach((dbB: any) => {
-          const exists = projectData.blockers.some((b) => b.id === dbB.id || b.title === dbB.title);
+        dbBlockers.forEach((dbB: Record<string, unknown>) => {
+          const dbId = String(dbB.id || '');
+          const dbTitle = String(dbB.title || 'Site Blocker');
+          const exists = projectData.blockers.some((b) => b.id === dbId || b.title === dbTitle);
           if (!exists) {
+            const rawPriority = String(dbB.priority || '');
             projectData.blockers.unshift({
-              id: dbB.id,
+              id: dbId,
               projectId,
-              title: dbB.title || 'Site Blocker',
-              description: dbB.description || '',
-              severity: dbB.priority === 'CRITICAL' || dbB.priority === 'Critical' ? 'L1 Critical' : 'High',
+              title: dbTitle,
+              description: String(dbB.description || ''),
+              severity: rawPriority === 'CRITICAL' || rawPriority === 'Critical' ? 'L1 Critical' : 'High',
               status: dbB.status === 'resolved' ? 'resolved' : 'active',
-              loggedBy: dbB.created_by || 'Site Team',
-              loggedAt: dbB.created_at || new Date().toISOString(),
+              loggedBy: String(dbB.created_by || 'Site Team'),
+              loggedAt: String(dbB.created_at || new Date().toISOString()),
             });
           }
         });
@@ -294,9 +305,10 @@ export async function GET(
       scrumData: projectData,
       metrics,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to fetch project scrum data';
     return NextResponse.json(
-      { success: false, error: error.message || 'Failed to fetch project scrum data' },
+      { success: false, error: message },
       { status: 500 }
     );
   }
@@ -313,9 +325,38 @@ export async function POST(
     const { action, task, blocker, sprint, taskUpdate } = body;
 
     const allData = await readAllScrumData();
-    let projectData = allData[projectId] || generateDefaultScrumData(projectId);
+    const projectData = allData[projectId] || generateDefaultScrumData(projectId);
 
     if (action === 'create_task' && task) {
+      const rawSubtasks = Array.isArray(task.subtasks) ? task.subtasks : [];
+      const normalizedSubtasks: ScrumSubtask[] = rawSubtasks
+        .map((st: unknown, idx: number) => {
+          if (typeof st === 'string') {
+            const title = st.trim();
+            return title
+              ? {
+                  id: `sub_${Date.now()}_${idx}`,
+                  title,
+                  is_completed: false,
+                  createdAt: new Date().toISOString(),
+                }
+              : null;
+          }
+          if (st && typeof st === 'object') {
+            const obj = st as Record<string, unknown>;
+            const title = String(obj.title || '').trim();
+            if (!title) return null;
+            return {
+              id: typeof obj.id === 'string' && obj.id ? obj.id : `sub_${Date.now()}_${idx}`,
+              title,
+              is_completed: Boolean(obj.is_completed),
+              createdAt: new Date().toISOString(),
+            };
+          }
+          return null;
+        })
+        .filter(Boolean) as ScrumSubtask[];
+
       const newTask: ScrumTask = {
         id: `task_${projectId}_${Date.now()}`,
         projectId,
@@ -329,8 +370,51 @@ export async function POST(
         assigneeRole: task.assigneeRole || '',
         dueDate: task.dueDate || projectData.sprint.endDate,
         createdAt: new Date().toISOString(),
+        subtasks: normalizedSubtasks,
       };
       projectData.tasks.unshift(newTask);
+    } else if (action === 'update_task_subtasks' && taskUpdate?.taskId) {
+      const { taskId, subtaskAction, subtaskTitle, subtaskId } = taskUpdate;
+      projectData.tasks = projectData.tasks.map((t) => {
+        if (t.id !== taskId) return t;
+        const current = Array.isArray(t.subtasks) ? [...t.subtasks] : [];
+        let next = current;
+        if (subtaskAction === 'add' && String(subtaskTitle || '').trim()) {
+          next = [
+            ...current,
+            {
+              id: `sub_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              title: String(subtaskTitle).trim(),
+              is_completed: false,
+              createdAt: new Date().toISOString(),
+            },
+          ];
+        } else if (subtaskAction === 'toggle' && subtaskId) {
+          next = current.map((s) =>
+            s.id === subtaskId ? { ...s, is_completed: !s.is_completed } : s
+          );
+        } else if (subtaskAction === 'edit' && subtaskId && String(subtaskTitle || '').trim()) {
+          next = current.map((s) =>
+            s.id === subtaskId ? { ...s, title: String(subtaskTitle).trim() } : s
+          );
+        } else if (subtaskAction === 'delete' && subtaskId) {
+          next = current.filter((s) => s.id !== subtaskId);
+        }
+        return { ...t, subtasks: next };
+      });
+    } else if (action === 'update_task' && taskUpdate?.taskId) {
+      const { taskId, title, description, priority, dueDate } = taskUpdate;
+      projectData.tasks = projectData.tasks.map((t) =>
+        t.id === taskId
+          ? {
+              ...t,
+              title: title ? String(title).trim() : t.title,
+              description: description !== undefined ? String(description) : t.description,
+              priority: priority || t.priority,
+              dueDate: dueDate !== undefined ? String(dueDate) : t.dueDate,
+            }
+          : t
+      );
     } else if (action === 'update_task_status' && taskUpdate) {
       const { taskId, newStatus, blockerReason } = taskUpdate;
       projectData.tasks = projectData.tasks.map((t) => {
@@ -399,9 +483,10 @@ export async function POST(
       scrumData: projectData,
       message: 'Scrum data updated successfully',
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to update project scrum data';
     return NextResponse.json(
-      { success: false, error: error.message || 'Failed to update project scrum data' },
+      { success: false, error: message },
       { status: 500 }
     );
   }

@@ -7,11 +7,73 @@ import { StudioNotificationItem } from '@/lib/projectMilestones';
 export const dynamic = 'force-dynamic';
 
 const FILE_NAME = 'studio_notifications.json';
+const READ_STATE_FILE_NAME = 'studio_notification_read_state.json';
 const STORAGE_BUCKET = 'app-data';
 const MAX_STORED_NOTIFICATIONS = 500;
+const MAX_READ_IDS_PER_USER = 1000;
 
-function getLocalNotificationsPath(): string {
-  return path.join(process.cwd(), 'data', FILE_NAME);
+interface UserReadState {
+  readIds: string[];
+  dismissedPopupIds: string[];
+}
+
+type ReadStateMap = Record<string, UserReadState>;
+
+function getLocalFilePath(fileName: string): string {
+  return path.join(process.cwd(), 'data', fileName);
+}
+
+async function writeJsonStore(fileName: string, payload: unknown): Promise<void> {
+  const serialized = JSON.stringify(payload, null, 2);
+  try {
+    const localPath = getLocalFilePath(fileName);
+    const dir = path.dirname(localPath);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    fs.writeFileSync(localPath, serialized, 'utf8');
+  } catch (err) {
+    console.warn(`[API notifications] Local disk write failed (${fileName}):`, err);
+  }
+
+  try {
+    const supabase = getSupabaseAdmin();
+    const buffer = Buffer.from(serialized, 'utf8');
+    await supabase.storage.from(STORAGE_BUCKET).upload(fileName, buffer, {
+      contentType: 'application/json',
+      upsert: true,
+    });
+  } catch {
+    // non-blocking cloud storage write
+  }
+}
+
+async function readJsonFromLocalAndCloud<T>(fileName: string, fallback: T): Promise<{ local: T; cloud: T }> {
+  let local = fallback;
+  let cloud = fallback;
+
+  try {
+    const localPath = getLocalFilePath(fileName);
+    if (fs.existsSync(localPath)) {
+      const raw = fs.readFileSync(localPath, 'utf8');
+      if (raw) local = JSON.parse(raw) as T;
+    }
+  } catch (err) {
+    console.warn(`[API notifications] Local disk read failed (${fileName}):`, err);
+  }
+
+  try {
+    const supabase = getSupabaseAdmin();
+    const { data, error } = await supabase.storage.from(STORAGE_BUCKET).download(fileName);
+    if (!error && data) {
+      const text = await data.text();
+      if (text) cloud = JSON.parse(text) as T;
+    }
+  } catch {
+    // non-blocking cloud storage fallback
+  }
+
+  return { local, cloud };
 }
 
 /**
@@ -20,42 +82,20 @@ function getLocalNotificationsPath(): string {
  */
 async function readAllNotifications(): Promise<StudioNotificationItem[]> {
   const byId = new Map<string, StudioNotificationItem>();
+  const { local, cloud } = await readJsonFromLocalAndCloud<StudioNotificationItem[]>(FILE_NAME, []);
 
-  try {
-    const localPath = getLocalNotificationsPath();
-    if (fs.existsSync(localPath)) {
-      const raw = fs.readFileSync(localPath, 'utf8');
-      const parsed = JSON.parse(raw || '[]');
-      if (Array.isArray(parsed)) {
-        for (const item of parsed) {
-          if (item?.id) byId.set(item.id, item as StudioNotificationItem);
-        }
-      }
-    }
-  } catch (err) {
-    console.warn('[API notifications] Local disk read failed:', err);
+  for (const item of Array.isArray(local) ? local : []) {
+    if (item?.id) byId.set(item.id, item);
   }
 
-  try {
-    const supabase = getSupabaseAdmin();
-    const { data, error } = await supabase.storage.from(STORAGE_BUCKET).download(FILE_NAME);
-    if (!error && data) {
-      const text = await data.text();
-      const cloudParsed = JSON.parse(text || '[]');
-      if (Array.isArray(cloudParsed)) {
-        for (const item of cloudParsed) {
-          if (!item?.id) continue;
-          const existing = byId.get(item.id);
-          if (!existing) {
-            byId.set(item.id, item as StudioNotificationItem);
-          } else if (item.is_read && !existing.is_read) {
-            byId.set(item.id, { ...existing, is_read: true });
-          }
-        }
-      }
+  for (const item of Array.isArray(cloud) ? cloud : []) {
+    if (!item?.id) continue;
+    const existing = byId.get(item.id);
+    if (!existing) {
+      byId.set(item.id, item);
+    } else if (item.is_read && !existing.is_read) {
+      byId.set(item.id, { ...existing, is_read: true });
     }
-  } catch {
-    // non-blocking cloud storage fallback
   }
 
   return Array.from(byId.values()).sort(
@@ -64,29 +104,44 @@ async function readAllNotifications(): Promise<StudioNotificationItem[]> {
 }
 
 async function writeAllNotifications(items: StudioNotificationItem[]): Promise<void> {
-  const trimmed = items.slice(0, MAX_STORED_NOTIFICATIONS);
+  await writeJsonStore(FILE_NAME, items.slice(0, MAX_STORED_NOTIFICATIONS));
+}
 
-  try {
-    const localPath = getLocalNotificationsPath();
-    const dir = path.dirname(localPath);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
+async function readAllUserReadStates(): Promise<ReadStateMap> {
+  const merged: ReadStateMap = {};
+  const { local, cloud } = await readJsonFromLocalAndCloud<ReadStateMap>(READ_STATE_FILE_NAME, {});
+
+  for (const source of [local, cloud]) {
+    if (!source || typeof source !== 'object') continue;
+    for (const [uid, entry] of Object.entries(source)) {
+      if (!uid || !entry || typeof entry !== 'object') continue;
+      const prev = merged[uid] || { readIds: [], dismissedPopupIds: [] };
+      const readIds = Array.isArray(entry.readIds) ? entry.readIds : [];
+      const dismissed = Array.isArray(entry.dismissedPopupIds) ? entry.dismissedPopupIds : [];
+      merged[uid] = {
+        readIds: Array.from(new Set([...prev.readIds, ...readIds])).slice(-MAX_READ_IDS_PER_USER),
+        dismissedPopupIds: Array.from(new Set([...prev.dismissedPopupIds, ...dismissed])).slice(-MAX_READ_IDS_PER_USER),
+      };
     }
-    fs.writeFileSync(localPath, JSON.stringify(trimmed, null, 2), 'utf8');
-  } catch (err) {
-    console.warn('[API notifications] Local disk write failed:', err);
   }
 
-  try {
-    const supabase = getSupabaseAdmin();
-    const buffer = Buffer.from(JSON.stringify(trimmed, null, 2), 'utf8');
-    await supabase.storage.from(STORAGE_BUCKET).upload(FILE_NAME, buffer, {
-      contentType: 'application/json',
-      upsert: true,
-    });
-  } catch {
-    // non-blocking cloud storage write
-  }
+  return merged;
+}
+
+async function mergeUserReadState(
+  userId: string,
+  addReadIds: string[],
+  addDismissedIds: string[]
+): Promise<UserReadState> {
+  const allStates = await readAllUserReadStates();
+  const prev = allStates[userId] || { readIds: [], dismissedPopupIds: [] };
+  const nextState: UserReadState = {
+    readIds: Array.from(new Set([...prev.readIds, ...addReadIds.filter(Boolean)])).slice(-MAX_READ_IDS_PER_USER),
+    dismissedPopupIds: Array.from(new Set([...prev.dismissedPopupIds, ...addDismissedIds.filter(Boolean)])).slice(-MAX_READ_IDS_PER_USER),
+  };
+  allStates[userId] = nextState;
+  await writeJsonStore(READ_STATE_FILE_NAME, allStates);
+  return nextState;
 }
 
 // GET /api/notifications?userId=...
@@ -99,14 +154,23 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'userId is required' }, { status: 400 });
     }
 
-    const all = await readAllNotifications();
+    const [all, allReadStates] = await Promise.all([
+      readAllNotifications(),
+      readAllUserReadStates(),
+    ]);
+    const userReadState = allReadStates[userId] || { readIds: [], dismissedPopupIds: [] };
+    const readSet = new Set(userReadState.readIds);
+
     const notifications = all
       .filter((n) => n.user_id === userId)
+      .map((n) => (n.is_read || readSet.has(n.id) || readSet.has(`cal_${n.id}`) ? { ...n, is_read: true } : n))
       .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 
     return NextResponse.json({
       success: true,
       notifications,
+      readIds: userReadState.readIds,
+      dismissedPopupIds: userReadState.dismissedPopupIds,
       unreadCount: notifications.filter((n) => !n.is_read).length,
     });
   } catch (err: unknown) {
@@ -218,11 +282,11 @@ export async function POST(req: NextRequest) {
   }
 }
 
-// PATCH /api/notifications - Mark notifications as read
+// PATCH /api/notifications - Mark notifications as read and persist read/dismissed IDs per user
 export async function PATCH(req: NextRequest) {
   try {
     const body = await req.json();
-    const { userId, notificationId, markAll } = body;
+    const { userId, notificationId, markAll, readKeys, dismissedPopupIds } = body || {};
 
     if (!userId && !notificationId) {
       return NextResponse.json(
@@ -231,9 +295,14 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
+    const cleanNotifId = notificationId ? String(notificationId).replace(/^(mnt_|cal_|del_)/, '') : '';
     const all = await readAllNotifications();
+    const affectedUserIds = new Set<string>();
+    if (userId) affectedUserIds.add(String(userId));
+
     const updated = all.map((n) => {
-      if (notificationId && n.id === notificationId) {
+      if (cleanNotifId && (n.id === cleanNotifId || n.id === notificationId)) {
+        affectedUserIds.add(n.user_id);
         return { ...n, is_read: true };
       }
       if (markAll && userId && n.user_id === userId) {
@@ -244,7 +313,36 @@ export async function PATCH(req: NextRequest) {
 
     await writeAllNotifications(updated);
 
-    return NextResponse.json({ success: true });
+    const extraReadKeys = Array.isArray(readKeys)
+      ? readKeys.filter((k: unknown): k is string => typeof k === 'string' && Boolean(k.trim()))
+      : [];
+    const extraDismissed = Array.isArray(dismissedPopupIds)
+      ? dismissedPopupIds.filter((k: unknown): k is string => typeof k === 'string' && Boolean(k.trim()))
+      : [];
+
+    if (cleanNotifId) {
+      extraReadKeys.push(cleanNotifId, `cal_${cleanNotifId}`);
+      extraDismissed.push(cleanNotifId);
+    }
+    if (markAll && userId) {
+      for (const n of all) {
+        if (n.user_id === userId) {
+          extraReadKeys.push(n.id, `cal_${n.id}`);
+          extraDismissed.push(n.id);
+        }
+      }
+    }
+
+    let persistedState: UserReadState | null = null;
+    if (userId && (extraReadKeys.length > 0 || extraDismissed.length > 0)) {
+      persistedState = await mergeUserReadState(String(userId), extraReadKeys, extraDismissed);
+    }
+
+    return NextResponse.json({
+      success: true,
+      readIds: persistedState?.readIds,
+      dismissedPopupIds: persistedState?.dismissedPopupIds,
+    });
   } catch (err: unknown) {
     return NextResponse.json(
       { success: false, error: (err as Error)?.message || 'Failed to update notifications' },

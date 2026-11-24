@@ -156,6 +156,7 @@ export default function CeoNotificationDrawer({
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ notificationId }),
+        keepalive: true,
       });
     } finally {
       setBusyId(null);
@@ -172,6 +173,7 @@ export default function CeoNotificationDrawer({
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ markAllRead: true }),
+        keepalive: true,
       });
       toast.success('All CEO alerts marked as read.');
     } finally {

@@ -4,18 +4,13 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabaseClient';
 import { useAuth, getDepartmentHome } from '@/context/AuthContext';
-import { isExecutiveRole } from '@/lib/projectAccess';
+import {
+  crossReferenceWithCeoMatrix,
+  filterProjectsForUser,
+  isExecutiveRole,
+} from '@/lib/projectAccess';
 import {
   Search,
-  LayoutDashboard,
-  FolderKanban,
-  Compass,
-  HardHat,
-  Truck,
-  Users2,
-  Landmark,
-  Shield,
-  FileText,
   ListTodo,
   Palette,
   ArrowRight,
@@ -57,7 +52,13 @@ export default function CommandPalette({
   const router = useRouter();
   const supabase = createClient();
   const { user } = useAuth();
-  const isExec = isExecutiveRole(user?.department, user?.role_title, user?.designation);
+  const isExec = isExecutiveRole(
+    user?.department,
+    user?.role_title,
+    user?.designation,
+    user?.email,
+    user?.full_name
+  );
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [projects, setProjects] = useState<Array<{ id: string; name: string; code: string; type?: string }>>([]);
@@ -73,53 +74,48 @@ export default function CommandPalette({
     }
   }, [isOpen]);
 
-  // Fetch recent projects for instant search
+  // Fetch CEO Matrix cross-referenced projects accessible to this employee
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || !user) return;
 
     let isMounted = true;
     async function loadProjects() {
       setLoadingProjects(true);
       try {
-        const { data: pData } = await supabase
-          .from('projects')
-          .select('id, project_name, name, project_code')
-          .limit(20);
-
-        const { data: cpData } = await supabase
-          .from('ceo_pipeline_projects')
-          .select('id, project_name, company_name, typology')
-          .limit(20);
+        const [{ data: cpData }, { data: pData }, extRes] = await Promise.all([
+          supabase
+            .from('ceo_pipeline_projects')
+            .select('id, project_name, company_name, sr_no, status, typology, team, project_owner')
+            .order('created_at', { ascending: false }),
+          supabase
+            .from('projects')
+            .select('id, project_name, name, project_code, client_name, company_name, status, project_owner, project_manager_id, site_lead_id'),
+          fetch('/api/project-details', { cache: 'no-store' })
+            .then((r) => r.json())
+            .catch(() => ({ allDetails: {} })),
+        ]);
 
         if (!isMounted) return;
 
-        const combined: Array<{ id: string; name: string; code: string; type?: string }> = [];
+        const ceoList = (cpData || []) as Array<Record<string, any>>;
+        const projList = (pData || []) as Array<Record<string, any>>;
+        const extMap = extRes?.allDetails || {};
 
-        if (pData) {
-          pData.forEach((p) => {
-            combined.push({
-              id: p.id,
-              name: p.project_name || p.name || 'Untitled Project',
-              code: p.project_code || 'PRJ',
-              type: 'Studio Project',
-            });
-          });
-        }
+        // Cross-reference strictly against CEO Matrix (excludes dummy rows & keeps newly added CEO rows)
+        const combined = crossReferenceWithCeoMatrix(projList, ceoList);
 
-        if (cpData) {
-          cpData.forEach((cp) => {
-            if (!combined.some((item) => item.id === cp.id || item.name.toLowerCase().trim() === (cp.project_name || '').toLowerCase().trim())) {
-              combined.push({
-                id: cp.id,
-                name: cp.project_name || cp.company_name || 'Pipeline Commission',
-                code: cp.typology || 'Pipeline',
-                type: 'Commission',
-              });
-            }
-          });
-        }
+        const allowed = isExec
+          ? combined
+          : filterProjectsForUser(combined, user, ceoList as never[], extMap);
 
-        setProjects(combined);
+        setProjects(
+          allowed.map((p) => ({
+            id: p.id,
+            name: p.project_name,
+            code: p.project_code || p.typology || 'PRJ',
+            type: p.company_name ? `${p.company_name} • ${p.status}` : p.status,
+          }))
+        );
       } catch (err) {
         console.warn('Failed to fetch projects for command palette:', err);
       } finally {
@@ -131,118 +127,7 @@ export default function CommandPalette({
     return () => {
       isMounted = false;
     };
-  }, [isOpen, supabase]);
-
-  const navigationItems: PaletteItem[] = useMemo(() => {
-    const items: PaletteItem[] = [];
-
-    if (isExec) {
-      items.push(
-        {
-          id: 'nav-dashboard',
-          title: 'Executive Cockpit',
-          subtitle: 'CEO Master Matrix & Pipeline KPIs',
-          category: 'Navigation',
-          icon: LayoutDashboard,
-          badge: 'CEO',
-          badgeColor: 'bg-emerald-100 text-emerald-800 border-emerald-200',
-          action: () => {
-            router.push('/dashboard');
-            onClose();
-          },
-        },
-        {
-          id: 'nav-projects',
-          title: 'Portfolio & Project Grid',
-          subtitle: 'Unified Project Hub, BOQs & Dossiers',
-          category: 'Navigation',
-          icon: FolderKanban,
-          badge: 'CEO',
-          badgeColor: 'bg-[#72B0AB]/20 text-[#053229] border-[#72B0AB]/40',
-          action: () => {
-            router.push('/projects');
-            onClose();
-          },
-        }
-      );
-    }
-
-    items.push(
-      {
-        id: 'nav-architecture',
-        title: 'Architecture Hub',
-        subtitle: 'GFC Drawings, Concept Boards & Snag Lists',
-        category: 'Navigation',
-        icon: Compass,
-        action: () => {
-          router.push('/architecture');
-          onClose();
-        },
-      },
-      {
-        id: 'nav-site',
-        title: 'Civil & Site Operations',
-        subtitle: 'Daily Site Reports, Snag Audits & BOQs',
-        category: 'Navigation',
-        icon: HardHat,
-        action: () => {
-          router.push('/site');
-          onClose();
-        },
-      },
-      {
-        id: 'nav-procurement',
-        title: 'Procurement & Inventory',
-        subtitle: 'Vendor POs, Indents & Material Tracking',
-        category: 'Navigation',
-        icon: Truck,
-        action: () => {
-          router.push('/procurement');
-          onClose();
-        },
-      },
-      {
-        id: 'nav-hr',
-        title: 'People & HR Workspace',
-        subtitle: 'Staff Directory, Attendance & Leave Verification',
-        category: 'Navigation',
-        icon: Users2,
-        action: () => {
-          router.push('/hr');
-          onClose();
-        },
-      },
-      ...((user?.department || '').toLowerCase().trim() === 'finance' || isExec
-        ? [
-            {
-              id: 'nav-finance',
-              title: 'Finance & Contracts Hub',
-              subtitle: 'Commercial Invoicing, ARC Contracts & P&L',
-              category: 'Navigation' as const,
-              icon: Landmark,
-              action: () => {
-                router.push('/finance');
-                onClose();
-              },
-            },
-          ]
-        : []),
-      {
-        id: 'nav-admin',
-        title: 'Admin & Operations',
-        subtitle: 'Ledger Audit, Permissions & System Logs',
-        category: 'Navigation',
-        icon: Shield,
-        action: () => {
-          router.push('/admin');
-          onClose();
-        },
-      });
-
-      return items;
-    },
-    [isExec, router, onClose]
-  );
+  }, [isOpen, user, isExec, supabase]);
 
   const actionItems: PaletteItem[] = useMemo(
     () => [
@@ -316,16 +201,16 @@ export default function CommandPalette({
   const allItems = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) {
-      return [...navigationItems, ...actionItems, ...projectItems.slice(0, 5)];
+      return [...projectItems.slice(0, 12), ...actionItems];
     }
 
-    return [...navigationItems, ...projectItems, ...actionItems].filter((item) => {
+    return [...projectItems, ...actionItems].filter((item) => {
       const matchTitle = item.title.toLowerCase().includes(q);
       const matchSubtitle = item.subtitle ? item.subtitle.toLowerCase().includes(q) : false;
       const matchCategory = item.category.toLowerCase().includes(q);
       return matchTitle || matchSubtitle || matchCategory;
     });
-  }, [query, navigationItems, actionItems, projectItems]);
+  }, [query, actionItems, projectItems]);
 
   // Handle keyboard arrow navigation & enter
   useEffect(() => {
@@ -367,7 +252,7 @@ export default function CommandPalette({
           <input
             ref={inputRef}
             type="text"
-            placeholder="Search workspaces, projects, actions... (Ctrl + K)"
+            placeholder="Search accessible projects & quick actions... (Ctrl + K)"
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);

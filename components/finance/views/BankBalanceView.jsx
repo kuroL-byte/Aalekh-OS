@@ -1,5 +1,6 @@
 'use client';
 
+import { useState } from 'react';
 import {
   Download,
   Home,
@@ -17,6 +18,9 @@ import {
   History,
   Check,
   Receipt,
+  Pencil,
+  Trash2,
+  X,
 } from 'lucide-react';
 import { formatCurrency, getBankBadge } from '@/lib/finance/finance';
 import { ALLOWED_BANKS } from '@/lib/finance/financeData';
@@ -32,12 +36,29 @@ export default function BankBalanceView({
   openBankModal,
   resetBankDataToDefaults,
   filteredBankRecords,
+  onUpdateBankOpeningBalance,
+  onDeleteBankTransaction,
   setHistoryTypeFilter,
   historyTypeFilter,
   historyBankFilter,
   setHistoryBankFilter,
   groupedHistory,
 }) {
+  const [editingBankName, setEditingBankName] = useState(null);
+  const [editingOpeningVal, setEditingOpeningVal] = useState('');
+
+  const startEditOpening = (rec) => {
+    setEditingBankName(rec.bankName);
+    setEditingOpeningVal(String(Number(rec.amount) || 0));
+  };
+
+  const commitEditOpening = async (bankName) => {
+    const val = parseFloat(editingOpeningVal);
+    if (onUpdateBankOpeningBalance) {
+      await onUpdateBankOpeningBalance(bankName, Number.isFinite(val) ? val : 0);
+    }
+    setEditingBankName(null);
+  };
   return (
     <div className="space-y-6">
       {/* View Header with Actions */}
@@ -289,7 +310,53 @@ export default function BankBalanceView({
                       </div>
                     </td>
                     <td className="py-3.5 px-4 text-right font-mono text-[#355E58] dark:text-slate-300 font-medium">
-                      {formatCurrency(amt)}
+                      {editingBankName === item.bankName ? (
+                        <div className="inline-flex items-center justify-end gap-1">
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            value={editingOpeningVal}
+                            onChange={(e) => setEditingOpeningVal(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') commitEditOpening(item.bankName);
+                              if (e.key === 'Escape') setEditingBankName(null);
+                            }}
+                            className="w-28 px-2 py-1 text-right text-xs font-mono font-bold rounded-lg border border-[#053229]/40 bg-white dark:bg-slate-800 text-[#053229] dark:text-white outline-none"
+                            autoFocus
+                          />
+                          <button
+                            type="button"
+                            onClick={() => commitEditOpening(item.bankName)}
+                            className="p-1 rounded-md bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
+                            title="Save opening balance"
+                          >
+                            <Check className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingBankName(null)}
+                            className="p-1 rounded-md bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-300 cursor-pointer"
+                            title="Cancel"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="inline-flex items-center justify-end gap-1.5 group">
+                          <span>{formatCurrency(amt)}</span>
+                          {onUpdateBankOpeningBalance && (
+                            <button
+                              type="button"
+                              onClick={() => startEditOpening(item)}
+                              className="p-1 rounded-md text-[#A78D78] hover:text-[#053229] dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+                              title={`Edit ${item.bankName} opening balance`}
+                            >
+                              <Pencil className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </td>
                     <td className="py-3.5 px-4 text-right font-mono text-emerald-600 dark:text-emerald-400 font-semibold">
                       <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-[11px]">
@@ -476,7 +543,7 @@ export default function BankBalanceView({
                       return (
                         <div
                           key={tx.id}
-                          className="flex items-center justify-between p-3.5 hover:bg-[#FAF8F5]/70 dark:hover:bg-slate-800/40 transition group cursor-pointer"
+                          className="flex items-center justify-between p-3.5 hover:bg-[#FAF8F5]/70 dark:hover:bg-slate-800/40 transition group"
                         >
                           <div className="flex items-center gap-3.5">
                             {/* GPay style Circular Bank Avatar */}
@@ -525,21 +592,33 @@ export default function BankBalanceView({
                             </div>
                           </div>
 
-                          {/* Amount Display (GPay Style) */}
-                          <div className="text-right pl-3">
-                            <div
-                              className={`text-sm sm:text-base font-extrabold font-mono tracking-tight ${
-                                isCredit
-                                  ? 'text-emerald-600 dark:text-emerald-400'
-                                  : 'text-[#053229] dark:text-slate-100'
-                              }`}
-                            >
-                              {isCredit ? '+ ' : '- '}
-                              {formatCurrency(tx.amount)}
+                          {/* Amount Display & Delete Action */}
+                          <div className="flex items-center gap-3 pl-3">
+                            <div className="text-right">
+                              <div
+                                className={`text-sm sm:text-base font-extrabold font-mono tracking-tight ${
+                                  isCredit
+                                    ? 'text-emerald-600 dark:text-emerald-400'
+                                    : 'text-[#053229] dark:text-slate-100'
+                                }`}
+                              >
+                                {isCredit ? '+ ' : '- '}
+                                {formatCurrency(tx.amount)}
+                              </div>
+                              <span className="text-[10px] text-emerald-600/90 dark:text-emerald-400/90 font-medium flex items-center justify-end gap-1 mt-0.5">
+                                <Check className="w-3 h-3 text-emerald-500" /> Completed
+                              </span>
                             </div>
-                            <span className="text-[10px] text-emerald-600/90 dark:text-emerald-400/90 font-medium flex items-center justify-end gap-1 mt-0.5">
-                              <Check className="w-3 h-3 text-emerald-500" /> Completed
-                            </span>
+                            {onDeleteBankTransaction && (
+                              <button
+                                type="button"
+                                onClick={() => onDeleteBankTransaction(tx.id)}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition cursor-pointer"
+                                title="Reverse & delete transaction"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                           </div>
                         </div>
                       );

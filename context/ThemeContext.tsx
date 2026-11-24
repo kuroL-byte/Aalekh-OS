@@ -24,13 +24,13 @@ interface ThemeContextType {
 }
 
 function normalizeThemeMode(input?: string | null): ThemeMode {
-  if (input === 'frosted-light' || input === 'light') return 'frosted-light';
-  return 'midnight-glass';
+  if (input === 'midnight-glass' || input === 'dark') return 'midnight-glass';
+  return 'frosted-light';
 }
 
 const ThemeContext = createContext<ThemeContextType>({
-  themeMode: 'midnight-glass',
-  isDarkMode: true,
+  themeMode: 'frosted-light',
+  isDarkMode: false,
   colorTheme: 'classic',
   setThemeMode: async () => {},
   toggleThemeMode: async () => {},
@@ -98,8 +98,8 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
   const { user } = useAuth();
   const supabase = createClient();
 
-  // Default Dark: Midnight Cobalt & Emerald Glass ('midnight-glass')
-  const [themeMode, setThemeModeState] = useState<ThemeMode>('midnight-glass');
+  // Default Light: Frosted Studio Pearl ('frosted-light')
+  const [themeMode, setThemeModeState] = useState<ThemeMode>('frosted-light');
   const [colorTheme, setColorThemeState] = useState<ColorTheme>('classic');
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
   const [isAboutModalOpen, setIsAboutModalOpen] = useState(false);
@@ -119,13 +119,13 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
     }
   }, []);
 
-  // 1. Initial Load from LocalStorage (defaults to 'midnight-glass')
+  // 1. Initial Load from LocalStorage (defaults to 'frosted-light')
   useEffect(() => {
     try {
       const savedModeRaw = localStorage.getItem('archemist_theme_mode');
       const savedColor = (localStorage.getItem('archemist_color_theme') as ColorTheme) || 'classic';
 
-      const validMode: ThemeMode = savedModeRaw ? normalizeThemeMode(savedModeRaw) : 'midnight-glass';
+      const validMode: ThemeMode = savedModeRaw ? normalizeThemeMode(savedModeRaw) : 'frosted-light';
       const validColor: ColorTheme = ['classic', 'emerald', 'bronze', 'slate'].includes(savedColor)
         ? savedColor
         : 'classic';
@@ -134,7 +134,7 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
       setColorThemeState(validColor);
       applyThemeToDom(validMode, validColor);
     } catch {
-      applyThemeToDom('midnight-glass', 'classic');
+      applyThemeToDom('frosted-light', 'classic');
     }
   }, [applyThemeToDom]);
 

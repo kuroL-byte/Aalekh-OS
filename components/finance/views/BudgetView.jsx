@@ -20,8 +20,6 @@ import {
   BUDGET_PRIORITIES,
   INCOME_STATUS_OPTIONS,
   EXPENSE_STATUS_OPTIONS,
-  DEFAULT_BUDGET_INCOMES,
-  DEFAULT_BUDGET_EXPENSES,
 } from '@/lib/finance/financeData';
 
 function getPrioritySelectClasses(priority) {
@@ -58,7 +56,9 @@ function getStatusSelectClasses(status) {
  *   projectsList?: any[],
  *   payrollRecords?: any[],
  *   selectedProjectId?: string | null,
- *   onSelectProjectId?: (id: string) => void,
+ *   onSelectProjectId?: (id: string | null) => void,
+ *   onLogPayroll?: (payload: any) => Promise<void>,
+ *   onDeletePayroll?: (id: string) => Promise<void>,
  *   showToast?: (msg: string) => void,
  *   onSyncBudgetToCeo?: (title: string, message: string, projectId?: string, projectName?: string) => void,
  * }} props
@@ -73,15 +73,13 @@ export default function BudgetView({
   payrollRecords = [],
   selectedProjectId = null,
   onSelectProjectId,
+  onLogPayroll,
+  onDeletePayroll,
   showToast,
   onSyncBudgetToCeo,
 }) {
-  const [localIncomes, setLocalIncomes] = useState(() =>
-    JSON.parse(JSON.stringify(DEFAULT_BUDGET_INCOMES))
-  );
-  const [localExpenses, setLocalExpenses] = useState(() =>
-    JSON.parse(JSON.stringify(DEFAULT_BUDGET_EXPENSES))
-  );
+  const [localIncomes, setLocalIncomes] = useState([]);
+  const [localExpenses, setLocalExpenses] = useState([]);
 
   const budgetIncomes = externalIncomes ?? localIncomes;
   const setBudgetIncomes = setExternalIncomes ?? setLocalIncomes;
@@ -92,15 +90,70 @@ export default function BudgetView({
   const [incomeStatusFilter, setIncomeStatusFilter] = useState('ALL');
   const [expensePriorityFilter, setExpensePriorityFilter] = useState('ALL');
   const [expenseStatusFilter, setExpenseStatusFilter] = useState('ALL');
-  const [projectFilter, setProjectFilter] = useState('ALL');
+  const [localProjectFilter, setLocalProjectFilter] = useState('ALL');
 
-  // Track which Expense headings are expanded
+  // Track which Expense headings are expanded & Payroll Ledger drawer
   const [expandedGroupIds, setExpandedGroupIds] = useState({});
+  const [showPayrollDrawer, setShowPayrollDrawer] = useState(false);
+  const [savingPayroll, setSavingPayroll] = useState(false);
+  const [payrollForm, setPayrollForm] = useState({
+    full_name: '',
+    month: new Date().toISOString().slice(0, 7),
+    base_salary: '',
+    ot_bonus_amount: '',
+    deductions_amount: '',
+    status: 'Draft',
+  });
 
   const selectedProject = useMemo(() => {
     if (!selectedProjectId || selectedProjectId === 'ALL') return null;
-    return projectsList.find((p) => p.id === selectedProjectId) || null;
+    return (
+      projectsList.find(
+        (p) =>
+          p.id === selectedProjectId ||
+          p.supabase_project_id === selectedProjectId ||
+          p.pipeline_id === selectedProjectId
+      ) || null
+    );
   }, [projectsList, selectedProjectId]);
+
+  const projectFilter = onSelectProjectId ? selectedProject?.name || 'ALL' : localProjectFilter;
+  const setProjectFilter = (val) => {
+    setLocalProjectFilter(val);
+  };
+
+  const handlePayrollSubmit = async (e) => {
+    e.preventDefault();
+    if (!onLogPayroll || !payrollForm.full_name.trim()) return;
+    setSavingPayroll(true);
+    try {
+      const baseSalary = Number(payrollForm.base_salary) || 0;
+      const otBonus = Number(payrollForm.ot_bonus_amount) || 0;
+      const deductions = Number(payrollForm.deductions_amount) || 0;
+      const [yrStr, moStr] = String(payrollForm.month || '').split('-');
+      await onLogPayroll({
+        full_name: payrollForm.full_name.trim(),
+        month: payrollForm.month,
+        payroll_year: Number(yrStr) || new Date().getFullYear(),
+        payroll_month: Number(moStr) || new Date().getMonth() + 1,
+        base_salary: baseSalary,
+        ot_bonus_amount: otBonus,
+        deductions_amount: deductions,
+        net_payable: Math.max(0, baseSalary + otBonus - deductions),
+        status: payrollForm.status,
+      });
+      setPayrollForm({
+        full_name: '',
+        month: payrollForm.month,
+        base_salary: '',
+        ot_bonus_amount: '',
+        deductions_amount: '',
+        status: 'Draft',
+      });
+    } finally {
+      setSavingPayroll(false);
+    }
+  };
 
   const totalPayrollNet = useMemo(
     () => payrollRecords.reduce((sum, r) => sum + (Number(r.net_payable) || Number(r.base_salary) || 0), 0),
@@ -341,17 +394,18 @@ export default function BudgetView({
   };
 
   const resetBudgetTables = () => {
-    setBudgetIncomes(JSON.parse(JSON.stringify(DEFAULT_BUDGET_INCOMES)));
-    setBudgetExpenses(JSON.parse(JSON.stringify(DEFAULT_BUDGET_EXPENSES)));
+    setBudgetIncomes([]);
+    setBudgetExpenses([]);
     setIncomePriorityFilter('ALL');
     setIncomeStatusFilter('ALL');
     setExpensePriorityFilter('ALL');
     setExpenseStatusFilter('ALL');
     setProjectFilter('ALL');
+    if (onSelectProjectId) onSelectProjectId(null);
     setExpandedGroupIds({});
-    if (showToast) showToast('Reset Budget tables to default values');
+    if (showToast) showToast('Cleared Budget Income & Expense rows');
     if (onSyncBudgetToCeo) {
-      onSyncBudgetToCeo('Budget Ledger Reset', 'Budget income & expense ledger reset to baseline.');
+      onSyncBudgetToCeo('Budget Ledger Cleared', 'Budget income & expense ledger cleared.');
     }
   };
 
@@ -365,11 +419,11 @@ export default function BudgetView({
               Module 3
             </span>
             <h2 className="text-xl sm:text-2xl font-bold text-[#053229] dark:text-white tracking-tight">
-              Budget &amp; Commission Ledger
+              Budget &amp; Project Ledger
             </h2>
           </div>
           <p className="text-xs sm:text-sm text-[#355E58] dark:text-slate-400 mt-1">
-            Manage Income and Expense budget entries linked to CEO Dashboard projects and `public.payroll_records`.
+            Manage Income and Expense budget entries linked to CEO Dashboard projects and studio payroll.
           </p>
         </div>
 
@@ -395,10 +449,10 @@ export default function BudgetView({
           <button
             onClick={resetBudgetTables}
             className="px-3 py-2 text-xs font-medium text-[#355E58] dark:text-slate-400 hover:text-[#053229] bg-[#FAF8F5] dark:bg-slate-800 border border-[#A78D78]/25 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700 transition flex items-center gap-1.5 cursor-pointer"
-            title="Reset Budget tables"
+            title="Clear all Income & Expense budget rows"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            <span>Reset Values</span>
+            <span>Clear Rows</span>
           </button>
           <button
             onClick={() => switchTab('home')}
@@ -417,10 +471,10 @@ export default function BudgetView({
             <Building2 className="w-4 h-4 text-[#10b981] shrink-0" />
             <div>
               <span className="text-[10px] font-mono uppercase font-bold text-[#355E58] dark:text-[#BCDDDC]/70 block">
-                Filter Budget by CEO Commission / Seed Project
+                Filter Budget by Project
               </span>
               <span className="text-xs font-bold text-[#053229] dark:text-white">
-                {projectFilter === 'ALL' ? 'Showing All Commissions' : `Filtered to: ${projectFilter}`}
+                {projectFilter === 'ALL' ? 'Showing All Projects' : `Filtered to: ${projectFilter}`}
               </span>
             </div>
           </div>
@@ -430,8 +484,12 @@ export default function BudgetView({
             onChange={(e) => {
               const val = e.target.value;
               setProjectFilter(val);
+              if (val === 'ALL') {
+                if (onSelectProjectId) onSelectProjectId(null);
+                return;
+              }
               const match = projectsList.find((p) => p.name === val);
-              if (match && onSelectProjectId) onSelectProjectId(match.id);
+              if (onSelectProjectId) onSelectProjectId(match ? match.id : null);
             }}
             className="px-3 py-2 rounded-xl skeuo-well text-xs font-bold text-[#053229] dark:text-white outline-none cursor-pointer min-w-[220px]"
           >
@@ -444,14 +502,19 @@ export default function BudgetView({
           </select>
         </div>
 
-        <div className="lg:col-span-4 glass-card rounded-2xl p-4 flex items-center justify-between">
+        <button
+          type="button"
+          onClick={() => setShowPayrollDrawer((prev) => !prev)}
+          className="lg:col-span-4 glass-card rounded-2xl p-4 flex items-center justify-between text-left hover:ring-2 hover:ring-[#10b981]/30 transition cursor-pointer"
+          title="Click to view or log studio payroll entries"
+        >
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-[#10b981]/15 text-[#053229] dark:text-[#10b981] flex items-center justify-center">
               <Users2 className="w-4 h-4" />
             </div>
             <div>
               <span className="text-[10px] font-mono uppercase font-bold text-[#355E58] dark:text-[#BCDDDC]/70 block">
-                Payroll Ledger (`payroll_records`)
+                Payroll Ledger {showPayrollDrawer ? '▲' : '▼'}
               </span>
               <span className="text-sm font-black font-mono text-[#053229] dark:text-white">
                 {formatCurrency(totalPayrollNet)}
@@ -461,8 +524,132 @@ export default function BudgetView({
           <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold skeuo-well text-[#355E58] dark:text-[#BCDDDC]">
             {payrollRecords.length} Staff
           </span>
-        </div>
+        </button>
       </div>
+
+      {/* EXPANDABLE PAYROLL LEDGER DRAWER */}
+      {showPayrollDrawer && (
+        <div className="glass-card-static rounded-2xl p-5 space-y-4 border border-[#10b981]/25">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#A78D78]/20">
+            <div>
+              <h3 className="text-sm font-bold text-[#053229] dark:text-white">
+                Studio Payroll Ledger (`public.payroll_records`)
+              </h3>
+              <p className="text-[11px] font-mono text-[#355E58] dark:text-slate-400">
+                Log monthly staff salary disbursements &amp; verify net payable totals
+              </p>
+            </div>
+            <span className="text-xs font-mono font-bold text-emerald-700 dark:text-emerald-300">
+              Total Net Payable: {formatCurrency(totalPayrollNet)}
+            </span>
+          </div>
+
+          {onLogPayroll && (
+            <form onSubmit={handlePayrollSubmit} className="grid grid-cols-1 sm:grid-cols-6 gap-2.5 items-end bg-[#FAF8F5] dark:bg-slate-800/60 p-3 rounded-xl border border-[#A78D78]/20">
+              <div className="sm:col-span-2">
+                <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">Staff Name *</label>
+                <input
+                  type="text"
+                  required
+                  value={payrollForm.full_name}
+                  onChange={(e) => setPayrollForm({ ...payrollForm, full_name: e.target.value })}
+                  placeholder="Full name"
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-[#A78D78]/30 bg-white dark:bg-slate-900 text-xs outline-none"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">Month</label>
+                <input
+                  type="month"
+                  value={payrollForm.month}
+                  onChange={(e) => setPayrollForm({ ...payrollForm, month: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-[#A78D78]/30 bg-white dark:bg-slate-900 text-xs outline-none"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">Base Salary (₹)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  required
+                  value={payrollForm.base_salary}
+                  onChange={(e) => setPayrollForm({ ...payrollForm, base_salary: e.target.value })}
+                  placeholder="0"
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-[#A78D78]/30 bg-white dark:bg-slate-900 text-xs font-mono outline-none"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">Deductions (₹)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={payrollForm.deductions_amount}
+                  onChange={(e) => setPayrollForm({ ...payrollForm, deductions_amount: e.target.value })}
+                  placeholder="0"
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-[#A78D78]/30 bg-white dark:bg-slate-900 text-xs font-mono outline-none"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={savingPayroll}
+                className="px-3 py-1.5 rounded-lg bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                {savingPayroll ? 'Saving...' : '+ Log Payroll'}
+              </button>
+            </form>
+          )}
+
+          <div className="overflow-x-auto border border-[#A78D78]/20 rounded-xl">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[#FAF8F5] dark:bg-slate-800 text-[10px] uppercase font-mono text-[#355E58] border-b border-[#A78D78]/20">
+                <tr>
+                  <th className="py-2 px-3">Staff Member</th>
+                  <th className="py-2 px-3">Month</th>
+                  <th className="py-2 px-3 text-right">Base Salary</th>
+                  <th className="py-2 px-3 text-right">Deductions</th>
+                  <th className="py-2 px-3 text-right">Net Payable</th>
+                  <th className="py-2 px-3">Status</th>
+                  <th className="py-2 px-3 text-center">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#A78D78]/15">
+                {payrollRecords.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-5 text-center text-[#A78D78]">
+                      No payroll entries recorded yet. Use the form above to log payroll.
+                    </td>
+                  </tr>
+                ) : (
+                  payrollRecords.map((pr) => (
+                    <tr key={pr.id} className="hover:bg-[#FAF8F5]/60 dark:hover:bg-slate-800/40">
+                      <td className="py-2 px-3 font-semibold text-[#053229] dark:text-white">{pr.full_name}</td>
+                      <td className="py-2 px-3 font-mono text-[#355E58] dark:text-slate-300">{pr.month}</td>
+                      <td className="py-2 px-3 text-right font-mono">{formatCurrency(pr.base_salary || 0)}</td>
+                      <td className="py-2 px-3 text-right font-mono text-rose-600">{formatCurrency(pr.deductions_amount || 0)}</td>
+                      <td className="py-2 px-3 text-right font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                        {formatCurrency(pr.net_payable || 0)}
+                      </td>
+                      <td className="py-2 px-3 font-mono text-[10px]">{pr.status || 'Draft'}</td>
+                      <td className="py-2 px-3 text-center">
+                        {onDeletePayroll && (
+                          <button
+                            type="button"
+                            onClick={() => onDeletePayroll(pr.id)}
+                            className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                            title="Delete payroll entry"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* TWO TABLES SIDE BY SIDE: INCOME (LEFT) & EXPENSE (RIGHT) */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
@@ -591,15 +778,30 @@ export default function BudgetView({
                     </td>
 
                     <td className="py-1.5 px-2 border-r border-slate-200/70 dark:border-slate-800">
-                      <input
-                        type="text"
-                        value={row.categoryProject}
+                      <select
+                        value={row.categoryProject || ''}
                         onChange={(e) =>
                           handleIncomeChange(row.id, 'categoryProject', e.target.value)
                         }
-                        placeholder="Project..."
-                        className="w-full bg-transparent text-[#355E58] dark:text-slate-300 placeholder-slate-400 dark:placeholder-slate-600 focus:outline-none focus:bg-slate-50 dark:focus:bg-slate-800 px-1 py-0.5 rounded"
-                      />
+                        className="w-full bg-transparent text-[#355E58] dark:text-slate-300 text-[11px] font-medium focus:outline-none focus:bg-slate-50 dark:focus:bg-slate-800 px-1 py-0.5 rounded cursor-pointer"
+                      >
+                        <option value="" className="bg-white dark:bg-slate-900">Select Project...</option>
+                        <option value="Other Income" className="bg-white dark:bg-slate-900">Other Income</option>
+                        <option value="Studio Overhead" className="bg-white dark:bg-slate-900">Studio Overhead</option>
+                        {projectsList.map((p) => (
+                          <option key={p.id} value={p.name} className="bg-white dark:bg-slate-900">
+                            {p.name}
+                          </option>
+                        ))}
+                        {row.categoryProject &&
+                          row.categoryProject !== 'Other Income' &&
+                          row.categoryProject !== 'Studio Overhead' &&
+                          !projectsList.some((p) => p.name === row.categoryProject) && (
+                            <option value={row.categoryProject} className="bg-white dark:bg-slate-900">
+                              {row.categoryProject}
+                            </option>
+                          )}
+                      </select>
                     </td>
 
                     <td className="py-1.5 px-2 text-right border-r border-slate-200/70 dark:border-slate-800">
@@ -1000,8 +1202,7 @@ export default function BudgetView({
                             </td>
 
                             <td className="py-1.5 px-2 border-r border-slate-200/70 dark:border-slate-800">
-                              <input
-                                type="text"
+                              <select
                                 value={item.project || ''}
                                 onChange={(e) =>
                                   handleExpenseItemChange(
@@ -1011,9 +1212,25 @@ export default function BudgetView({
                                     e.target.value
                                   )
                                 }
-                                placeholder="Project..."
-                                className="w-full bg-transparent text-[#355E58] dark:text-slate-300 font-medium text-[11px] focus:outline-none px-1 py-0.5 rounded"
-                              />
+                                className="w-full bg-transparent text-[#355E58] dark:text-slate-300 font-medium text-[11px] focus:outline-none focus:bg-slate-50 dark:focus:bg-slate-800 px-1 py-0.5 rounded cursor-pointer"
+                              >
+                                <option value="" className="bg-white dark:bg-slate-900">Select Project...</option>
+                                <option value="Other Expenses" className="bg-white dark:bg-slate-900">Other Expenses</option>
+                                <option value="Studio Overhead" className="bg-white dark:bg-slate-900">Studio Overhead</option>
+                                {projectsList.map((p) => (
+                                  <option key={p.id} value={p.name} className="bg-white dark:bg-slate-900">
+                                    {p.name}
+                                  </option>
+                                ))}
+                                {item.project &&
+                                  item.project !== 'Other Expenses' &&
+                                  item.project !== 'Studio Overhead' &&
+                                  !projectsList.some((p) => p.name === item.project) && (
+                                    <option value={item.project} className="bg-white dark:bg-slate-900">
+                                      {item.project}
+                                    </option>
+                                  )}
+                              </select>
                             </td>
 
                             <td className="py-1.5 px-2">
@@ -1087,6 +1304,7 @@ export default function BudgetView({
         projectsList={projectsList}
         budgetIncomes={budgetIncomes}
         budgetExpenses={budgetExpenses}
+        projectFilter={projectFilter}
       />
     </div>
   );

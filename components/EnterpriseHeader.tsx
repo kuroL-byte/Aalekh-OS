@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useRef, useEffect, Suspense } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
@@ -21,7 +21,6 @@ import {
   Moon,
   MessageSquare,
 } from 'lucide-react';
-import GlobalProjectSwitcher from './GlobalProjectSwitcher';
 import EmployeeNotificationCenter, {
   EmployeeLeaveNotification,
 } from './EmployeeNotificationCenter';
@@ -68,21 +67,20 @@ export default function EnterpriseHeader({
 
   const userDept = (user?.department || '').toLowerCase().trim();
   const isFinanceDept = userDept === 'finance';
-  const isExec = isExecutiveRole(user?.department, user?.role_title, user?.designation);
+  const isExec = isExecutiveRole(user?.department, user?.role_title, user?.designation, user?.email, user?.full_name);
 
-  const headerNavPills = [
-    ...(isExec
-      ? [
-          { label: 'Overview', href: '/executive/dashboard' },
-          { label: 'Matrix', href: '/dashboard' },
-        ]
-      : []),
-    { label: 'Site', href: '/site' },
-    { label: 'Arch', href: '/architecture' },
-    { label: 'Proc', href: '/procurement' },
-    { label: 'HR', href: '/hr' },
-    ...(isFinanceDept || isExec ? [{ label: 'Finance', href: '/finance' }] : []),
-  ];
+  const headerNavPills = isExec
+    ? [
+        { label: 'Overview', href: '/executive/dashboard' },
+        { label: 'Matrix', href: '/dashboard' },
+        { label: 'IT Hub', href: '/it' },
+        { label: 'Site', href: '/site' },
+        { label: 'Arch', href: '/architecture' },
+        { label: 'Proc', href: '/procurement' },
+        { label: 'HR', href: '/hr' },
+        { label: 'Finance', href: '/finance' },
+      ]
+    : [];
 
   // Live 1-second ticking clock in Indian Standard Time (Asia/Kolkata)
   const [istClock, setIstClock] = useState<string>('');
@@ -99,6 +97,77 @@ export default function EnterpriseHeader({
   const unreadCount = notifications.filter((n) => !n.isRead).length;
   const isDarkGlass = themeMode === 'midnight-glass';
 
+  const themeToggleButton = (
+    <button
+      type="button"
+      onClick={() => toggleThemeMode()}
+      className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer skeuo-btn border transition-all ${
+        isDarkGlass
+          ? 'bg-gradient-to-r from-[#0f172a] via-[#172554]/80 to-[#064e3b]/70 text-slate-100 border-[#38bdf8]/35 shadow-[0_0_16px_rgba(56,189,248,0.22)]'
+          : 'bg-white/90 text-[#053229] border-white hover:bg-white shadow-xs'
+      }`}
+      title={
+        isDarkGlass
+          ? 'Switch to Frosted Studio Pearl Light'
+          : 'Switch to Midnight Cobalt & Emerald Glass'
+      }
+    >
+      {isDarkGlass ? (
+        <>
+          <Moon className="w-3.5 h-3.5 text-[#38bdf8]" />
+          <span className="hidden lg:inline font-mono text-[11px]">Midnight Glass</span>
+        </>
+      ) : (
+        <>
+          <Sun className="w-3.5 h-3.5 text-amber-500" />
+          <span className="hidden lg:inline font-mono text-[11px]">Frosted Light</span>
+        </>
+      )}
+    </button>
+  );
+
+  const dailyTasksButton = (
+    <button
+      type="button"
+      onClick={onOpenDailyTasks}
+      className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer skeuo-btn transition-all ${
+        activeDailyTasksCount === 0 && new Date().getDay() !== 0
+          ? 'border-amber-400/50 bg-amber-50/85 dark:bg-amber-500/15 text-amber-900 dark:text-amber-300'
+          : 'border-white/80 dark:border-white/15 bg-white/75 dark:bg-white/10 text-[#053229] dark:text-[#E1D4C2] hover:bg-white dark:hover:bg-white/15'
+      }`}
+      title={
+        activeDailyTasksCount === 0 && new Date().getDay() !== 0
+          ? 'Daily Tasks Reminder: 0 tasks logged today.'
+          : 'Daily Focus Tasks'
+      }
+    >
+      <ListTodo className="w-4 h-4 text-[#053229] dark:text-[#10b981]" />
+      <span className="hidden sm:inline">Tasks</span>
+      {activeDailyTasksCount > 0 ? (
+        <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold bg-[#053229] text-[#E1D4C2] dark:bg-[#10b981] dark:text-[#031410]">
+          {activeDailyTasksCount}
+        </span>
+      ) : new Date().getDay() !== 0 ? (
+        <span
+          className="w-2 h-2 rounded-full bg-amber-500 animate-ping inline-block"
+          title="Reminder: Please log daily tasks"
+        />
+      ) : null}
+    </button>
+  );
+
+  const myScheduleButton = onOpenPersonalCalendar ? (
+    <button
+      type="button"
+      onClick={onOpenPersonalCalendar}
+      className="hidden sm:flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border border-white/80 dark:border-white/15 bg-white/75 dark:bg-white/10 hover:bg-white dark:hover:bg-white/15 text-[#053229] dark:text-[#E1D4C2] transition-all text-xs font-semibold cursor-pointer skeuo-btn"
+      title="My Attendance, Check-In/Out & Delegated Duties Calendar"
+    >
+      <CalendarDays className="w-4 h-4 text-[#053229] dark:text-[#10b981]" />
+      <span className="hidden md:inline">My Schedule</span>
+    </button>
+  ) : null;
+
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
       if (profileMenuRef.current && !profileMenuRef.current.contains(e.target as Node)) {
@@ -114,110 +183,117 @@ export default function EnterpriseHeader({
 
   return (
     <header className="sticky top-2 sm:top-3 z-40 mx-2 sm:mx-3 mt-2 sm:mt-3 min-h-13 sm:min-h-14 py-1.5 sm:py-2 rounded-2xl glass-card-static text-slate-900 dark:text-slate-100 px-2.5 sm:px-5 flex items-center justify-between gap-1.5 sm:gap-3">
-      {/* Left: Compact Menu, Global Project Switcher & Horizontal Pill Navigation */}
-      <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
-        <div className="relative lg:hidden" ref={compactNavRef}>
-          <button
-            type="button"
-            onClick={() => setIsCompactNavOpen((prev) => !prev)}
-            className="p-2 rounded-xl skeuo-well text-slate-700 dark:text-slate-200 hover:opacity-80 cursor-pointer"
-            aria-label="Toggle workspace navigation menu"
+      {/* Left: Blank space for staff, Department Switcher Navbar strictly for CEO / Executive */}
+      <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 flex-1">
+        {(isExec || onOpenPersonalCalendar || onOpenProjectChat) && (
+          <div className={`relative ${isExec ? 'lg:hidden' : 'sm:hidden'}`} ref={compactNavRef}>
+            <button
+              type="button"
+              onClick={() => setIsCompactNavOpen((prev) => !prev)}
+              className="p-2 rounded-xl skeuo-well text-slate-700 dark:text-slate-200 hover:opacity-80 cursor-pointer"
+              aria-label="Toggle workspace navigation menu"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+
+            {isCompactNavOpen && (
+              <div className="absolute left-0 top-full mt-2 w-64 max-w-[calc(100vw-1.5rem)] rounded-2xl bg-white/95 dark:bg-[#0b1329]/95 backdrop-blur-2xl border border-slate-200/90 dark:border-sky-400/25 shadow-2xl z-[120] p-2 space-y-1">
+                <div className="px-3 py-1.5 mb-1 border-b border-slate-200/70 dark:border-white/10 flex items-center justify-between text-[11px] font-mono">
+                  <span className="flex items-center gap-1.5 font-bold text-slate-700 dark:text-slate-200">
+                    <Clock className="w-3.5 h-3.5 text-[#10b981]" />
+                    {istClock || '09:30:00 AM'} IST
+                  </span>
+                </div>
+
+                {isExec &&
+                  headerNavPills.map((pill) => {
+                    const active =
+                      pathname === pill.href ||
+                      (pill.href !== '/dashboard' && pathname.startsWith(pill.href));
+                    return (
+                      <Link
+                        key={pill.href}
+                        href={pill.href}
+                        onClick={() => setIsCompactNavOpen(false)}
+                        className={`block px-3 py-2 rounded-xl text-xs font-bold transition-colors ${
+                          active
+                            ? 'bg-[#053229] text-white dark:bg-[#38bdf8]/20 dark:text-white'
+                            : 'text-slate-700 dark:text-slate-300 hover:bg-black/5 dark:hover:bg-white/10'
+                        }`}
+                      >
+                        {pill.label}
+                      </Link>
+                    );
+                  })}
+
+                <div className={`${isExec ? 'pt-1.5 mt-1.5 border-t border-slate-200/70 dark:border-white/10' : ''} space-y-1 sm:hidden`}>
+                  {onOpenPersonalCalendar && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsCompactNavOpen(false);
+                        onOpenPersonalCalendar();
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                    >
+                      <CalendarDays className="w-3.5 h-3.5 text-[#10b981]" />
+                      <span>My Schedule</span>
+                    </button>
+                  )}
+                  {onOpenProjectChat && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsCompactNavOpen(false);
+                        onOpenProjectChat();
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-sky-700 dark:text-sky-300 hover:bg-sky-500/10 cursor-pointer"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" />
+                      <span>Project Chat Rooms</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Horizontal Glass Pill Nav for Executives; Theme + Tasks + Schedule on Left for Employees */}
+        {isExec ? (
+          <nav
+            aria-label="Workspace Switcher"
+            className="hidden lg:flex items-center gap-1 p-1 rounded-full glass-pill-nav"
           >
-            <Menu className="w-5 h-5" />
-          </button>
-
-          {isCompactNavOpen && (
-            <div className="absolute left-0 top-full mt-2 w-64 max-w-[calc(100vw-1.5rem)] rounded-2xl bg-white/95 dark:bg-[#0b1329]/95 backdrop-blur-2xl border border-slate-200/90 dark:border-sky-400/25 shadow-2xl z-[120] p-2 space-y-1">
-              <div className="px-3 py-1.5 mb-1 border-b border-slate-200/70 dark:border-white/10 flex items-center justify-between text-[11px] font-mono">
-                <span className="flex items-center gap-1.5 font-bold text-slate-700 dark:text-slate-200">
-                  <Clock className="w-3.5 h-3.5 text-[#10b981]" />
-                  {istClock || '09:30:00 AM'} IST
-                </span>
-              </div>
-
-              {headerNavPills.map((pill) => {
-                const active =
-                  pathname === pill.href ||
-                  (pill.href !== '/dashboard' && pathname.startsWith(pill.href));
-                return (
-                  <Link
-                    key={pill.href}
-                    href={pill.href}
-                    onClick={() => setIsCompactNavOpen(false)}
-                    className={`block px-3 py-2 rounded-xl text-xs font-bold transition-colors ${
-                      active
-                        ? 'bg-[#053229] text-white dark:bg-[#38bdf8]/20 dark:text-white'
-                        : 'text-slate-700 dark:text-slate-300 hover:bg-black/5 dark:hover:bg-white/10'
-                    }`}
-                  >
-                    {pill.label}
-                  </Link>
-                );
-              })}
-
-              <div className="pt-1.5 mt-1.5 border-t border-slate-200/70 dark:border-white/10 space-y-1 sm:hidden">
-                {onOpenPersonalCalendar && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsCompactNavOpen(false);
-                      onOpenPersonalCalendar();
-                    }}
-                    className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
-                  >
-                    <CalendarDays className="w-3.5 h-3.5 text-[#10b981]" />
-                    <span>My Schedule</span>
-                  </button>
-                )}
-                {onOpenProjectChat && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsCompactNavOpen(false);
-                      onOpenProjectChat();
-                    }}
-                    className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-sky-700 dark:text-sky-300 hover:bg-sky-500/10 cursor-pointer"
-                  >
-                    <MessageSquare className="w-3.5 h-3.5" />
-                    <span>Project Chat Rooms</span>
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
-
-        <Suspense fallback={null}>
-          <GlobalProjectSwitcher />
-        </Suspense>
-
-        {/* Horizontal Glass Pill Nav (RBAC-filtered) */}
-        <nav
-          aria-label="Workspace Switcher"
-          className="hidden lg:flex items-center gap-1 p-1 rounded-full glass-pill-nav"
-        >
-          {headerNavPills.map((pill) => {
-            const active =
-              pathname === pill.href ||
-              (pill.href !== '/dashboard' && pathname.startsWith(pill.href));
-            return (
-              <Link
-                key={pill.href}
-                href={pill.href}
-                className={`px-3 py-1 rounded-full text-[11px] font-bold tracking-wide transition-all cursor-pointer ${
-                  active
-                    ? 'bg-white text-[#053229] shadow-sm dark:bg-[#38bdf8]/20 dark:text-white dark:border dark:border-[#38bdf8]/40 dark:shadow-[0_0_14px_rgba(56,189,248,0.28)]'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                {pill.label}
-              </Link>
-            );
-          })}
-        </nav>
+            {headerNavPills.map((pill) => {
+              const active =
+                pathname === pill.href ||
+                (pill.href !== '/dashboard' && pathname.startsWith(pill.href));
+              return (
+                <Link
+                  key={pill.href}
+                  href={pill.href}
+                  className={`px-3 py-1 rounded-full text-[11px] font-bold tracking-wide transition-all cursor-pointer ${
+                    active
+                      ? 'bg-white text-[#053229] shadow-sm dark:bg-[#38bdf8]/20 dark:text-white dark:border dark:border-[#38bdf8]/40 dark:shadow-[0_0_14px_rgba(56,189,248,0.28)]'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {pill.label}
+                </Link>
+              );
+            })}
+          </nav>
+        ) : (
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            {themeToggleButton}
+            {dailyTasksButton}
+            {myScheduleButton}
+          </div>
+        )}
       </div>
 
-      {/* Live Ticking Time Only Pill */}
+      {/* Center: Live Ticking Time Only Pill */}
       <div className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-xl skeuo-well font-mono text-xs shrink-0">
         <Clock className="w-3.5 h-3.5 text-[#10b981] animate-pulse" />
         <span className="font-bold text-slate-800 dark:text-slate-100">
@@ -225,32 +301,11 @@ export default function EnterpriseHeader({
         </span>
       </div>
 
-      {/* Right Controls: Theme Switcher, Actions, Notifications & Profile Avatar */}
-      <div className="flex items-center gap-1.5 sm:gap-2">
+      {/* Right Controls: Executive actions (for CEO), Chat, Notifications & Profile Avatar */}
+      <div className="flex items-center gap-1.5 sm:gap-2 flex-1 justify-end">
 
-        {/* 1-Click Midnight Glass / Frosted Light Theme Switcher */}
-        <button
-          type="button"
-          onClick={() => toggleThemeMode()}
-          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer skeuo-btn border transition-all ${
-            isDarkGlass
-              ? 'bg-gradient-to-r from-[#0f172a] via-[#172554]/80 to-[#064e3b]/70 text-slate-100 border-[#38bdf8]/35 shadow-[0_0_16px_rgba(56,189,248,0.22)]'
-              : 'bg-white/90 text-[#053229] border-white hover:bg-white shadow-xs'
-          }`}
-          title={isDarkGlass ? 'Switch to Frosted Studio Pearl Light' : 'Switch to Midnight Cobalt & Emerald Glass'}
-        >
-          {isDarkGlass ? (
-            <>
-              <Moon className="w-3.5 h-3.5 text-[#38bdf8]" />
-              <span className="hidden lg:inline font-mono text-[11px]">Midnight Glass</span>
-            </>
-          ) : (
-            <>
-              <Sun className="w-3.5 h-3.5 text-amber-500" />
-              <span className="hidden lg:inline font-mono text-[11px]">Frosted Light</span>
-            </>
-          )}
-        </button>
+        {/* Executive-only right-side placement (for Employees these sit on the Left) */}
+        {isExec && themeToggleButton}
 
         {/* Overtime Active Indicator */}
         {isOvertimeActive && (
@@ -260,44 +315,8 @@ export default function EnterpriseHeader({
           </div>
         )}
 
-        {/* Daily Tasks Launcher */}
-        <button
-          type="button"
-          onClick={onOpenDailyTasks}
-          className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer skeuo-btn transition-all ${
-            activeDailyTasksCount === 0 && new Date().getDay() !== 0
-              ? 'border-amber-400/50 bg-amber-50/85 dark:bg-amber-500/15 text-amber-900 dark:text-amber-300'
-              : 'border-white/80 dark:border-white/15 bg-white/75 dark:bg-white/10 text-[#053229] dark:text-[#E1D4C2] hover:bg-white dark:hover:bg-white/15'
-          }`}
-          title={
-            activeDailyTasksCount === 0 && new Date().getDay() !== 0
-              ? 'Daily Tasks Reminder: 0 tasks logged today.'
-              : 'Daily Focus Tasks'
-          }
-        >
-          <ListTodo className="w-4 h-4 text-[#053229] dark:text-[#10b981]" />
-          <span className="hidden sm:inline">Tasks</span>
-          {activeDailyTasksCount > 0 ? (
-            <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold bg-[#053229] text-[#E1D4C2] dark:bg-[#10b981] dark:text-[#031410]">
-              {activeDailyTasksCount}
-            </span>
-          ) : new Date().getDay() !== 0 ? (
-            <span className="w-2 h-2 rounded-full bg-amber-500 animate-ping inline-block" title="Reminder: Please log daily tasks" />
-          ) : null}
-        </button>
-
-        {/* My Schedule & Attendance Launcher */}
-        {onOpenPersonalCalendar && (
-          <button
-            type="button"
-            onClick={onOpenPersonalCalendar}
-            className="hidden sm:flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border border-white/80 dark:border-white/15 bg-white/75 dark:bg-white/10 hover:bg-white dark:hover:bg-white/15 text-[#053229] dark:text-[#E1D4C2] transition-all text-xs font-semibold cursor-pointer skeuo-btn"
-            title="My Attendance, Check-In/Out & Delegated Duties Calendar"
-          >
-            <CalendarDays className="w-4 h-4 text-[#053229] dark:text-[#10b981]" />
-            <span className="hidden md:inline">My Schedule</span>
-          </button>
-        )}
+        {isExec && dailyTasksButton}
+        {isExec && myScheduleButton}
 
         {/* Assigned Project Chat Rooms Launcher */}
         {onOpenProjectChat && (

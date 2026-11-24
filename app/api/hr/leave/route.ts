@@ -4,6 +4,7 @@ import { handleLeaveGovernanceWorkflow } from '@/workflows/leaveLifecycle';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { verifyDelegatePresence } from '@/lib/presenceVerification';
 import { dispatchDirectEmployeeNotifications } from '@/lib/mentionNotifications';
+import { isExecutiveRole } from '@/lib/projectAccess';
 import { adjustUserLeaveQuota, isMissingColumnOrSchemaError } from '@/lib/leaveServer';
 import {
   isActivePendingLeaveStatus,
@@ -262,7 +263,7 @@ export async function POST(req: NextRequest) {
           supabaseAdmin
             .from('user_profiles')
             .select('id, department')
-            .in('department', ['ceo', 'super_admin', 'hr', 'admin', 'office_admin']),
+            .in('department', ['ceo', 'super_admin', 'hr', 'admin', 'office_admin', 'it']),
         ]);
 
         const hrCeoIds = (leadershipProfiles || [])
@@ -371,7 +372,11 @@ export async function PATCH(req: NextRequest) {
 
     const [{ data: leave, error: leaveErr }, { data: actor }] = await Promise.all([
       supabaseAdmin.from('leave_requests').select('*').eq('id', leaveId).maybeSingle(),
-      supabaseAdmin.from('user_profiles').select('id, full_name, department').eq('id', actorId).maybeSingle(),
+      supabaseAdmin
+        .from('user_profiles')
+        .select('id, full_name, department, role_title, designation, email')
+        .eq('id', actorId)
+        .maybeSingle(),
     ]);
 
     if (leaveErr || !leave) {
@@ -382,7 +387,13 @@ export async function PATCH(req: NextRequest) {
     }
 
     const actorDept = (actor?.department || '').toLowerCase().trim();
-    const isCEO = actorDept === 'ceo' || actorDept === 'super_admin';
+    const isCEO = isExecutiveRole(
+      actor?.department,
+      actor?.role_title,
+      actor?.designation,
+      actor?.email,
+      actor?.full_name
+    );
     const isHR = actorDept === 'hr' || actorDept === 'admin' || actorDept === 'office_admin';
     const delegation = extractDelegationInfo(leave);
     const designatedApproverId =

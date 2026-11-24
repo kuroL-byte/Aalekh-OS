@@ -6,6 +6,7 @@ import { createClient } from '@/lib/supabaseClient';
 import { useAuth } from '@/context/AuthContext';
 import { studioToast } from '@/lib/toast';
 import { dispatchCeoUpdate } from '@/lib/ceoNotifications';
+import { isExecutiveRole } from '@/lib/projectAccess';
 import CompanyAutocompleteInput, { CompanySuggestionOption } from '@/components/CompanyAutocompleteInput';
 import MentionSuggestionPopover, {
   getActiveMentionToken,
@@ -186,7 +187,13 @@ export default function ProjectDetailsModal({
 
   // Determine permissions
   const userDept = (user?.department || '').toLowerCase().trim();
-  const isCEO = userDept === 'ceo';
+  const isCEO = isExecutiveRole(
+    user?.department,
+    user?.role_title,
+    user?.designation,
+    user?.email,
+    user?.full_name
+  );
   const isHR = userDept === 'hr';
   const hasExplicitEditRight =
     permissions.can_edit_users?.includes(user?.id || '') ||
@@ -197,12 +204,37 @@ export default function ProjectDetailsModal({
   useEffect(() => {
     async function loadTeamProfiles() {
       try {
+        const res = await fetch('/api/hr/employees', { cache: 'no-store' });
+        const json = await res.json();
+        if (json?.success && Array.isArray(json.employees)) {
+          const activeProfiles = json.employees
+            .filter((e: any) => e.is_active !== false && (e.full_name || '').trim())
+            .map((e: any) => ({
+              id: e.id,
+              full_name: String(e.full_name || '').trim(),
+              email: e.email || '',
+              department: e.department || 'architecture',
+              designation: e.designation || e.role_title || '',
+            }));
+          setTeamProfiles(activeProfiles);
+          return;
+        }
+      } catch {
+        // fallback below
+      }
+
+      try {
         const { data, error } = await supabase
           .from('user_profiles')
           .select('id, full_name, email, department, designation')
           .order('full_name', { ascending: true });
         if (data && !error) {
-          setTeamProfiles(data as UserProfileOption[]);
+          setTeamProfiles(
+            (data as UserProfileOption[]).map((p) => ({
+              ...p,
+              full_name: String(p.full_name || '').trim(),
+            }))
+          );
         }
       } catch (e) {
         console.error('Failed to load user profiles:', e);
@@ -251,7 +283,14 @@ export default function ProjectDetailsModal({
         if (json.success && json.details) {
           const d = json.details;
           setPrincipalArchitect(d.principal_architect || '');
-          setTeamMembers(Array.isArray(d.team_members) ? d.team_members : []);
+          const rawMembers =
+            Array.isArray(d.team_members) && d.team_members.length > 0
+              ? d.team_members
+              : (project?.team || '')
+                  .split(',')
+                  .map((s) => s.trim())
+                  .filter(Boolean);
+          setTeamMembers(rawMembers);
           setDescription(d.description || '');
           setNotes(d.notes || '');
           setNextSteps(d.next_steps || '');
@@ -295,14 +334,27 @@ export default function ProjectDetailsModal({
   const handleAddTeamMember = (name: string) => {
     const trimmed = name.trim();
     if (!trimmed) return;
-    if (!teamMembers.includes(trimmed)) {
-      setTeamMembers([...teamMembers, trimmed]);
+    const alreadyExists = teamMembers.some((m) => m.toLowerCase() === trimmed.toLowerCase());
+    const nextMembers = alreadyExists ? teamMembers : [...teamMembers, trimmed];
+    if (!alreadyExists) {
+      setTeamMembers(nextMembers);
+      setFormData((prev) => ({
+        ...prev,
+        team: nextMembers.join(', '),
+        team_value: nextMembers.length,
+      }));
     }
     setNewMemberInput('');
   };
 
   const handleRemoveTeamMember = (name: string) => {
-    setTeamMembers(teamMembers.filter((m) => m !== name));
+    const nextMembers = teamMembers.filter((m) => m !== name);
+    setTeamMembers(nextMembers);
+    setFormData((prev) => ({
+      ...prev,
+      team: nextMembers.join(', '),
+      team_value: nextMembers.length,
+    }));
   };
 
   const handleSave = async () => {
@@ -318,27 +370,54 @@ export default function ProjectDetailsModal({
 
     setSaving(true);
     try {
-      // 1. Update Core Supabase Table: ceo_pipeline_projects
-      const { error: sbError } = await supabase
-        .from('ceo_pipeline_projects')
-        .update({
-          company_name: formData.company_name.trim(),
-          project_name: formData.project_name.trim(),
-          referred_by: formData.referred_by.trim(),
-          probability: formData.probability,
-          priority: formData.priority,
-          status: formData.status,
-          typology: formData.typology,
-          ticket_size: Number(formData.ticket_size) || 0,
-          project_owner: formData.project_owner.trim(),
-          team: formData.team.trim() || teamMembers.join(', '),
-          team_value: teamMembers.length || formData.team_value,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', project.id);
+      const resolvedTeamStr = teamMembers.join(', ');
+      const resolvedTeamCount = teamMembers.length;
+      const coreUpdates = {
+        company_name: formData.company_name.trim(),
+        project_name: formData.project_name.trim(),
+        referred_by: formData.referred_by.trim(),
+        probability: formData.probability,
+        priority: formData.priority,
+        status: formData.status,
+        typology: formData.typology,
+        ticket_size: Number(formData.ticket_size) || 0,
+        project_owner: formData.project_owner.trim(),
+        team: resolvedTeamStr,
+        team_value: resolvedTeamCount,
+      };
 
-      if (sbError) {
-        console.warn('Supabase core update notice:', sbError.message);
+      // 1. Save Core Table via verified server API first, fallback to browser client
+      let coreSaved = false;
+      try {
+        const patchRes = await fetch('/api/pipeline/update', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: project.id,
+            actorId: user?.id,
+            updates: coreUpdates,
+          }),
+        });
+        const patchJson = await patchRes.json().catch(() => null);
+        if (patchRes.ok && patchJson?.success) {
+          coreSaved = true;
+        }
+      } catch {
+        // fallback below
+      }
+
+      if (!coreSaved) {
+        const { error: sbError } = await supabase
+          .from('ceo_pipeline_projects')
+          .update({
+            ...coreUpdates,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', project.id);
+
+        if (sbError) {
+          console.warn('Supabase core update notice:', sbError.message);
+        }
       }
 
       // 2. Update Extended Details via API: /api/project-details

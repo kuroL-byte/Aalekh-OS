@@ -114,15 +114,19 @@ export async function PATCH(req: NextRequest) {
     const supabaseAdmin = getSupabaseAdmin();
 
     if (notificationId) {
-      await supabaseAdmin
+      const cleanId = String(notificationId).replace(/^mnt_/, '');
+      const { error } = await supabaseAdmin
         .from('employee_notifications')
         .update({ is_read: true })
-        .eq('id', notificationId);
+        .eq('id', cleanId);
+      if (error) {
+        return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+      }
       return NextResponse.json({ success: true });
     }
 
     if (markAll && (userId || email)) {
-      let q = supabaseAdmin.from('employee_notifications').update({ is_read: true });
+      let q = supabaseAdmin.from('employee_notifications').update({ is_read: true }).eq('is_read', false);
       if (userId && email) {
         q = q.or(`recipient_user_id.eq.${userId},recipient_email.ilike.${email}`);
       } else if (userId) {
@@ -130,7 +134,10 @@ export async function PATCH(req: NextRequest) {
       } else {
         q = q.ilike('recipient_email', email);
       }
-      await q;
+      const { error } = await q;
+      if (error) {
+        return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+      }
       return NextResponse.json({ success: true });
     }
 

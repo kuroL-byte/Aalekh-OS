@@ -110,9 +110,17 @@ export default function ProjectDossierDrawer({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const isHrUser = (user?.department || '').toLowerCase().trim() === 'hr';
-  const isCeoOrExec = isExecutiveRole(user?.department, user?.role_title, user?.designation);
+  const isCeoOrExec = isExecutiveRole(
+    user?.department,
+    user?.role_title,
+    user?.designation,
+    user?.email,
+    user?.full_name
+  );
 
   const [notes, setNotes] = useState<ProjectNoteItem[]>([]);
+  const [hasMoreNotes, setHasMoreNotes] = useState<boolean>(false);
+  const [loadingOlderNotes, setLoadingOlderNotes] = useState<boolean>(false);
   const [drawerTab, setDrawerTab] = useState<'dossier' | 'chat'>('dossier');
   const [loadingNotes, setLoadingNotes] = useState<boolean>(false);
   const [newNoteContent, setNewNoteContent] = useState<string>('');
@@ -278,12 +286,14 @@ export default function ProjectDossierDrawer({
       try {
         const { data, error } = await supabase
           .from('project_notes')
-          .select('*')
+          .select('id, project_id, user_id, author_name, department, note_type, category, content, created_at')
           .eq('project_id', project!.id)
-          .order('created_at', { ascending: false });
+          .order('created_at', { ascending: false })
+          .limit(51);
 
         if (!error && data) {
-          setNotes(data);
+          setHasMoreNotes(data.length > 50);
+          setNotes(data.slice(0, 50));
         } else {
           setNotes([
             {
@@ -1860,6 +1870,39 @@ export default function ProjectDossierDrawer({
                     </p>
                   </div>
                 ))
+              )}
+              {hasMoreNotes && (
+                <div className="pt-1 flex justify-center">
+                  <button
+                    type="button"
+                    disabled={loadingOlderNotes}
+                    onClick={async () => {
+                      if (!project?.id || loadingOlderNotes) return;
+                      setLoadingOlderNotes(true);
+                      try {
+                        const { data } = await supabase
+                          .from('project_notes')
+                          .select('id, project_id, user_id, author_name, department, note_type, category, content, created_at')
+                          .eq('project_id', project.id)
+                          .order('created_at', { ascending: false })
+                          .range(notes.length, notes.length + 50);
+                        if (Array.isArray(data)) {
+                          setHasMoreNotes(data.length > 50);
+                          const pageRows = data.slice(0, 50);
+                          setNotes((prev) => {
+                            const seen = new Set(prev.map((n) => n.id));
+                            return [...prev, ...pageRows.filter((n) => !seen.has(n.id))];
+                          });
+                        }
+                      } finally {
+                        setLoadingOlderNotes(false);
+                      }
+                    }}
+                    className="px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-mono font-bold text-slate-700 dark:text-sky-300 cursor-pointer disabled:opacity-50"
+                  >
+                    {loadingOlderNotes ? 'Loading older...' : 'Load older'}
+                  </button>
+                </div>
               )}
             </div>
           </div>

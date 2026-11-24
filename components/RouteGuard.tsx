@@ -34,8 +34,8 @@ export default function RouteGuard({ children }: { children: React.ReactNode }) 
         return;
       }
 
-      const isExec = isExecutiveRole(user.department, user.role_title, user.designation);
-      const allowed = isExec || isRouteAllowed(pathname, user.department as any);
+      const isExec = isExecutiveRole(user.department, user.role_title, user.designation, user.email, user.full_name);
+      const allowed = isExec || isRouteAllowed(pathname, user.department as any, user);
       if (!allowed) {
         studioToast.error(
           'Access Restricted',
@@ -67,8 +67,10 @@ export default function RouteGuard({ children }: { children: React.ReactNode }) 
     return null;
   }
 
-  const isExec = user ? isExecutiveRole(user.department, user.role_title, user.designation) : false;
-  if (user && !isExec && !isRouteAllowed(pathname, user.department as any)) {
+  const isExec = user
+    ? isExecutiveRole(user.department, user.role_title, user.designation, user.email, user.full_name)
+    : false;
+  if (user && !isExec && !isRouteAllowed(pathname, user.department as any, user)) {
     return null;
   }
 

@@ -1,11 +1,13 @@
 'use client';
 
 import React, { useEffect, useState, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabaseClient';
 import { useAuth, getDepartmentHome } from '@/context/AuthContext';
 import { studioToast } from '@/lib/toast';
+import { isExecutiveRole, canAccessItCommandDashboard } from '@/lib/projectAccess';
 import {
   Table as TableIcon,
   Lock,
@@ -28,6 +30,7 @@ import {
   HardHat,
   Truck,
   Users2,
+  Terminal,
   LayoutDashboard,
   LogOut,
   ExternalLink,
@@ -334,7 +337,14 @@ export default function CEODashboardMaster() {
   // Dynamic Studio Employee Staff Directory Roster
   const [employees, setEmployees] = useState<EmployeeOption[]>([]);
   const [activeTeamPopoverRowId, setActiveTeamPopoverRowId] = useState<string | null>(null);
+  const [teamPopoverAnchorRect, setTeamPopoverAnchorRect] = useState<{
+    top: number;
+    bottom: number;
+    left: number;
+    width: number;
+  } | null>(null);
   const [teamSearchTerm, setTeamSearchTerm] = useState('');
+  const [customTeamMemberDraft, setCustomTeamMemberDraft] = useState('');
   const teamPopoverRef = useRef<HTMLDivElement | null>(null);
 
   const parseTeamMembers = (teamStr?: string): string[] => {
@@ -404,9 +414,9 @@ export default function CEODashboardMaster() {
   const [selectedLeaveForModal, setSelectedLeaveForModal] = useState<LeaveRequestRecord | null>(null);
   const [isLeaveDetailsModalOpen, setIsLeaveDetailsModalOpen] = useState(false);
 
-  // Role Permissions: CEO & HR have full CRUD editing permissions; assigned users can view & browse
+  // Role Permissions: CEO / Executive Leadership (incl. Rohit, Anagh, Jayesh, Super Admin) & HR have full CRUD editing permissions; assigned users can view & browse
   const userDept = (user?.department || '').toLowerCase().trim();
-  const isCEO = userDept === 'ceo';
+  const isCEO = isExecutiveRole(user?.department, user?.role_title, user?.designation, user?.email, user?.full_name);
   const isHR = userDept === 'hr';
   const canManageCRUD = isCEO || isHR;
 
@@ -469,7 +479,14 @@ export default function CEODashboardMaster() {
         return;
       }
       const dept = (user.department || '').toLowerCase().trim();
-      if (dept !== 'ceo' && dept !== 'super_admin') {
+      const canEnterExecutiveMatrix = isExecutiveRole(
+        user.department,
+        user.role_title,
+        user.designation,
+        user.email,
+        user.full_name
+      );
+      if (!canEnterExecutiveMatrix) {
         studioToast.error('Access Restricted', 'CEO Executive Cockpit is restricted exclusively to executive leadership.');
         router.replace(getDepartmentHome(dept));
         return;
@@ -654,9 +671,16 @@ export default function CEODashboardMaster() {
       if (columnMenuRef.current && !columnMenuRef.current.contains(event.target as Node)) {
         setIsColumnFilterOpen(false);
       }
-      if (teamPopoverRef.current && !teamPopoverRef.current.contains(event.target as Node)) {
+      const targetEl = event.target as HTMLElement | null;
+      if (
+        teamPopoverRef.current &&
+        !teamPopoverRef.current.contains(event.target as Node) &&
+        !targetEl?.closest?.('[data-team-popover-trigger="true"]')
+      ) {
         setActiveTeamPopoverRowId(null);
+        setTeamPopoverAnchorRect(null);
         setTeamSearchTerm('');
+        setCustomTeamMemberDraft('');
       }
     }
     document.addEventListener('mousedown', handleClickOutside);
@@ -732,6 +756,19 @@ export default function CEODashboardMaster() {
 
   async function fetchFinanceAlerts() {
     try {
+      const res = await fetch('/api/ceo-notifications?sourceModule=FINANCE&unreadOnly=true&limit=15', {
+        cache: 'no-store',
+      });
+      const json = await res.json();
+      if (res.ok && json?.success && Array.isArray(json.notifications)) {
+        setFinanceAlerts(json.notifications as CeoFinanceNotificationItem[]);
+        return;
+      }
+    } catch {
+      // fallback to supabase client or localStorage stream
+    }
+
+    try {
       const { data, error } = await supabase
         .from('ceo_notifications')
         .select('*')
@@ -764,9 +801,19 @@ export default function CEODashboardMaster() {
   const handleMarkFinanceRead = async (alertId: string) => {
     setFinanceAlerts((prev) => prev.filter((a) => a.id !== alertId));
     try {
-      await supabase.from('ceo_notifications').update({ is_read: true }).eq('id', alertId);
+      await fetch('/api/ceo-notifications', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ notificationId: alertId }),
+        keepalive: true,
+      });
     } catch {
-      // ignore
+      // fallback to browser client if API route unavailable
+      try {
+        await supabase.from('ceo_notifications').update({ is_read: true }).eq('id', alertId);
+      } catch {
+        // ignore
+      }
     }
     try {
       const localRaw = localStorage.getItem('archemist_ceo_finance_notifications_v1');
@@ -1828,68 +1875,99 @@ export default function CEODashboardMaster() {
     });
   };
 
-  // Inline Cell Update
-  const handleInlineUpdate = async (id: string, field: keyof PipelineProject, value: any) => {
+  // Atomic Multi-Field Inline Update (server-verified via /api/pipeline/update + client fallback)
+  const handleInlineUpdateFields = async (id: string, updates: Record<string, any>) => {
     setPipelineData((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, [field]: value } : item))
+      prev.map((item) => (item.id === id ? { ...item, ...updates } : item))
     );
 
-    if (field === 'segregation' && value) {
-      saveCustomSegregationOption(String(value));
+    if (updates.segregation) {
+      saveCustomSegregationOption(String(updates.segregation));
     }
 
-    const { error } = await supabase
-      .from('ceo_pipeline_projects')
-      .update({ [field]: value, updated_at: new Date().toISOString() })
-      .eq('id', id);
+    let savedViaServer = false;
+    try {
+      const apiRes = await fetch('/api/pipeline/update', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id,
+          actorId: user?.id || '',
+          updates,
+        }),
+      });
+      const apiJson = await apiRes.json().catch(() => null);
+      if (apiRes.ok && apiJson?.success) {
+        savedViaServer = true;
+      }
+    } catch {
+      // fall through to direct browser client update
+    }
 
-    if (error) {
-      const msgLower = String(error.message || '').toLowerCase();
-      const code = String((error as any)?.code || '');
-      const isMissingSegregationCol =
-        field === 'segregation' &&
-        (code === 'PGRST204' ||
-          code === '42703' ||
-          msgLower.includes('segregation') ||
-          msgLower.includes('schema cache'));
+    if (!savedViaServer) {
+      const { data: updatedRows, error } = await supabase
+        .from('ceo_pipeline_projects')
+        .update({ ...updates, updated_at: new Date().toISOString() })
+        .eq('id', id)
+        .select('id');
 
-      if (isMissingSegregationCol) {
-        try {
-          const fallbackRes = await fetch('/api/project-details', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              projectId: id,
-              details: { segregation: String(value ?? '') },
-              updatedBy: user?.full_name || user?.email || 'CEO',
-            }),
-          });
-          if (fallbackRes.ok) {
-            studioToast.success('Saved', 'Segregation updated cleanly.');
-            return;
+      if (error || !updatedRows || updatedRows.length === 0) {
+        const msgLower = String(error?.message || '').toLowerCase();
+        const code = String((error as any)?.code || '');
+        const isMissingSegregationCol =
+          'segregation' in updates &&
+          (code === 'PGRST204' ||
+            code === '42703' ||
+            msgLower.includes('segregation') ||
+            msgLower.includes('schema cache'));
+
+        if (isMissingSegregationCol) {
+          try {
+            const fallbackRes = await fetch('/api/project-details', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                projectId: id,
+                details: { segregation: String(updates.segregation ?? '') },
+                updatedBy: user?.full_name || user?.email || 'CEO',
+              }),
+            });
+            if (fallbackRes.ok) {
+              studioToast.success('Saved', 'Segregation updated cleanly.');
+              return;
+            }
+          } catch {
+            // fall through
           }
-        } catch {
-          // fall through to toast error
         }
-      }
 
-      studioToast.error('Update Failed', error.message);
-      fetchPipeline();
-    } else {
-      if (field === 'segregation') {
-        // Also mirror in project_details for cross-view reliability
-        fetch('/api/project-details', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            projectId: id,
-            details: { segregation: String(value ?? '') },
-            updatedBy: user?.full_name || user?.email || 'CEO',
-          }),
-        }).catch(() => {});
+        studioToast.error(
+          'Update Failed',
+          error?.message || 'Permission or database constraint blocked saving this cell.'
+        );
+        fetchPipeline();
+        return;
       }
-      studioToast.success('Saved', 'Cell updated successfully.');
     }
+
+    if ('segregation' in updates) {
+      fetch('/api/project-details', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          projectId: id,
+          details: { segregation: String(updates.segregation ?? '') },
+          updatedBy: user?.full_name || user?.email || 'CEO',
+        }),
+      }).catch(() => {});
+    }
+
+    studioToast.success('Saved', 'Cell updated successfully.');
+  };
+
+  // Inline Cell Update
+  const handleInlineUpdate = async (id: string, field: keyof PipelineProject, value: any) => {
+    await handleInlineUpdateFields(id, { [field]: value });
   };
 
   // Delete Row
@@ -1903,6 +1981,11 @@ export default function CEODashboardMaster() {
       studioToast.error('Delete Failed', error.message);
       fetchPipeline();
     } else {
+      fetch('/api/projects/sync-from-ceo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deleteId: id }),
+      }).catch(() => {});
       studioToast.success('Row Removed', `${name} deleted from matrix.`);
     }
   };
@@ -1959,6 +2042,11 @@ export default function CEODashboardMaster() {
 
       if (data && data.length > 0) {
         const created = data[0] as PipelineProject;
+        fetch('/api/projects/sync-from-ceo', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ project: created }),
+        }).catch(() => {});
         if (resolvedSegregation) {
           await fetch('/api/project-details', {
             method: 'POST',
@@ -2939,7 +3027,7 @@ export default function CEODashboardMaster() {
       case 'team_value': {
         const members = parseTeamMembers(row.team);
         const isPopoverOpen = activeTeamPopoverRowId === row.id;
-        const headcount = row.team_value || members.length;
+        const headcount = members.length > 0 ? members.length : row.team_value || 0;
 
         const filteredEmployees = employees.filter((emp) => {
           const q = teamSearchTerm.toLowerCase().trim();
@@ -2952,32 +3040,45 @@ export default function CEODashboardMaster() {
         });
 
         const handleToggleMember = (empName: string) => {
-          let updated: string[];
-          if (members.includes(empName)) {
-            updated = members.filter((m) => m !== empName);
-          } else {
-            updated = [...members, empName];
-          }
+          const cleanName = empName.trim();
+          if (!cleanName) return;
+          const exists = members.some((m) => m.toLowerCase() === cleanName.toLowerCase());
+          const updated = exists
+            ? members.filter((m) => m.toLowerCase() !== cleanName.toLowerCase())
+            : [...members, cleanName];
           const formatted = updated.join(', ');
-          handleInlineUpdate(row.id, 'team', formatted);
-          handleInlineUpdate(row.id, 'team_value', updated.length);
+          handleInlineUpdateFields(row.id, { team: formatted, team_value: updated.length });
         };
 
-        const isNearBottom = rIdx >= sortedPipeline.length - 2 && sortedPipeline.length > 2;
+        const openAbove =
+          teamPopoverAnchorRect && typeof window !== 'undefined'
+            ? window.innerHeight - teamPopoverAnchorRect.bottom < 340 &&
+              teamPopoverAnchorRect.top > 340
+            : rIdx >= sortedPipeline.length - 2 && sortedPipeline.length > 2;
 
         return (
-          <div className={`relative ${isPopoverOpen ? 'z-50' : ''}`}>
+          <div className="relative">
             <div
+              data-team-popover-trigger="true"
               onClick={(e) => {
                 e.stopPropagation();
-                if (canManageCRUD) {
-                  if (isPopoverOpen) {
-                    setActiveTeamPopoverRowId(null);
-                    setTeamSearchTerm('');
-                  } else {
-                    setActiveTeamPopoverRowId(row.id);
-                    setTeamSearchTerm('');
-                  }
+                if (!canManageCRUD) return;
+                if (isPopoverOpen) {
+                  setActiveTeamPopoverRowId(null);
+                  setTeamPopoverAnchorRect(null);
+                  setTeamSearchTerm('');
+                  setCustomTeamMemberDraft('');
+                } else {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  setTeamPopoverAnchorRect({
+                    top: rect.top,
+                    bottom: rect.bottom,
+                    left: rect.left,
+                    width: rect.width,
+                  });
+                  setActiveTeamPopoverRowId(row.id);
+                  setTeamSearchTerm('');
+                  setCustomTeamMemberDraft('');
                 }
               }}
               className={`flex items-center gap-1.5 p-1 rounded-lg transition-all ${
@@ -3025,145 +3126,194 @@ export default function CEODashboardMaster() {
               </div>
             </div>
 
-            {/* Team Assignment Popover */}
-            {isPopoverOpen && canManageCRUD && (
-              <div
-                ref={teamPopoverRef}
-                onClick={(e) => e.stopPropagation()}
-                className={`absolute left-0 ${
-                  isNearBottom ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
-                } w-72 bg-white border border-[#A78D78]/30 rounded-2xl shadow-2xl z-[100] p-3 text-xs text-zinc-900 select-none animate-in fade-in zoom-in-95 duration-100`}
-                style={{ minWidth: '280px' }}
-              >
-                {/* Header */}
-                <div className="flex items-center justify-between pb-2 border-b border-[#A78D78]/15">
-                  <div>
-                    <span className="text-[10px] uppercase font-mono font-bold tracking-wider text-[#355E58] block">
-                      Assign Team Members
-                    </span>
-                    <span className="text-[10px] font-mono text-zinc-500">
-                      {members.length} allocated &bull; Dynamic HR Staff
-                    </span>
+            {/* Viewport-anchored Portal Team Assignment Popover (never clipped by table scrollbars or sticky headers) */}
+            {isPopoverOpen &&
+              canManageCRUD &&
+              typeof document !== 'undefined' &&
+              teamPopoverAnchorRect &&
+              createPortal(
+                <div
+                  ref={teamPopoverRef}
+                  onClick={(e) => e.stopPropagation()}
+                  style={{
+                    position: 'fixed',
+                    left: Math.max(
+                      12,
+                      Math.min(
+                        teamPopoverAnchorRect.left,
+                        window.innerWidth - 304
+                      )
+                    ),
+                    ...(openAbove
+                      ? { bottom: Math.max(12, window.innerHeight - teamPopoverAnchorRect.top + 6) }
+                      : { top: Math.min(window.innerHeight - 360, teamPopoverAnchorRect.bottom + 6) }),
+                    width: '288px',
+                  }}
+                  className="bg-white border border-[#A78D78]/40 rounded-2xl shadow-2xl z-[9999] p-3 text-xs text-zinc-900 select-none animate-in fade-in zoom-in-95 duration-100"
+                >
+                  {/* Header */}
+                  <div className="flex items-center justify-between pb-2 border-b border-[#A78D78]/15">
+                    <div>
+                      <span className="text-[10px] uppercase font-mono font-bold tracking-wider text-[#355E58] block">
+                        Assign Team Members
+                      </span>
+                      <span className="text-[10px] font-mono text-zinc-500">
+                        {members.length} allocated &bull; Dynamic HR Staff
+                      </span>
+                    </div>
+                    {members.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleInlineUpdateFields(row.id, { team: '', team_value: 0 });
+                        }}
+                        className="text-[10px] font-bold text-red-600 hover:underline cursor-pointer"
+                      >
+                        Clear All
+                      </button>
+                    )}
                   </div>
+
+                  {/* Currently Assigned Badges with Quick Remove */}
                   {members.length > 0 && (
+                    <div className="flex flex-wrap gap-1 my-2 max-h-20 overflow-y-auto p-1 bg-[#FAF8F5]/60 rounded-xl border border-[#A78D78]/15">
+                      {members.map((mem) => (
+                        <span
+                          key={mem}
+                          className="inline-flex items-center gap-1 bg-white border border-[#A78D78]/30 text-[#053229] text-[10px] font-bold px-2 py-0.5 rounded-full shadow-2xs"
+                        >
+                          <span className="truncate max-w-[100px]">{mem}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleMember(mem)}
+                            className="text-zinc-400 hover:text-red-600 transition-colors cursor-pointer"
+                            title={`Remove ${mem}`}
+                          >
+                            <X className="w-2.5 h-2.5" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Search Input */}
+                  <div className="relative my-2">
+                    <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      placeholder="Search studio employee..."
+                      value={teamSearchTerm}
+                      onChange={(e) => setTeamSearchTerm(e.target.value)}
+                      className="w-full pl-8 pr-2.5 py-1.5 bg-zinc-50 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:ring-1 focus:ring-[#053229]"
+                      autoFocus
+                    />
+                  </div>
+
+                  {/* Employee List */}
+                  <div className="max-h-48 overflow-y-auto space-y-1 border border-zinc-100 rounded-xl p-1.5 bg-zinc-50/50">
+                    {employees.length === 0 ? (
+                      <div className="p-3 text-center text-xs text-zinc-400 font-mono">
+                        Loading studio employees...
+                      </div>
+                    ) : filteredEmployees.length === 0 ? (
+                      <div className="p-3 text-center text-xs text-zinc-400 font-mono">
+                        No matching employees found
+                      </div>
+                    ) : (
+                      filteredEmployees.map((emp) => {
+                        const cleanEmpName = emp.full_name.trim();
+                        const isSelected = members.some(
+                          (m) => m.toLowerCase() === cleanEmpName.toLowerCase()
+                        );
+                        return (
+                          <div
+                            key={emp.id}
+                            onClick={() => handleToggleMember(cleanEmpName)}
+                            className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg cursor-pointer transition-all ${
+                              isSelected
+                                ? 'bg-[#053229] text-[#E1D4C2]'
+                                : 'hover:bg-white text-zinc-800'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 truncate">
+                              <div
+                                className={`w-3.5 h-3.5 rounded flex items-center justify-center border transition-colors shrink-0 ${
+                                  isSelected
+                                    ? 'bg-[#E1D4C2] border-[#E1D4C2] text-[#053229]'
+                                    : 'border-zinc-300 bg-white'
+                                }`}
+                              >
+                                {isSelected && <Check className="w-2.5 h-2.5" />}
+                              </div>
+                              <div className="truncate">
+                                <span className="font-bold text-xs truncate block">
+                                  {cleanEmpName}
+                                </span>
+                                <span
+                                  className={`text-[9px] font-mono block uppercase ${
+                                    isSelected ? 'text-[#72B0AB]' : 'text-zinc-400'
+                                  }`}
+                                >
+                                  {emp.department} {emp.designation ? `• ${emp.designation}` : ''}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  {/* Quick Custom Name Input */}
+                  <div className="flex items-center gap-1.5 mt-2">
+                    <input
+                      type="text"
+                      value={customTeamMemberDraft}
+                      onChange={(e) => setCustomTeamMemberDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && customTeamMemberDraft.trim()) {
+                          e.preventDefault();
+                          handleToggleMember(customTeamMemberDraft);
+                          setCustomTeamMemberDraft('');
+                        }
+                      }}
+                      placeholder="+ Add custom member name..."
+                      className="flex-1 min-w-0 px-2.5 py-1 bg-zinc-50 border border-zinc-200 rounded-lg text-[11px] focus:outline-none focus:ring-1 focus:ring-[#053229]"
+                    />
                     <button
                       type="button"
                       onClick={() => {
-                        handleInlineUpdate(row.id, 'team', '');
-                        handleInlineUpdate(row.id, 'team_value', 0);
+                        if (!customTeamMemberDraft.trim()) return;
+                        handleToggleMember(customTeamMemberDraft);
+                        setCustomTeamMemberDraft('');
                       }}
-                      className="text-[10px] font-bold text-red-600 hover:underline cursor-pointer"
+                      className="px-2.5 py-1 bg-[#355E58] text-white rounded-lg text-[11px] font-bold hover:bg-[#053229] cursor-pointer shrink-0"
                     >
-                      Clear All
+                      Add
                     </button>
-                  )}
-                </div>
-
-                {/* Currently Assigned Badges with Quick Remove */}
-                {members.length > 0 && (
-                  <div className="flex flex-wrap gap-1 my-2 max-h-20 overflow-y-auto p-1 bg-[#FAF8F5]/60 rounded-xl border border-[#A78D78]/15">
-                    {members.map((mem) => (
-                      <span
-                        key={mem}
-                        className="inline-flex items-center gap-1 bg-white border border-[#A78D78]/30 text-[#053229] text-[10px] font-bold px-2 py-0.5 rounded-full shadow-2xs"
-                      >
-                        <span className="truncate max-w-[100px]">{mem}</span>
-                        <button
-                          type="button"
-                          onClick={() => handleToggleMember(mem)}
-                          className="text-zinc-400 hover:text-red-600 transition-colors cursor-pointer"
-                          title={`Remove ${mem}`}
-                        >
-                          <X className="w-2.5 h-2.5" />
-                        </button>
-                      </span>
-                    ))}
                   </div>
-                )}
 
-                {/* Search Input */}
-                <div className="relative my-2">
-                  <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    placeholder="Search studio employee..."
-                    value={teamSearchTerm}
-                    onChange={(e) => setTeamSearchTerm(e.target.value)}
-                    className="w-full pl-8 pr-2.5 py-1.5 bg-zinc-50 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:ring-1 focus:ring-[#053229]"
-                    autoFocus
-                  />
-                </div>
-
-                {/* Employee List */}
-                <div className="max-h-48 overflow-y-auto space-y-1 border border-zinc-100 rounded-xl p-1.5 bg-zinc-50/50">
-                  {employees.length === 0 ? (
-                    <div className="p-3 text-center text-xs text-zinc-400 font-mono">
-                      Loading studio employees...
-                    </div>
-                  ) : filteredEmployees.length === 0 ? (
-                    <div className="p-3 text-center text-xs text-zinc-400 font-mono">
-                      No matching employees found
-                    </div>
-                  ) : (
-                    filteredEmployees.map((emp) => {
-                      const isSelected = members.includes(emp.full_name);
-                      return (
-                        <div
-                          key={emp.id}
-                          onClick={() => handleToggleMember(emp.full_name)}
-                          className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg cursor-pointer transition-all ${
-                            isSelected
-                              ? 'bg-[#053229] text-[#E1D4C2]'
-                              : 'hover:bg-white text-zinc-800'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2 truncate">
-                            <div
-                              className={`w-3.5 h-3.5 rounded flex items-center justify-center border transition-colors ${
-                                isSelected
-                                  ? 'bg-[#E1D4C2] border-[#E1D4C2] text-[#053229]'
-                                  : 'border-zinc-300 bg-white'
-                              }`}
-                            >
-                              {isSelected && <Check className="w-2.5 h-2.5" />}
-                            </div>
-                            <div className="truncate">
-                              <span className="font-bold text-xs truncate block">
-                                {emp.full_name}
-                              </span>
-                              <span
-                                className={`text-[9px] font-mono block uppercase ${
-                                  isSelected ? 'text-[#72B0AB]' : 'text-zinc-400'
-                                }`}
-                              >
-                                {emp.department} {emp.designation ? `• ${emp.designation}` : ''}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-
-                {/* Popover Footer */}
-                <div className="pt-2 border-t border-[#A78D78]/15 mt-2 flex items-center justify-between gap-2">
-                  <span className="text-[10px] font-mono text-zinc-400 truncate">
-                    Staff directory synced
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveTeamPopoverRowId(null);
-                      setTeamSearchTerm('');
-                    }}
-                    className="px-3 py-1 bg-[#053229] text-[#E1D4C2] rounded-lg font-bold text-xs hover:bg-[#355E58] transition-colors cursor-pointer"
-                  >
-                    Done
-                  </button>
-                </div>
-              </div>
-            )}
+                  {/* Popover Footer */}
+                  <div className="pt-2 border-t border-[#A78D78]/15 mt-2 flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-mono text-zinc-400 truncate">
+                      Staff directory synced
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTeamPopoverRowId(null);
+                        setTeamPopoverAnchorRect(null);
+                        setTeamSearchTerm('');
+                        setCustomTeamMemberDraft('');
+                      }}
+                      className="px-3 py-1 bg-[#053229] text-[#E1D4C2] rounded-lg font-bold text-xs hover:bg-[#355E58] transition-colors cursor-pointer"
+                    >
+                      Done
+                    </button>
+                  </div>
+                </div>,
+                document.body
+              )}
           </div>
         );
       }
@@ -3239,7 +3389,14 @@ export default function CEODashboardMaster() {
 
   // Render Guard: Block unauthorized departments from viewing the Executive Dashboard
   const activeDept = (user?.department || '').toLowerCase().trim();
-  if (user && activeDept !== 'ceo' && activeDept !== 'super_admin') {
+  const canRenderExecutiveCockpit = isExecutiveRole(
+    user?.department,
+    user?.role_title,
+    user?.designation,
+    user?.email,
+    user?.full_name
+  );
+  if (user && !canRenderExecutiveCockpit) {
     return (
       <div className="min-h-screen bg-[#FAF8F5] flex flex-col items-center justify-center p-6 text-center">
         <div className="w-16 h-16 rounded-3xl bg-[#053229] text-[#72B0AB] flex items-center justify-center font-bold text-2xl shadow-xl mb-4">
@@ -3309,6 +3466,16 @@ export default function CEODashboardMaster() {
                     <LayoutDashboard className="w-4 h-4 text-[#72B0AB]" />
                     <span>Executive Cockpit</span>
                   </Link>
+                  {canAccessItCommandDashboard(user) && (
+                    <Link
+                      href="/it"
+                      onClick={() => setIsStudioMenuOpen(false)}
+                      className="w-full px-3 py-2 rounded-xl text-xs font-semibold hover:bg-[#355E58]/60 text-[#E1D4C2] flex items-center gap-2.5 transition-all"
+                    >
+                      <Terminal className="w-4 h-4 text-cyan-300" />
+                      <span>IT Command Matrix</span>
+                    </Link>
+                  )}
 
                   <Link
                     href="/architecture"
@@ -4192,6 +4359,7 @@ export default function CEODashboardMaster() {
                         <tr
                           id={`matrix-row-${row.id}`}
                           key={row.id}
+                          data-highlighted={isHighlighted ? 'true' : undefined}
                           style={
                             isHighlighted
                               ? { backgroundColor: rowTheme.rowBgHex }
@@ -4239,7 +4407,8 @@ export default function CEODashboardMaster() {
                             const isPopoverCell = colDef.id === 'team_value' && isPopoverRow;
                             const isIdentityCol =
                               colDef.id === 'company_name' || colDef.id === 'project_name';
-                            const isCellLocked = !rowReady && !isIdentityCol;
+                            const isCellLocked =
+                              !rowReady && !isIdentityCol && colDef.id !== 'team_value';
 
                             // Opaque backgrounds so horizontally scrolled columns don't show underneath
                             const cellBg = isHighlighted
