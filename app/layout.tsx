@@ -20,7 +20,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'Aalekh-OS',
+  title: 'Archemist Studio OS 2.0',
   description: 'Enterprise Operations System for Architecture, Site, Procurement, HR & Commercials',
 };
 
@@ -31,7 +31,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" data-theme="frosted-light" suppressHydrationWarning>
-      <body className={`${geistSans.variable} ${geistMono.variable} antialiased min-h-screen bg-[#eef2f6] dark:bg-[#040711] text-brand-600 dark:text-slate-100 transition-colors duration-350 ease-[cubic-bezier(0.22,1,0.36,1)]`}>
+      <body className={`${geistSans.variable} ${geistMono.variable} antialiased min-h-screen bg-[#eef2f6] dark:bg-[#040711] text-[#053229] dark:text-slate-100 transition-colors duration-350 ease-[cubic-bezier(0.22,1,0.36,1)]`}>
         <AuthProvider>
           <ThemeProvider>
             <RouteGuard>
