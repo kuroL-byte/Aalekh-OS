@@ -3392,15 +3392,15 @@ export default function CEODashboardMaster() {
               className="p-2.5 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-xl shadow-md transition-all flex items-center gap-2 cursor-pointer border border-[#A78D78]/30 group"
               title="Click to open Studio Operations Menu"
             >
-              <div className="w-6 h-6 rounded-lg bg-[#72B0AB] flex items-center justify-center text-[#053229] font-black text-xs shadow-xs">
-                A
+              <div className="w-6 h-6 rounded-lg bg-[#72B0AB] flex items-center justify-center text-[#053229] font-black text-[10px] shadow-xs">
+                IT
               </div>
               <div className="text-left hidden sm:block">
                 <span className="font-extrabold text-xs tracking-wider uppercase block text-[#E1D4C2] leading-none">
-                  Archemist
+                  Internal Tool
                 </span>
                 <span className="text-[8px] font-mono tracking-widest uppercase text-[#BCDDDC]">
-                  Studio OS
+                  Workspace
                 </span>
               </div>
               <ChevronDown className={`w-3.5 h-3.5 text-[#72B0AB] transition-transform duration-200 ${isStudioMenuOpen ? 'rotate-180' : ''}`} />
@@ -3517,7 +3517,7 @@ export default function CEODashboardMaster() {
               <span className="text-[10px] font-mono font-bold uppercase tracking-wider bg-[#053229] text-[#E1D4C2] px-2 py-0.5 rounded">
                 CEO Central
               </span>
-              <span className="text-xs text-[#355E58] font-mono">Archemist Studio OS</span>
+              <span className="text-xs text-[#355E58] font-mono">Internal Tool</span>
             </div>
             <h1 className="text-lg md:text-xl font-black tracking-tight text-[#053229] mt-0.5">
               Master Project Pipeline & Calculation Canvas
@@ -4559,7 +4559,7 @@ export default function CEODashboardMaster() {
                 </div>
                 <div>
                   <span className="text-[10px] font-mono font-bold uppercase text-[#355E58]">
-                    Project Registrar • Archemist Studio OS
+                    Project Registrar • Internal Tool
                   </span>
                   <h3 className="font-bold text-[#053229] text-base">
                     Add New Project to Master Matrix

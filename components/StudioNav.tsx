@@ -311,15 +311,15 @@ export default function StudioNav() {
           {/* Logo & Identity */}
           <div className="flex items-center gap-6">
             <Link href={defaultLanding} className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-xl bg-[#72B0AB] flex items-center justify-center text-[#053229] font-black text-sm shadow-sm">
-                A
+              <div className="w-8 h-8 rounded-xl bg-[#72B0AB] flex items-center justify-center text-[#053229] font-black text-xs shadow-sm">
+                IT
               </div>
               <div className="flex flex-col">
                 <span className="font-extrabold text-sm tracking-wider uppercase text-[#E1D4C2]">
-                  Archemist
+                  Internal Tool
                 </span>
                 <span className="text-[9px] font-mono tracking-widest uppercase text-[#BCDDDC]">
-                  Studio OS
+                  Workspace
                 </span>
               </div>
             </Link>

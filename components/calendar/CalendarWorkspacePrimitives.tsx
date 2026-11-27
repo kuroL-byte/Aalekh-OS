@@ -89,7 +89,7 @@ export function syncCalendarIcs(events: CalendarIcsEventInput[], filePrefix = 'a
     const lines = [
       'BEGIN:VCALENDAR',
       'VERSION:2.0',
-      'PRODID:-//Archemist Studio OS v2//Calendar Workspace//EN',
+      'PRODID:-//Internal Tool//Calendar Workspace//EN',
       'CALSCALE:GREGORIAN',
       'METHOD:PUBLISH',
     ];
@@ -191,7 +191,7 @@ export function buildGoogleCalendarUrl({
     action: 'TEMPLATE',
     text: title,
     dates: datesParam,
-    details: description || 'Scheduled in Archemist Studio OS v2',
+    details: description || 'Scheduled in Internal Tool',
     ctz: 'Asia/Kolkata',
   });
 

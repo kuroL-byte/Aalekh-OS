@@ -113,7 +113,7 @@ export default function CeoNotificationDrawer({
               title: `${prio === 'Critical' || prio === 'Urgent' ? `🚨 ${prio}: ` : '🔔 '}${incoming.title || 'CEO Project Update'}`,
               body:
                 incoming.message ||
-                'New site, snag, or project update posted. Click to open Archemist Studio OS.',
+                'New site, snag, or project update posted. Click to open Internal Tool.',
               url: incoming.project_id ? `/projects/${incoming.project_id}` : '/dashboard',
               tag: `ceo-update-${incoming.id || Date.now()}`,
               requireInteraction: prio === 'Critical' || prio === 'Urgent',

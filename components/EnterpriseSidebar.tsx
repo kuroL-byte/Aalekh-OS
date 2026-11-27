@@ -125,16 +125,16 @@ export default function EnterpriseSidebar({
       {/* Brand Header */}
       <div className="h-16 flex items-center justify-between px-4 border-b border-slate-300/60 dark:border-slate-400/15 shrink-0">
         <Link href={brandDestination} className="flex items-center gap-2.5 overflow-hidden group">
-          <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#053229] via-[#0ea5e9] to-[#10b981] dark:from-[#2563eb] dark:via-[#38bdf8] dark:to-[#10b981] flex items-center justify-center text-white font-black text-sm shrink-0 skeuo-btn shadow-[0_0_16px_rgba(56,189,248,0.28)] transition-transform group-hover:scale-105">
-            A
+          <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#053229] via-[#0ea5e9] to-[#10b981] dark:from-[#2563eb] dark:via-[#38bdf8] dark:to-[#10b981] flex items-center justify-center text-white font-black text-xs shrink-0 skeuo-btn shadow-[0_0_16px_rgba(56,189,248,0.28)] transition-transform group-hover:scale-105">
+            IT
           </div>
           {!isCollapsed && (
             <div className="flex flex-col truncate animate-in fade-in duration-200">
               <span className="font-extrabold text-sm tracking-wider uppercase text-[#053229] dark:text-white leading-tight">
-                Archemist
+                Internal Tool
               </span>
               <span className="text-[9px] font-mono tracking-widest uppercase text-slate-500 dark:text-[#38bdf8]/85 leading-tight">
-                Studio OS 2.0
+                Operations 2.0
               </span>
             </div>
           )}

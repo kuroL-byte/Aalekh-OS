@@ -1005,11 +1005,11 @@ export default function ItCommandMatrixPage() {
               type="button"
               onClick={() => setIsStudioMenuOpen(!isStudioMenuOpen)}
               className="p-2.5 rounded-2xl bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] border border-[#A78D78]/30 shadow-md transition-all flex items-center gap-2 cursor-pointer"
-              title="Open Archemist Studio OS Navigation"
+              title="Open Internal Tool Navigation"
             >
               <Menu className="w-5 h-5" />
               <span className="hidden md:inline font-bold text-xs tracking-wide">
-                Archemist Studio OS
+                Internal Tool
               </span>
               <ChevronDown
                 className={`w-3.5 h-3.5 text-[#72B0AB] transition-transform duration-200 ${
@@ -1158,7 +1158,7 @@ export default function ItCommandMatrixPage() {
                 IT Command
               </span>
               <span className="text-xs text-[var(--studio-text-muted)] font-mono">
-                Archemist Studio OS
+                Internal Tool
               </span>
             </div>
             <h1 className="text-base sm:text-xl font-black tracking-tight text-[var(--studio-text)] mt-0.5">
@@ -2249,7 +2249,7 @@ export default function ItCommandMatrixPage() {
                     required
                     value={newForm.project_name}
                     onChange={(e) => setNewForm({ ...newForm, project_name: e.target.value })}
-                    placeholder="e.g. Archemist Studio OS v3"
+                    placeholder="e.g. Internal Tool v3"
                     className="w-full mt-1 px-3 py-2 rounded-xl border border-zinc-300 text-xs focus:outline-none focus:ring-2 focus:ring-[#72B0AB]"
                   />
                 </div>

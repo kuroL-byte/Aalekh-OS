@@ -613,7 +613,7 @@ export default function LeaveDetailsModal({
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#BCDDDC]">
-                  Employee Leave Dossier &bull; Archemist Studio OS
+                  Employee Leave Dossier &bull; Internal Tool
                 </span>
                 {isCEO ? (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#72B0AB]/20 text-[#72B0AB] border border-[#72B0AB]/40">

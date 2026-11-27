@@ -509,7 +509,7 @@ function ProjectsPortfolioHubContent() {
                 Portfolio Hub
               </h1>
               <p className="text-xs font-mono text-slate-500 dark:text-slate-400 mt-0.5">
-                Archemist Studio OS 2.0 • Unified Commission Directory & BOQ Register
+                Internal Tool • Unified Commission Directory & BOQ Register
               </p>
             </div>
           </div>

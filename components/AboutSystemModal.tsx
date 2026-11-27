@@ -30,7 +30,7 @@ export default function AboutSystemModal() {
   if (!isAboutModalOpen) return null;
 
   const systemSpecs = {
-    osName: 'Archemist Studio OS',
+    osName: 'Internal Tool',
     version: 'v2.4.0',
     edition: 'Enterprise Architecture & Construction Edition',
     framework: 'Next.js 16.3.6 (Turbopack Engine)',
@@ -44,7 +44,7 @@ export default function AboutSystemModal() {
 
   const handleCopyDiagnostics = () => {
     const text = `
-=== ARCHEMIST STUDIO OS DIAGNOSTIC INFO ===
+=== INTERNAL TOOL DIAGNOSTIC INFO ===
 System: ${systemSpecs.osName} ${systemSpecs.version}
 Edition: ${systemSpecs.edition}
 Framework: ${systemSpecs.framework}
@@ -81,7 +81,7 @@ Timestamp: ${new Date().toISOString()}
                 </span>
               </div>
               <p className="text-xs text-[#BCDDDC] font-mono mt-0.5">
-                Archemist Studio OS &bull; Enterprise Operations Architecture
+                Internal Tool &bull; Enterprise Operations Architecture
               </p>
             </div>
           </div>
@@ -101,11 +101,11 @@ Timestamp: ${new Date().toISOString()}
           <div className="p-4 rounded-2xl bg-gradient-to-br from-[#053229] to-[#074337] text-[#E1D4C2] border border-[#72B0AB]/30 space-y-2">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-[#72B0AB] flex items-center justify-center text-[#053229] font-black text-sm shadow-xs">
-                  A
+                <div className="w-8 h-8 rounded-xl bg-[#72B0AB] flex items-center justify-center text-[#053229] font-black text-xs shadow-xs">
+                  IT
                 </div>
                 <div>
-                  <h4 className="font-black text-sm tracking-wide text-white">Archemist Studio OS</h4>
+                  <h4 className="font-black text-sm tracking-wide text-white">Internal Tool</h4>
                   <span className="text-[10px] text-[#BCDDDC] font-mono">
                     Integrated Design, Fieldwork &amp; Governance Suite
                   </span>
@@ -225,7 +225,7 @@ Timestamp: ${new Date().toISOString()}
 
           {/* Legal / Copyright Footer */}
           <div className="text-center pt-2 border-t border-[#A78D78]/20 dark:border-white/10 text-[10px] font-mono text-[#A78D78]">
-            &copy; 2026 Archemist Studio. All rights reserved. &bull; Build 2026.10.27
+            &copy; 2026 Internal Tool. All rights reserved. &bull; Build 2026.10.27
           </div>
 
         </div>

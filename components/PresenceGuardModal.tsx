@@ -129,7 +129,7 @@ export default function PresenceGuardModal() {
       }).catch((e) => console.warn('Attendance auto-timeout record notice:', e));
 
       void sendWebNotification({
-        title: 'Archemist OS: Shift Concluded (Logged Out)',
+        title: 'Internal Tool: Shift Concluded (Logged Out)',
         body: 'Overtime check timed out after 5 minutes. Clock-out was stamped at 06:30 PM IST.',
         url: '/login',
         tag: 'archemist-overtime-logged-out',
@@ -229,8 +229,8 @@ export default function PresenceGuardModal() {
     const notifyOvertimeWebAlert = (slotKey: string, remainingSeconds: number) => {
       const mins = Math.max(1, Math.ceil(remainingSeconds / 60));
       void sendWebNotification({
-        title: `⏰ Archemist OS: Confirm Overtime (${mins} min window)`,
-        body: 'Standard shift ended at 06:30 PM IST. Click to open Archemist Studio OS & confirm overtime before auto-logout.',
+        title: `⏰ Internal Tool: Confirm Overtime (${mins} min window)`,
+        body: 'Standard shift ended at 06:30 PM IST. Click to open Internal Tool & confirm overtime before auto-logout.',
         url: '/dashboard',
         tag: 'archemist-overtime-guard',
         requireInteraction: true,
@@ -296,7 +296,7 @@ export default function PresenceGuardModal() {
           if (remaining === 60) {
             void sendWebNotification({
               title: '⚠️ 1 Minute Left — Confirm Overtime Now',
-              body: 'Open Archemist Studio OS and click "Yes, Working Overtime" before auto clock-out.',
+              body: 'Open Internal Tool and click "Yes, Working Overtime" before auto clock-out.',
               url: '/dashboard',
               tag: 'archemist-overtime-urgent',
               requireInteraction: true,
@@ -313,7 +313,7 @@ export default function PresenceGuardModal() {
             if (next === 60) {
               void sendWebNotification({
                 title: '⚠️ 1 Minute Left — Confirm Overtime Now',
-                body: 'Open Archemist Studio OS and click "Yes, Working Overtime" before auto clock-out.',
+                body: 'Open Internal Tool and click "Yes, Working Overtime" before auto clock-out.',
                 url: '/dashboard',
                 tag: 'archemist-overtime-urgent',
                 requireInteraction: true,

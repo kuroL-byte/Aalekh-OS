@@ -70,7 +70,7 @@ export async function requestWebNotificationPermission(): Promise<WebNotificatio
         // ignore storage restrictions
       }
       await sendWebNotification({
-        title: 'Archemist OS Desktop Alerts Enabled',
+        title: 'Internal Tool Desktop Alerts Enabled',
         body: 'Chrome/Edge popups are now active for 5-min Overtime check-ins, @mentions, tasks & CEO updates.',
         url: '/dashboard',
         tag: 'archemist-welcome-alert',

@@ -375,7 +375,7 @@ export default function CommandPalette({
               Select
             </span>
           </div>
-          <span>Archemist OS 2.0 Command System</span>
+          <span>Internal Tool Command System</span>
         </div>
       </div>
     </div>

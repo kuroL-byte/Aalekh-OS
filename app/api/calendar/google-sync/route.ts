@@ -98,7 +98,7 @@ function buildGoogleCalendarEventBody(ev: SyncEventPayload) {
     const endM = endParsed ? endParsed.minutes : startParsed.minutes;
     return {
       summary: ev.title,
-      description: ev.description || 'Synced from Archemist Studio OS v2',
+      description: ev.description || 'Synced from Internal Tool',
       start: {
         dateTime: formatGoogleDateTime(ev.date, startParsed.hours, startParsed.minutes),
         timeZone: 'Asia/Kolkata',
@@ -113,7 +113,7 @@ function buildGoogleCalendarEventBody(ev: SyncEventPayload) {
 
   return {
     summary: ev.title,
-    description: ev.description || 'Synced from Archemist Studio OS v2',
+    description: ev.description || 'Synced from Internal Tool',
     start: { date: ev.date },
     end: { date: shiftYmd(ev.date, 1) },
     ...inviteAndReminderFields,

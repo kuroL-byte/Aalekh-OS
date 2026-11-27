@@ -611,7 +611,7 @@ export default function ProjectDetailsModal({
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#BCDDDC]">
-                  {formData.company_name || 'Commission Details'} &bull; Archemist Studio OS
+                  {formData.company_name || 'Commission Details'} &bull; Internal Tool
                 </span>
                 {canEdit ? (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#10b981]/20 text-emerald-300 border border-[#10b981]/40">
@@ -664,7 +664,7 @@ export default function ProjectDetailsModal({
               type="button"
               onClick={handleOpenInFinance}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white/10 hover:bg-white/20 text-[#E1D4C2] border border-white/20 font-bold text-xs rounded-xl transition-all skeuo-btn cursor-pointer"
-              title="Open this project inside Archemist Finance OS"
+              title="Open this project inside Internal Tool Finance"
             >
               <IndianRupee className="w-3.5 h-3.5 text-[#10b981]" />
               <span>Open in Finance OS</span>

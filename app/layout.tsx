@@ -20,7 +20,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'Archemist Studio OS 2.0',
+  title: 'Internal Tool',
   description: 'Enterprise Operations System for Architecture, Site, Procurement, HR & Commercials',
 };
 

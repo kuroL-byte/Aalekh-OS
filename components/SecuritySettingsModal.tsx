@@ -69,7 +69,7 @@ export default function SecuritySettingsModal({ isOpen, onClose }: SecuritySetti
 
       studioToast.success(
         'Password Updated Successfully',
-        'Your Archemist Studio OS credentials have been updated securely.'
+        'Your Internal Tool credentials have been updated securely.'
       );
       setCurrentPassword('');
       setNewPassword('');

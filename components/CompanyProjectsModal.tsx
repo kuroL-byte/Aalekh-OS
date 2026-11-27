@@ -185,7 +185,7 @@ export default function CompanyProjectsModal({
             </div>
             <div className="min-w-0">
               <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#BCDDDC]">
-                Corporate Portfolio Overview &bull; Archemist Studio OS
+                Corporate Portfolio Overview &bull; Internal Tool
               </span>
               <h2 className="text-base sm:text-lg font-bold text-white truncate max-w-md">
                 {companyName || 'Corporate Client Portfolio'}

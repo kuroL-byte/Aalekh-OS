@@ -59,7 +59,7 @@ export default function NotFound() {
             Architectural Drawing Not Found
           </h1>
           <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300/80 max-w-md mx-auto leading-relaxed">
-            The workspace route or commission coordinate you requested has been moved, archived, or does not exist in Archemist Studio OS v2.
+            The workspace route or commission coordinate you requested has been moved, archived, or does not exist in Internal Tool.
           </p>
         </div>
 

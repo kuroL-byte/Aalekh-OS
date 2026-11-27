@@ -278,15 +278,15 @@ export default function LoginPage() {
                 : 'bg-slate-900 text-slate-500 border border-white/10'
             }`}
           >
-            A
+            IT
           </div>
           <div className="space-y-1">
             <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-900/60 border border-[#38bdf8]/25 text-[10px] font-mono uppercase tracking-widest text-[#38bdf8]">
               <Sparkles className="w-3 h-3 text-[#38bdf8]" />
-              <span>Archemist Studio OS v2</span>
+              <span>Internal Tool</span>
             </div>
             <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white">
-              Welcome Back to Archemist Studio OS
+              Welcome Back to Internal Tool
             </h1>
             <p className="text-xs text-slate-400">
               Sign in to access your role-secured architectural workspace
@@ -428,7 +428,7 @@ export default function LoginPage() {
 
         {/* Interactive Lamp State Control Footer */}
         <div className="flex items-center justify-between text-[11px] font-mono px-1">
-          <span className="text-slate-500">Archemist Studio OS &bull; Role-Secured</span>
+          <span className="text-slate-500">Internal Tool &bull; Role-Secured</span>
           <button
             type="button"
             onClick={handleToggleLamp}

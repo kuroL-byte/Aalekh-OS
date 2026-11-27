@@ -534,10 +534,10 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
                 } was approved by the CEO.`
               );
               void sendWebNotification({
-                title: 'Leave Approved by CEO — Archemist OS',
+                title: 'Leave Approved by CEO — Internal Tool',
                 body: `Your ${leaveType} (${daysCount} ${
                   daysCount === 1 ? 'day' : 'days'
-                }) was approved. Click to view in Studio OS.`,
+                }) was approved. Click to view in Internal Tool.`,
                 url: '/dashboard',
                 tag: `leave-approved-${recordId}`,
                 dedupeKey: `leave_app_${recordId}`,
@@ -550,7 +550,7 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
                 } has been verified by HR and escalated to the CEO.`
               );
               void sendWebNotification({
-                title: 'Leave Verified by HR — Archemist OS',
+                title: 'Leave Verified by HR — Internal Tool',
                 body: `Your ${leaveType} was verified by HR and forwarded to CEO.`,
                 url: '/dashboard',
                 tag: `leave-hr-${recordId}`,
@@ -564,8 +564,8 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
                 } was denied.`
               );
               void sendWebNotification({
-                title: 'Leave Update — Archemist OS',
-                body: `Your ${leaveType} request was denied. Click to open Studio OS.`,
+                title: 'Leave Update — Internal Tool',
+                body: `Your ${leaveType} request was denied. Click to open Internal Tool.`,
                 url: '/dashboard',
                 tag: `leave-rej-${recordId}`,
                 dedupeKey: `leave_rej_${recordId}`,
@@ -590,8 +590,8 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
             if (payload.eventType === 'INSERT' && rowId) {
               setDismissedPopupIds((prev) => prev.filter((id) => id !== rowId));
               void sendWebNotification({
-                title: 'New Task Delegation Request — Archemist OS',
-                body: `A colleague delegated tasks (${String(row.leave_type || 'Leave Cover')}) to you. Click to open Studio OS.`,
+                title: 'New Task Delegation Request — Internal Tool',
+                body: `A colleague delegated tasks (${String(row.leave_type || 'Leave Cover')}) to you. Click to open Internal Tool.`,
                 url: '/dashboard',
                 tag: `delegation-${rowId}`,
                 requireInteraction: true,
@@ -622,10 +622,10 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
               setDismissedPopupIds((prev) => prev.filter((id) => id !== recId));
             }
             void sendWebNotification({
-              title: String(rec.title || 'New Alert in Archemist OS'),
+              title: String(rec.title || 'New Alert in Internal Tool'),
               body: String(
                 rec.message ||
-                  'You were mentioned or assigned a task. Click to open Archemist Studio OS.'
+                  'You were mentioned or assigned a task. Click to open Internal Tool.'
               ),
               url: String(rec.link_url || '/dashboard'),
               tag: `emp-notif-${recId || Date.now()}`,
@@ -915,7 +915,7 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
               <div className="flex items-center gap-2 text-slate-800 dark:text-sky-100">
                 <BellRing className="w-4 h-4 text-sky-600 dark:text-[#38bdf8] shrink-0" />
                 <span>
-                  <strong className="font-bold">Enable Chrome / Edge Desktop Alerts:</strong> Get instant popups to open Archemist OS for Overtime checks (5-min window), @mentions &amp; CEO updates even when this tab is minimized.
+                  <strong className="font-bold">Enable Chrome / Edge Desktop Alerts:</strong> Get instant popups to open Internal Tool for Overtime checks (5-min window), @mentions &amp; CEO updates even when this tab is minimized.
                 </span>
               </div>
               <div className="flex items-center gap-2 shrink-0">

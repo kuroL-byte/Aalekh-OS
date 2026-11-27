@@ -142,7 +142,7 @@ function buildMentionEmailHtml({
     <div style="max-width:560px;margin:0 auto;background:#0f172a;border:1px solid rgba(56,189,248,0.28);border-radius:16px;overflow:hidden;box-shadow:0 20px 45px rgba(0,0,0,0.6);">
       <div style="padding:20px 24px;background:linear-gradient(135deg,#053229 0%,#0f172a 55%,#172554 100%);border-bottom:1px solid rgba(255,255,255,0.12);">
         <div style="font-size:11px;font-weight:700;letter-spacing:1.4px;text-transform:uppercase;color:#38bdf8;">
-          Archemist Studio OS v2
+          Internal Tool
         </div>
         <h1 style="margin:6px 0 0;font-size:18px;font-weight:800;color:#ffffff;">
           You were mentioned in a task by ${safeSender}
@@ -154,7 +154,7 @@ function buildMentionEmailHtml({
           Hi <strong style="color:#ffffff;">${safeRecipient}</strong>,
         </p>
         <p style="margin:0 0 16px;font-size:13px;line-height:1.55;color:#cbd5e1;">
-          <strong style="color:#ffffff;">${safeSender}</strong> mentioned you in Archemist Studio OS:
+          <strong style="color:#ffffff;">${safeSender}</strong> mentioned you in Internal Tool:
         </p>
 
         <div style="padding:16px;background:rgba(4,8,20,0.7);border:1px solid rgba(148,163,184,0.2);border-radius:12px;margin-bottom:18px;">
@@ -177,12 +177,12 @@ function buildMentionEmailHtml({
         </div>
 
         <a href="${escapeHtml(fullLinkUrl)}" style="display:inline-block;padding:11px 20px;background:linear-gradient(90deg,#2563eb 0%,#0ea5e9 55%,#10b981 100%);color:#ffffff;text-decoration:none;font-size:13px;font-weight:700;border-radius:10px;">
-          Open Archemist Studio OS &rarr;
+          Open Internal Tool &rarr;
         </a>
       </div>
 
       <div style="padding:14px 24px;background:rgba(4,7,17,0.75);border-top:1px solid rgba(148,163,184,0.12);font-size:11px;color:#64748b;">
-        Sent automatically by Archemist Studio OS v2 Mention &amp; Alert Engine.
+        Sent automatically by Internal Tool Mention &amp; Alert Engine.
       </div>
     </div>
   </body>
@@ -238,7 +238,7 @@ async function sendMentionEmail({
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          from: process.env.RESEND_FROM_EMAIL || 'Archemist Studio OS <onboarding@resend.dev>',
+          from: process.env.RESEND_FROM_EMAIL || 'Internal Tool <onboarding@resend.dev>',
           to: [toEmail],
           subject,
           html,
@@ -487,7 +487,7 @@ export async function dispatchDirectEmployeeNotifications({
     const basePayload = {
       recipient_user_id: prof.id,
       recipient_email: prof.email || null,
-      sender_name: senderName || 'Archemist Studio OS',
+      sender_name: senderName || 'Internal Tool',
       type,
       title,
       message,

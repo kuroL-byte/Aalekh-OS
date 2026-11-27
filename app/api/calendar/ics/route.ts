@@ -259,10 +259,10 @@ export async function GET(req: NextRequest) {
     const lines: string[] = [
       'BEGIN:VCALENDAR',
       'VERSION:2.0',
-      'PRODID:-//Archemist Studio OS v2//Studio Calendar Feed//EN',
+      'PRODID:-//Internal Tool//Calendar Feed//EN',
       'CALSCALE:GREGORIAN',
       'METHOD:PUBLISH',
-      'X-WR-CALNAME:Archemist Studio OS v2',
+      'X-WR-CALNAME:Internal Tool Calendar',
       'X-WR-TIMEZONE:Asia/Kolkata',
       'BEGIN:VTIMEZONE',
       'TZID:Asia/Kolkata',
