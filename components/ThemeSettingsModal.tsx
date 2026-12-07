@@ -1,7 +1,12 @@
 'use client';
 
-import React, { useState } from 'react';
-import { useTheme, COLOR_THEMES_CONFIG, ThemeMode, ColorTheme } from '@/context/ThemeContext';
+import React, { useRef, useState } from 'react';
+import {
+  useTheme,
+  COLOR_THEMES_CONFIG,
+  ThemeMode,
+  ColorTheme,
+} from '@/context/ThemeContext';
 import { studioToast } from '@/lib/toast';
 import {
   Sun,
@@ -9,13 +14,9 @@ import {
   Palette,
   Check,
   X,
-  Sparkles,
-  Sliders,
   Eye,
-  Laptop,
   CheckCircle2,
-  Layers,
-  RotateCcw
+  RotateCcw,
 } from 'lucide-react';
 
 export default function ThemeSettingsModal() {
@@ -29,31 +30,45 @@ export default function ThemeSettingsModal() {
     closeSettings,
   } = useTheme();
 
-  // Temporary local state for preview before committing
   const [selectedMode, setSelectedMode] = useState<ThemeMode>(themeMode);
   const [selectedColor, setSelectedColor] = useState<ColorTheme>(colorTheme);
   const [saving, setSaving] = useState(false);
 
-  // Sync with context on open
+  const initialModeRef = useRef<ThemeMode>(themeMode);
+  const initialColorRef = useRef<ColorTheme>(colorTheme);
+  const wasOpenRef = useRef(false);
+
   React.useEffect(() => {
-    if (isSettingsModalOpen) {
-      setSelectedMode(themeMode);
-      setSelectedColor(colorTheme);
+    if (isSettingsModalOpen && !wasOpenRef.current) {
+      initialModeRef.current = themeMode;
+      initialColorRef.current = colorTheme;
+      const t = window.setTimeout(() => {
+        setSelectedMode(themeMode);
+        setSelectedColor(colorTheme);
+      }, 0);
+      wasOpenRef.current = true;
+      return () => window.clearTimeout(t);
     }
+    if (!isSettingsModalOpen) {
+      wasOpenRef.current = false;
+    }
+    return undefined;
   }, [isSettingsModalOpen, themeMode, colorTheme]);
 
   if (!isSettingsModalOpen) return null;
 
-  const currentThemeConfig = COLOR_THEMES_CONFIG[selectedColor];
+  const currentThemeConfig = COLOR_THEMES_CONFIG[selectedColor] || COLOR_THEMES_CONFIG.emerald;
 
   const handleSelectMode = (mode: ThemeMode) => {
     setSelectedMode(mode);
     previewTheme(mode, selectedColor);
+    void setThemeMode(mode);
   };
 
   const handleSelectColor = (color: ColorTheme) => {
     setSelectedColor(color);
     previewTheme(selectedMode, color);
+    void setColorTheme(color);
   };
 
   const handleApplyAndSave = async () => {
@@ -62,8 +77,8 @@ export default function ThemeSettingsModal() {
       await setThemeMode(selectedMode);
       await setColorTheme(selectedColor);
       studioToast.success(
-        'Appearance Saved',
-        `Theme set to ${selectedMode.toUpperCase()} & ${currentThemeConfig.name}.`
+        'Display & Accent Saved',
+        `Background & accent set to ${currentThemeConfig.name} (${selectedMode === 'midnight-glass' ? 'Dark' : 'Light'}).`
       );
       closeSettings();
     } catch {
@@ -75,71 +90,81 @@ export default function ThemeSettingsModal() {
   };
 
   const handleCancel = () => {
-    previewTheme(themeMode, colorTheme);
+    const prevMode = initialModeRef.current;
+    const prevColor = initialColorRef.current;
+    previewTheme(prevMode, prevColor);
+    void setThemeMode(prevMode);
+    void setColorTheme(prevColor);
     closeSettings();
   };
 
   const handleResetDefaults = () => {
     setSelectedMode('frosted-light');
-    setSelectedColor('classic');
-    previewTheme('frosted-light', 'classic');
+    setSelectedColor('emerald');
+    previewTheme('frosted-light', 'emerald');
+    void setThemeMode('frosted-light');
+    void setColorTheme('emerald');
   };
 
   return (
-    <div className="fixed inset-0 z-[120] bg-[#053229]/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
-      <div className="bg-white dark:bg-[#121a18] border border-[#A78D78]/30 dark:border-[#72B0AB]/30 rounded-3xl w-full max-w-2xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
-        
+    <div className="fixed inset-0 z-[120] bg-slate-950/35 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
+      <div className="bg-white/95 dark:bg-[#0B1726]/95 border border-slate-200/80 dark:border-slate-700/60 rounded-3xl w-full max-w-2xl max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+
         {/* Modal Header */}
-        <div className="px-6 py-5 bg-[#053229] dark:bg-[#091513] text-[#E1D4C2] flex items-center justify-between border-b border-[#72B0AB]/20 shrink-0">
+        <div
+          className="px-6 py-5 text-white flex items-center justify-between border-b border-white/15 shrink-0 transition-colors duration-200"
+          style={{ backgroundColor: currentThemeConfig.primary }}
+        >
           <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-2xl bg-[#72B0AB]/20 border border-[#72B0AB]/40 text-[#72B0AB]">
+            <div className="p-2.5 rounded-2xl bg-white/15 border border-white/25 text-white">
               <Palette className="w-6 h-6" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="font-bold text-base text-[#E1D4C2]">Theme &amp; Appearance</h3>
-                <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-bold bg-[#72B0AB]/20 text-[#BCDDDC] border border-[#72B0AB]/30 uppercase">
-                  Workspace Personalization
+                <h3 className="font-bold text-base text-white">Display &amp; Accent</h3>
+                <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-bold bg-white/15 text-white/90 border border-white/25 uppercase">
+                  Workspace Theme
                 </span>
               </div>
-              <p className="text-xs text-[#BCDDDC] font-mono mt-0.5">
-                Customize studio workspace brightness, contrast &amp; accent palettes
+              <p className="text-xs text-white/80 font-mono mt-0.5">
+                Pick display mode and click a color theme to apply it to the workspace background
               </p>
             </div>
           </div>
           <button
             type="button"
-            onClick={handleCancel}
-            className="p-1.5 rounded-xl hover:bg-white/10 text-[#E1D4C2] transition-colors cursor-pointer"
+            onClick={closeSettings}
+            className="p-1.5 rounded-xl hover:bg-white/15 text-white transition-colors cursor-pointer"
+            aria-label="Close theme settings"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Modal Body */}
-        <div className="p-6 overflow-y-auto space-y-6 text-[#053229] dark:text-[#E1D4C2]">
+        <div className="p-6 overflow-y-auto space-y-6 text-[#0F2742] dark:text-[#EBF4FC]">
 
           {/* Section 1: Theme Mode */}
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider font-mono text-[#355E58] dark:text-[#72B0AB] flex items-center gap-1.5">
+              <span className="text-xs font-bold uppercase tracking-wider font-mono text-[#476582] dark:text-[#9AB5D0] flex items-center gap-1.5">
                 <Sun className="w-3.5 h-3.5" />
                 <span>1. Display Mode (Light / Dark)</span>
               </span>
-              <span className="text-[11px] font-mono text-[#A78D78]">
-                Active: <strong className="capitalize">{selectedMode}</strong>
+              <span className="text-[11px] font-mono text-[#476582] dark:text-[#9AB5D0]">
+                Active: <strong>{selectedMode === 'midnight-glass' ? 'Dark Glass' : 'Light Glass'}</strong>
               </span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              {/* Midnight Cobalt & Emerald Glass Card */}
+              {/* Midnight Dark Glass Card */}
               <button
                 type="button"
                 onClick={() => handleSelectMode('midnight-glass')}
                 className={`p-4 rounded-2xl border text-left transition-all cursor-pointer flex items-start gap-3.5 relative ${
                   selectedMode === 'midnight-glass'
                     ? 'bg-[#081024] border-[#38bdf8] shadow-[0_0_20px_rgba(56,189,248,0.22)] ring-2 ring-[#38bdf8] text-[#f1f5f9]'
-                    : 'bg-white dark:bg-slate-900/60 hover:bg-slate-50 border-[#A78D78]/30 hover:border-[#38bdf8]/50'
+                    : 'bg-white dark:bg-slate-900/60 hover:bg-slate-50 border-slate-200 dark:border-slate-700 hover:border-[#38bdf8]/50'
                 }`}
               >
                 <div className="p-2.5 rounded-xl bg-sky-500/20 text-sky-300 border border-sky-400/40 shrink-0">
@@ -147,15 +172,29 @@ export default function ThemeSettingsModal() {
                 </div>
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="font-bold text-xs text-slate-900 dark:text-white">Midnight Cobalt Glass</span>
+                    <span
+                      className={`font-bold text-xs ${
+                        selectedMode === 'midnight-glass'
+                          ? 'text-white'
+                          : 'text-slate-900 dark:text-white'
+                      }`}
+                    >
+                      Midnight Glass
+                    </span>
                     {selectedMode === 'midnight-glass' && (
                       <span className="px-1.5 py-0.2 rounded-md bg-[#38bdf8] text-[#040711] text-[9px] font-mono font-bold">
                         Active
                       </span>
                     )}
                   </div>
-                  <p className="text-[11px] text-[#355E58] dark:text-[#94a3b8] mt-1 leading-relaxed">
-                    Deep midnight canvas (#040711), cobalt-emerald spotlight blur &amp; glowing cyan data surfaces.
+                  <p
+                    className={`text-[11px] mt-1 leading-relaxed ${
+                      selectedMode === 'midnight-glass'
+                        ? 'text-slate-300'
+                        : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    Deep midnight glass canvas with high-contrast ambient lighting.
                   </p>
                 </div>
               </button>
@@ -164,41 +203,54 @@ export default function ThemeSettingsModal() {
               <button
                 type="button"
                 onClick={() => handleSelectMode('frosted-light')}
+                style={
+                  selectedMode === 'frosted-light'
+                    ? {
+                        borderColor: currentThemeConfig.primary,
+                        boxShadow: `0 0 0 2px ${currentThemeConfig.primary}`,
+                      }
+                    : undefined
+                }
                 className={`p-4 rounded-2xl border text-left transition-all cursor-pointer flex items-start gap-3.5 relative ${
                   selectedMode === 'frosted-light'
-                    ? 'bg-[#eef2f6] border-[#053229] shadow-md ring-2 ring-[#053229] text-[#053229]'
-                    : 'bg-white dark:bg-slate-900/60 hover:bg-[#FAF8F5] border-[#A78D78]/30 hover:border-[#A78D78]'
+                    ? 'bg-slate-50 text-slate-900 shadow-md'
+                    : 'bg-white dark:bg-slate-900/60 hover:bg-slate-50 border-slate-200 dark:border-slate-700'
                 }`}
               >
-                <div className="p-2.5 rounded-xl bg-amber-100 text-amber-900 border border-amber-300 shrink-0">
+                <div className="p-2.5 rounded-xl bg-sky-100 text-sky-800 border border-sky-200 shrink-0">
                   <Sun className="w-5 h-5" />
                 </div>
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="font-bold text-xs text-slate-900 dark:text-white">Frosted Studio Pearl</span>
+                    <span className="font-bold text-xs text-slate-900 dark:text-white">
+                      Frosted Studio Light
+                    </span>
                     {selectedMode === 'frosted-light' && (
-                      <span className="px-1.5 py-0.2 rounded-md bg-[#053229] text-[#E1D4C2] text-[9px] font-mono font-bold">
+                      <span
+                        className="px-1.5 py-0.2 rounded-md text-white text-[9px] font-mono font-bold"
+                        style={{ backgroundColor: currentThemeConfig.primary }}
+                      >
                         Active
                       </span>
                     )}
                   </div>
-                  <p className="text-[11px] text-[#355E58] dark:text-[#94a3b8] mt-1 leading-relaxed">
-                    Warm architectural stone canvas, frosted white glass &amp; crisp tactile skeuomorphic depth.
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+                    Airy frosted glass surfaces tuned for bright studio work.
                   </p>
                 </div>
               </button>
             </div>
           </div>
 
-          {/* Section 2: Studio Color Accent Themes */}
+          {/* Section 2: Background & Accent Color Themes (4 Curated Options) */}
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider font-mono text-[#355E58] dark:text-[#72B0AB] flex items-center gap-1.5">
+              <span className="text-xs font-bold uppercase tracking-wider font-mono text-[#476582] dark:text-[#9AB5D0] flex items-center gap-1.5">
                 <Palette className="w-3.5 h-3.5" />
-                <span>2. Studio Color Accent Theme</span>
+                <span>2. Background &amp; Accent Color Theme</span>
               </span>
-              <span className="text-[11px] font-mono text-[#A78D78]">
-                Palette: <strong>{currentThemeConfig.name}</strong>
+              <span className="text-[11px] font-mono text-[#476582] dark:text-[#9AB5D0]">
+                Active: <strong>{currentThemeConfig.name}</strong>
               </span>
             </div>
 
@@ -206,33 +258,43 @@ export default function ThemeSettingsModal() {
               {(Object.keys(COLOR_THEMES_CONFIG) as ColorTheme[]).map((themeKey) => {
                 const cfg = COLOR_THEMES_CONFIG[themeKey];
                 const isSelected = selectedColor === themeKey;
+                const previewBg = selectedMode === 'midnight-glass' ? cfg.bgDark : cfg.bgLight;
 
                 return (
                   <button
                     key={themeKey}
                     type="button"
                     onClick={() => handleSelectColor(themeKey)}
+                    style={
+                      isSelected
+                        ? {
+                            borderColor: cfg.primary,
+                            boxShadow: `0 0 0 2px ${cfg.primary}`,
+                            backgroundColor:
+                              selectedMode === 'midnight-glass' ? cfg.bgDark : cfg.bgLight,
+                          }
+                        : undefined
+                    }
                     className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer relative flex flex-col justify-between gap-2.5 ${
                       isSelected
-                        ? 'bg-[#FAF8F5] dark:bg-[#152320] border-[#053229] dark:border-[#72B0AB] ring-2 ring-[#053229] dark:ring-[#72B0AB] shadow-sm'
-                        : 'bg-white dark:bg-[#121a18] border-[#A78D78]/25 hover:border-[#A78D78]/60'
+                        ? 'shadow-sm'
+                        : 'bg-white dark:bg-slate-900/60 border-slate-200 dark:border-slate-700 hover:border-slate-400'
                     }`}
                   >
                     <div className="flex items-center justify-between w-full">
                       <div className="flex items-center gap-2">
-                        {/* Color Swatch Circle */}
                         <div
                           className="w-4 h-4 rounded-full border border-black/10 shadow-xs flex items-center justify-center text-white text-[9px]"
                           style={{ backgroundColor: cfg.primary }}
                         >
                           {isSelected && <Check className="w-2.5 h-2.5" />}
                         </div>
-                        <span className="font-bold text-xs text-[#053229] dark:text-[#E1D4C2]">
+                        <span className="font-bold text-xs text-[#0F2742] dark:text-[#EBF4FC]">
                           {cfg.name}
                         </span>
                       </div>
 
-                      {/* Swatch Trio */}
+                      {/* Background + Primary + Accent Swatch Trio */}
                       <div className="flex items-center -space-x-1.5">
                         <div
                           className="w-3.5 h-3.5 rounded-full border border-white shadow-2xs"
@@ -243,13 +305,13 @@ export default function ThemeSettingsModal() {
                           style={{ backgroundColor: cfg.accent }}
                         />
                         <div
-                          className="w-3.5 h-3.5 rounded-full border border-white shadow-2xs"
-                          style={{ backgroundColor: cfg.light }}
+                          className="w-3.5 h-3.5 rounded-full border border-slate-300 shadow-2xs"
+                          style={{ backgroundColor: previewBg }}
                         />
                       </div>
                     </div>
 
-                    <p className="text-[11px] text-[#355E58] dark:text-[#BCDDDC] leading-snug">
+                    <p className="text-[11px] text-[#476582] dark:text-[#9AB5D0] leading-snug">
                       {cfg.description}
                     </p>
                   </button>
@@ -260,17 +322,21 @@ export default function ThemeSettingsModal() {
 
           {/* Section 3: Live Interactive Preview Card */}
           <div className="space-y-2">
-            <span className="text-[10px] font-mono uppercase font-bold text-[#A78D78] flex items-center gap-1.5">
-              <Eye className="w-3.5 h-3.5 text-[#72B0AB]" />
-              <span>Real-Time Workspace Component Preview</span>
+            <span className="text-[10px] font-mono uppercase font-bold text-[#476582] dark:text-[#9AB5D0] flex items-center gap-1.5">
+              <Eye className="w-3.5 h-3.5" style={{ color: currentThemeConfig.accent }} />
+              <span>Real-Time Background &amp; Card Preview</span>
             </span>
 
             <div
-              className={`p-4 rounded-2xl border transition-all duration-300 space-y-3 ${
-                selectedMode === 'midnight-glass'
-                  ? 'bg-[#040711] text-[#f1f5f9] border-[#38bdf8]/30'
-                  : 'bg-[#eef2f6] text-[#053229] border-[#A78D78]/30'
-              }`}
+              className="p-4 rounded-2xl border transition-all duration-300 space-y-3"
+              style={{
+                backgroundColor:
+                  selectedMode === 'midnight-glass'
+                    ? currentThemeConfig.bgDark
+                    : currentThemeConfig.bgLight,
+                color: selectedMode === 'midnight-glass' ? '#EBF4FC' : '#0F2742',
+                borderColor: currentThemeConfig.border,
+              }}
             >
               <div className="flex items-center justify-between pb-2 border-b border-black/10 dark:border-white/10">
                 <div className="flex items-center gap-2">
@@ -281,9 +347,10 @@ export default function ThemeSettingsModal() {
                     A
                   </div>
                   <div>
-                    <span className="font-bold text-xs block">Studio Commission Preview</span>
-                    <span className="text-[9px] font-mono text-[#A78D78] block">
-                      Theme: {currentThemeConfig.name} &bull; Mode: {selectedMode.toUpperCase()}
+                    <span className="font-bold text-xs block">Studio Workspace Background</span>
+                    <span className="text-[9px] font-mono opacity-75 block">
+                      Theme: {currentThemeConfig.name} &bull;{' '}
+                      {selectedMode === 'midnight-glass' ? 'Dark' : 'Light'}
                     </span>
                   </div>
                 </div>
@@ -295,21 +362,8 @@ export default function ThemeSettingsModal() {
                     color: currentThemeConfig.primary,
                   }}
                 >
-                  Active Pipeline
+                  Active Theme
                 </span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2 text-xs font-mono">
-                <div className="p-2 rounded-xl bg-white/70 dark:bg-black/30 border border-black/5 dark:border-white/10">
-                  <span className="text-[9px] text-[#A78D78] block">Lead Architect</span>
-                  <span className="font-bold text-xs">Ar. Anagh Kulkarni</span>
-                </div>
-                <div className="p-2 rounded-xl bg-white/70 dark:bg-black/30 border border-black/5 dark:border-white/10">
-                  <span className="text-[9px] text-[#A78D78] block">Commission Status</span>
-                  <span className="font-bold text-xs" style={{ color: currentThemeConfig.accent }}>
-                    GFC Released &bull; 92%
-                  </span>
-                </div>
               </div>
 
               <div className="flex items-center justify-end gap-2 pt-1">
@@ -322,7 +376,7 @@ export default function ThemeSettingsModal() {
                 </button>
                 <button
                   type="button"
-                  className="px-3 py-1 rounded-lg text-xs font-bold border transition-all"
+                  className="px-3 py-1 rounded-lg text-xs font-bold border transition-all bg-white/60 dark:bg-black/25"
                   style={{
                     borderColor: currentThemeConfig.accent,
                     color: currentThemeConfig.accent,
@@ -337,32 +391,33 @@ export default function ThemeSettingsModal() {
         </div>
 
         {/* Modal Footer */}
-        <div className="px-6 py-4 bg-[#FAF8F5] dark:bg-[#091513] border-t border-[#A78D78]/20 flex items-center justify-between shrink-0">
+        <div className="px-6 py-4 bg-slate-50 dark:bg-slate-900/80 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between shrink-0">
           <button
             type="button"
             onClick={handleResetDefaults}
-            className="px-3 py-1.5 rounded-xl text-xs font-bold text-[#355E58] dark:text-[#BCDDDC] hover:text-[#053229] hover:bg-black/5 dark:hover:bg-white/5 transition-all flex items-center gap-1.5 cursor-pointer"
+            className="px-3 py-1.5 rounded-xl text-xs font-bold text-[#476582] dark:text-[#9AB5D0] hover:text-[#0F2742] dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/5 transition-all flex items-center gap-1.5 cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            <span>Reset to Defaults</span>
+            <span>Reset to Emerald Default</span>
           </button>
 
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={handleCancel}
-              className="px-4 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#355E58] dark:text-[#BCDDDC] hover:bg-white dark:hover:bg-black/20 transition-all cursor-pointer"
+              className="px-4 py-2 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-bold text-[#476582] dark:text-[#9AB5D0] hover:bg-white dark:hover:bg-black/20 transition-all cursor-pointer"
             >
-              Cancel
+              Revert
             </button>
             <button
               type="button"
               disabled={saving}
               onClick={handleApplyAndSave}
-              className="px-5 py-2 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-md cursor-pointer disabled:opacity-50"
+              style={{ backgroundColor: currentThemeConfig.primary }}
+              className="px-5 py-2 hover:opacity-90 text-white rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-md cursor-pointer disabled:opacity-50"
             >
-              <CheckCircle2 className="w-4 h-4 text-[#72B0AB]" />
-              <span>Apply &amp; Save Preferences</span>
+              <CheckCircle2 className="w-4 h-4 text-white/90" />
+              <span>Done &amp; Save</span>
             </button>
           </div>
         </div>

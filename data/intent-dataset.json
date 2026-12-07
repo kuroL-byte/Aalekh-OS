@@ -1,0 +1,1100 @@
+{
+  "generatedAt": "2026-12-07T09:58:22.721Z",
+  "counts": {
+    "POLICY_RAG": 68,
+    "CHITCHAT": 68,
+    "DB_LOOKUP": 68,
+    "OUT_OF_SCOPE": 68,
+    "total": 272
+  },
+  "samples": [
+    {
+      "intent": "POLICY_RAG",
+      "text": "what is archemist studio os shift window"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "which access roles exist in archemist studio os"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "what are the official office shift timings"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "what is the late arrival threshold time in morning"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "how does automatic attendance logging work at login"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "what happens when i close my browser tab"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "does refreshing the page log me out of studio os"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "how do i open the global command palette shortcut"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "how do human resources admins onboard a new employee"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "how do i offboard or delete a user in human resources"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "how does the real time attendance calendar track statuses"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "what does the employee dossier and session shutdown audit show"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "how does the multi tier leave approval workflow work"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "what happens if my leave delegate is also on leave"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "how do i bulk import projects via comma separated values upload"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "where do site engineers upload daily site report photos"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "what is the maximum photo size for a daily site report"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "how do site blockers trigger webhook notifications"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "how do i view daily site report history in the gallery"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "what are the good for construction drawing revision rules"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "how do architects use mention handovers across departments"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "what is the procurement lifecycle from indent to purchase order"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "how are verified vendors and material rates managed"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "what should i do if attendance does not log at nine thirty"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "why did my studio session expire unexpectedly"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "what is the policy for half day leave and grace period"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "who approves pending_hr leave requests"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "can an executive override rejected leave applications"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "where do i check purchase order delivery receipts"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "what file formats are accepted for design drawing uploads"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "how do i filter projects in pipeline matrix"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "what triggers high severity blocker escalation alerts"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "how are field engineers notified after a site blocker is logged"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "can procurement create a purchase order without indent approval"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "how do administrators import bulk staff records cleanly"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "what are the standard troubleshooting steps for login errors"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "whr to upload dsr photos asap"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "gfc rev rules"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "pls explain dsr blk webhook"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "hw does lv appr workflow work"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "wfh and cl policy rules"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "proc ind to po steps"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "hr onboard & offboard emp rules"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "ctrl+k command palette nav"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "what is the notice period for confirmed vs probation employees"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "can i take leave during my notice period"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "what is the late sitting dinner and travel allowance after 9 pm"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "when are monsoon late arrival timings effective"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "what is sandwich leave and how many weeks notice is required"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "what happens if an employee falls for a phishing email"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "what are the disciplinary actions for misconduct"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "how do i register a sexual harassment posh complaint with shcc"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "what is the dress code attire and saturday clothing policy"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "when is monthly salary paid and when is md approval needed for expenses"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "how many annual casual and sick leaves and public holidays are allowed"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "what is the compensatory off comp off policy for late sitting"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "what is the probation period confirmation timeline for new hires"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "how are medical emergencies handled under sick leave policy"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "what is the internal grievance redressal escalation path"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "how do architects hand over cad layers before printing"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "what approvals are needed before issuing a site purchase order"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "what are the studio data confidentiality and nda rules"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "how is overtime tracked after evening hours in studio os"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "what happens on repeated consecutive late logins in a month"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "how should site engineers document safety ppe compliance"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "what is the exit clearance checklist during last working day"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "when does earned leave carry forward or encashment apply"
+    },
+    {
+      "intent": "POLICY_RAG",
+      "text": "what are the rules for work from home approval by management"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "hi"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "hello"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "hey"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "hey there"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "hello there"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "hi rohit"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "hello rohit"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "good morning"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "good afternoon"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "good evening"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "good night"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "how are you"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "how are you doing"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "how is it going"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "who are you"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "what is your name"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "are you a bot"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "are you an ai assistant"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "what can you do"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "how can you help me"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "thanks"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "thank you"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "thank you very much"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "thanks a lot"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "appreciate your help"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "bye"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "goodbye"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "see you later"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "take care"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "nice to meet you"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "ok thanks"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "got it thank you"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "alright thanks"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "cheers"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "namaste"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "morning everyone"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "how r u"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "how r u ?"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "hw r u"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "who r u"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "wht r u"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "gm"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "thx"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "ty"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "hello good morning rohit"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "hey rohit how are you"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "good day assistant"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "thank you so much"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "thanks for the help"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "okay bye"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "see you tomorrow"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "have a nice day"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "ga everyone"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "ge rohit"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "hi assistant what can you help with"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "alright got it thx"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "hey there rohit"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "thanks a bunch"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "hello good afternoon"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "see you soon bye"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "thank u very much"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "nice chatting with you"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "how is your day going"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "good evening rohit"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "yo what is up"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "cheers thanks"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "okay cool thanks"
+    },
+    {
+      "intent": "CHITCHAT",
+      "text": "bye take care"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "what is my leave balance"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "check my leave balance"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "how many leaves do i have left"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "show my remaining leaves"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "how many casual leaves are left in my account"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "how many sick leaves do i have remaining"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "check my earned leave balance"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "show my attendance log"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "check my attendance for this month"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "was i marked late today"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "show my clock in time today"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "what is my duty calendar"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "check my upcoming shift roster"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "show my pending leave requests"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "what is the status of my leave application"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "did my manager approve my leave"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "how many absent days do i have this quarter"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "show my attendance summary"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "list my submitted leaves"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "check my holiday calendar balance"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "how many compensatory off days do i have"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "my leave history for this year"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "show my own late arrival count"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "check my attendance regularization status"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "what is my reporting manager name in my profile"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "show my current shift timing allocation"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "how many days did i log in on time"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "check my pending approvals in my queue"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "did human resources approve my pending request"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "show my session logout history"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "check my personal dossier records"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "how many leaves remaining for me"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "show my overtime hours this week"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "my personal leave balance check"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "check my assigned site projects"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "what is my attendance status right now"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "chk my cl & sl bal"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "chk my lv bal"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "my cl bal"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "my sl bal"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "chk my att log"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "show my attnd"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "hw many lvs left"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "my comp off bal"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "show my late marks this month"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "how many remaining casual leaves do i have"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "check my compensatory off credits"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "was my late sitting allowance approved this month"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "show my payslip status for this month"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "check my salary credit status"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "how many public holidays have i used"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "show my notice period end date"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "did my reporting head ratify my late sitting"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "check my reimbursement claim status"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "show my personal attendance percentage"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "how many standing late sittings did i use this month"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "show my pending daily tasks for today"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "what overdue tasks do i have this week"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "add a high priority daily task for tomorrow"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "mark my croda site review task as completed"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "apply casual leave for friday citing family event"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "accept rohit work delegation for tomorrow"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "summarize my recent studio meeting notes"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "create a private studio note for croda site meeting"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "convert action item from my note into a daily task"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "what is the current status of croda arc project"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "do i have any unread mention notifications"
+    },
+    {
+      "intent": "DB_LOOKUP",
+      "text": "notify anagh on croda that drawings are uploaded"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "what is the weather in mumbai today"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "will it rain tomorrow in delhi"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "write a python script to sort a dictionary"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "how do i reverse a linked list in javascript"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "give me a recipe for paneer butter masala"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "who won the cricket world cup match yesterday"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "what is the stock price of reliance today"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "suggest the best mutual funds to invest in"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "tell me a funny joke"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "write a poem about nature"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "translate good morning to french"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "who is the prime minister of india"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "what is the capital of france"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "recommend top movies to watch on netflix"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "how to lose weight in two weeks"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "give me a workout routine for beginners"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "explain quantum computing simply"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "who won the premier league last season"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "solve this quadratic equation for me"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "write a sql query to join three tables"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "best tourist places to visit in goa"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "how do i bake a chocolate cake at home"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "summarize the plot of inception movie"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "which smartphone has the best camera under 30000"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "convert 100 usd to indian rupees"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "what is the distance between earth and moon"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "compose a birthday wish for my friend"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "explain photosynthesis in plants"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "how to fix a leaking kitchen tap"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "what are the symptoms of seasonal flu"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "teach me basic spanish phrases"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "compare iphone vs android performance"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "draft a cold email for real estate sales"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "generate a random workout playlist"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "why is the sky blue"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "tell me interesting facts about space"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "wht is weather in pune tdy"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "pls write python code asap"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "tell me a joke btw"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "idk wht movie to watch"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "omg cricket score tdy"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "hw to cook pasta asap"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "wht is bitcoin price tdy"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "recommend best restaurant tdy"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "who is the president of usa"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "explain blockchain consensus algorithms"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "write a c++ binary search program"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "what is the recipe for biryani"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "top honeymoon destinations in kerala"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "check live gold price per gram"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "how to train a puppy at home"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "recommend fantasy premier league transfers"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "tell me a riddle with answer"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "translate thank you into japanese"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "what is the mileage of honda city"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "summarize the history of roman empire"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "best credit cards for airport lounge access"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "write a javascript merge sort implementation"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "how to make espresso coffee at home"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "top bollywood movies released this month"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "translate good night into german"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "current weather forecast in bengaluru"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "recommend a high protein vegetarian dinner"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "explain general relativity in simple terms"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "who scored the most runs in ipl last year"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "how to change a car tire step by step"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "suggest birthday gift ideas for my brother"
+    },
+    {
+      "intent": "OUT_OF_SCOPE",
+      "text": "what is the capital city of australia"
+    }
+  ]
+}

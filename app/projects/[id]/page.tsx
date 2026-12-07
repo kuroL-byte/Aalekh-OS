@@ -1,14 +1,19 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabaseClient';
 import { useAuth, getDepartmentHome } from '@/context/AuthContext';
 import { isExecutiveRole, isUserAssignedToProject } from '@/lib/projectAccess';
+import { FEATURE_FLAGS } from '@/lib/featureFlags';
 import { studioToast } from '@/lib/toast';
 import { formatISTTime } from '@/lib/shiftGovernance';
 import ProjectChatBox from '@/components/ProjectChatBox';
+import ProjectMeetingsAndPlanPanel from '@/components/projects/ProjectMeetingsAndPlanPanel';
+import TimePicker12h from '@/components/TimePicker12h';
+import TaskDetailPopupModal, { StaffAssigneeOption } from '@/components/TaskDetailPopupModal';
+import { formatMeetingTimeRange } from '@/lib/projectMilestones';
 import {
   ArrowLeft,
   Kanban,
@@ -38,6 +43,8 @@ import {
   Lock,
   MessageSquare,
   Circle,
+  Trash2,
+  Edit2,
 } from 'lucide-react';
 import { ScrumTask, ProjectScrumPayload } from '@/app/api/projects/[id]/scrum/route';
 
@@ -47,24 +54,50 @@ function ScrumTaskCardContent({
   isBlocked = false,
   onSubtaskAction,
   onUpdateTask,
+  onDeleteTask,
+  onOpenPopup,
 }: {
   task: ScrumTask;
   isDone?: boolean;
   isBlocked?: boolean;
   onSubtaskAction: (
     taskId: string,
-    subtaskAction: 'add' | 'toggle' | 'edit' | 'delete',
-    opts?: { subtaskId?: string; subtaskTitle?: string }
+    subtaskAction: 'add' | 'toggle' | 'edit' | 'assign' | 'delete',
+    opts?: {
+      subtaskId?: string;
+      subtaskTitle?: string;
+      subtaskAssigneeId?: string | null;
+      subtaskAssigneeName?: string | null;
+    }
   ) => Promise<void>;
   onUpdateTask: (
     taskId: string,
-    updates: { title: string; description?: string; priority: ScrumTask['priority'] }
+    updates: {
+      title: string;
+      description?: string;
+      priority: ScrumTask['priority'];
+      status?: ScrumTask['status'];
+      assigneeName?: string;
+      category?: ScrumTask['category'];
+      storyPoints?: number;
+      dueDate?: string;
+      startTime?: string;
+      endTime?: string;
+    }
   ) => Promise<void>;
+  onDeleteTask?: (taskId: string) => Promise<void>;
+  onOpenPopup?: (task: ScrumTask) => void;
 }) {
   const [panelOpen, setPanelOpen] = useState(false);
   const [editTitle, setEditTitle] = useState(task.title);
   const [editDesc, setEditDesc] = useState(task.description || '');
   const [editPriority, setEditPriority] = useState<ScrumTask['priority']>(task.priority);
+  const [editAssignee, setEditAssignee] = useState(task.assigneeName || '');
+  const [editCategory, setEditCategory] = useState<ScrumTask['category']>(task.category);
+  const [editPoints, setEditPoints] = useState<number>(task.storyPoints || 3);
+  const [editDueDate, setEditDueDate] = useState(task.dueDate || '');
+  const [editStartTime, setEditStartTime] = useState(task.startTime || '');
+  const [editEndTime, setEditEndTime] = useState(task.endTime || '');
   const [savingTask, setSavingTask] = useState(false);
   const [draftSubtaskTitle, setDraftSubtaskTitle] = useState('');
   const [editingSubId, setEditingSubId] = useState<string | null>(null);
@@ -75,10 +108,20 @@ function ScrumTaskCardContent({
   const doneCount = subtasks.filter((s) => s.is_completed).length;
 
   const openPanel = () => {
+    if (onOpenPopup) {
+      onOpenPopup(task);
+      return;
+    }
     if (!panelOpen) {
       setEditTitle(task.title);
       setEditDesc(task.description || '');
       setEditPriority(task.priority);
+      setEditAssignee(task.assigneeName || '');
+      setEditCategory(task.category);
+      setEditPoints(task.storyPoints || 3);
+      setEditDueDate(task.dueDate || '');
+      setEditStartTime(task.startTime || '');
+      setEditEndTime(task.endTime || '');
     }
     setPanelOpen((prev) => !prev);
   };
@@ -92,7 +135,14 @@ function ScrumTaskCardContent({
         title: clean,
         description: editDesc,
         priority: editPriority,
+        assigneeName: editAssignee.trim() || task.assigneeName,
+        category: editCategory,
+        storyPoints: editPoints,
+        dueDate: editDueDate,
+        startTime: editStartTime,
+        endTime: editEndTime,
       });
+      setPanelOpen(false);
     } finally {
       setSavingTask(false);
     }
@@ -146,14 +196,19 @@ function ScrumTaskCardContent({
             <strong>Blocker:</strong> {task.blockerReason}
           </div>
         )}
-        <div className="flex items-center justify-between gap-2 pt-0.5">
+        <div className="flex items-center justify-between gap-2 pt-0.5 flex-wrap">
           {subtasks.length > 0 ? (
             <span className="text-[10px] font-mono font-bold text-[#355E58] dark:text-[#72B0AB]">
               Subtasks {doneCount}/{subtasks.length}
             </span>
           ) : (
             <span className="text-[10px] font-mono text-slate-400 opacity-0 group-hover/cardbody:opacity-100 transition-opacity">
-              Click to edit / add subtasks
+              Click for popup view &amp; subtasks
+            </span>
+          )}
+          {(task.startTime || task.endTime) && (
+            <span className="text-[10px] font-mono font-bold text-sky-700 dark:text-sky-300">
+              {formatMeetingTimeRange(task.startTime, task.endTime)}
             </span>
           )}
         </div>
@@ -191,7 +246,37 @@ function ScrumTaskCardContent({
             className="w-full px-2 py-1 text-[11px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 focus:outline-none focus:border-[#053229]"
             placeholder="Task description / notes..."
           />
-          <div className="flex items-center justify-between gap-2">
+          <div className="grid grid-cols-2 gap-1.5">
+            <input
+              type="text"
+              value={editAssignee}
+              onChange={(e) => setEditAssignee(e.target.value)}
+              placeholder="Assignee..."
+              className="px-2 py-1 text-[10px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 focus:outline-none"
+            />
+            <input
+              type="date"
+              value={editDueDate}
+              onChange={(e) => setEditDueDate(e.target.value)}
+              title="Deadline"
+              className="px-2 py-1 text-[10px] font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 focus:outline-none"
+            />
+            <TimePicker12h
+              value={editStartTime}
+              onChange={setEditStartTime}
+              compact
+              allowClear
+              ariaLabel="Edit sprint start time"
+            />
+            <TimePicker12h
+              value={editEndTime}
+              onChange={setEditEndTime}
+              compact
+              allowClear
+              ariaLabel="Edit sprint end time"
+            />
+          </div>
+          <div className="flex items-center justify-between gap-1.5 flex-wrap">
             <select
               value={editPriority}
               onChange={(e) => setEditPriority(e.target.value as ScrumTask['priority'])}
@@ -202,14 +287,38 @@ function ScrumTaskCardContent({
               <option value="Urgent">Urgent</option>
               <option value="Critical">Critical</option>
             </select>
-            <button
-              type="button"
-              disabled={savingTask || !editTitle.trim()}
-              onClick={() => void submitSaveTask()}
-              className="px-2.5 py-1 rounded-lg bg-[#053229] text-[#E1D4C2] text-[10px] font-bold cursor-pointer disabled:opacity-50"
+            <select
+              value={editCategory}
+              onChange={(e) => setEditCategory(e.target.value as ScrumTask['category'])}
+              className="px-2 py-1 text-[10px] font-bold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 focus:outline-none"
             >
-              {savingTask ? 'Saving...' : 'Save Task'}
-            </button>
+              <option value="architecture">Architecture</option>
+              <option value="site">Site</option>
+              <option value="procurement">Procurement</option>
+              <option value="approvals">Approvals</option>
+              <option value="commercials">Commercials</option>
+              <option value="snag">Snag</option>
+            </select>
+            <div className="flex items-center gap-1 ml-auto">
+              {onDeleteTask && (
+                <button
+                  type="button"
+                  onClick={() => void onDeleteTask(task.id)}
+                  className="p-1 rounded-lg text-rose-500 hover:bg-rose-50 cursor-pointer"
+                  title="Delete sprint task"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={savingTask || !editTitle.trim()}
+                onClick={() => void submitSaveTask()}
+                className="px-2.5 py-1 rounded-lg bg-[#053229] text-[#E1D4C2] text-[10px] font-bold cursor-pointer disabled:opacity-50"
+              >
+                {savingTask ? 'Saving...' : 'Save Task'}
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -277,6 +386,11 @@ function ScrumTaskCardContent({
                     >
                       {sub.title}
                     </span>
+                    {sub.assigneeName && (
+                      <span className="px-1.5 py-0.2 rounded bg-sky-500/10 text-sky-700 dark:text-sky-300 text-[9px] font-mono shrink-0">
+                        @{sub.assigneeName.split(' ')[0]}
+                      </span>
+                    )}
                   </button>
                   <button
                     type="button"
@@ -308,6 +422,7 @@ function ScrumTaskCardContent({
               />
               <button
                 type="button"
+                onMouseDown={(e) => e.preventDefault()}
                 disabled={busy || !draftSubtaskTitle.trim()}
                 onClick={() => void submitNewSubtask()}
                 className="px-2 py-1 rounded-lg bg-[#053229] text-[#E1D4C2] text-[10px] font-bold cursor-pointer disabled:opacity-50"
@@ -347,16 +462,55 @@ export default function ProjectAnalyticsScrumPage() {
   const projectId = decodeURIComponent(rawId || '');
   const router = useRouter();
   const { user, loading: authLoading } = useAuth();
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
 
-  const isExec = isExecutiveRole(user?.department, user?.role_title, user?.designation);
+  const isExec = isExecutiveRole(
+    user?.department,
+    user?.role_title,
+    user?.designation,
+    user?.email,
+    user?.full_name
+  );
   const isCEO = isExec;
+  const [hasProjectAccess, setHasProjectAccess] = useState<boolean>(false);
+  const [mountNowMs] = useState<number>(() => Date.now());
+  const initialTabSetRef = useRef(false);
+  const tabsSectionRef = useRef<HTMLDivElement>(null);
 
   // State
   const [project, setProject] = useState<ProjectInfo | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
-  const [activeTab, setActiveTab] = useState<'cockpit' | 'kanban' | 'roadmap' | 'team' | 'site_dsr' | 'scope' | 'chat'>('cockpit');
+  const [activeTab, setActiveTab] = useState<
+    'cockpit' | 'kanban' | 'roadmap' | 'meetings' | 'team' | 'site_dsr' | 'scope' | 'chat'
+  >('cockpit');
+
+  const openTabAndScroll = (
+    tab: 'cockpit' | 'kanban' | 'roadmap' | 'meetings' | 'team' | 'site_dsr' | 'scope' | 'chat',
+    targetId?: string
+  ) => {
+    setActiveTab(tab);
+    window.setTimeout(() => {
+      const el = targetId ? document.getElementById(targetId) : tabsSectionRef.current;
+      el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 40);
+  };
+  const [draggedScrumTaskId, setDraggedScrumTaskId] = useState<string | null>(null);
+  const [dragOverScrumCol, setDragOverScrumCol] = useState<ScrumTask['status'] | null>(null);
+  const [movingTaskId, setMovingTaskId] = useState<string | null>(null);
+  const [creatingTask, setCreatingTask] = useState(false);
+  const [loggingBlocker, setLoggingBlocker] = useState(false);
+  const [resolvingBlockerId, setResolvingBlockerId] = useState<string | null>(null);
+  const [isEditSprintModalOpen, setIsEditSprintModalOpen] = useState(false);
+  const [savingSprint, setSavingSprint] = useState(false);
+  const [sprintForm, setSprintForm] = useState({
+    sprintNumber: 4,
+    sprintName: '',
+    sprintGoal: '',
+    startDate: '',
+    endDate: '',
+    status: 'active' as 'active' | 'completed' | 'planned',
+  });
 
   // Scrum Data
   const [scrumData, setScrumData] = useState<ProjectScrumPayload | null>(null);
@@ -373,6 +527,8 @@ export default function ProjectAnalyticsScrumPage() {
   // Modals & Forms
   const [isAddTaskModalOpen, setIsAddTaskModalOpen] = useState(false);
   const [isLogBlockerModalOpen, setIsLogBlockerModalOpen] = useState(false);
+  const [popupScrumTaskId, setPopupScrumTaskId] = useState<string | null>(null);
+  const [staffList, setStaffList] = useState<StaffAssigneeOption[]>([]);
   const [newTaskForm, setNewTaskForm] = useState<{
     title: string;
     description: string;
@@ -382,6 +538,8 @@ export default function ProjectAnalyticsScrumPage() {
     assigneeName: string;
     assigneeRole: string;
     dueDate: string;
+    startTime: string;
+    endTime: string;
   }>({
     title: '',
     description: '',
@@ -391,9 +549,15 @@ export default function ProjectAnalyticsScrumPage() {
     assigneeName: 'Sarang Pramodrao Alandkar',
     assigneeRole: 'Lead Architect',
     dueDate: '',
+    startTime: '',
+    endTime: '',
   });
-  const [newTaskSubtasks, setNewTaskSubtasks] = useState<string[]>([]);
+  const [newTaskSubtasks, setNewTaskSubtasks] = useState<
+    Array<{ title: string; assigneeId?: string; assigneeName?: string }>
+  >([]);
   const [draftTaskSubtask, setDraftTaskSubtask] = useState('');
+  const [draftTaskSubtaskAssigneeId, setDraftTaskSubtaskAssigneeId] = useState('');
+  const draftSubtaskInputRef = useRef<HTMLInputElement>(null);
 
   const [newBlockerForm, setNewBlockerForm] = useState({
     title: '',
@@ -520,9 +684,9 @@ export default function ProjectAnalyticsScrumPage() {
         }
       }
 
-      // 3. Fetch connected DSR, Snags, and Notes
+      // 3. Fetch connected DSR, Snags, Staff, and Notes
       try {
-        const [dsrRes, notesRes] = await Promise.all([
+        const [dsrRes, notesRes, staffRes] = await Promise.all([
           supabase
             .from('daily_site_reports')
             .select('id, project_id, created_at, labor_count, work_completed_notes')
@@ -535,7 +699,15 @@ export default function ProjectAnalyticsScrumPage() {
             .eq('project_id', projectId)
             .order('created_at', { ascending: false })
             .limit(50),
+          supabase
+            .from('user_profiles')
+            .select('id, full_name, email, department')
+            .order('full_name'),
         ]);
+
+        if (staffRes.data) {
+          setStaffList(staffRes.data as StaffAssigneeOption[]);
+        }
 
         if (dsrRes.data) {
           setDsrLogs(
@@ -573,6 +745,19 @@ export default function ProjectAnalyticsScrumPage() {
 
   // Access Verification & Telemetry Load (CEO/Execs OR Employees explicitly assigned to this project)
   useEffect(() => {
+    if (!FEATURE_FLAGS.ENABLE_SCRUM_MASTER_VIEW) {
+      if (!authLoading) {
+        if (!user) {
+          router.replace('/login');
+        } else if (isExec && projectId) {
+          router.replace(`/dashboard?project=${encodeURIComponent(projectId)}`);
+        } else {
+          router.replace(getDepartmentHome(user.department));
+        }
+      }
+      return;
+    }
+
     if (!authLoading) {
       if (!user) {
         router.replace('/login');
@@ -581,6 +766,7 @@ export default function ProjectAnalyticsScrumPage() {
 
       if (isExec) {
         const timer = window.setTimeout(() => {
+          setHasProjectAccess(true);
           void fetchProjectData();
         }, 0);
         return () => window.clearTimeout(timer);
@@ -617,6 +803,8 @@ export default function ProjectAnalyticsScrumPage() {
           );
 
           if (!hasAccess) {
+            setHasProjectAccess(false);
+            setLoading(false);
             studioToast.error(
               'Access Restricted',
               'You can only view & chat on projects assigned to you.'
@@ -625,10 +813,16 @@ export default function ProjectAnalyticsScrumPage() {
             return;
           }
 
-          setActiveTab('chat');
-          fetchProjectData();
+          setHasProjectAccess(true);
+          if (!initialTabSetRef.current) {
+            initialTabSetRef.current = true;
+            setActiveTab('chat');
+          }
+          void fetchProjectData();
         } catch {
           if (!cancelled) {
+            setHasProjectAccess(false);
+            setLoading(false);
             router.replace(getDepartmentHome(user.department));
           }
         }
@@ -649,172 +843,335 @@ export default function ProjectAnalyticsScrumPage() {
     }
   };
 
+  // Shared helper for all Scrum Master API mutations
+  const postScrumAction = async (payload: Record<string, unknown>) => {
+    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/scrum`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      throw new Error(json?.error || `Scrum update failed (${res.status})`);
+    }
+    if (json.scrumData) setScrumData(json.scrumData);
+    if (json.metrics) setMetrics(json.metrics);
+    return json;
+  };
+
   // Add Task Handler
   const handleCreateTask = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (creatingTask) return;
     if (!newTaskForm.title.trim()) {
       studioToast.error('Validation Error', 'Task title is required.');
       return;
     }
 
+    setCreatingTask(true);
     try {
       const pendingDraft = draftTaskSubtask.trim();
-      const combinedSubtasks = pendingDraft ? [...newTaskSubtasks, pendingDraft] : newTaskSubtasks;
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/scrum`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'create_task',
-          task: { ...newTaskForm, subtasks: combinedSubtasks },
-        }),
+      const pickedSubAssignee = draftTaskSubtaskAssigneeId
+        ? staffList.find((s) => s.id === draftTaskSubtaskAssigneeId) || null
+        : null;
+      const combinedSubtasks = pendingDraft
+        ? [
+            ...newTaskSubtasks,
+            {
+              title: pendingDraft,
+              assigneeId: pickedSubAssignee?.id,
+              assigneeName: pickedSubAssignee?.full_name,
+            },
+          ]
+        : newTaskSubtasks;
+      await postScrumAction({
+        action: 'create_task',
+        task: { ...newTaskForm, title: newTaskForm.title.trim(), subtasks: combinedSubtasks },
       });
-
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success) {
-          studioToast.success('Sprint Task Added', `"${newTaskForm.title}" added to backlog.`);
-          setIsAddTaskModalOpen(false);
-          setNewTaskForm({
-            title: '',
-            description: '',
-            category: 'architecture',
-            priority: 'Normal',
-            storyPoints: 3,
-            assigneeName: 'Sarang Pramodrao Alandkar',
-            assigneeRole: 'Lead Architect',
-            dueDate: '',
-          });
-          setNewTaskSubtasks([]);
-          setDraftTaskSubtask('');
-          fetchProjectData();
-        }
-      }
-    } catch {
-      studioToast.error('Failed to add task', 'Please try again.');
+      studioToast.success('Sprint Task Added', `"${newTaskForm.title.trim()}" added to backlog.`);
+      setIsAddTaskModalOpen(false);
+      setNewTaskForm({
+        title: '',
+        description: '',
+        category: 'architecture',
+        priority: 'Normal',
+        storyPoints: 3,
+        assigneeName: 'Sarang Pramodrao Alandkar',
+        assigneeRole: 'Lead Architect',
+        dueDate: '',
+        startTime: '',
+        endTime: '',
+      });
+      setNewTaskSubtasks([]);
+      setDraftTaskSubtask('');
+      setDraftTaskSubtaskAssigneeId('');
+    } catch (err: unknown) {
+      studioToast.error('Failed to add task', err instanceof Error ? err.message : 'Please try again.');
+    } finally {
+      setCreatingTask(false);
     }
   };
 
-  // Subtask & Task Edit Handlers for Scrum Cards
+  // Subtask & Task Edit Handlers for Scrum Cards (1-click optimistic + direct state sync)
   const handleScrumSubtaskAction = async (
     taskId: string,
-    subtaskAction: 'add' | 'toggle' | 'edit' | 'delete',
-    opts?: { subtaskId?: string; subtaskTitle?: string }
+    subtaskAction: 'add' | 'toggle' | 'edit' | 'assign' | 'delete',
+    opts?: {
+      subtaskId?: string;
+      subtaskTitle?: string;
+      subtaskAssigneeId?: string | null;
+      subtaskAssigneeName?: string | null;
+    }
   ) => {
-    try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/scrum`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'update_task_subtasks',
-          taskUpdate: {
-            taskId,
-            subtaskAction,
-            subtaskId: opts?.subtaskId,
-            subtaskTitle: opts?.subtaskTitle,
-          },
+    const prevScrum = scrumData;
+    const cleanTitle = String(opts?.subtaskTitle || '').trim();
+    const pickedStaff = opts?.subtaskAssigneeId
+      ? staffList.find((s) => s.id === opts.subtaskAssigneeId) || null
+      : null;
+    const resolvedAssigneeId = opts?.subtaskAssigneeId ?? pickedStaff?.id ?? null;
+    const resolvedAssigneeName = opts?.subtaskAssigneeName ?? pickedStaff?.full_name ?? null;
+
+    if (scrumData) {
+      setScrumData({
+        ...scrumData,
+        tasks: scrumData.tasks.map((t) => {
+          if (t.id !== taskId) return t;
+          const cur = Array.isArray(t.subtasks) ? t.subtasks : [];
+          if (subtaskAction === 'add' && cleanTitle) {
+            return {
+              ...t,
+              subtasks: [
+                ...cur,
+                {
+                  id: `temp-sub-${Date.now()}`,
+                  title: cleanTitle,
+                  is_completed: false,
+                  assigneeId: resolvedAssigneeId,
+                  assigneeName: resolvedAssigneeName,
+                  createdAt: new Date().toISOString(),
+                },
+              ],
+            };
+          }
+          if (subtaskAction === 'toggle' && opts?.subtaskId) {
+            return {
+              ...t,
+              subtasks: cur.map((s) =>
+                s.id === opts.subtaskId ? { ...s, is_completed: !s.is_completed } : s
+              ),
+            };
+          }
+          if (subtaskAction === 'edit' && opts?.subtaskId && cleanTitle) {
+            return {
+              ...t,
+              subtasks: cur.map((s) =>
+                s.id === opts.subtaskId ? { ...s, title: cleanTitle } : s
+              ),
+            };
+          }
+          if (subtaskAction === 'assign' && opts?.subtaskId) {
+            return {
+              ...t,
+              subtasks: cur.map((s) =>
+                s.id === opts.subtaskId
+                  ? {
+                      ...s,
+                      assigneeId: resolvedAssigneeId,
+                      assigneeName: resolvedAssigneeName,
+                    }
+                  : s
+              ),
+            };
+          }
+          if (subtaskAction === 'delete' && opts?.subtaskId) {
+            return {
+              ...t,
+              subtasks: cur.filter((s) => s.id !== opts.subtaskId),
+            };
+          }
+          return t;
         }),
       });
-      if (res.ok) {
-        await fetchProjectData();
-      }
-    } catch {
-      studioToast.error('Subtask update failed', 'Please try again.');
+    }
+
+    try {
+      await postScrumAction({
+        action: 'update_task_subtasks',
+        taskUpdate: {
+          taskId,
+          subtaskAction,
+          subtaskId: opts?.subtaskId,
+          subtaskTitle: cleanTitle || opts?.subtaskTitle,
+          subtaskAssigneeId: resolvedAssigneeId,
+          subtaskAssigneeName: resolvedAssigneeName,
+        },
+      });
+    } catch (err: unknown) {
+      setScrumData(prevScrum);
+      studioToast.error('Subtask update failed', err instanceof Error ? err.message : 'Please try again.');
     }
   };
 
   const handleScrumTaskUpdate = async (
     taskId: string,
-    updates: { title: string; description?: string; priority: ScrumTask['priority'] }
+    updates: {
+      title: string;
+      description?: string;
+      priority: ScrumTask['priority'];
+      status?: ScrumTask['status'];
+      assigneeName?: string;
+      category?: ScrumTask['category'];
+      storyPoints?: number;
+      dueDate?: string;
+      startTime?: string;
+      endTime?: string;
+    }
   ) => {
     try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/scrum`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'update_task',
-          taskUpdate: { taskId, ...updates },
-        }),
+      const { status, ...rest } = updates;
+      await postScrumAction({
+        action: 'update_task',
+        taskUpdate: { taskId, ...rest },
       });
-      if (res.ok) {
-        studioToast.success('Task Updated', updates.title);
-        await fetchProjectData();
+      if (status) {
+        await postScrumAction({
+          action: 'update_task_status',
+          taskUpdate: { taskId, newStatus: status },
+        });
       }
-    } catch {
-      studioToast.error('Update failed', 'Could not update sprint task.');
+      studioToast.success('Task Updated', updates.title);
+    } catch (err: unknown) {
+      studioToast.error('Update failed', err instanceof Error ? err.message : 'Could not update sprint task.');
+    }
+  };
+
+  const handleDeleteScrumTask = async (taskId: string) => {
+    const prevScrum = scrumData;
+    if (scrumData) {
+      setScrumData({
+        ...scrumData,
+        tasks: scrumData.tasks.filter((t) => t.id !== taskId),
+      });
+    }
+    try {
+      await postScrumAction({
+        action: 'delete_task',
+        taskUpdate: { taskId },
+      });
+      studioToast.info('Sprint Task Removed');
+    } catch (err: unknown) {
+      setScrumData(prevScrum);
+      studioToast.error('Delete failed', err instanceof Error ? err.message : 'Could not delete task.');
     }
   };
 
   // Move Task Status Handler
   const handleUpdateTaskStatus = async (taskId: string, newStatus: ScrumTask['status']) => {
-    try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/scrum`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'update_task_status',
-          taskUpdate: { taskId, newStatus },
-        }),
+    if (movingTaskId === taskId) return;
+    const prevScrum = scrumData;
+    setMovingTaskId(taskId);
+    if (scrumData) {
+      setScrumData({
+        ...scrumData,
+        tasks: scrumData.tasks.map((t) =>
+          t.id === taskId ? { ...t, status: newStatus } : t
+        ),
       });
-
-      if (res.ok) {
-        studioToast.success('Task Moved', `Status updated to ${newStatus.replace('_', ' ').toUpperCase()}`);
-        fetchProjectData();
-      }
-    } catch {
-      studioToast.error('Update failed', 'Could not transition task state.');
+    }
+    try {
+      await postScrumAction({
+        action: 'update_task_status',
+        taskUpdate: { taskId, newStatus },
+      });
+      studioToast.success('Task Moved', `Status updated to ${newStatus.replace('_', ' ').toUpperCase()}`);
+    } catch (err: unknown) {
+      setScrumData(prevScrum);
+      studioToast.error('Update failed', err instanceof Error ? err.message : 'Could not transition task state.');
+    } finally {
+      setMovingTaskId(null);
     }
   };
 
   // Log Blocker Handler
   const handleLogBlocker = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loggingBlocker) return;
     if (!newBlockerForm.title.trim()) {
       studioToast.error('Validation Error', 'Blocker title is required.');
       return;
     }
 
+    setLoggingBlocker(true);
     try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/scrum`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'log_blocker',
-          blocker: {
-            ...newBlockerForm,
-            loggedBy: user?.email || (isCEO ? 'CEO / Executive' : 'Scrum Master'),
-          },
-        }),
+      await postScrumAction({
+        action: 'log_blocker',
+        blocker: {
+          ...newBlockerForm,
+          title: newBlockerForm.title.trim(),
+          loggedBy: user?.email || (isCEO ? 'CEO / Executive' : 'Scrum Master'),
+        },
       });
-
-      if (res.ok) {
-        studioToast.success('Impediment Logged', 'Blocker alert broadcasted to executive feed.');
-        setIsLogBlockerModalOpen(false);
-        setNewBlockerForm({ title: '', description: '', severity: 'High' });
-        fetchProjectData();
-      }
-    } catch {
-      studioToast.error('Failed to log blocker', 'Please retry.');
+      studioToast.success('Impediment Logged', 'Blocker alert broadcasted to executive feed.');
+      setIsLogBlockerModalOpen(false);
+      setNewBlockerForm({ title: '', description: '', severity: 'High' });
+    } catch (err: unknown) {
+      studioToast.error('Failed to log blocker', err instanceof Error ? err.message : 'Please retry.');
+    } finally {
+      setLoggingBlocker(false);
     }
   };
 
   // Resolve Blocker Handler
   const handleResolveBlocker = async (blockerId: string) => {
+    if (resolvingBlockerId === blockerId) return;
+    setResolvingBlockerId(blockerId);
     try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/scrum`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'resolve_blocker',
-          blocker: { id: blockerId, resolutionNotes: 'Resolved by CEO / Scrum Master' },
-        }),
+      await postScrumAction({
+        action: 'resolve_blocker',
+        blocker: { id: blockerId, resolutionNotes: 'Resolved by CEO / Scrum Master' },
       });
+      studioToast.success('Impediment Resolved', 'Blocker cleared from active sprint watchlist.');
+    } catch (err: unknown) {
+      studioToast.error('Action Failed', err instanceof Error ? err.message : 'Could not clear blocker.');
+    } finally {
+      setResolvingBlockerId(null);
+    }
+  };
 
-      if (res.ok) {
-        studioToast.success('Impediment Resolved', 'Blocker cleared from active sprint watchlist.');
-        fetchProjectData();
-      }
-    } catch {
-      studioToast.error('Action Failed', 'Could not clear blocker.');
+  // Update Sprint Details Handler
+  const openEditSprintModal = () => {
+    if (scrumData?.sprint) {
+      setSprintForm({
+        sprintNumber: scrumData.sprint.sprintNumber || 1,
+        sprintName: scrumData.sprint.sprintName || '',
+        sprintGoal: scrumData.sprint.sprintGoal || '',
+        startDate: scrumData.sprint.startDate || '',
+        endDate: scrumData.sprint.endDate || '',
+        status: scrumData.sprint.status || 'active',
+      });
+    }
+    setIsEditSprintModalOpen(true);
+  };
+
+  const handleSaveSprint = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (savingSprint || !sprintForm.sprintName.trim()) return;
+    setSavingSprint(true);
+    try {
+      await postScrumAction({
+        action: 'update_sprint',
+        sprint: {
+          ...sprintForm,
+          sprintName: sprintForm.sprintName.trim(),
+          sprintGoal: sprintForm.sprintGoal.trim(),
+        },
+      });
+      studioToast.success('Sprint Updated', sprintForm.sprintName.trim());
+      setIsEditSprintModalOpen(false);
+    } catch (err: unknown) {
+      studioToast.error('Sprint Update Failed', err instanceof Error ? err.message : 'Please retry.');
+    } finally {
+      setSavingSprint(false);
     }
   };
 
@@ -860,6 +1217,65 @@ export default function ProjectAnalyticsScrumPage() {
     }
   };
 
+  // Live metrics derived immediately from scrumData so KPIs stay synced on every button click
+  const liveMetrics = useMemo(() => {
+    if (!scrumData) return metrics;
+    const totalPoints = scrumData.tasks.reduce((sum, t) => sum + (t.storyPoints || 0), 0);
+    const completedPoints = scrumData.tasks
+      .filter((t) => t.status === 'done')
+      .reduce((sum, t) => sum + (t.storyPoints || 0), 0);
+    const inProgressPoints = scrumData.tasks
+      .filter((t) => t.status === 'in_progress' || t.status === 'review')
+      .reduce((sum, t) => sum + (t.storyPoints || 0), 0);
+    const blockedPoints = scrumData.tasks
+      .filter((t) => t.status === 'blocked')
+      .reduce((sum, t) => sum + (t.storyPoints || 0), 0);
+    const activeBlockersCount = scrumData.blockers.filter((b) => b.status === 'active').length;
+    return {
+      totalPoints,
+      completedPoints,
+      inProgressPoints,
+      blockedPoints,
+      completionPercent: totalPoints > 0 ? Math.round((completedPoints / totalPoints) * 100) : 0,
+      activeBlockersCount,
+      sprintHealth:
+        activeBlockersCount > 0 || blockedPoints > 0
+          ? 'At Risk'
+          : totalPoints > 0 && completedPoints / totalPoints >= 0.6
+          ? 'On Track'
+          : 'Needs Focus',
+    };
+  }, [scrumData, metrics]);
+
+  // Dynamic squad capacity breakdown calculated from actual sprint tasks
+  const squadStats = useMemo(() => {
+    const tasks = scrumData?.tasks || [];
+    const byAssignee = new Map<
+      string,
+      { name: string; role: string; pts: number; donePts: number; tasks: number; doneTasks: number }
+    >();
+    tasks.forEach((t) => {
+      const name = (t.assigneeName || 'Unassigned').trim();
+      const cur = byAssignee.get(name) || {
+        name,
+        role: t.assigneeRole || t.category || 'Squad Member',
+        pts: 0,
+        donePts: 0,
+        tasks: 0,
+        doneTasks: 0,
+      };
+      cur.pts += t.storyPoints || 0;
+      cur.tasks += 1;
+      if (t.status === 'done') {
+        cur.donePts += t.storyPoints || 0;
+        cur.doneTasks += 1;
+      }
+      if (!cur.role && t.assigneeRole) cur.role = t.assigneeRole;
+      byAssignee.set(name, cur);
+    });
+    return Array.from(byAssignee.values()).sort((a, b) => b.pts - a.pts);
+  }, [scrumData]);
+
   // Filtered Kanban tasks
   const filteredTasks = useMemo(() => {
     if (!scrumData?.tasks) return [];
@@ -877,21 +1293,33 @@ export default function ProjectAnalyticsScrumPage() {
     };
   }, [filteredTasks]);
 
-  // Burndown points calculation
+  // Burndown points calculation synced with live completed story points
   const burndownData = useMemo(() => {
     if (!scrumData?.tasks) return [];
     const totalPts = scrumData.tasks.reduce((acc, t) => acc + (t.storyPoints || 0), 0);
+    const donePts = scrumData.tasks
+      .filter((t) => t.status === 'done')
+      .reduce((acc, t) => acc + (t.storyPoints || 0), 0);
+    const remainingNow = Math.max(0, totalPts - donePts);
     const sprintDays = 14;
     const idealStep = totalPts / sprintDays;
+    const startMs = scrumData.sprint?.startDate
+      ? new Date(`${scrumData.sprint.startDate}T00:00:00`).getTime()
+      : mountNowMs - 6 * 86400000;
+    const elapsedDays = Math.min(
+      sprintDays,
+      Math.max(1, Math.round((mountNowMs - startMs) / 86400000))
+    );
 
     return Array.from({ length: sprintDays + 1 }, (_, day) => {
       const idealRemaining = Math.max(0, Math.round(totalPts - day * idealStep));
-      // Actual burned estimation
       const actualRemaining =
         day === 0
           ? totalPts
-          : day <= 8
-          ? Math.max(0, Math.round(totalPts - day * (idealStep * 0.95)))
+          : day < elapsedDays
+          ? Math.max(remainingNow, Math.round(totalPts - ((totalPts - remainingNow) * day) / elapsedDays))
+          : day === elapsedDays
+          ? remainingNow
           : null;
 
       return {
@@ -900,10 +1328,14 @@ export default function ProjectAnalyticsScrumPage() {
         actual: actualRemaining,
       };
     });
-  }, [scrumData]);
+  }, [scrumData, mountNowMs]);
 
-  // Render Guard: Block unauthorized departments from viewing the Scrum Dashboard
-  if (!authLoading && user && !isExec) {
+  if (!FEATURE_FLAGS.ENABLE_SCRUM_MASTER_VIEW) {
+    return null;
+  }
+
+  // Render Guard: Block unauthorized users only after verifying project assignment
+  if (!authLoading && user && !isExec && !loading && !hasProjectAccess) {
     return (
       <div className="min-h-screen bg-[#FAF8F5] flex flex-col items-center justify-center p-6 text-center">
         <div className="w-16 h-16 rounded-3xl bg-[#053229] text-[#72B0AB] flex items-center justify-center font-bold text-2xl shadow-xl mb-4">
@@ -911,7 +1343,7 @@ export default function ProjectAnalyticsScrumPage() {
         </div>
         <h2 className="text-xl font-black text-[#053229]">Access Restricted</h2>
         <p className="text-xs text-[#355E58] max-w-sm mt-1 mb-4">
-          Project Analytics &amp; Scrum Master is restricted exclusively to CEO and executive leadership. Redirecting you to your department home...
+          Project Analytics &amp; Scrum Master is restricted exclusively to executive leadership and assigned project team members. Redirecting...
         </p>
         <div className="w-6 h-6 border-2 border-[#053229] border-t-transparent rounded-full animate-spin mx-auto" />
       </div>
@@ -980,6 +1412,28 @@ export default function ProjectAnalyticsScrumPage() {
 
             {isExec && (
               <>
+                <select
+                  aria-label="Quick create entry type"
+                  defaultValue=""
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    e.target.value = '';
+                    if (v === 'sprint') setIsAddTaskModalOpen(true);
+                    else if (v === 'blocker') setIsLogBlockerModalOpen(true);
+                    else if (v === 'meeting') openTabAndScroll('meetings');
+                    else if (v === 'roadmap') openTabAndScroll('roadmap');
+                  }}
+                  className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-[#0c1815] border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
+                >
+                  <option value="" disabled>
+                    + Create...
+                  </option>
+                  <option value="sprint">New Sprint Task</option>
+                  <option value="meeting">Schedule Meeting</option>
+                  <option value="roadmap">New Planned / Daily Task</option>
+                  <option value="blocker">Log Blocker</option>
+                </select>
+
                 <button
                   type="button"
                   onClick={() => setIsLogBlockerModalOpen(true)}
@@ -1056,7 +1510,7 @@ export default function ProjectAnalyticsScrumPage() {
               {/* Sprint Health Badge */}
               <div className="bg-black/30 backdrop-blur-xs border border-white/10 rounded-2xl p-3.5 flex items-center gap-3 self-start md:self-auto">
                 <div className={`w-10 h-10 rounded-xl flex items-center justify-center font-bold text-sm ${
-                  metrics?.sprintHealth === 'On Track'
+                  liveMetrics?.sprintHealth === 'On Track'
                     ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
                     : 'bg-rose-500/20 text-rose-400 border border-rose-500/40'
                 }`}>
@@ -1065,8 +1519,8 @@ export default function ProjectAnalyticsScrumPage() {
                 <div>
                   <div className="text-[10px] uppercase font-bold tracking-wider text-[#BCDDDC]">Sprint Health</div>
                   <div className="text-sm font-extrabold text-white flex items-center gap-1.5">
-                    {metrics?.sprintHealth || 'On Track'}
-                    <span className="text-xs font-normal text-[#BCDDDC]">({metrics?.completionPercent || 0}% Burned)</span>
+                    {liveMetrics?.sprintHealth || 'On Track'}
+                    <span className="text-xs font-normal text-[#BCDDDC]">({liveMetrics?.completionPercent || 0}% Burned)</span>
                   </div>
                 </div>
               </div>
@@ -1083,9 +1537,22 @@ export default function ProjectAnalyticsScrumPage() {
                     {scrumData.sprint.sprintGoal}
                   </p>
                 </div>
-                <div className="shrink-0 flex items-center gap-3 text-[#BCDDDC] font-mono text-[11px] bg-black/20 px-3 py-1.5 rounded-xl border border-white/5">
-                  <Calendar className="w-3.5 h-3.5 text-[#72B0AB]" />
-                  <span>{scrumData.sprint.startDate} → {scrumData.sprint.endDate}</span>
+                <div className="shrink-0 flex items-center gap-2 flex-wrap">
+                  <div className="flex items-center gap-2 text-[#BCDDDC] font-mono text-[11px] bg-black/20 px-3 py-1.5 rounded-xl border border-white/5">
+                    <Calendar className="w-3.5 h-3.5 text-[#72B0AB]" />
+                    <span>{scrumData.sprint.startDate} → {scrumData.sprint.endDate}</span>
+                  </div>
+                  {isExec && (
+                    <button
+                      type="button"
+                      onClick={openEditSprintModal}
+                      className="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors border border-white/15"
+                      title="Edit Sprint Name, Goal & Dates"
+                    >
+                      <Edit2 className="w-3 h-3 text-[#72B0AB]" />
+                      <span>Edit Sprint</span>
+                    </button>
+                  )}
                 </div>
               </div>
             )}
@@ -1098,51 +1565,79 @@ export default function ProjectAnalyticsScrumPage() {
           </div>
         </div>
 
-        {/* 4 CORE SCRUM KPI CARDS */}
+        {/* 4 CORE SCRUM KPI CARDS (Interactive Drill-Down Buttons) */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           
           {/* Metric 1: Story Points Velocity */}
-          <div className="bg-white dark:bg-[#0c1815] border border-slate-200/80 dark:border-slate-800 p-4 rounded-2xl shadow-xs">
+          <button
+            type="button"
+            onClick={() => openTabAndScroll('team')}
+            className="text-left bg-white dark:bg-[#0c1815] border border-slate-200/80 dark:border-slate-800 hover:border-[#053229] dark:hover:border-[#72B0AB]/60 hover:shadow-md active:scale-[0.99] transition-all p-4 rounded-2xl shadow-xs cursor-pointer group"
+            title="Click to inspect Team Velocity & Story Points Breakdown"
+          >
             <div className="flex items-center justify-between text-xs font-semibold text-slate-500 mb-2">
-              <span className="flex items-center gap-1.5">
+              <span className="flex items-center gap-1.5 group-hover:text-[#053229] dark:group-hover:text-[#72B0AB] transition-colors">
                 <Flame className="w-4 h-4 text-amber-500" /> Story Points Velocity
               </span>
-              <span className="font-mono text-emerald-600 dark:text-emerald-400 font-bold">{metrics?.completionPercent || 0}%</span>
+              <span className="font-mono text-emerald-600 dark:text-emerald-400 font-bold">{liveMetrics?.completionPercent || 0}%</span>
             </div>
             <div className="text-2xl font-bold text-[#053229] dark:text-[#E1D4C2] font-mono">
-              {metrics?.completedPoints || 0} <span className="text-xs text-slate-400 font-normal">/ {metrics?.totalPoints || 0} pts</span>
+              {liveMetrics?.completedPoints || 0} <span className="text-xs text-slate-400 font-normal">/ {liveMetrics?.totalPoints || 0} pts</span>
             </div>
             {/* Progress bar */}
             <div className="w-full bg-slate-100 dark:bg-slate-800 h-2 rounded-full overflow-hidden mt-2">
               <div
                 className="bg-emerald-500 h-full rounded-full transition-all duration-500"
-                style={{ width: `${metrics?.completionPercent || 0}%` }}
+                style={{ width: `${liveMetrics?.completionPercent || 0}%` }}
               />
             </div>
-          </div>
+          </button>
 
           {/* Metric 2: Active Impediments / Blockers */}
-          <div className="bg-white dark:bg-[#0c1815] border border-slate-200/80 dark:border-slate-800 p-4 rounded-2xl shadow-xs">
+          <button
+            type="button"
+            onClick={() => {
+              if ((liveMetrics?.activeBlockersCount || 0) > 0) {
+                openTabAndScroll('cockpit', 'scrum-blockers-watchlist');
+              } else if (isExec) {
+                setIsLogBlockerModalOpen(true);
+              } else {
+                openTabAndScroll('cockpit');
+              }
+            }}
+            className="text-left bg-white dark:bg-[#0c1815] border border-slate-200/80 dark:border-slate-800 hover:border-rose-400 dark:hover:border-rose-500/60 hover:shadow-md active:scale-[0.99] transition-all p-4 rounded-2xl shadow-xs cursor-pointer group"
+            title={(liveMetrics?.activeBlockersCount || 0) > 0 ? 'Click to view & resolve active blockers' : 'Click to log a sprint blocker'}
+          >
             <div className="flex items-center justify-between text-xs font-semibold text-slate-500 mb-2">
-              <span className="flex items-center gap-1.5">
+              <span className="flex items-center gap-1.5 group-hover:text-rose-600 transition-colors">
                 <AlertOctagon className="w-4 h-4 text-rose-500" /> Active Impediments
               </span>
               <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                (metrics?.activeBlockersCount || 0) > 0 ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'
+                (liveMetrics?.activeBlockersCount || 0) > 0 ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'
               }`}>
-                {(metrics?.activeBlockersCount || 0) > 0 ? 'ACTION NEEDED' : 'CLEAR'}
+                {(liveMetrics?.activeBlockersCount || 0) > 0 ? 'ACTION NEEDED' : 'CLEAR'}
               </span>
             </div>
             <div className="text-2xl font-bold text-rose-600 dark:text-rose-400 font-mono">
-              {metrics?.activeBlockersCount || 0} <span className="text-xs text-slate-400 font-normal">Blockers</span>
+              {liveMetrics?.activeBlockersCount || 0} <span className="text-xs text-slate-400 font-normal">Blockers</span>
             </div>
-            <p className="text-[11px] text-slate-400 mt-1">Avg Resolution: <strong className="text-slate-600 dark:text-slate-300">1.8 days</strong></p>
-          </div>
+            <p className="text-[11px] text-slate-400 mt-1">
+              {(liveMetrics?.activeBlockersCount || 0) > 0 ? 'Click to review & resolve' : 'Avg Resolution: '}
+              {(liveMetrics?.activeBlockersCount || 0) === 0 && (
+                <strong className="text-slate-600 dark:text-slate-300">Clear</strong>
+              )}
+            </p>
+          </button>
 
           {/* Metric 3: Active Task Distribution */}
-          <div className="bg-white dark:bg-[#0c1815] border border-slate-200/80 dark:border-slate-800 p-4 rounded-2xl shadow-xs">
+          <button
+            type="button"
+            onClick={() => openTabAndScroll('kanban')}
+            className="text-left bg-white dark:bg-[#0c1815] border border-slate-200/80 dark:border-slate-800 hover:border-blue-400 dark:hover:border-blue-500/60 hover:shadow-md active:scale-[0.99] transition-all p-4 rounded-2xl shadow-xs cursor-pointer group"
+            title="Click to open Scrum Kanban Board"
+          >
             <div className="flex items-center justify-between text-xs font-semibold text-slate-500 mb-2">
-              <span className="flex items-center gap-1.5">
+              <span className="flex items-center gap-1.5 group-hover:text-blue-600 transition-colors">
                 <ListTodo className="w-4 h-4 text-blue-500" /> In-Flight Tasks
               </span>
               <span className="font-mono text-xs font-bold text-blue-600">
@@ -1155,12 +1650,17 @@ export default function ProjectAnalyticsScrumPage() {
             <p className="text-[11px] text-slate-400 mt-1">
               {tasksByColumn.backlog.length} Backlog • {tasksByColumn.done.length} Done
             </p>
-          </div>
+          </button>
 
           {/* Metric 4: Commercial Contract Scope */}
-          <div className="bg-white dark:bg-[#0c1815] border border-slate-200/80 dark:border-slate-800 p-4 rounded-2xl shadow-xs">
+          <button
+            type="button"
+            onClick={() => openTabAndScroll('scope')}
+            className="text-left bg-white dark:bg-[#0c1815] border border-slate-200/80 dark:border-slate-800 hover:border-emerald-400 dark:hover:border-emerald-500/60 hover:shadow-md active:scale-[0.99] transition-all p-4 rounded-2xl shadow-xs cursor-pointer group"
+            title="Click to inspect Scope, Commercials & Dossier"
+          >
             <div className="flex items-center justify-between text-xs font-semibold text-slate-500 mb-2">
-              <span className="flex items-center gap-1.5">
+              <span className="flex items-center gap-1.5 group-hover:text-emerald-600 transition-colors">
                 <DollarSign className="w-4 h-4 text-emerald-500" /> Contract Ticket Size
               </span>
               <span className="text-[10px] font-bold text-slate-400">TURNKEY</span>
@@ -1171,12 +1671,15 @@ export default function ProjectAnalyticsScrumPage() {
             <p className="text-[11px] text-slate-400 mt-1">
               Est. Realized: <strong className="text-emerald-600 font-mono">₹{((Number(project?.ticket_size || 0) * 0.58) / 100000).toFixed(1)}L (58%)</strong>
             </p>
-          </div>
+          </button>
 
         </div>
 
         {/* INTERACTIVE NAVIGATION TABS */}
-        <div className="flex items-center gap-1.5 border-b border-slate-200 dark:border-slate-800 overflow-x-auto pb-1">
+        <div
+          ref={tabsSectionRef}
+          className="flex items-center gap-1.5 border-b border-slate-200 dark:border-slate-800 overflow-x-auto pb-1 scroll-mt-20"
+        >
           
           <button
             type="button"
@@ -1217,7 +1720,20 @@ export default function ProjectAnalyticsScrumPage() {
             }`}
           >
             <Layers className="w-4 h-4" />
-            <span>3. Lifecycle Milestones</span>
+            <span>3. Plan, Tasks &amp; Deadlines</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('meetings')}
+            className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
+              activeTab === 'meetings'
+                ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
+                : 'text-slate-500 hover:text-[#053229] dark:hover:text-[#E1D4C2] hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Calendar className="w-4 h-4" />
+            <span>Meetings &amp; Updates</span>
           </button>
 
           <button
@@ -1299,7 +1815,10 @@ export default function ProjectAnalyticsScrumPage() {
             
             {/* ACTIVE IMPEDIMENTS / BLOCKER ALERT STRIP */}
             {scrumData?.blockers && scrumData.blockers.some((b) => b.status === 'active') && (
-              <div className="bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/60 rounded-2xl p-5 shadow-xs space-y-3">
+              <div
+                id="scrum-blockers-watchlist"
+                className="bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/60 rounded-2xl p-5 shadow-xs space-y-3 scroll-mt-20"
+              >
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2 text-rose-700 dark:text-rose-400 font-bold text-sm">
                     <ShieldAlert className="w-5 h-5 text-rose-600 animate-pulse" />
@@ -1343,11 +1862,12 @@ export default function ProjectAnalyticsScrumPage() {
                         <div className="flex items-center gap-2 shrink-0">
                           <button
                             type="button"
+                            disabled={resolvingBlockerId === blocker.id}
                             onClick={() => handleResolveBlocker(blocker.id)}
-                            className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer"
+                            className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>Mark Resolved</span>
+                            <span>{resolvingBlockerId === blocker.id ? 'Resolving...' : 'Mark Resolved'}</span>
                           </button>
                         </div>
                       </div>
@@ -1387,7 +1907,7 @@ export default function ProjectAnalyticsScrumPage() {
                       {/* Ideal line indicator */}
                       <div
                         className="w-full bg-slate-300 dark:bg-slate-700 h-0.5 absolute left-0 right-0 z-10"
-                        style={{ bottom: `${Math.min(100, (item.ideal / (metrics?.totalPoints || 40)) * 100)}%` }}
+                        style={{ bottom: `${Math.min(100, (item.ideal / (liveMetrics?.totalPoints || 40)) * 100)}%` }}
                         title={`Ideal: ${item.ideal} pts`}
                       />
 
@@ -1395,7 +1915,7 @@ export default function ProjectAnalyticsScrumPage() {
                       {item.actual !== null && (
                         <div
                           className="w-full bg-linear-to-t from-emerald-600 to-[#72B0AB] rounded-md transition-all group-hover:brightness-110"
-                          style={{ height: `${Math.min(100, (item.actual / (metrics?.totalPoints || 40)) * 100)}%` }}
+                          style={{ height: `${Math.min(100, (item.actual / (liveMetrics?.totalPoints || 40)) * 100)}%` }}
                         />
                       )}
 
@@ -1412,8 +1932,8 @@ export default function ProjectAnalyticsScrumPage() {
               </div>
 
               <div className="flex items-center justify-between text-xs pt-2 text-slate-500 dark:text-slate-400 border-t border-slate-100 dark:border-slate-800">
-                <span>Start: <strong>{scrumData?.sprint?.startDate}</strong> ({metrics?.totalPoints || 0} pts committed)</span>
-                <span>Sprint Velocity: <strong className="text-emerald-600 font-mono">{(metrics?.completedPoints || 0) / 2} pts/week</strong></span>
+                <span>Start: <strong>{scrumData?.sprint?.startDate}</strong> ({liveMetrics?.totalPoints || 0} pts committed)</span>
+                <span>Sprint Velocity: <strong className="text-emerald-600 font-mono">{(liveMetrics?.completedPoints || 0) / 2} pts/week</strong></span>
                 <span>Target Release: <strong>{scrumData?.sprint?.endDate}</strong></span>
               </div>
             </div>
@@ -1425,20 +1945,20 @@ export default function ProjectAnalyticsScrumPage() {
               <div className="bg-white dark:bg-[#0c1815] border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs space-y-4">
                 <h3 className="text-sm font-bold text-[#053229] dark:text-[#E1D4C2] flex items-center gap-2">
                   <Flame className="w-4 h-4 text-amber-500" />
-                  Scrum Team Velocity & Turnaround
+                  Scrum Team Velocity &amp; Turnaround
                 </h3>
 
                 <div className="grid grid-cols-2 gap-3 text-xs">
                   <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/60 dark:border-slate-800">
-                    <span className="text-slate-400 text-[10px] uppercase font-bold tracking-wider">Average Cycle Time</span>
-                    <p className="text-lg font-bold text-[#053229] dark:text-[#E1D4C2] mt-0.5 font-mono">3.2 Days</p>
-                    <span className="text-[10px] text-emerald-600">Faster than studio avg (4.1d)</span>
+                    <span className="text-slate-400 text-[10px] uppercase font-bold tracking-wider">In-Flight Points</span>
+                    <p className="text-lg font-bold text-[#053229] dark:text-[#E1D4C2] mt-0.5 font-mono">{liveMetrics?.inProgressPoints || 0} pts</p>
+                    <span className="text-[10px] text-emerald-600">{tasksByColumn.in_progress.length + tasksByColumn.review.length} active items</span>
                   </div>
 
                   <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/60 dark:border-slate-800">
                     <span className="text-slate-400 text-[10px] uppercase font-bold tracking-wider">Task Completion Rate</span>
                     <p className="text-lg font-bold text-[#053229] dark:text-[#E1D4C2] mt-0.5 font-mono">
-                      {metrics?.completionPercent || 0}%
+                      {liveMetrics?.completionPercent || 0}%
                     </p>
                     <span className="text-[10px] text-slate-400">Target for sprint end: 95%</span>
                   </div>
@@ -1446,15 +1966,15 @@ export default function ProjectAnalyticsScrumPage() {
                   <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/60 dark:border-slate-800">
                     <span className="text-slate-400 text-[10px] uppercase font-bold tracking-wider">Blocked Ratio</span>
                     <p className="text-lg font-bold text-rose-600 mt-0.5 font-mono">
-                      {Math.round(((metrics?.blockedPoints || 0) / (metrics?.totalPoints || 1)) * 100)}%
+                      {Math.round(((liveMetrics?.blockedPoints || 0) / (liveMetrics?.totalPoints || 1)) * 100)}%
                     </p>
-                    <span className="text-[10px] text-slate-400">1 task currently blocked</span>
+                    <span className="text-[10px] text-slate-400">{tasksByColumn.blocked.length} task(s) currently blocked</span>
                   </div>
 
                   <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/60 dark:border-slate-800">
-                    <span className="text-slate-400 text-[10px] uppercase font-bold tracking-wider">Sprint Predictability</span>
-                    <p className="text-lg font-bold text-emerald-600 mt-0.5 font-mono">92%</p>
-                    <span className="text-[10px] text-emerald-600">High delivery confidence</span>
+                    <span className="text-slate-400 text-[10px] uppercase font-bold tracking-wider">Completed Items</span>
+                    <p className="text-lg font-bold text-emerald-600 mt-0.5 font-mono">{tasksByColumn.done.length} / {scrumData?.tasks?.length || 0}</p>
+                    <span className="text-[10px] text-emerald-600">{liveMetrics?.completedPoints || 0} story pts verified</span>
                   </div>
                 </div>
 
@@ -1524,7 +2044,7 @@ export default function ProjectAnalyticsScrumPage() {
               
               <div className="flex items-center gap-2 overflow-x-auto text-xs">
                 <span className="font-bold text-slate-400 text-[11px] uppercase tracking-wider mr-1">Filter:</span>
-                {['ALL', 'architecture', 'site', 'procurement', 'approvals'].map((cat) => (
+                {['ALL', 'architecture', 'site', 'procurement', 'approvals', 'commercials', 'snag'].map((cat) => (
                   <button
                     key={cat}
                     type="button"
@@ -1540,18 +2060,16 @@ export default function ProjectAnalyticsScrumPage() {
                 ))}
               </div>
 
-              {isExec && (
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setIsAddTaskModalOpen(true)}
-                    className="px-3 py-1.5 rounded-xl bg-[#053229] text-[#E1D4C2] text-xs font-bold hover:bg-[#074337] flex items-center gap-1.5 shadow-xs cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5 text-[#72B0AB]" />
-                    <span>New Sprint Task</span>
-                  </button>
-                </div>
-              )}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsAddTaskModalOpen(true)}
+                  className="px-3 py-1.5 rounded-xl bg-[#053229] text-[#E1D4C2] text-xs font-bold hover:bg-[#074337] flex items-center gap-1.5 shadow-xs cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5 text-[#72B0AB]" />
+                  <span>New Sprint Task</span>
+                </button>
+              </div>
 
             </div>
 
@@ -1559,7 +2077,26 @@ export default function ProjectAnalyticsScrumPage() {
             <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
               
               {/* Column 1: Backlog */}
-              <div className="bg-slate-100/70 dark:bg-slate-900/40 border border-slate-200 dark:border-slate-800/80 rounded-2xl p-3 flex flex-col space-y-3 min-h-[500px]">
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragOverScrumCol('backlog');
+                }}
+                onDragLeave={() => setDragOverScrumCol(null)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragOverScrumCol(null);
+                  if (draggedScrumTaskId) {
+                    void handleUpdateTaskStatus(draggedScrumTaskId, 'backlog');
+                    setDraggedScrumTaskId(null);
+                  }
+                }}
+                className={`bg-slate-100/70 dark:bg-slate-900/40 border rounded-2xl p-3 flex flex-col space-y-3 min-h-[500px] transition-all ${
+                  dragOverScrumCol === 'backlog'
+                    ? 'border-[#72B0AB] ring-2 ring-[#72B0AB]/40'
+                    : 'border-slate-200 dark:border-slate-800/80'
+                }`}
+              >
                 <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800">
                   <div className="flex items-center gap-2">
                     <span className="w-2.5 h-2.5 rounded-full bg-slate-400" />
@@ -1576,7 +2113,19 @@ export default function ProjectAnalyticsScrumPage() {
                   {tasksByColumn.backlog.map((task) => (
                     <div
                       key={task.id}
-                      className="bg-white dark:bg-[#0c1815] border border-slate-200 dark:border-slate-800 rounded-xl p-3 shadow-xs hover:border-[#053229] transition-all space-y-2 group"
+                      draggable
+                      onDragStart={(e) => {
+                        if ((e.target as HTMLElement | null)?.closest('button, input, textarea, select')) {
+                          e.preventDefault();
+                          return;
+                        }
+                        setDraggedScrumTaskId(task.id);
+                      }}
+                      onDragEnd={() => {
+                        setDraggedScrumTaskId(null);
+                        setDragOverScrumCol(null);
+                      }}
+                      className="bg-white dark:bg-[#0c1815] border border-slate-200 dark:border-slate-800 rounded-xl p-3 shadow-xs hover:border-[#053229] transition-all space-y-2 group cursor-grab active:cursor-grabbing"
                     >
                       <div className="flex items-center justify-between text-[10px]">
                         <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-semibold capitalize">
@@ -1590,13 +2139,16 @@ export default function ProjectAnalyticsScrumPage() {
                         task={task}
                         onSubtaskAction={handleScrumSubtaskAction}
                         onUpdateTask={handleScrumTaskUpdate}
+                        onDeleteTask={handleDeleteScrumTask}
+                        onOpenPopup={(t) => setPopupScrumTaskId(t.id)}
                       />
                       <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-[10px] text-slate-400">
                         <span className="truncate max-w-[120px] font-medium">{task.assigneeName}</span>
                         <button
                           type="button"
+                          disabled={movingTaskId === task.id}
                           onClick={() => handleUpdateTaskStatus(task.id, 'in_progress')}
-                          className="px-2 py-0.5 rounded bg-[#053229] text-[#E1D4C2] hover:bg-[#074337] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                          className="px-2 py-0.5 rounded bg-[#053229] text-[#E1D4C2] hover:bg-[#074337] font-bold flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-50"
                           title="Start task (Move to In Progress)"
                         >
                           <span>Start</span>
@@ -1609,7 +2161,26 @@ export default function ProjectAnalyticsScrumPage() {
               </div>
 
               {/* Column 2: In Progress */}
-              <div className="bg-blue-50/40 dark:bg-blue-950/20 border border-blue-200/60 dark:border-blue-900/40 rounded-2xl p-3 flex flex-col space-y-3 min-h-[500px]">
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragOverScrumCol('in_progress');
+                }}
+                onDragLeave={() => setDragOverScrumCol(null)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragOverScrumCol(null);
+                  if (draggedScrumTaskId) {
+                    void handleUpdateTaskStatus(draggedScrumTaskId, 'in_progress');
+                    setDraggedScrumTaskId(null);
+                  }
+                }}
+                className={`bg-blue-50/40 dark:bg-blue-950/20 border rounded-2xl p-3 flex flex-col space-y-3 min-h-[500px] transition-all ${
+                  dragOverScrumCol === 'in_progress'
+                    ? 'border-blue-500 ring-2 ring-blue-400/40'
+                    : 'border-blue-200/60 dark:border-blue-900/40'
+                }`}
+              >
                 <div className="flex items-center justify-between pb-2 border-b border-blue-200/60 dark:border-blue-900/40">
                   <div className="flex items-center gap-2">
                     <span className="w-2.5 h-2.5 rounded-full bg-blue-500 animate-pulse" />
@@ -1626,7 +2197,19 @@ export default function ProjectAnalyticsScrumPage() {
                   {tasksByColumn.in_progress.map((task) => (
                     <div
                       key={task.id}
-                      className="bg-white dark:bg-[#0c1815] border border-blue-200 dark:border-blue-900/40 rounded-xl p-3 shadow-xs space-y-2 group"
+                      draggable
+                      onDragStart={(e) => {
+                        if ((e.target as HTMLElement | null)?.closest('button, input, textarea, select')) {
+                          e.preventDefault();
+                          return;
+                        }
+                        setDraggedScrumTaskId(task.id);
+                      }}
+                      onDragEnd={() => {
+                        setDraggedScrumTaskId(null);
+                        setDragOverScrumCol(null);
+                      }}
+                      className="bg-white dark:bg-[#0c1815] border border-blue-200 dark:border-blue-900/40 rounded-xl p-3 shadow-xs space-y-2 group cursor-grab active:cursor-grabbing"
                     >
                       <div className="flex items-center justify-between text-[10px]">
                         <span className="px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-900/40 text-blue-800 dark:text-blue-300 font-semibold capitalize">
@@ -1640,20 +2223,24 @@ export default function ProjectAnalyticsScrumPage() {
                         task={task}
                         onSubtaskAction={handleScrumSubtaskAction}
                         onUpdateTask={handleScrumTaskUpdate}
+                        onDeleteTask={handleDeleteScrumTask}
+                        onOpenPopup={(t) => setPopupScrumTaskId(t.id)}
                       />
                       <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-[10px] text-slate-400">
                         <button
                           type="button"
+                          disabled={movingTaskId === task.id}
                           onClick={() => handleUpdateTaskStatus(task.id, 'blocked')}
-                          className="px-1.5 py-0.5 rounded text-rose-600 hover:bg-rose-50 font-bold cursor-pointer"
+                          className="px-1.5 py-0.5 rounded text-rose-600 hover:bg-rose-50 font-bold cursor-pointer disabled:opacity-50"
                           title="Flag as Blocked"
                         >
                           Block
                         </button>
                         <button
                           type="button"
+                          disabled={movingTaskId === task.id}
                           onClick={() => handleUpdateTaskStatus(task.id, 'review')}
-                          className="px-2 py-0.5 rounded bg-blue-600 text-white hover:bg-blue-700 font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                          className="px-2 py-0.5 rounded bg-blue-600 text-white hover:bg-blue-700 font-bold flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-50"
                           title="Send for Review / QA"
                         >
                           <span>Review</span>
@@ -1666,7 +2253,26 @@ export default function ProjectAnalyticsScrumPage() {
               </div>
 
               {/* Column 3: Review & QA */}
-              <div className="bg-amber-50/40 dark:bg-amber-950/20 border border-amber-200/60 dark:border-amber-900/40 rounded-2xl p-3 flex flex-col space-y-3 min-h-[500px]">
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragOverScrumCol('review');
+                }}
+                onDragLeave={() => setDragOverScrumCol(null)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragOverScrumCol(null);
+                  if (draggedScrumTaskId) {
+                    void handleUpdateTaskStatus(draggedScrumTaskId, 'review');
+                    setDraggedScrumTaskId(null);
+                  }
+                }}
+                className={`bg-amber-50/40 dark:bg-amber-950/20 border rounded-2xl p-3 flex flex-col space-y-3 min-h-[500px] transition-all ${
+                  dragOverScrumCol === 'review'
+                    ? 'border-amber-500 ring-2 ring-amber-400/40'
+                    : 'border-amber-200/60 dark:border-amber-900/40'
+                }`}
+              >
                 <div className="flex items-center justify-between pb-2 border-b border-amber-200/60 dark:border-amber-900/40">
                   <div className="flex items-center gap-2">
                     <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
@@ -1683,7 +2289,19 @@ export default function ProjectAnalyticsScrumPage() {
                   {tasksByColumn.review.map((task) => (
                     <div
                       key={task.id}
-                      className="bg-white dark:bg-[#0c1815] border border-amber-200 dark:border-amber-900/40 rounded-xl p-3 shadow-xs space-y-2 group"
+                      draggable
+                      onDragStart={(e) => {
+                        if ((e.target as HTMLElement | null)?.closest('button, input, textarea, select')) {
+                          e.preventDefault();
+                          return;
+                        }
+                        setDraggedScrumTaskId(task.id);
+                      }}
+                      onDragEnd={() => {
+                        setDraggedScrumTaskId(null);
+                        setDragOverScrumCol(null);
+                      }}
+                      className="bg-white dark:bg-[#0c1815] border border-amber-200 dark:border-amber-900/40 rounded-xl p-3 shadow-xs space-y-2 group cursor-grab active:cursor-grabbing"
                     >
                       <div className="flex items-center justify-between text-[10px]">
                         <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300 font-semibold capitalize">
@@ -1697,19 +2315,23 @@ export default function ProjectAnalyticsScrumPage() {
                         task={task}
                         onSubtaskAction={handleScrumSubtaskAction}
                         onUpdateTask={handleScrumTaskUpdate}
+                        onDeleteTask={handleDeleteScrumTask}
+                        onOpenPopup={(t) => setPopupScrumTaskId(t.id)}
                       />
                       <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-[10px] text-slate-400">
                         <button
                           type="button"
+                          disabled={movingTaskId === task.id}
                           onClick={() => handleUpdateTaskStatus(task.id, 'in_progress')}
-                          className="px-1.5 py-0.5 rounded hover:bg-slate-100 text-slate-600 font-bold cursor-pointer"
+                          className="px-1.5 py-0.5 rounded hover:bg-slate-100 text-slate-600 font-bold cursor-pointer disabled:opacity-50"
                         >
                           Revise
                         </button>
                         <button
                           type="button"
+                          disabled={movingTaskId === task.id}
                           onClick={() => handleUpdateTaskStatus(task.id, 'done')}
-                          className="px-2 py-0.5 rounded bg-emerald-600 text-white hover:bg-emerald-700 font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                          className="px-2 py-0.5 rounded bg-emerald-600 text-white hover:bg-emerald-700 font-bold flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-50"
                           title="Approve & Mark Done"
                         >
                           <span>Signoff</span>
@@ -1722,7 +2344,26 @@ export default function ProjectAnalyticsScrumPage() {
               </div>
 
               {/* Column 4: Blocked (Impediments) */}
-              <div className="bg-rose-50/40 dark:bg-rose-950/20 border border-rose-200/60 dark:border-rose-900/40 rounded-2xl p-3 flex flex-col space-y-3 min-h-[500px]">
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragOverScrumCol('blocked');
+                }}
+                onDragLeave={() => setDragOverScrumCol(null)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragOverScrumCol(null);
+                  if (draggedScrumTaskId) {
+                    void handleUpdateTaskStatus(draggedScrumTaskId, 'blocked');
+                    setDraggedScrumTaskId(null);
+                  }
+                }}
+                className={`bg-rose-50/40 dark:bg-rose-950/20 border rounded-2xl p-3 flex flex-col space-y-3 min-h-[500px] transition-all ${
+                  dragOverScrumCol === 'blocked'
+                    ? 'border-rose-500 ring-2 ring-rose-400/40'
+                    : 'border-rose-200/60 dark:border-rose-900/40'
+                }`}
+              >
                 <div className="flex items-center justify-between pb-2 border-b border-rose-200/60 dark:border-rose-900/40">
                   <div className="flex items-center gap-2">
                     <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping" />
@@ -1739,7 +2380,19 @@ export default function ProjectAnalyticsScrumPage() {
                   {tasksByColumn.blocked.map((task) => (
                     <div
                       key={task.id}
-                      className="bg-white dark:bg-[#0c1815] border border-rose-300 dark:border-rose-900/60 rounded-xl p-3 shadow-xs space-y-2 group"
+                      draggable
+                      onDragStart={(e) => {
+                        if ((e.target as HTMLElement | null)?.closest('button, input, textarea, select')) {
+                          e.preventDefault();
+                          return;
+                        }
+                        setDraggedScrumTaskId(task.id);
+                      }}
+                      onDragEnd={() => {
+                        setDraggedScrumTaskId(null);
+                        setDragOverScrumCol(null);
+                      }}
+                      className="bg-white dark:bg-[#0c1815] border border-rose-300 dark:border-rose-900/60 rounded-xl p-3 shadow-xs space-y-2 group cursor-grab active:cursor-grabbing"
                     >
                       <div className="flex items-center justify-between text-[10px]">
                         <span className="px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-900/40 text-rose-800 dark:text-rose-300 font-semibold capitalize">
@@ -1754,12 +2407,15 @@ export default function ProjectAnalyticsScrumPage() {
                         isBlocked
                         onSubtaskAction={handleScrumSubtaskAction}
                         onUpdateTask={handleScrumTaskUpdate}
+                        onDeleteTask={handleDeleteScrumTask}
+                        onOpenPopup={(t) => setPopupScrumTaskId(t.id)}
                       />
                       <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-[10px] text-slate-400">
                         <button
                           type="button"
+                          disabled={movingTaskId === task.id}
                           onClick={() => handleUpdateTaskStatus(task.id, 'in_progress')}
-                          className="px-2 py-0.5 rounded bg-emerald-600 text-white hover:bg-emerald-700 font-bold cursor-pointer"
+                          className="px-2 py-0.5 rounded bg-emerald-600 text-white hover:bg-emerald-700 font-bold cursor-pointer disabled:opacity-50"
                           title="Unblock task"
                         >
                           Unblock
@@ -1771,7 +2427,26 @@ export default function ProjectAnalyticsScrumPage() {
               </div>
 
               {/* Column 5: Done & Verified */}
-              <div className="bg-emerald-50/40 dark:bg-emerald-950/20 border border-emerald-200/60 dark:border-emerald-900/40 rounded-2xl p-3 flex flex-col space-y-3 min-h-[500px]">
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragOverScrumCol('done');
+                }}
+                onDragLeave={() => setDragOverScrumCol(null)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragOverScrumCol(null);
+                  if (draggedScrumTaskId) {
+                    void handleUpdateTaskStatus(draggedScrumTaskId, 'done');
+                    setDraggedScrumTaskId(null);
+                  }
+                }}
+                className={`bg-emerald-50/40 dark:bg-emerald-950/20 border rounded-2xl p-3 flex flex-col space-y-3 min-h-[500px] transition-all ${
+                  dragOverScrumCol === 'done'
+                    ? 'border-emerald-500 ring-2 ring-emerald-400/40'
+                    : 'border-emerald-200/60 dark:border-emerald-900/40'
+                }`}
+              >
                 <div className="flex items-center justify-between pb-2 border-b border-emerald-200/60 dark:border-emerald-900/40">
                   <div className="flex items-center gap-2">
                     <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
@@ -1788,7 +2463,19 @@ export default function ProjectAnalyticsScrumPage() {
                   {tasksByColumn.done.map((task) => (
                     <div
                       key={task.id}
-                      className="bg-white dark:bg-[#0c1815] border border-emerald-200 dark:border-emerald-900/40 rounded-xl p-3 shadow-xs space-y-2 opacity-90 hover:opacity-100 transition-opacity"
+                      draggable
+                      onDragStart={(e) => {
+                        if ((e.target as HTMLElement | null)?.closest('button, input, textarea, select')) {
+                          e.preventDefault();
+                          return;
+                        }
+                        setDraggedScrumTaskId(task.id);
+                      }}
+                      onDragEnd={() => {
+                        setDraggedScrumTaskId(null);
+                        setDragOverScrumCol(null);
+                      }}
+                      className="bg-white dark:bg-[#0c1815] border border-emerald-200 dark:border-emerald-900/40 rounded-xl p-3 shadow-xs space-y-2 opacity-90 hover:opacity-100 transition-opacity cursor-grab active:cursor-grabbing"
                     >
                       <div className="flex items-center justify-between text-[10px]">
                         <span className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-300 font-semibold capitalize">
@@ -1803,12 +2490,25 @@ export default function ProjectAnalyticsScrumPage() {
                         isDone
                         onSubtaskAction={handleScrumSubtaskAction}
                         onUpdateTask={handleScrumTaskUpdate}
+                        onDeleteTask={handleDeleteScrumTask}
+                        onOpenPopup={(t) => setPopupScrumTaskId(t.id)}
                       />
                       <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-[10px] text-slate-400">
                         <span className="text-emerald-600 font-medium flex items-center gap-1">
                           <CheckCircle className="w-3 h-3" /> Done
                         </span>
-                        <span className="truncate max-w-[100px]">{task.assigneeName}</span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={movingTaskId === task.id}
+                            onClick={() => handleUpdateTaskStatus(task.id, 'in_progress')}
+                            className="px-1.5 py-0.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 font-bold cursor-pointer disabled:opacity-50"
+                            title="Reopen & move back to In Progress"
+                          >
+                            Reopen
+                          </button>
+                          <span className="truncate max-w-[80px]">{task.assigneeName}</span>
+                        </div>
                       </div>
                     </div>
                   ))}
@@ -1820,80 +2520,32 @@ export default function ProjectAnalyticsScrumPage() {
           </div>
         )}
 
-        {/* TAB 3: LIFECYCLE MILESTONES ROADMAP */}
-        {activeTab === 'roadmap' && (
-          <div className="bg-white dark:bg-[#0c1815] border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-xs space-y-6">
-            <div>
-              <h3 className="text-base font-bold text-[#053229] dark:text-[#E1D4C2]">
-                Architectural &amp; Site Lifecycle Roadmap
-              </h3>
-              <p className="text-xs text-slate-400 mt-0.5">
-                7-Phase End-to-End Execution Sequence from Concept to Final Handover
-              </p>
-            </div>
+        {/* TAB 3: OVERALL PROJECT PLAN, LINKED TASKS & DEADLINES */}
+        {activeTab === 'roadmap' && project && (
+          <ProjectMeetingsAndPlanPanel
+            mode="plan"
+            projectId={project.id}
+            projectName={project.project_name}
+            companyName={project.company_name}
+            currentUserId={user?.id || null}
+            currentUserName={user?.full_name || user?.email || 'Studio User'}
+            currentUserEmail={user?.email || null}
+            onProjectUpdated={fetchProjectData}
+          />
+        )}
 
-            <div className="space-y-4">
-              {[
-                { phase: 1, title: 'Concept & Space Planning', status: 'Completed', progress: 100, owner: 'Sarang', date: 'Oct 15 - Oct 28' },
-                { phase: 2, title: 'Schematic Design & 3D Renderings', status: 'Completed', progress: 100, owner: 'Sarang / Sakshi', date: 'Oct 29 - Nov 05' },
-                { phase: 3, title: 'Detailed Working Drawings & GFC Package', status: 'In Progress', progress: 70, owner: 'Sarang', date: 'Nov 06 - Nov 18' },
-                { phase: 4, title: 'Civil & Structural Site Execution', status: 'In Progress', progress: 45, owner: 'Pranil (Site Lead)', date: 'Nov 12 - Dec 05' },
-                { phase: 5, title: 'MEP, Electrical & HVAC Procurement', status: 'Upcoming', progress: 15, owner: 'Minit (Commercials)', date: 'Nov 20 - Dec 15' },
-                { phase: 6, title: 'Interior Fitouts, Joinery & Finishes', status: 'Upcoming', progress: 0, owner: 'Akash / Vinay', date: 'Dec 10 - Jan 15' },
-                { phase: 7, title: 'Snagging, Testing & Handover', status: 'Upcoming', progress: 0, owner: 'Executive Signoff', date: 'Jan 16 - Jan 31' },
-              ].map((phaseItem) => (
-                <div
-                  key={phaseItem.phase}
-                  className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/60 dark:border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-4"
-                >
-                  <div className="flex items-center gap-3">
-                    <div className={`w-8 h-8 rounded-xl flex items-center justify-center font-bold text-xs ${
-                      phaseItem.status === 'Completed'
-                        ? 'bg-emerald-500 text-white'
-                        : phaseItem.status === 'In Progress'
-                        ? 'bg-[#053229] text-[#72B0AB] border border-[#72B0AB]/40'
-                        : 'bg-slate-200 dark:bg-slate-800 text-slate-500'
-                    }`}>
-                      {phaseItem.status === 'Completed' ? <Check className="w-4 h-4" /> : phaseItem.phase}
-                    </div>
-                    <div>
-                      <h4 className="text-sm font-bold text-gray-900 dark:text-gray-100">
-                        {phaseItem.title}
-                      </h4>
-                      <p className="text-xs text-slate-400">
-                        Lead: <strong className="text-slate-600 dark:text-slate-300">{phaseItem.owner}</strong> • Timeline: {phaseItem.date}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-4">
-                    <div className="w-36 hidden sm:block">
-                      <div className="flex justify-between text-[10px] text-slate-400 font-mono mb-1">
-                        <span>Progress</span>
-                        <span>{phaseItem.progress}%</span>
-                      </div>
-                      <div className="w-full bg-slate-200 dark:bg-slate-800 h-2 rounded-full overflow-hidden">
-                        <div
-                          className="bg-emerald-500 h-full rounded-full"
-                          style={{ width: `${phaseItem.progress}%` }}
-                        />
-                      </div>
-                    </div>
-
-                    <span className={`px-2.5 py-1 rounded-full text-xs font-bold ${
-                      phaseItem.status === 'Completed'
-                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-                        : phaseItem.status === 'In Progress'
-                        ? 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300'
-                        : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                    }`}>
-                      {phaseItem.status}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
+        {/* TAB: SCHEDULED MEETINGS, NOTES & UPDATES */}
+        {activeTab === 'meetings' && project && (
+          <ProjectMeetingsAndPlanPanel
+            mode="meetings"
+            projectId={project.id}
+            projectName={project.project_name}
+            companyName={project.company_name}
+            currentUserId={user?.id || null}
+            currentUserName={user?.full_name || user?.email || 'Studio User'}
+            currentUserEmail={user?.email || null}
+            onProjectUpdated={fetchProjectData}
+          />
         )}
 
         {/* TAB 4: SCRUM TEAM & CAPACITY */}
@@ -1906,34 +2558,40 @@ export default function ProjectAnalyticsScrumPage() {
               </h3>
 
               <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                {[
-                  { name: 'Sarang Pramodrao Alandkar', role: 'Lead Architect & Scrum Master', pts: 13, tasks: 3, capacity: 85 },
-                  { name: 'Pranil (Site Lead)', role: 'Site Engineer (Civil & Structural)', pts: 9, tasks: 2, capacity: 70 },
-                  { name: 'Minit (Commercials)', role: 'Procurement Specialist', pts: 6, tasks: 2, capacity: 60 },
-                  { name: 'Sakshi / Akash', role: 'Architectural Working Drawings', pts: 6, tasks: 2, capacity: 50 },
-                  { name: 'Jayesh (MD/CEO)', role: 'Executive Sponsor & Escalation', pts: 5, tasks: 1, capacity: 40 },
-                ].map((member, idx) => (
-                  <div key={idx} className="py-3 flex items-center justify-between gap-4">
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-xl bg-[#053229] text-[#72B0AB] font-bold text-sm flex items-center justify-center">
-                        {member.name.split(' ')[0][0]}
-                      </div>
-                      <div>
-                        <h4 className="text-xs sm:text-sm font-bold text-gray-900 dark:text-gray-100">
-                          {member.name}
-                        </h4>
-                        <p className="text-[11px] text-slate-400">{member.role}</p>
-                      </div>
-                    </div>
+                {squadStats.length === 0 ? (
+                  <p className="py-6 text-xs text-slate-400 italic text-center">
+                    No sprint tasks assigned yet. Add tasks on the Kanban board to track squad capacity.
+                  </p>
+                ) : (
+                  squadStats.map((member) => {
+                    const doneRatio =
+                      member.pts > 0 ? Math.round((member.donePts / member.pts) * 100) : 0;
+                    return (
+                      <div key={member.name} className="py-3 flex items-center justify-between gap-4">
+                        <div className="flex items-center gap-3">
+                          <div className="w-10 h-10 rounded-xl bg-[#053229] text-[#72B0AB] font-bold text-sm flex items-center justify-center uppercase">
+                            {member.name.slice(0, 1)}
+                          </div>
+                          <div>
+                            <h4 className="text-xs sm:text-sm font-bold text-gray-900 dark:text-gray-100">
+                              {member.name}
+                            </h4>
+                            <p className="text-[11px] text-slate-400 capitalize">{member.role}</p>
+                          </div>
+                        </div>
 
-                    <div className="text-right">
-                      <div className="text-xs font-mono font-bold text-[#053229] dark:text-[#E1D4C2]">
-                        {member.pts} pts ({member.tasks} tasks)
+                        <div className="text-right">
+                          <div className="text-xs font-mono font-bold text-[#053229] dark:text-[#E1D4C2]">
+                            {member.pts} pts ({member.tasks} tasks)
+                          </div>
+                          <div className="text-[10px] text-emerald-600 font-semibold">
+                            {member.doneTasks}/{member.tasks} Done ({doneRatio}%)
+                          </div>
+                        </div>
                       </div>
-                      <div className="text-[10px] text-emerald-600 font-semibold">{member.capacity}% Allocated</div>
-                    </div>
-                  </div>
-                ))}
+                    );
+                  })
+                )}
               </div>
             </div>
 
@@ -1998,7 +2656,7 @@ export default function ProjectAnalyticsScrumPage() {
                   <div key={idx} className="py-4 space-y-2">
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-bold text-gray-900 dark:text-gray-100">
-                        {new Date(dsr.created_at).toLocaleDateString()} • {new Date(dsr.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                        {new Date(dsr.created_at).toLocaleDateString()} • {new Date(dsr.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true })}
                       </span>
                       <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">
                         Labor Count: {dsr.labor_count || 0} Workers
@@ -2122,6 +2780,8 @@ export default function ProjectAnalyticsScrumPage() {
                     <option value="site">Civil / Site Eng</option>
                     <option value="procurement">Procurement &amp; BOQ</option>
                     <option value="approvals">Approvals &amp; NOC</option>
+                    <option value="commercials">Commercials</option>
+                    <option value="snag">Snag &amp; Handover</option>
                   </select>
                 </div>
 
@@ -2144,12 +2804,33 @@ export default function ProjectAnalyticsScrumPage() {
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label className="font-bold text-slate-700 dark:text-slate-300">Assignee</label>
-                  <input
-                    type="text"
-                    value={newTaskForm.assigneeName}
-                    onChange={(e) => setNewTaskForm({ ...newTaskForm, assigneeName: e.target.value })}
-                    className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs focus:outline-none"
-                  />
+                  {staffList.length > 0 ? (
+                    <select
+                      value={newTaskForm.assigneeName}
+                      onChange={(e) => setNewTaskForm({ ...newTaskForm, assigneeName: e.target.value })}
+                      className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs focus:outline-none"
+                    >
+                      <option value="">Select assignee...</option>
+                      {!staffList.some((s) => s.full_name === newTaskForm.assigneeName) &&
+                        newTaskForm.assigneeName && (
+                          <option value={newTaskForm.assigneeName}>
+                            {newTaskForm.assigneeName}
+                          </option>
+                        )}
+                      {staffList.map((s) => (
+                        <option key={s.id} value={s.full_name}>
+                          {s.full_name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      value={newTaskForm.assigneeName}
+                      onChange={(e) => setNewTaskForm({ ...newTaskForm, assigneeName: e.target.value })}
+                      className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs focus:outline-none"
+                    />
+                  )}
                 </div>
 
                 <div className="space-y-1">
@@ -2167,20 +2848,62 @@ export default function ProjectAnalyticsScrumPage() {
                 </div>
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="space-y-1">
+                  <label className="font-bold text-slate-700 dark:text-slate-300">Deadline (Optional)</label>
+                  <input
+                    type="date"
+                    value={newTaskForm.dueDate}
+                    onChange={(e) => setNewTaskForm({ ...newTaskForm, dueDate: e.target.value })}
+                    className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-mono focus:outline-none"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="font-bold text-slate-700 dark:text-slate-300">Start Time (A)</label>
+                  <TimePicker12h
+                    value={newTaskForm.startTime}
+                    onChange={(val) => setNewTaskForm({ ...newTaskForm, startTime: val })}
+                    compact
+                    allowClear
+                    ariaLabel="Sprint task start time"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="font-bold text-slate-700 dark:text-slate-300">End Time (B)</label>
+                  <TimePicker12h
+                    value={newTaskForm.endTime}
+                    onChange={(val) => setNewTaskForm({ ...newTaskForm, endTime: val })}
+                    compact
+                    allowClear
+                    ariaLabel="Sprint task end time"
+                  />
+                </div>
+              </div>
+
               {/* Subtasks Builder inside Add Sprint Task Modal */}
-              <div className="space-y-2 pt-1">
-                <label className="font-bold text-slate-700 dark:text-slate-300 block">
-                  Subtasks (Optional{newTaskSubtasks.length > 0 ? ` • ${newTaskSubtasks.length}` : ''})
-                </label>
+              <div className="space-y-2 pt-1 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="font-bold text-slate-700 dark:text-slate-300 block">
+                    Subtasks (Optional{newTaskSubtasks.length > 0 ? ` • ${newTaskSubtasks.length}` : ''})
+                  </label>
+                  <span className="text-[10px] font-mono text-slate-400">
+                    Ctrl+Enter add • Tab next block
+                  </span>
+                </div>
                 {newTaskSubtasks.length > 0 && (
                   <div className="flex flex-wrap gap-1.5">
                     {newTaskSubtasks.map((st, idx) => (
                       <span
-                        key={`${st}-${idx}`}
-                        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-medium"
+                        key={`${st.title}-${idx}`}
+                        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-medium"
                       >
                         <span className="font-mono text-[10px] text-[#72B0AB]">{idx + 1}.</span>
-                        <span>{st}</span>
+                        <span>{st.title}</span>
+                        {st.assigneeName && (
+                          <span className="text-[10px] text-sky-600 dark:text-sky-400">
+                            @{st.assigneeName}
+                          </span>
+                        )}
                         <button
                           type="button"
                           onClick={() =>
@@ -2194,35 +2917,70 @@ export default function ProjectAnalyticsScrumPage() {
                     ))}
                   </div>
                 )}
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
                   <input
+                    ref={draftSubtaskInputRef}
                     type="text"
                     value={draftTaskSubtask}
                     onChange={(e) => setDraftTaskSubtask(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
+                      if (e.key === 'Enter' || ((e.ctrlKey || e.metaKey) && e.key === 'Enter')) {
                         e.preventDefault();
                         const clean = draftTaskSubtask.trim();
                         if (clean) {
-                          setNewTaskSubtasks((prev) => [...prev, clean]);
+                          const picked =
+                            staffList.find((s) => s.id === draftTaskSubtaskAssigneeId) || null;
+                          setNewTaskSubtasks((prev) => [
+                            ...prev,
+                            {
+                              title: clean,
+                              assigneeId: picked?.id,
+                              assigneeName: picked?.full_name,
+                            },
+                          ]);
                           setDraftTaskSubtask('');
+                          window.setTimeout(() => draftSubtaskInputRef.current?.focus(), 0);
                         }
                       }
                     }}
-                    placeholder="Add a subtask & press Enter (e.g. Check steel grade, Raise PO)..."
-                    className="flex-1 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-1.5 text-xs focus:outline-none focus:border-[#053229]"
+                    placeholder="Add a subtask & press Ctrl+Enter / Tab..."
+                    className="flex-1 min-w-0 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-1.5 text-xs focus:outline-none focus:border-[#053229]"
                   />
+                  <select
+                    value={draftTaskSubtaskAssigneeId}
+                    onChange={(e) => setDraftTaskSubtaskAssigneeId(e.target.value)}
+                    aria-label="Draft subtask assignee"
+                    className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 py-1.5 text-[11px] font-semibold max-w-[140px]"
+                  >
+                    <option value="">Assignee</option>
+                    {staffList.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.full_name}
+                      </option>
+                    ))}
+                  </select>
                   <button
                     type="button"
+                    onMouseDown={(e) => e.preventDefault()}
                     disabled={!draftTaskSubtask.trim()}
                     onClick={() => {
                       const clean = draftTaskSubtask.trim();
                       if (clean) {
-                        setNewTaskSubtasks((prev) => [...prev, clean]);
+                        const picked =
+                          staffList.find((s) => s.id === draftTaskSubtaskAssigneeId) || null;
+                        setNewTaskSubtasks((prev) => [
+                          ...prev,
+                          {
+                            title: clean,
+                            assigneeId: picked?.id,
+                            assigneeName: picked?.full_name,
+                          },
+                        ]);
                         setDraftTaskSubtask('');
+                        draftSubtaskInputRef.current?.focus();
                       }
                     }}
-                    className="px-3 py-1.5 rounded-xl bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-xs font-bold cursor-pointer disabled:opacity-50"
+                    className="px-3 py-1.5 rounded-xl bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-xs font-bold cursor-pointer disabled:opacity-50 shrink-0"
                   >
                     + Add Subtask
                   </button>
@@ -2239,9 +2997,10 @@ export default function ProjectAnalyticsScrumPage() {
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl bg-[#053229] hover:bg-[#074337] text-[#E1D4C2] font-bold cursor-pointer"
+                  disabled={creatingTask}
+                  className="px-4 py-2 rounded-xl bg-[#053229] hover:bg-[#074337] text-[#E1D4C2] font-bold cursor-pointer disabled:opacity-50"
                 >
-                  Create Task
+                  {creatingTask ? 'Creating...' : 'Create Task'}
                 </button>
               </div>
             </form>
@@ -2314,15 +3073,138 @@ export default function ProjectAnalyticsScrumPage() {
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold cursor-pointer"
+                  disabled={loggingBlocker}
+                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold cursor-pointer disabled:opacity-50"
                 >
-                  Broadcast Blocker
+                  {loggingBlocker ? 'Broadcasting...' : 'Broadcast Blocker'}
                 </button>
               </div>
             </form>
           </div>
         </div>
       )}
+
+      {/* MODAL 3: EDIT SPRINT GOAL & DATES */}
+      {isEditSprintModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-[#0c1815] border border-slate-200 dark:border-slate-800 rounded-3xl p-6 w-full max-w-lg shadow-2xl space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
+              <h3 className="text-base font-bold text-[#053229] dark:text-[#E1D4C2] flex items-center gap-2">
+                <Sparkles className="w-5 h-5 text-[#72B0AB]" />
+                Edit Active Sprint
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsEditSprintModalOpen(false)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveSprint} className="space-y-4 text-xs">
+              <div className="grid grid-cols-3 gap-3">
+                <div className="space-y-1">
+                  <label className="font-bold text-slate-700 dark:text-slate-300">Sprint #</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={sprintForm.sprintNumber}
+                    onChange={(e) => setSprintForm({ ...sprintForm, sprintNumber: Number(e.target.value) || 1 })}
+                    className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-mono focus:outline-none"
+                  />
+                </div>
+                <div className="col-span-2 space-y-1">
+                  <label className="font-bold text-slate-700 dark:text-slate-300">Sprint Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={sprintForm.sprintName}
+                    onChange={(e) => setSprintForm({ ...sprintForm, sprintName: e.target.value })}
+                    className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="font-bold text-slate-700 dark:text-slate-300">Sprint Goal</label>
+                <textarea
+                  rows={3}
+                  value={sprintForm.sprintGoal}
+                  onChange={(e) => setSprintForm({ ...sprintForm, sprintGoal: e.target.value })}
+                  className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs focus:outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <div className="space-y-1">
+                  <label className="font-bold text-slate-700 dark:text-slate-300">Start Date</label>
+                  <input
+                    type="date"
+                    value={sprintForm.startDate}
+                    onChange={(e) => setSprintForm({ ...sprintForm, startDate: e.target.value })}
+                    className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-mono focus:outline-none"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="font-bold text-slate-700 dark:text-slate-300">End Date</label>
+                  <input
+                    type="date"
+                    value={sprintForm.endDate}
+                    onChange={(e) => setSprintForm({ ...sprintForm, endDate: e.target.value })}
+                    className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-mono focus:outline-none"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="font-bold text-slate-700 dark:text-slate-300">Status</label>
+                  <select
+                    value={sprintForm.status}
+                    onChange={(e) =>
+                      setSprintForm({ ...sprintForm, status: e.target.value as 'active' | 'completed' | 'planned' })
+                    }
+                    className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-bold focus:outline-none"
+                  >
+                    <option value="active">Active</option>
+                    <option value="planned">Planned</option>
+                    <option value="completed">Completed</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsEditSprintModalOpen(false)}
+                  className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingSprint}
+                  className="px-4 py-2 rounded-xl bg-[#053229] hover:bg-[#074337] text-[#E1D4C2] font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {savingSprint ? 'Saving...' : 'Save Sprint'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      <TaskDetailPopupModal
+        isOpen={Boolean(popupScrumTaskId)}
+        mode="scrum"
+        scrumTask={scrumData?.tasks.find((t) => t.id === popupScrumTaskId) || null}
+        staffList={staffList}
+        onClose={() => setPopupScrumTaskId(null)}
+        onSaveScrum={handleScrumTaskUpdate}
+        onDeleteTask={async (tid) => {
+          await handleDeleteScrumTask(tid);
+          setPopupScrumTaskId(null);
+        }}
+        onSubtaskAction={handleScrumSubtaskAction}
+      />
 
     </div>
   );

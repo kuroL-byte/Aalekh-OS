@@ -1,0 +1,340 @@
+{
+  "act-a9538164-aa34-4e57-8768-4886698267f7": {
+    "id": "act-a9538164-aa34-4e57-8768-4886698267f7",
+    "actionType": "apply_leave",
+    "title": "Submit Leave Application",
+    "description": "Submit Casual Leave through HR governance (PENDING_DESIGNATED → HR → Approved)",
+    "userId": "35d1b91a-cab6-4a8c-b745-17ae3340c8f3",
+    "userName": "Anagh Kulkarni",
+    "sessionId": "9d34ae81-5883-4e29-be83-04aad4c547a2",
+    "status": "cancelled",
+    "fields": [
+      {
+        "label": "Leave Type",
+        "value": "Casual Leave"
+      },
+      {
+        "label": "Dates",
+        "value": "2026-12-08 (1d)"
+      },
+      {
+        "label": "Remaining Quota",
+        "value": "1d available"
+      },
+      {
+        "label": "Designated Approver",
+        "value": "Vaibhavi Matale"
+      },
+      {
+        "label": "Work Cover Delegate",
+        "value": "None specified"
+      },
+      {
+        "label": "Reason",
+        "value": "Applying for leave on behalf of Vaibhavi."
+      }
+    ],
+    "payload": {
+      "leaveType": "Casual Leave",
+      "startDate": "2026-12-08",
+      "endDate": "2026-12-08",
+      "daysCount": 1,
+      "reason": "Applying for leave on behalf of Vaibhavi.",
+      "designatedApproverId": "275fcc90-ca08-4366-968f-f0c1dfdd3422",
+      "designatedApproverName": "Vaibhavi Matale",
+      "delegatedPersonId": null,
+      "delegatedPersonName": null,
+      "delegationNotes": "",
+      "delegationVerified": false,
+      "todayDateIST": "2026-12-07"
+    },
+    "createdAt": "2026-12-07T10:57:52.832Z",
+    "expiresAt": "2026-12-07T11:27:52.832Z",
+    "resolvedAt": "2026-12-07T10:58:27.875Z",
+    "resultSummary": "Cancelled by employee before execution.",
+    "resultLink": null
+  },
+  "act-d858f4a0-3e40-4f4e-8ed4-33f1c0b52eec": {
+    "id": "act-d858f4a0-3e40-4f4e-8ed4-33f1c0b52eec",
+    "actionType": "send_mention",
+    "title": "Send Colleague Notification (@mention)",
+    "description": "Notify Vaibhavi Matale inside Internal Tool",
+    "userId": "35d1b91a-cab6-4a8c-b745-17ae3340c8f3",
+    "userName": "Anagh Kulkarni",
+    "sessionId": "9d34ae81-5883-4e29-be83-04aad4c547a2",
+    "status": "pending",
+    "fields": [
+      {
+        "label": "Recipient",
+        "value": "Vaibhavi Matale (vaibhavi@archemist.com)"
+      },
+      {
+        "label": "Subject",
+        "value": "New Task Assignment"
+      },
+      {
+        "label": "Message",
+        "value": "w kaam"
+      }
+    ],
+    "payload": {
+      "recipientId": "275fcc90-ca08-4366-968f-f0c1dfdd3422",
+      "recipientName": "Vaibhavi Matale",
+      "recipientEmail": "vaibhavi@archemist.com",
+      "title": "New Task Assignment",
+      "messageText": "w kaam",
+      "projectId": null,
+      "projectName": null
+    },
+    "createdAt": "2026-12-07T10:35:38.872Z",
+    "expiresAt": "2026-12-07T11:05:38.872Z",
+    "resolvedAt": null,
+    "resultSummary": null,
+    "resultLink": null
+  },
+  "act-b6cd091a-e829-490d-9e5b-274029af05cc": {
+    "id": "act-b6cd091a-e829-490d-9e5b-274029af05cc",
+    "actionType": "create_daily_task",
+    "title": "Create Daily Task",
+    "description": "Add task to Rohit Kadam 's daily board",
+    "userId": "92cf907a-c972-44a6-989f-fa00b338ee81",
+    "userName": "Rohit Kadam ",
+    "sessionId": "b62c07f8-93ec-41e7-9070-59096fbe0dfe",
+    "status": "executed",
+    "fields": [
+      {
+        "label": "Task",
+        "value": "Drink water"
+      },
+      {
+        "label": "Date",
+        "value": "2026-12-07"
+      },
+      {
+        "label": "Priority",
+        "value": "Normal"
+      }
+    ],
+    "payload": {
+      "title": "Drink water",
+      "taskDate": "2026-12-07",
+      "priority": "Normal",
+      "startTime": null,
+      "endTime": null,
+      "projectId": null,
+      "projectName": null
+    },
+    "createdAt": "2026-12-07T10:23:17.746Z",
+    "expiresAt": "2026-12-07T10:53:17.746Z",
+    "resolvedAt": "2026-12-07T10:23:41.070Z",
+    "resultSummary": "Added daily task \"Drink water\" for 2026-12-07 (Normal priority).",
+    "resultLink": "/tasks"
+  },
+  "act-502227e7-51fe-4924-8cdc-368ec2178640": {
+    "id": "act-502227e7-51fe-4924-8cdc-368ec2178640",
+    "actionType": "create_daily_task",
+    "title": "Create Daily Task",
+    "description": "Add task to Rohit Kadam 's daily board",
+    "userId": "92cf907a-c972-44a6-989f-fa00b338ee81",
+    "userName": "Rohit Kadam ",
+    "sessionId": "b62c07f8-93ec-41e7-9070-59096fbe0dfe",
+    "status": "executed",
+    "fields": [
+      {
+        "label": "Task",
+        "value": "Eat lunch"
+      },
+      {
+        "label": "Date",
+        "value": "2026-12-07"
+      },
+      {
+        "label": "Priority",
+        "value": "Normal"
+      }
+    ],
+    "payload": {
+      "title": "Eat lunch",
+      "taskDate": "2026-12-07",
+      "priority": "Normal",
+      "startTime": null,
+      "endTime": null,
+      "projectId": null,
+      "projectName": null
+    },
+    "createdAt": "2026-12-07T10:23:17.428Z",
+    "expiresAt": "2026-12-07T10:53:17.428Z",
+    "resolvedAt": "2026-12-07T10:23:36.639Z",
+    "resultSummary": "Added daily task \"Eat lunch\" for 2026-12-07 (Normal priority).",
+    "resultLink": "/tasks"
+  },
+  "act-7f00b8f3-bc7b-4206-8dd2-af89f6e5b21e": {
+    "id": "act-7f00b8f3-bc7b-4206-8dd2-af89f6e5b21e",
+    "actionType": "create_daily_task",
+    "title": "Create Daily Task",
+    "description": "Add task to Rohit Kadam 's daily board",
+    "userId": "92cf907a-c972-44a6-989f-fa00b338ee81",
+    "userName": "Rohit Kadam ",
+    "sessionId": "b62c07f8-93ec-41e7-9070-59096fbe0dfe",
+    "status": "executed",
+    "fields": [
+      {
+        "label": "Task",
+        "value": "Chatbot live"
+      },
+      {
+        "label": "Date",
+        "value": "2026-12-07"
+      },
+      {
+        "label": "Priority",
+        "value": "Normal"
+      }
+    ],
+    "payload": {
+      "title": "Chatbot live",
+      "taskDate": "2026-12-07",
+      "priority": "Normal",
+      "startTime": null,
+      "endTime": null,
+      "projectId": null,
+      "projectName": null
+    },
+    "createdAt": "2026-12-07T10:23:16.589Z",
+    "expiresAt": "2026-12-07T10:53:16.589Z",
+    "resolvedAt": "2026-12-07T10:23:29.948Z",
+    "resultSummary": "Added daily task \"Chatbot live\" for 2026-12-07 (Normal priority).",
+    "resultLink": "/tasks"
+  },
+  "act-5a6acd45-f7f6-4b66-bdd8-82f58b074198": {
+    "id": "act-5a6acd45-f7f6-4b66-bdd8-82f58b074198",
+    "actionType": "apply_leave",
+    "title": "Submit Leave Application",
+    "description": "Submit Casual Leave through HR governance (PENDING_DESIGNATED → HR → Approved)",
+    "userId": "92cf907a-c972-44a6-989f-fa00b338ee81",
+    "userName": "Rohit Kadam ",
+    "sessionId": "b62c07f8-93ec-41e7-9070-59096fbe0dfe",
+    "status": "executed",
+    "fields": [
+      {
+        "label": "Leave Type",
+        "value": "Casual Leave"
+      },
+      {
+        "label": "Dates",
+        "value": "2026-12-25 → 2026-12-26 (2d)"
+      },
+      {
+        "label": "Remaining Quota",
+        "value": "15d available"
+      },
+      {
+        "label": "Designated Approver",
+        "value": "Anagh Kulkarni"
+      },
+      {
+        "label": "Work Cover Delegate",
+        "value": "Anagh Kulkarni (Available)"
+      },
+      {
+        "label": "Reason",
+        "value": "Family wedding"
+      }
+    ],
+    "payload": {
+      "leaveType": "Casual Leave",
+      "startDate": "2026-12-25",
+      "endDate": "2026-12-26",
+      "daysCount": 2,
+      "reason": "Family wedding",
+      "designatedApproverId": "35d1b91a-cab6-4a8c-b745-17ae3340c8f3",
+      "designatedApproverName": "Anagh Kulkarni",
+      "delegatedPersonId": "35d1b91a-cab6-4a8c-b745-17ae3340c8f3",
+      "delegatedPersonName": "Anagh Kulkarni",
+      "delegationNotes": "Chatbot",
+      "delegationVerified": true,
+      "todayDateIST": "2026-12-07"
+    },
+    "createdAt": "2026-12-07T10:21:56.268Z",
+    "expiresAt": "2026-12-07T10:51:56.268Z",
+    "resolvedAt": "2026-12-07T10:22:16.061Z",
+    "resultSummary": "Submitted Casual Leave (2026-12-25 → 2026-12-26, 2d) to Designated Approver Anagh Kulkarni with cover by Anagh Kulkarni.",
+    "resultLink": "/hr"
+  },
+  "act-deedd16c-b753-4d59-ac41-3c0e8adccdff": {
+    "id": "act-deedd16c-b753-4d59-ac41-3c0e8adccdff",
+    "actionType": "create_daily_task",
+    "title": "Create Daily Task",
+    "description": "Add task to Gauri Potekar's daily board",
+    "userId": "79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9",
+    "userName": "Gauri Potekar",
+    "sessionId": "26f71e4c-cb2d-4cf8-9660-f5b5386c94bd",
+    "status": "executed",
+    "fields": [
+      {
+        "label": "Task",
+        "value": "Recruit IT intern"
+      },
+      {
+        "label": "Date",
+        "value": "2026-12-07"
+      },
+      {
+        "label": "Priority",
+        "value": "High"
+      }
+    ],
+    "payload": {
+      "title": "Recruit IT intern",
+      "taskDate": "2026-12-07",
+      "priority": "High",
+      "startTime": null,
+      "endTime": null,
+      "projectId": null,
+      "projectName": null
+    },
+    "createdAt": "2026-12-07T10:16:31.053Z",
+    "expiresAt": "2026-12-07T10:46:31.053Z",
+    "resolvedAt": "2026-12-07T10:19:47.363Z",
+    "resultSummary": "Added daily task \"Recruit IT intern\" for 2026-12-07 (High priority).",
+    "resultLink": "/tasks"
+  },
+  "act-61197945-c619-43c8-bbce-506c74c3671e": {
+    "id": "act-61197945-c619-43c8-bbce-506c74c3671e",
+    "actionType": "create_daily_task",
+    "title": "Create Daily Task",
+    "description": "Add task to Anagh Kulkarni's daily board",
+    "userId": "35d1b91a-cab6-4a8c-b745-17ae3340c8f3",
+    "userName": "Anagh Kulkarni",
+    "sessionId": "9d34ae81-5883-4e29-be83-04aad4c547a2",
+    "status": "cancelled",
+    "fields": [
+      {
+        "label": "Task",
+        "value": "updated chatbot"
+      },
+      {
+        "label": "Date",
+        "value": "2026-12-07"
+      },
+      {
+        "label": "Priority",
+        "value": "Normal"
+      }
+    ],
+    "payload": {
+      "title": "updated chatbot",
+      "taskDate": "2026-12-07",
+      "priority": "Normal",
+      "startTime": null,
+      "endTime": null,
+      "projectId": null,
+      "projectName": null
+    },
+    "createdAt": "2026-12-07T10:00:59.479Z",
+    "expiresAt": "2026-12-07T10:30:59.479Z",
+    "resolvedAt": "2026-12-07T10:09:21.053Z",
+    "resultSummary": "Cancelled by employee before execution.",
+    "resultLink": null
+  }
+}

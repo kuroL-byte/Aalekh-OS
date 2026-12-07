@@ -6,13 +6,30 @@
     "description": "",
     "notes": "Update from Nitya needed",
     "next_steps": "1. Update and drafting of plan of internal road sent on Friday i.e. 6th Nov \n2. process flow study and individual details study - 12th Nov\n3. Zoning - 13th Nov",
-    "meeting_notes": "last meeting on 6th Nov along with Mayur, Nitya, asmita, Ajay Nair & md Goodrich\ndiscussion on various inputs regarding road and msedcl noc",
+    "meeting_notes": "last meeting on 6th Nov along with Mayur, Nitya, asmita, Ajay Nair & md Goodrich\ndiscussion on various inputs regarding road and msedcl noc\n\n--- Regarding Site Plan Layout (2026-11-26 11:00) ---\nAttendees: AMAN JAIN, Mayur Shinde, GEETANJALI JAIN\n@AMAN JAIN @Mayur Shinde @GEETANJALI JAIN \n1) Gantry Road 6M Merge with the Internal road with 7.5M.\n2) Empty Laden Tanks are required.\n3) Increase ISO Tank Storage Yard.\n4) Cleaning area should be on ground \n5) Inspection area can be provide on first floor)) or upper floors.\n6) Mention the Nitrogen and other Gases as the client required.\n7) Provide electricity generation \n8) Eliminate the warehouse \n9) Lab should be on 1st floor\n10) Provide the heating tank and boilers for tank.\n11) Marked Heating area in the site plan layout\n12) Boiler temp is 80 to 100 \n13) Steam and water is Required\n14) 1.2 wall height is required for bund wall\n15) Drain-Out ETP is quite far from all services.\n16) Heating tank needed with blending tank.\n17) Need to provide Engergy source for overall plant.\n18) Solar is needed.\n\n\n\nSubmission Process\n1) After Zoning Detail plan.\n2) Structural Drawings and Double line Plan is Needed\n3) EC is not Required.\n4) 20 per construction area is required for the EC\n5) MEP, Structural, all consultants are required.",
     "permissions": {
       "can_edit_users": [],
       "can_view_users": []
     },
-    "updated_at": "2026-11-12T06:35:38.231Z",
-    "updated_by": "Jayesh Kulkarni"
+    "updated_at": "2026-12-02T14:59:41.554Z",
+    "updated_by": "Anagh Kulkarni",
+    "scheduled_meetings": [],
+    "project_name": "Goodrich",
+    "hr_notes": [
+      {
+        "id": "hr_note_1795758938849_z7xr",
+        "project_id": "7b119947-447b-454c-8632-5f0d24544c30",
+        "content": "@Asmita is working on the Goodrich revision",
+        "author_id": "79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9",
+        "author_name": "Gauri Potekar",
+        "created_at": "2026-11-27T05:55:38.468Z",
+        "updated_at": "2026-11-27T05:55:38.468Z",
+        "comments": []
+      }
+    ],
+    "next_action": "revise 2nd floor ",
+    "next_action_due": "2026-12-03",
+    "highlight_theme": "amber"
   },
   "846cda52-0538-470e-877f-026559ef8204": {
     "id": "846cda52-0538-470e-877f-026559ef8204",
@@ -93,8 +110,9 @@
       "can_edit_users": [],
       "can_view_users": []
     },
-    "updated_at": "2026-11-13T10:49:16.840Z",
-    "updated_by": "Anagh Kulkarni"
+    "updated_at": "2026-12-01T05:08:06.439Z",
+    "updated_by": "Anagh Kulkarni",
+    "highlight_theme": "mint"
   },
   "acfdfba2-3ad3-4484-8be5-4b9eba55010b": {
     "id": "acfdfba2-3ad3-4484-8be5-4b9eba55010b",
@@ -241,8 +259,23 @@
       "can_edit_users": [],
       "can_view_users": []
     },
-    "updated_at": "2026-11-16T13:19:28.194Z",
-    "updated_by": "Jayesh Kulkarni"
+    "updated_at": "2026-12-03T10:17:44.905Z",
+    "updated_by": "Anagh Kulkarni",
+    "hr_notes": [
+      {
+        "id": "hr_note_1795758284224_ca3v",
+        "project_id": "dea1ee9b-7d02-45ca-b961-25ea3b931982",
+        "content": "@mayur is working on the BOQ for the Agarwal lift project. he will work on the detail plan for the same.",
+        "author_id": "79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9",
+        "author_name": "Gauri Potekar",
+        "created_at": "2026-11-27T05:44:44.048Z",
+        "updated_at": "2026-11-27T05:44:44.048Z",
+        "comments": []
+      }
+    ],
+    "next_action": "",
+    "next_action_due": "",
+    "highlight_theme": "rose"
   },
   "e5dfcbbe-f47f-45b8-8d61-cf9269fe7416": {
     "id": "e5dfcbbe-f47f-45b8-8d61-cf9269fe7416",
@@ -255,5 +288,165 @@
     "segregation": "Procurement",
     "updated_at": "2026-11-20T12:00:48.834Z",
     "updated_by": "Anagh Kulkarni"
+  },
+  "d0d74745-c3ef-4362-83e7-293e0bbc9783": {
+    "id": "d0d74745-c3ef-4362-83e7-293e0bbc9783",
+    "segregation": "Hot Lead",
+    "updated_at": "2026-12-01T05:08:04.147Z",
+    "updated_by": "Anagh Kulkarni",
+    "highlight_theme": "peach"
+  },
+  "ed600d5c-d432-436a-9f5d-8de1cd6f23a2": {
+    "id": "ed600d5c-d432-436a-9f5d-8de1cd6f23a2",
+    "segregation": "REF",
+    "updated_at": "2026-11-25T18:39:45.354Z",
+    "updated_by": "Jayesh Kulkarni",
+    "principal_architect": "Jayesh Kulkarni",
+    "team_members": [],
+    "description": "",
+    "notes": "",
+    "next_steps": "",
+    "meeting_notes": "",
+    "permissions": {
+      "can_edit_users": [],
+      "can_view_users": []
+    }
+  },
+  "241718bb-3a6b-4d4b-9065-fa884b44e37e": {
+    "id": "241718bb-3a6b-4d4b-9065-fa884b44e37e",
+    "segregation": "Hot Lead",
+    "updated_at": "2026-11-25T18:42:05.273Z",
+    "updated_by": "Jayesh Kulkarni"
+  },
+  "15f7282b-9160-46c7-ad68-398f96fcadb6": {
+    "id": "15f7282b-9160-46c7-ad68-398f96fcadb6",
+    "segregation": "Hot Lead",
+    "updated_at": "2026-11-25T18:43:15.940Z",
+    "updated_by": "Jayesh Kulkarni"
+  },
+  "25ac3e8a-3ac8-4e46-9239-4fd9bbdf23c6": {
+    "id": "25ac3e8a-3ac8-4e46-9239-4fd9bbdf23c6",
+    "segregation": "Hot Lead",
+    "updated_at": "2026-11-26T17:03:36.087Z",
+    "updated_by": "Jayesh Kulkarni"
+  },
+  "09936fa1-8a1f-4232-bb3b-1bf806159bdc": {
+    "id": "09936fa1-8a1f-4232-bb3b-1bf806159bdc",
+    "project_name": "Production Office Interior Left Side EWB Tables",
+    "hr_notes": [
+      {
+        "id": "hr_note_1795758479914_laui",
+        "project_id": "09936fa1-8a1f-4232-bb3b-1bf806159bdc",
+        "content": "@Geetanjali  is working Site head office 3D design. Deadline by tomorrow morning 28/11/2026",
+        "author_id": "79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9",
+        "author_name": "Gauri Potekar",
+        "created_at": "2026-11-27T05:47:59.550Z",
+        "updated_at": "2026-11-27T05:47:59.550Z",
+        "comments": []
+      }
+    ],
+    "updated_at": "2026-11-27T05:47:59.550Z",
+    "updated_by": "Gauri Potekar"
+  },
+  "ff08d2bb-399e-43a4-8229-a02ab1c55053": {
+    "id": "ff08d2bb-399e-43a4-8229-a02ab1c55053",
+    "project_name": "Dahej",
+    "hr_notes": [
+      {
+        "id": "hr_note_1795759006246_bd05",
+        "project_id": "ff08d2bb-399e-43a4-8229-a02ab1c55053",
+        "content": "@Geetanjali will have a meeting with Minit sir regarding Dahej",
+        "author_id": "79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9",
+        "author_name": "Gauri Potekar",
+        "created_at": "2026-11-27T05:56:45.304Z",
+        "updated_at": "2026-11-27T05:56:45.304Z",
+        "comments": []
+      }
+    ],
+    "updated_at": "2026-11-27T05:56:45.304Z",
+    "updated_by": "Gauri Potekar"
+  },
+  "c5d1b711-ebe5-49d8-bfd2-0dca480cf81a": {
+    "id": "c5d1b711-ebe5-49d8-bfd2-0dca480cf81a",
+    "project_name": "Khedekar Factory",
+    "hr_notes": [
+      {
+        "id": "hr_note_1795759119137_7yms",
+        "project_id": "c5d1b711-ebe5-49d8-bfd2-0dca480cf81a",
+        "content": "@Aman is following up on the Structural design",
+        "author_id": "79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9",
+        "author_name": "Gauri Potekar",
+        "created_at": "2026-11-27T05:58:39.103Z",
+        "updated_at": "2026-11-27T05:58:39.103Z",
+        "comments": []
+      }
+    ],
+    "updated_at": "2026-12-01T05:08:13.210Z",
+    "updated_by": "Gauri Potekar",
+    "highlight_theme": "rose"
+  },
+  "292e39d3-8335-4c8c-aac5-793c38c9a0cf": {
+    "id": "292e39d3-8335-4c8c-aac5-793c38c9a0cf",
+    "project_name": "Shirdhon",
+    "hr_notes": [
+      {
+        "id": "hr_note_1795759151479_3zdq",
+        "project_id": "292e39d3-8335-4c8c-aac5-793c38c9a0cf",
+        "content": "@Aman is working on Plot planning",
+        "author_id": "79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9",
+        "author_name": "Gauri Potekar",
+        "created_at": "2026-11-27T05:59:10.404Z",
+        "updated_at": "2026-11-27T05:59:18.233Z",
+        "comments": []
+      }
+    ],
+    "updated_at": "2026-11-27T05:59:18.233Z",
+    "updated_by": "Gauri Potekar"
+  },
+  "b35fd86d-f782-484c-a855-de4b3f5aa708": {
+    "id": "b35fd86d-f782-484c-a855-de4b3f5aa708",
+    "principal_architect": "",
+    "team_members": [
+      "Sarang"
+    ],
+    "description": "",
+    "notes": "",
+    "next_steps": "",
+    "meeting_notes": "",
+    "permissions": {
+      "can_edit_users": [],
+      "can_view_users": []
+    },
+    "updated_at": "2026-11-27T14:47:54.465Z",
+    "updated_by": "Jayesh Kulkarni"
+  },
+  "f048c7db-cd8a-4298-8cf4-aab521abcf59": {
+    "id": "f048c7db-cd8a-4298-8cf4-aab521abcf59",
+    "principal_architect": "",
+    "team_members": [
+      "Sarang"
+    ],
+    "description": "",
+    "notes": "",
+    "next_steps": "",
+    "meeting_notes": "",
+    "permissions": {
+      "can_edit_users": [],
+      "can_view_users": []
+    },
+    "updated_at": "2026-11-27T14:48:41.154Z",
+    "updated_by": "Jayesh Kulkarni"
+  },
+  "c3f036fd-d5f5-4189-be3c-f6624eaa0652": {
+    "id": "c3f036fd-d5f5-4189-be3c-f6624eaa0652",
+    "segregation": "Hot Lead",
+    "updated_at": "2026-11-27T14:56:47.044Z",
+    "updated_by": "Jayesh Kulkarni"
+  },
+  "2cf084bd-fee9-4241-aa3b-88cfffcd0981": {
+    "id": "2cf084bd-fee9-4241-aa3b-88cfffcd0981",
+    "segregation": "Hot Lead",
+    "updated_at": "2026-11-29T17:45:56.869Z",
+    "updated_by": "Jayesh Kulkarni"
   }
 }

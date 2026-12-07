@@ -6,28 +6,28 @@ import { useAuth } from '@/context/AuthContext';
 import { studioToast } from '@/lib/toast';
 import {
   Clock,
-  AlertTriangle,
-  Shield,
-  CalendarDays,
   ListTodo,
   Sparkles,
-  ChevronLeft,
-  ChevronRight,
-  Calendar as CalendarIcon,
   Plus,
   Send,
-  Briefcase,
-  CheckCircle2,
-  Circle,
-  ExternalLink,
-  RefreshCw,
-  Check,
-  Loader2,
 } from 'lucide-react';
 import { extractDelegationInfo, getCleanReason } from '@/lib/delegationUtils';
 import type { DailyTask } from '@/app/api/tasks/daily/route';
 import type { ProjectExtendedDetails } from '@/app/api/project-details/route';
-import type { ProjectMeetingItem, ProjectMilestoneItem } from '@/lib/projectMilestones';
+import {
+  formatMeetingTimeRange,
+  MEETING_MODE_OPTIONS,
+  MeetingMode,
+  parseMeetingTimeRange,
+  ProjectMeetingItem,
+  ProjectMilestoneItem,
+} from '@/lib/projectMilestones';
+import TimePicker12h from '@/components/TimePicker12h';
+import {
+  getProjectHighlights,
+  mergeServerProjectHighlights,
+  ProjectHighlightMap,
+} from '@/lib/projectHighlights';
 import {
   getISTNow,
   formatISTTime,
@@ -36,13 +36,14 @@ import {
   SHIFT_CONFIG,
 } from '@/lib/shiftGovernance';
 import {
-  MonthYearSelector,
   ThisWeekWorkloadChart,
-  buildGoogleCalendarUrl,
   formatShortDayHeader,
   getMondayWeekDates,
   shiftYmd,
 } from '@/components/calendar/CalendarWorkspacePrimitives';
+import AppleCalendarWorkspace, {
+  UnifiedCalendarEvent,
+} from '@/components/calendar/AppleCalendarWorkspace';
 import GoogleCalendarSyncModal, {
   GoogleSyncEventItem,
 } from '@/components/calendar/GoogleCalendarSyncModal';
@@ -88,28 +89,43 @@ export interface DayAttendanceStatus {
   notes?: string;
 }
 
-type PersonalFilterMode = 'all' | 'attendance' | 'tasks' | 'leaves' | 'milestones' | 'meetings';
-type PersonalViewMode = 'month' | 'week' | 'list';
-
 interface EmployeePersonalCalendarProps {
   initialDate?: Date;
   onOpenDailyTasks?: () => void;
   onOpenLeaveModal?: () => void;
+  controlledScope?: 'my_schedule' | 'all_studio';
+  onScopeChange?: (scope: 'my_schedule' | 'all_studio') => void;
 }
 
-function toYmdFromDate(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+interface PersonalMeetingItem {
+  id: string;
+  rawId: string;
+  date: string;
+  time?: string | null;
+  startTime?: string | null;
+  endTime?: string | null;
+  projectId: string;
+  projectName: string;
+  title: string;
+  notes?: string | null;
+  meetingLink?: string | null;
+  meetingMode?: MeetingMode | null;
+  meetingLocation?: string | null;
+  reminderMinutes?: number | null;
+  attendeeEmails?: string[];
+  attendeeIds?: string[];
+  rsvpByUser?: Record<string, 'accepted' | 'maybe' | 'declined'>;
+  createdById?: string | null;
 }
 
 export default function EmployeePersonalCalendar({
   initialDate = new Date(),
   onOpenDailyTasks,
   onOpenLeaveModal,
+  controlledScope,
+  onScopeChange,
 }: EmployeePersonalCalendarProps) {
-  const { user } = useAuth();
+  const { user, onlineUserIds } = useAuth();
   const supabase = useMemo(() => createClient(), []);
 
   // 1-second live ticking clock in IST
@@ -123,28 +139,60 @@ export default function EmployeePersonalCalendar({
 
   const [currentDate, setCurrentDate] = useState<Date>(initialDate);
   const [selectedDateStr, setSelectedDateStr] = useState<string>(() => getISTNow().dateStr);
-  const [filterMode, setFilterMode] = useState<PersonalFilterMode>('all');
-  const [viewMode, setViewMode] = useState<PersonalViewMode>('month');
+  const [visibilityScope, setVisibilityScope] = useState<'my_schedule' | 'all_studio'>('my_schedule');
+  const activeScope = controlledScope ?? visibilityScope;
+  const handleScopeChange = (next: 'my_schedule' | 'all_studio') => {
+    if (onScopeChange) {
+      onScopeChange(next);
+    } else {
+      setVisibilityScope(next);
+    }
+  };
 
   // Data states
   const [loginHistory, setLoginHistory] = useState<{ event_type: string; created_at: string }[]>([]);
-  const [dbAttendanceRecords, setDbAttendanceRecords] = useState<Record<string, any>>({});
-  const [approvedLeaves, setApprovedLeaves] = useState<any[]>([]);
+  const [dbAttendanceRecords, setDbAttendanceRecords] = useState<
+    Record<
+      string,
+      {
+        work_date: string;
+        check_in?: string | null;
+        check_out?: string | null;
+        clock_in?: string | null;
+        clock_out?: string | null;
+        status?: string | null;
+        is_late?: boolean;
+      }
+    >
+  >({});
+  const [approvedLeaves, setApprovedLeaves] = useState<
+    Array<{ id: string; start_date: string; end_date: string; status: string; leave_type?: string }>
+  >([]);
   const [delegatedCoverages, setDelegatedCoverages] = useState<DelegatedCoverageItem[]>([]);
   const [monthlyTasks, setMonthlyTasks] = useState<DailyTask[]>([]);
   const [milestonesList, setMilestonesList] = useState<
-    { id: string; date: string; projectName: string; title: string; isCompleted: boolean }[]
+    { id: string; date: string; projectId?: string; projectName: string; title: string; isCompleted: boolean }[]
   >([]);
-  const [meetingsList, setMeetingsList] = useState<
-    { id: string; date: string; time?: string | null; projectName: string; title: string }[]
-  >([]);
+  const [meetingsList, setMeetingsList] = useState<PersonalMeetingItem[]>([]);
+  const [projectsList, setProjectsList] = useState<Array<{ id: string; name: string }>>([]);
+  const [projectDetailsMap, setProjectDetailsMap] = useState<Record<string, ProjectExtendedDetails>>({});
+  const [projectHighlights, setProjectHighlights] = useState<ProjectHighlightMap>(() => getProjectHighlights());
   const [isUserOnline, setIsUserOnline] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
 
-  // Inline Quick-Add Composer in Sticky Right Inspector
+  // Inline Quick-Add Composer in Right Inspector
   const [isQuickAddOpen, setIsQuickAddOpen] = useState(false);
+  const [quickAddType, setQuickAddType] = useState<'task' | 'meeting' | 'sprint'>('task');
   const [quickTitle, setQuickTitle] = useState('');
   const [quickPriority, setQuickPriority] = useState<'Normal' | 'High' | 'Urgent'>('Normal');
+  const [quickProjectId, setQuickProjectId] = useState('');
+  const [quickStartTime, setQuickStartTime] = useState('10:00');
+  const [quickEndTime, setQuickEndTime] = useState('11:00');
+  const [quickReminderMinutes, setQuickReminderMinutes] = useState<number>(15);
+  const [quickMeetingNotes, setQuickMeetingNotes] = useState('');
+  const [quickMeetingLink, setQuickMeetingLink] = useState('');
+  const [quickMeetingMode, setQuickMeetingMode] = useState<MeetingMode>('in_office');
+  const [quickMeetingLocation, setQuickMeetingLocation] = useState('');
   const [quickSaving, setQuickSaving] = useState(false);
   const [togglingTaskId, setTogglingTaskId] = useState<string | null>(null);
   const [teamProfiles, setTeamProfiles] = useState<MentionProfileOption[]>([]);
@@ -165,57 +213,71 @@ export default function EmployeePersonalCalendar({
   const startOfMonthStr = `${year}-${String(month + 1).padStart(2, '0')}-01`;
   const lastDay = new Date(year, month + 1, 0).getDate();
   const endOfMonthStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+  const windowStartStr = shiftYmd(startOfMonthStr, -7);
+  const windowEndStr = shiftYmd(endOfMonthStr, 7);
 
   // Fetch all calendar dependencies for the active user
+  const activeUserId = user?.id;
   const fetchCalendarData = useCallback(async () => {
-    if (!user?.id) return;
+    if (!activeUserId) return;
     setLoading(true);
     try {
+      const fetchLoginHistoryAll = async () => {
+        const PAGE_SIZE = 1000;
+        const rows: { event_type: string; created_at: string }[] = [];
+        for (let p = 0; p < 5; p += 1) {
+          const from = p * PAGE_SIZE;
+          const { data: batch } = await supabase
+            .from('user_login_history')
+            .select('event_type, created_at')
+            .eq('user_id', activeUserId)
+            .gte('created_at', `${windowStartStr}T00:00:00Z`)
+            .lte('created_at', `${windowEndStr}T23:59:59Z`)
+            .order('created_at', { ascending: true })
+            .range(from, from + PAGE_SIZE - 1);
+          const list = (batch || []) as { event_type: string; created_at: string }[];
+          rows.push(...list);
+          if (list.length < PAGE_SIZE) break;
+        }
+        return { data: rows };
+      };
+
       const [attRes, authRes, sessionRes, myLeavesRes, allLeavesRes, tasksRes, detailsRes, projRes, profilesRes] =
         await Promise.all([
           supabase
             .from('attendance_records')
             .select('*')
-            .eq('user_id', user.id)
-            .gte('work_date', startOfMonthStr)
-            .lte('work_date', endOfMonthStr),
-          supabase
-            .from('user_login_history')
-            .select('event_type, created_at')
-            .eq('user_id', user.id)
-            .gte('created_at', `${startOfMonthStr}T00:00:00Z`)
-            .lte('created_at', `${endOfMonthStr}T23:59:59Z`)
-            .order('created_at', { ascending: true }),
+            .eq('user_id', activeUserId)
+            .gte('work_date', windowStartStr)
+            .lte('work_date', windowEndStr),
+          fetchLoginHistoryAll(),
           supabase
             .from('user_session_logs')
             .select('id, session_status')
-            .eq('user_id', user.id)
+            .eq('user_id', activeUserId)
             .eq('work_date', todayStr)
-            .eq('session_status', 'ACTIVE')
+            .in('session_status', ['ONLINE', 'ACTIVE'])
+            .limit(1)
             .maybeSingle(),
           supabase
             .from('leave_requests')
             .select('*')
-            .eq('user_id', user.id)
+            .eq('user_id', activeUserId)
             .in('status', ['approved', 'hr_verified', 'pending'])
-            .lte('start_date', endOfMonthStr)
-            .gte('end_date', startOfMonthStr),
+            .lte('start_date', windowEndStr)
+            .gte('end_date', windowStartStr),
           supabase
             .from('leave_requests')
             .select(
               'id, user_id, leave_type, start_date, end_date, days_count, reason, status, created_at, user:user_profiles!leave_requests_user_id_fkey(full_name, department, designation, email)'
             )
-            .lte('start_date', endOfMonthStr)
-            .gte('end_date', startOfMonthStr),
-          supabase
-            .from('daily_tasks')
-            .select('*')
-            .eq('user_id', user.id)
-            .gte('task_date', startOfMonthStr)
-            .lte('task_date', endOfMonthStr)
-            .order('created_at', { ascending: true }),
+            .lte('start_date', windowEndStr)
+            .gte('end_date', windowStartStr),
+          fetch(`/api/tasks/daily?userId=${activeUserId}&range=all`)
+            .then((r) => r.json())
+            .catch(() => null),
           fetch('/api/project-details').then((r) => r.json()).catch(() => null),
-          supabase.from('projects').select('id, project_name, name, status'),
+          supabase.from('projects').select('id, project_name, name, status, deadline'),
           supabase
             .from('user_profiles')
             .select('id, full_name, email, department')
@@ -226,20 +288,64 @@ export default function EmployeePersonalCalendar({
         setTeamProfiles(profilesRes.data as MentionProfileOption[]);
       }
 
-      const attMap: Record<string, any> = {};
-      (attRes.data || []).forEach((r: any) => {
+      const attMap: Record<
+        string,
+        {
+          work_date: string;
+          check_in?: string | null;
+          check_out?: string | null;
+          clock_in?: string | null;
+          clock_out?: string | null;
+          status?: string | null;
+          is_late?: boolean;
+        }
+      > = {};
+      (
+        (attRes.data || []) as Array<{
+          work_date: string;
+          check_in?: string | null;
+          check_out?: string | null;
+          clock_in?: string | null;
+          clock_out?: string | null;
+          status?: string | null;
+          is_late?: boolean;
+        }>
+      ).forEach((r) => {
         attMap[r.work_date] = r;
       });
       setDbAttendanceRecords(attMap);
       setLoginHistory(authRes.data || []);
       setIsUserOnline(Boolean(sessionRes.data));
-      setApprovedLeaves(myLeavesRes.data || []);
+      setApprovedLeaves(
+        (myLeavesRes.data || []) as Array<{
+          id: string;
+          start_date: string;
+          end_date: string;
+          status: string;
+          leave_type?: string;
+        }>
+      );
 
       const coverages: DelegatedCoverageItem[] = [];
-      (allLeavesRes.data || []).forEach((item: any) => {
+      interface RawAllLeaveRow {
+        id: string;
+        leave_type: string;
+        start_date: string;
+        end_date: string;
+        days_count: number;
+        reason?: string | null;
+        status: string;
+        user?: {
+          full_name?: string;
+          email?: string;
+          department?: string;
+          designation?: string;
+        } | null;
+      }
+      ((allLeavesRes.data || []) as RawAllLeaveRow[]).forEach((item) => {
         const info = extractDelegationInfo(item);
         if (
-          info.delegated_to_id === user.id &&
+          info.delegated_to_id === activeUserId &&
           (info.delegation_status === 'accepted' || item.status === 'approved')
         ) {
           coverages.push({
@@ -259,63 +365,143 @@ export default function EmployeePersonalCalendar({
         }
       });
       setDelegatedCoverages(coverages);
-      setMonthlyTasks(tasksRes.data || []);
+
+      if (tasksRes?.success && Array.isArray(tasksRes.tasks)) {
+        setMonthlyTasks(tasksRes.tasks as DailyTask[]);
+      } else {
+        const fallback = await supabase
+          .from('daily_tasks')
+          .select('*')
+          .eq('user_id', activeUserId)
+          .gte('task_date', windowStartStr)
+          .lte('task_date', windowEndStr)
+          .order('created_at', { ascending: true });
+        setMonthlyTasks((fallback.data || []) as DailyTask[]);
+      }
+
+      const ms: { id: string; date: string; projectId?: string; projectName: string; title: string; isCompleted: boolean }[] = [];
+      const mtgs: PersonalMeetingItem[] = [];
+      const seenDeadlineProjectIds = new Set<string>();
+      const allDetailsMap = (detailsRes?.success && detailsRes.allDetails
+        ? detailsRes.allDetails
+        : {}) as Record<string, ProjectExtendedDetails>;
 
       if (detailsRes?.success && detailsRes.allDetails) {
-        const ms: { id: string; date: string; projectName: string; title: string; isCompleted: boolean }[] = [];
-        const mtgs: { id: string; date: string; time?: string | null; projectName: string; title: string }[] = [];
-        Object.entries(detailsRes.allDetails as Record<string, ProjectExtendedDetails>).forEach(
-          ([pid, det]) => {
-            const pName = det.project_name || `Project ${pid.slice(0, 6)}`;
-            (det.milestones || []).forEach((m: ProjectMilestoneItem) => {
-              if (!m.review_date) return;
-              ms.push({
-                id: `${pid}-${m.id}`,
-                date: m.review_date,
-                projectName: pName,
-                title: m.title,
-                isCompleted: Boolean(m.is_completed),
-              });
-            });
-            (det.scheduled_meetings || []).forEach((mtg: ProjectMeetingItem) => {
-              if (!mtg.meeting_date) return;
-              mtgs.push({
-                id: `${pid}-${mtg.id}`,
-                date: mtg.meeting_date,
-                time: mtg.meeting_time,
-                projectName: pName,
-                title: mtg.title,
-              });
+        setProjectDetailsMap(allDetailsMap);
+        setProjectHighlights(mergeServerProjectHighlights(allDetailsMap));
+
+        Object.entries(allDetailsMap).forEach(([pid, det]) => {
+          const pName = det.project_name || `Project ${pid.slice(0, 6)}`;
+          if (det.project_deadline && /^\d{4}-\d{2}-\d{2}$/.test(det.project_deadline)) {
+            seenDeadlineProjectIds.add(pid);
+            ms.push({
+              id: `proj-deadline-${pid}`,
+              date: det.project_deadline,
+              projectId: pid,
+              projectName: pName,
+              title: 'Project Target Deadline',
+              isCompleted: false,
             });
           }
-        );
-        setMilestonesList(ms);
-        setMeetingsList(mtgs);
+
+          (det.milestones || []).forEach((m: ProjectMilestoneItem) => {
+            if (!m.review_date) return;
+            ms.push({
+              id: `${pid}-${m.id}`,
+              date: m.review_date,
+              projectId: pid,
+              projectName: pName,
+              title: m.title,
+              isCompleted: Boolean(m.is_completed),
+            });
+          });
+
+          (det.scheduled_meetings || []).forEach((mtg: ProjectMeetingItem) => {
+            if (!mtg.meeting_date) return;
+            const parsedCsvEmails = (mtg.attendees || '')
+              .split(',')
+              .map((s) => s.trim())
+              .filter((s) => s.includes('@'));
+            const combinedEmails = Array.from(
+              new Set([...(mtg.attendee_emails || []), ...parsedCsvEmails])
+            );
+            const parsedRange = parseMeetingTimeRange(mtg.meeting_time);
+            const startVal = parsedRange.startTime || mtg.meeting_time || mtg.start_at || null;
+            const endVal = mtg.end_time || parsedRange.endTime || mtg.end_at || null;
+            mtgs.push({
+              id: `${pid}-${mtg.id}`,
+              rawId: mtg.id,
+              date: mtg.meeting_date,
+              time: formatMeetingTimeRange(startVal, endVal) || null,
+              startTime: startVal,
+              endTime: endVal,
+              projectId: pid,
+              projectName: pName,
+              title: mtg.title,
+              notes: mtg.notes || null,
+              meetingLink: mtg.meeting_link || null,
+              meetingMode: mtg.meeting_mode || null,
+              meetingLocation: mtg.meeting_location || null,
+              reminderMinutes: mtg.reminder_minutes ?? 15,
+              attendeeEmails: combinedEmails,
+              attendeeIds: mtg.attendee_ids || [],
+              rsvpByUser: mtg.rsvp_by_user || {},
+              createdById: mtg.created_by_id || null,
+            });
+          });
+        });
       }
 
       if (projRes.data && projRes.data.length > 0) {
-        const deadlineMs = (projRes.data as any[])
-          .filter((p) => p.deadline && /^\d{4}-\d{2}-\d{2}/.test(String(p.deadline)))
-          .map((p) => ({
-            id: `proj-deadline-${p.id}`,
-            date: String(p.deadline).slice(0, 10),
-            projectName: p.project_name || p.name || `Project ${String(p.id).slice(0, 6)}`,
-            title: `Commission Target Deadline (${p.status || 'Active'})`,
-            isCompleted: String(p.status || '').toLowerCase().includes('complet'),
-          }));
-        if (deadlineMs.length > 0) {
-          setMilestonesList((prev) => [...prev, ...deadlineMs]);
-        }
+        const projRows = projRes.data as Array<{
+          id: string;
+          project_name?: string | null;
+          name?: string | null;
+          status?: string | null;
+          deadline?: string | null;
+        }>;
+        setProjectsList(
+          projRows.map((p) => ({
+            id: p.id,
+            name:
+              allDetailsMap[p.id]?.project_name ||
+              p.project_name ||
+              p.name ||
+              `Project ${String(p.id).slice(0, 6)}`,
+          }))
+        );
+        projRows
+          .filter(
+            (p) =>
+              p.deadline &&
+              !seenDeadlineProjectIds.has(p.id) &&
+              /^\d{4}-\d{2}-\d{2}/.test(String(p.deadline))
+          )
+          .forEach((p) => {
+            ms.push({
+              id: `proj-deadline-${p.id}`,
+              date: String(p.deadline).slice(0, 10),
+              projectId: p.id,
+              projectName: p.project_name || p.name || `Project ${String(p.id).slice(0, 6)}`,
+              title: `Commission Target Deadline (${p.status || 'Active'})`,
+              isCompleted: String(p.status || '').toLowerCase().includes('complet'),
+            });
+          });
       }
+      setMilestonesList(ms);
+      setMeetingsList(mtgs);
     } catch (err) {
       console.warn('Failed to load employee personal calendar data:', err);
     } finally {
       setLoading(false);
     }
-  }, [user?.id, startOfMonthStr, endOfMonthStr, todayStr, supabase]);
+  }, [activeUserId, windowStartStr, windowEndStr, todayStr, supabase]);
 
   useEffect(() => {
-    fetchCalendarData();
+    const timer = window.setTimeout(() => {
+      void fetchCalendarData();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [fetchCalendarData]);
 
   // Supabase Realtime CDC subscription for personal calendar
@@ -430,8 +616,11 @@ export default function EmployeePersonalCalendar({
 
       const lateEval = effectiveIn ? evaluateShiftClockIn(effectiveIn) : { isLate: false, minutesLate: 0 };
       const isLate = dbRecord?.is_late ?? lateEval.isLate;
+      const dbStatusLower = String(dbRecord?.status || '').toLowerCase();
       const isHalfDayFromGap =
-        String(dbRecord?.status || '').toLowerCase() === 'half_day' ||
+        dbStatusLower === 'half_day' ||
+        dbStatusLower === 'h' ||
+        dbStatusLower === 'hd' ||
         Boolean(loginRecord?.isHalfDayGap);
 
       if (isSunday) {
@@ -481,8 +670,10 @@ export default function EmployeePersonalCalendar({
         };
       }
 
+      const livePresenceOnline = Boolean(user?.id && onlineUserIds.includes(user.id));
+
       if (isToday) {
-        if (!effectiveIn) {
+        if (!effectiveIn && !livePresenceOnline) {
           return {
             dateStr,
             dayNumber: dayNum,
@@ -506,7 +697,7 @@ export default function EmployeePersonalCalendar({
         }
 
         const todayTasksMissing = tasksCount === 0;
-        const currentOnline = isUserOnline || !effectiveOut;
+        const currentOnline = isUserOnline || livePresenceOnline || !effectiveOut;
 
         return {
           dateStr,
@@ -515,8 +706,8 @@ export default function EmployeePersonalCalendar({
           isPast: false,
           isFuture: false,
           isSunday: false,
-          checkIn: effectiveIn,
-          checkOut: effectiveOut || (currentOnline ? 'In Progress' : '06:30 PM'),
+          checkIn: effectiveIn || 'Active Session',
+          checkOut: effectiveOut || (currentOnline ? 'In Progress' : '—'),
           statusTag: isHalfDayFromGap
             ? 'HALF_DAY'
             : isLate
@@ -609,7 +800,7 @@ export default function EmployeePersonalCalendar({
         isFuture: false,
         isSunday: false,
         checkIn: effectiveIn,
-        checkOut: effectiveOut || '06:30 PM',
+        checkOut: effectiveOut || '—',
         statusTag: isHalfDayFromGap
           ? 'HALF_DAY'
           : isLate
@@ -646,27 +837,12 @@ export default function EmployeePersonalCalendar({
           : 'Present (On-Time).',
       };
     },
-    [todayStr, delegatedCoverages, approvedLeaves, dbAttendanceRecords, loginByDateMap, tasksByDateMap, isUserOnline]
+    [todayStr, delegatedCoverages, approvedLeaves, dbAttendanceRecords, loginByDateMap, tasksByDateMap, isUserOnline, onlineUserIds, user?.id]
   );
 
   const selectedDayStatus = useMemo(
     () => resolveDayByDateStr(selectedDateStr),
     [resolveDayByDateStr, selectedDateStr]
-  );
-
-  const selectedDayTasks = useMemo(
-    () => tasksByDateMap.get(selectedDateStr) || [],
-    [tasksByDateMap, selectedDateStr]
-  );
-
-  const selectedDayMilestones = useMemo(
-    () => milestonesList.filter((m) => m.date === selectedDateStr),
-    [milestonesList, selectedDateStr]
-  );
-
-  const selectedDayMeetings = useMemo(
-    () => meetingsList.filter((m) => m.date === selectedDateStr),
-    [meetingsList, selectedDateStr]
   );
 
   const selectedDayProgress = useMemo(() => {
@@ -743,7 +919,9 @@ export default function EmployeePersonalCalendar({
         key: `task-${t.id}`,
         date: t.task_date,
         title: `[Task] ${t.title}`,
-        description: `Priority: ${t.priority}${t.is_completed ? ' (Completed)' : ''}`,
+        startTime: t.start_time || undefined,
+        endTime: t.end_time || undefined,
+        description: `Priority: ${t.priority}${t.project_name ? ` • Project: ${t.project_name}` : ''}${t.is_completed ? ' (Completed)' : ''}`,
       })
     );
 
@@ -761,8 +939,10 @@ export default function EmployeePersonalCalendar({
         key: `meeting-${mtg.id}`,
         date: mtg.date,
         title: `Meeting: ${mtg.title} (${mtg.projectName})`,
-        startTime: mtg.time || undefined,
-        description: `Project: ${mtg.projectName}`,
+        startTime: mtg.startTime || mtg.time || undefined,
+        endTime: mtg.endTime || undefined,
+        description: mtg.notes ? `Project: ${mtg.projectName}\nNotes: ${mtg.notes}` : `Project: ${mtg.projectName}`,
+        attendees: (mtg.attendeeEmails || []).filter((e) => e.includes('@')),
       })
     );
 
@@ -785,8 +965,22 @@ export default function EmployeePersonalCalendar({
   }, [monthlyTasks, milestonesList, meetingsList, lastDay, year, month, resolveDayByDateStr]);
 
   const handleToggleTask = async (task: DailyTask) => {
-    setTogglingTaskId(task.id);
+    if (togglingTaskId === task.id) return;
     const nextCompleted = !task.is_completed;
+    const prevTasks = monthlyTasks;
+
+    setMonthlyTasks((prev) =>
+      prev.map((item) =>
+        item.id === task.id
+          ? {
+              ...item,
+              is_completed: nextCompleted,
+              completed_at: nextCompleted ? new Date().toISOString() : null,
+            }
+          : item
+      )
+    );
+    setTogglingTaskId(task.id);
     try {
       const res = await fetch('/api/tasks/daily', {
         method: 'PATCH',
@@ -799,23 +993,13 @@ export default function EmployeePersonalCalendar({
       const data = await res.json();
       if (!res.ok || !data.success) throw new Error(data.error || 'Failed to update task');
 
-      setMonthlyTasks((prev) =>
-        prev.map((item) =>
-          item.id === task.id
-            ? {
-                ...item,
-                is_completed: nextCompleted,
-                completed_at: nextCompleted ? new Date().toISOString() : null,
-              }
-            : item
-        )
-      );
       window.dispatchEvent(new Event('archemist_tasks_updated'));
       studioToast.success(
         nextCompleted ? 'Task Completed' : 'Task Reopened',
         task.title
       );
     } catch (err: unknown) {
+      setMonthlyTasks(prevTasks);
       studioToast.error('Update Failed', err instanceof Error ? err.message : 'Unable to update task');
     } finally {
       setTogglingTaskId(null);
@@ -827,6 +1011,117 @@ export default function EmployeePersonalCalendar({
     if (!quickTitle.trim() || !user?.id) return;
     setQuickSaving(true);
     try {
+      if (quickAddType === 'meeting') {
+        const targetProj = projectsList.find((p) => p.id === quickProjectId) || projectsList[0];
+        if (!targetProj) {
+          throw new Error('Select a studio project to attach the meeting.');
+        }
+        const existing = projectDetailsMap[targetProj.id] || { id: targetProj.id };
+        const pName = existing.project_name || targetProj.name || 'Commission';
+        const meetingId = `mtg-${Date.now()}`;
+        const newMtg: ProjectMeetingItem = {
+          id: meetingId,
+          title: quickTitle.trim(),
+          meeting_date: selectedDateStr,
+          meeting_time: quickStartTime || '10:00',
+          end_time: quickEndTime || '11:00',
+          meeting_mode: quickMeetingMode,
+          meeting_location: quickMeetingLocation.trim() || null,
+          notes: quickMeetingNotes.trim() || null,
+          meeting_link: quickMeetingLink.trim() || null,
+          reminder_minutes: quickReminderMinutes,
+          attendees: user.email || null,
+          attendee_ids: [user.id],
+          attendee_emails: user.email ? [user.email] : [],
+          created_by_id: user.id,
+          created_by_name: user.full_name || user.email || 'Studio Member',
+          created_at: new Date().toISOString(),
+        };
+        const res = await fetch('/api/project-details', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            projectId: targetProj.id,
+            details: {
+              ...existing,
+              project_name: pName,
+              scheduled_meetings: [...(existing.scheduled_meetings || []), newMtg],
+            },
+            updatedBy: user.full_name || user.email || 'Studio Member',
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.error || 'Failed to schedule meeting');
+
+        if (quickTitle.includes('@')) {
+          await fetch('/api/notifications/mention', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              text: quickTitle.trim(),
+              taskTitle: `Meeting: ${quickTitle.trim()} (${pName})`,
+              dueDate: selectedDateStr,
+              priority: 'Normal',
+              senderId: user.id,
+              senderName: user.full_name || user.email || 'Studio Member',
+              senderEmail: user.email,
+              linkUrl: '/calendar',
+              projectId: targetProj.id,
+              skipCeoAlert: true,
+            }),
+          }).catch(() => {});
+        }
+
+        studioToast.success(
+          'Meeting Scheduled',
+          `"${quickTitle.trim()}" on ${formatShortDayHeader(selectedDateStr)}`
+        );
+        setQuickTitle('');
+        setQuickMeetingNotes('');
+        setQuickMeetingLink('');
+        setQuickMeetingLocation('');
+        setQuickMentionToken(null);
+        setIsQuickAddOpen(false);
+        await fetchCalendarData();
+        return;
+      }
+
+      if (quickAddType === 'sprint') {
+        const targetProj = projectsList.find((p) => p.id === quickProjectId) || projectsList[0];
+        if (!targetProj) {
+          throw new Error('Select a studio project to add a sprint task.');
+        }
+        const scrumRes = await fetch(`/api/projects/${encodeURIComponent(targetProj.id)}/scrum`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'create_task',
+            task: {
+              title: quickTitle.trim(),
+              priority: quickPriority,
+              category: 'architecture',
+              storyPoints: 3,
+              status: 'backlog',
+              assigneeName: user.full_name || user.email || 'Studio Member',
+              dueDate: selectedDateStr,
+              startTime: quickStartTime || undefined,
+              endTime: quickEndTime || undefined,
+            },
+          }),
+        });
+        const scrumJson = await scrumRes.json();
+        if (!scrumRes.ok || !scrumJson?.success) {
+          throw new Error(scrumJson?.error || 'Failed to add sprint task');
+        }
+        studioToast.success('Sprint Task Added', `"${quickTitle.trim()}" added to ${targetProj.name} sprint.`);
+        setQuickTitle('');
+        setQuickMentionToken(null);
+        setIsQuickAddOpen(false);
+        await fetchCalendarData();
+        return;
+      }
+
+      const linkedProj = projectsList.find((p) => p.id === quickProjectId);
       const res = await fetch('/api/tasks/daily', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -835,6 +1130,11 @@ export default function EmployeePersonalCalendar({
           title: quickTitle.trim(),
           priority: quickPriority,
           task_date: selectedDateStr,
+          project_id: linkedProj?.id || null,
+          project_name: linkedProj?.name || null,
+          start_time: quickStartTime || null,
+          end_time: quickEndTime || null,
+          reminder_minutes: quickReminderMinutes,
           senderId: user.id,
           senderName: user.full_name || user.email || 'Studio Member',
           senderEmail: user.email,
@@ -859,146 +1159,442 @@ export default function EmployeePersonalCalendar({
       await fetchCalendarData();
       window.dispatchEvent(new Event('archemist_tasks_updated'));
     } catch (err: unknown) {
-      studioToast.error('Save Failed', err instanceof Error ? err.message : 'Unable to add task');
+      studioToast.error('Save Failed', err instanceof Error ? err.message : 'Unable to save item');
     } finally {
       setQuickSaving(false);
     }
   };
 
-  const firstDayOfWeek = new Date(year, month, 1).getDay();
-
-  // Week View dates (Sun..Sat)
-  const weekDates = useMemo(() => {
-    const [y, m, d] = selectedDateStr.split('-').map(Number);
-    const base = new Date(y, (m || 1) - 1, d || 1);
-    const sun = new Date(base.getFullYear(), base.getMonth(), base.getDate() - base.getDay());
-    return Array.from({ length: 7 }).map((_, i) =>
-      toYmdFromDate(new Date(sun.getFullYear(), sun.getMonth(), sun.getDate() + i))
+  const updateMeetingInProject = async (
+    ev: UnifiedCalendarEvent,
+    updater: (mtg: ProjectMeetingItem) => ProjectMeetingItem,
+    successMsg: string
+  ) => {
+    if (!ev.projectId || !ev.rawId || !user) return;
+    const existing = projectDetailsMap[ev.projectId];
+    if (!existing) return;
+    const nextMeetings = (existing.scheduled_meetings || []).map((m) =>
+      m.id === ev.rawId ? updater(m) : m
     );
-  }, [selectedDateStr]);
-
-  const buildDayPills = (dateStr: string) => {
-    const st = resolveDayByDateStr(dateStr);
-    const tasks = tasksByDateMap.get(dateStr) || [];
-    const ms = milestonesList.filter((m) => m.date === dateStr);
-    const mtgs = meetingsList.filter((m) => m.date === dateStr);
-    const pills: { id: string; text: string; dot: string; cls: string }[] = [];
-
-    if ((filterMode === 'all' || filterMode === 'attendance') && !st.isSunday && st.statusTag !== 'FUTURE') {
-      pills.push({
-        id: `att-${dateStr}`,
-        text: st.checkIn !== '—' ? `${st.checkIn} • ${st.statusTag}` : st.statusLabel,
-        dot: st.isLate || st.statusTag === 'ABSENT' ? 'bg-amber-500' : 'bg-[#10b981]',
-        cls:
-          st.isLate || st.statusTag === 'ABSENT'
-            ? 'bg-amber-500/15 text-amber-800 dark:text-amber-200 border-amber-400/35'
-            : 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border-emerald-400/30',
-      });
+    const res = await fetch('/api/project-details', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        projectId: ev.projectId,
+        details: {
+          ...existing,
+          scheduled_meetings: nextMeetings,
+        },
+        updatedBy: user.full_name || user.email || 'Studio Member',
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      studioToast.error('Update Failed', data.error || 'Unable to update meeting.');
+      return;
     }
-    if ((filterMode === 'all' || filterMode === 'leaves') && (st.statusTag === 'LEAVE' || st.delegatedCoverage)) {
-      pills.push({
-        id: `lv-${dateStr}`,
-        text: st.delegatedCoverage ? `Cover: ${st.delegatedCoverage.absentColleagueName}` : st.statusLabel,
-        dot: 'bg-rose-500',
-        cls: 'bg-rose-500/15 text-rose-800 dark:text-rose-200 border-rose-400/35',
-      });
-    }
-    if (filterMode === 'all' || filterMode === 'milestones') {
-      ms.forEach((m) =>
-        pills.push({
-          id: m.id,
-          text: `${m.projectName}: ${m.title}`,
-          dot: 'bg-[#38bdf8]',
-          cls: 'bg-[#38bdf8]/15 text-sky-900 dark:text-sky-200 border-[#38bdf8]/30',
-        })
-      );
-    }
-    if (filterMode === 'all' || filterMode === 'tasks') {
-      tasks.forEach((t) =>
-        pills.push({
-          id: t.id,
-          text: `${t.is_completed ? '✓ ' : ''}${t.title}`,
-          dot: t.is_completed ? 'bg-slate-400' : 'bg-[#10b981]',
-          cls: t.is_completed
-            ? 'bg-slate-500/10 text-slate-500 dark:text-slate-400 border-slate-400/25 line-through'
-            : 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border-emerald-400/30',
-        })
-      );
-    }
-    if (filterMode === 'all' || filterMode === 'meetings') {
-      mtgs.forEach((m) =>
-        pills.push({
-          id: m.id,
-          text: m.title,
-          dot: 'bg-[#38bdf8]',
-          cls: 'bg-[#38bdf8]/15 text-sky-900 dark:text-sky-200 border-[#38bdf8]/30',
-        })
-      );
-    }
-
-    const warm = st.isLate || st.statusTag === 'LEAVE' || st.statusTag === 'ABSENT' || Boolean(st.delegatedCoverage);
-    const cool = pills.length > 0 && !warm;
-    return { pills: pills.slice(0, 2), extraCount: Math.max(0, pills.length - 2), warm, cool };
+    studioToast.success('Meeting Updated', successMsg);
+    await fetchCalendarData();
   };
 
-  const totalSelectedCount =
-    selectedDayTasks.length +
-    selectedDayMilestones.length +
-    selectedDayMeetings.length +
-    (selectedDayStatus.statusTag !== 'OFF' && selectedDayStatus.statusTag !== 'FUTURE' ? 1 : 0);
+  const handleToggleTaskEvent = async (ev: UnifiedCalendarEvent) => {
+    const task = monthlyTasks.find((t) => t.id === ev.rawId);
+    if (task) {
+      await handleToggleTask(task);
+    }
+  };
 
-  return (
-    <div className="glass-card-static rounded-3xl p-4 sm:p-6 space-y-5 text-slate-900 dark:text-slate-100">
-      {/* HEADER */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-300/60 dark:border-slate-400/15">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-[#2563eb] via-[#38bdf8] to-[#10b981] text-white flex items-center justify-center font-bold shadow-[0_0_16px_rgba(56,189,248,0.3)] shrink-0">
-            <CalendarIcon className="w-5 h-5" />
+  const handleUpdateReminder = async (
+    ev: UnifiedCalendarEvent,
+    reminderMinutes: number | null
+  ) => {
+    if (ev.layer === 'tasks' && ev.rawId) {
+      const res = await fetch('/api/tasks/daily', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: ev.rawId, reminder_minutes: reminderMinutes }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        studioToast.error('Reminder Failed', data.error || 'Could not update reminder.');
+        return;
+      }
+      studioToast.success('Alert Updated', reminderMinutes ? `${reminderMinutes}m before` : 'No alert');
+      await fetchCalendarData();
+      return;
+    }
+    if (ev.layer === 'meetings') {
+      await updateMeetingInProject(
+        ev,
+        (m) => ({ ...m, reminder_minutes: reminderMinutes }),
+        reminderMinutes ? `Alert set ${reminderMinutes}m before start` : 'Alert cleared'
+      );
+    }
+  };
+
+  const handleUpdateMeetingNotes = async (ev: UnifiedCalendarEvent, notes: string) => {
+    await updateMeetingInProject(ev, (m) => ({ ...m, notes }), 'Meeting notes saved.');
+  };
+
+  const handleRespondRsvp = async (
+    ev: UnifiedCalendarEvent,
+    decision: 'accepted' | 'maybe' | 'declined'
+  ) => {
+    if (!user?.id) return;
+    await updateMeetingInProject(
+      ev,
+      (m) => ({
+        ...m,
+        rsvp_by_user: {
+          ...(m.rsvp_by_user || {}),
+          [user.id]: decision,
+        },
+      }),
+      `RSVP marked as ${decision}.`
+    );
+  };
+
+  const unifiedEvents = useMemo<UnifiedCalendarEvent[]>(() => {
+    const out: UnifiedCalendarEvent[] = [];
+    const userId = user?.id || '';
+    const userEmailLower = (user?.email || '').toLowerCase().trim();
+    const isMyScope = activeScope === 'my_schedule' && Boolean(userId);
+
+    meetingsList.forEach((mtg) => {
+      if (isMyScope) {
+        const isCreator = Boolean(mtg.createdById && mtg.createdById === userId);
+        const ids = mtg.attendeeIds || [];
+        const emails = mtg.attendeeEmails || [];
+        const isInvited =
+          (ids.length === 0 && emails.length === 0) ||
+          ids.includes(userId) ||
+          (Boolean(userEmailLower) && emails.some((e) => e.toLowerCase().trim() === userEmailLower));
+        if (!isCreator && !isInvited) return;
+      }
+      out.push({
+        id: `mtg-${mtg.id}`,
+        rawId: mtg.rawId,
+        layer: 'meetings',
+        title: mtg.title,
+        date: mtg.date,
+        startTime: mtg.startTime || null,
+        endTime: mtg.endTime || null,
+        projectId: mtg.projectId,
+        projectName: mtg.projectName,
+        subtitle: mtg.projectName,
+        notes: mtg.notes || null,
+        meetingLink: mtg.meetingLink || null,
+        meetingMode: mtg.meetingMode || null,
+        meetingLocation: mtg.meetingLocation || null,
+        reminderMinutes: mtg.reminderMinutes ?? 15,
+        attendees: mtg.attendeeEmails || [],
+        attendeeIds: mtg.attendeeIds || [],
+        rsvpByUser: mtg.rsvpByUser || {},
+        accentColor: 'sky',
+      });
+    });
+
+    monthlyTasks.forEach((t) => {
+      out.push({
+        id: `task-${t.id}`,
+        rawId: t.id,
+        layer: 'tasks',
+        title: t.title,
+        date: t.task_date,
+        startTime: t.start_time || null,
+        endTime: t.end_time || null,
+        projectId: t.project_id || null,
+        projectName: t.project_name || null,
+        subtitle: `Priority: ${t.priority}${t.project_name ? ` • ${t.project_name}` : ''}`,
+        reminderMinutes: t.reminder_minutes ?? 15,
+        priority: t.priority,
+        isCompleted: t.is_completed,
+        canToggleComplete: true,
+        accentColor: 'emerald',
+      });
+    });
+
+    milestonesList.forEach((m) => {
+      out.push({
+        id: `ms-${m.id}`,
+        layer: 'milestones',
+        title: `${m.projectName}: ${m.title}`,
+        date: m.date,
+        projectId: m.projectId || null,
+        projectName: m.projectName,
+        subtitle: m.isCompleted ? 'Milestone Completed' : 'Deadline / Review Milestone',
+        statusTag: m.isCompleted ? 'On Track' : 'Deadline',
+        isCompleted: m.isCompleted,
+        accentColor: m.isCompleted ? 'emerald' : 'amber',
+      });
+    });
+
+    for (let ds = windowStartStr; ds <= windowEndStr; ds = shiftYmd(ds, 1)) {
+      const st = resolveDayByDateStr(ds);
+      if (st.statusTag === 'LEAVE' || st.delegatedCoverage) {
+        out.push({
+          id: `lv-${ds}`,
+          layer: 'leaves',
+          title: st.delegatedCoverage
+            ? `Cover: ${st.delegatedCoverage.absentColleagueName}`
+            : st.statusLabel,
+          date: ds,
+          subtitle: st.delegatedCoverage
+            ? st.delegatedCoverage.delegationNotes
+            : st.notes || 'Approved / Pending Leave',
+          statusTag: st.statusTag,
+          accentColor: 'rose',
+        });
+      } else if (!st.isSunday && st.statusTag !== 'OFF' && st.statusTag !== 'FUTURE') {
+        out.push({
+          id: `att-${ds}`,
+          layer: 'attendance',
+          title: `Shift: ${st.statusLabel}`,
+          date: ds,
+          startTime: st.checkIn !== '—' ? st.checkIn : undefined,
+          endTime: st.checkOut !== '—' && st.checkOut !== 'In Progress' ? st.checkOut : undefined,
+          subtitle: st.notes || `${st.checkIn} – ${st.checkOut}`,
+          statusTag: st.statusTag,
+          accentColor: st.isLate || st.statusTag === 'ABSENT' ? 'amber' : 'violet',
+        });
+      }
+    }
+
+    return out;
+  }, [
+    user?.id,
+    user?.email,
+    activeScope,
+    meetingsList,
+    monthlyTasks,
+    milestonesList,
+    windowStartStr,
+    windowEndStr,
+    resolveDayByDateStr,
+  ]);
+
+  const personalQuickAddNode = !isQuickAddOpen ? (
+    <button
+      type="button"
+      onClick={() => setIsQuickAddOpen(true)}
+      className="w-full py-2 px-3 rounded-xl text-xs font-bold skeuo-well text-slate-700 dark:text-[#38bdf8] flex items-center justify-center gap-1.5 cursor-pointer border border-dashed border-slate-400/40"
+    >
+      <Plus className="w-3.5 h-3.5" />
+      <span>Add task or meeting on {formatShortDayHeader(selectedDateStr)}</span>
+    </button>
+  ) : (
+    <form onSubmit={handleQuickAddTask} className="p-3 rounded-xl skeuo-well space-y-2 relative">
+      <div className="flex items-center justify-between gap-2">
+        <select
+          value={quickAddType}
+          onChange={(e) => setQuickAddType(e.target.value as 'task' | 'meeting' | 'sprint')}
+          aria-label="Entry Type"
+          className="px-2.5 py-1 rounded-lg bg-white/90 dark:bg-slate-900 border border-slate-300/60 dark:border-slate-700 text-[11px] font-bold text-slate-900 dark:text-white cursor-pointer focus:outline-none"
+        >
+          <option value="task">New Task</option>
+          <option value="meeting">Schedule Meeting</option>
+          <option value="sprint">Project Sprint Task</option>
+        </select>
+        <button
+          type="button"
+          onClick={() => setIsQuickAddOpen(false)}
+          className="text-[10px] font-mono text-slate-400 hover:text-slate-200 cursor-pointer"
+        >
+          Cancel
+        </button>
+      </div>
+
+      <div className="relative">
+        <MentionSuggestionPopover
+          query={quickMentionToken ? quickMentionToken.query : null}
+          profiles={teamProfiles}
+          onSelect={(profile) => {
+            if (!quickMentionToken) return;
+            const { nextValue, nextCursor } = insertMentionIntoText(
+              quickTitle,
+              quickMentionToken,
+              profile
+            );
+            setQuickTitle(nextValue);
+            setQuickMentionToken(null);
+            window.setTimeout(() => {
+              quickTaskInputRef.current?.focus();
+              quickTaskInputRef.current?.setSelectionRange(nextCursor, nextCursor);
+            }, 0);
+          }}
+        />
+        <input
+          ref={quickTaskInputRef}
+          type="text"
+          required
+          value={quickTitle}
+          onChange={(e) => {
+            const val = e.target.value;
+            setQuickTitle(val);
+            setQuickMentionToken(getActiveMentionToken(val, e.target.selectionStart));
+          }}
+          onClick={(e) =>
+            setQuickMentionToken(
+              getActiveMentionToken(e.currentTarget.value, e.currentTarget.selectionStart)
+            )
+          }
+          placeholder={
+            quickAddType === 'meeting'
+              ? 'Meeting title (@ to invite/mention)...'
+              : quickAddType === 'sprint'
+              ? 'Sprint task title...'
+              : 'Task title (@ to mention a teammate)...'
+          }
+          className="w-full px-3 py-1.5 rounded-lg bg-white/85 dark:bg-slate-900/75 border border-slate-300/60 dark:border-slate-400/20 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-[#38bdf8]"
+        />
+      </div>
+
+      <select
+        value={quickProjectId}
+        onChange={(e) => setQuickProjectId(e.target.value)}
+        className="w-full px-2 py-1.5 rounded-lg bg-white/85 dark:bg-slate-900/75 border border-slate-300/60 dark:border-slate-400/20 text-xs text-slate-900 dark:text-white truncate"
+      >
+        {quickAddType === 'task' && <option value="">No project linked</option>}
+        {projectsList.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.name}
+          </option>
+        ))}
+      </select>
+
+      <div className="space-y-1.5">
+        <div className="grid grid-cols-2 gap-1.5">
+          <div>
+            <label className="block text-[9px] font-mono text-slate-500 mb-0.5">Start (AM/PM)</label>
+            <TimePicker12h
+              compact
+              value={quickStartTime}
+              onChange={setQuickStartTime}
+              ariaLabel="Start time"
+              className="w-full justify-between"
+            />
           </div>
           <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-lg font-black text-slate-900 dark:text-white tracking-tight">
-                My Attendance &amp; Shift Schedule
-              </h2>
-              <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-bold bg-[#38bdf8]/15 text-[#0284c7] dark:text-[#38bdf8] border border-[#38bdf8]/30 uppercase">
-                09:30 AM – 06:30 PM ({monthMetrics.presentCount}/{monthMetrics.totalWorkdaysPassed} Present)
-              </span>
-              {isUserOnline && (
-                <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-black bg-[#10b981] text-white flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping" />
-                  <span>ONLINE</span>
-                </span>
-              )}
-            </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400 font-mono mt-0.5">
-              Live clock: {liveIST.timeStr} IST &bull; Select any day to inspect punches, tasks &amp; coverage
-            </p>
+            <label className="block text-[9px] font-mono text-slate-500 mb-0.5">End (AM/PM)</label>
+            <TimePicker12h
+              compact
+              value={quickEndTime}
+              onChange={setQuickEndTime}
+              ariaLabel="End time"
+              className="w-full justify-between"
+            />
           </div>
+        </div>
+        <div>
+          <label className="block text-[9px] font-mono text-slate-500 mb-0.5">Alert</label>
+          <select
+            value={quickReminderMinutes}
+            onChange={(e) => setQuickReminderMinutes(Number(e.target.value))}
+            className="w-full px-2 py-1 rounded-lg bg-white/85 dark:bg-slate-900/75 border border-slate-300/60 dark:border-slate-400/20 text-[11px] font-mono text-slate-900 dark:text-white"
+          >
+            <option value={10}>10m before</option>
+            <option value={15}>15m before</option>
+            <option value={30}>30m before</option>
+            <option value={60}>1h before</option>
+          </select>
+        </div>
+      </div>
+
+      {quickAddType === 'meeting' && (
+        <div className="space-y-1.5">
+          <div className="grid grid-cols-2 gap-1.5">
+            <select
+              value={quickMeetingMode}
+              onChange={(e) => setQuickMeetingMode(e.target.value as MeetingMode)}
+              aria-label="Meeting location mode"
+              className="w-full px-2 py-1 rounded-lg bg-white/85 dark:bg-slate-900/75 border border-slate-300/60 dark:border-slate-400/20 text-[11px] font-semibold text-slate-900 dark:text-white"
+            >
+              {MEETING_MODE_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            <input
+              type="text"
+              value={quickMeetingLocation}
+              onChange={(e) => setQuickMeetingLocation(e.target.value)}
+              placeholder="Site / Client / Room..."
+              className="w-full px-2 py-1 rounded-lg bg-white/85 dark:bg-slate-900/75 border border-slate-300/60 dark:border-slate-400/20 text-[11px] text-slate-900 dark:text-white"
+            />
+          </div>
+          <input
+            type="url"
+            value={quickMeetingLink}
+            onChange={(e) => setQuickMeetingLink(e.target.value)}
+            placeholder="Meeting join URL (optional)..."
+            className="w-full px-2.5 py-1 rounded-lg bg-white/85 dark:bg-slate-900/75 border border-slate-300/60 dark:border-slate-400/20 text-[11px] text-slate-900 dark:text-white"
+          />
+          <textarea
+            rows={2}
+            value={quickMeetingNotes}
+            onChange={(e) => setQuickMeetingNotes(e.target.value)}
+            placeholder="Meeting notes / agenda..."
+            className="w-full px-2.5 py-1 rounded-lg bg-white/85 dark:bg-slate-900/75 border border-slate-300/60 dark:border-slate-400/20 text-[11px] text-slate-900 dark:text-white"
+          />
+        </div>
+      )}
+
+      <div className="flex items-center gap-2">
+        {(quickAddType === 'task' || quickAddType === 'sprint') && (
+          <select
+            value={quickPriority}
+            onChange={(e) => setQuickPriority(e.target.value as 'Normal' | 'High' | 'Urgent')}
+            className="flex-1 px-2 py-1.5 rounded-lg bg-white/85 dark:bg-slate-900/75 border border-slate-300/60 dark:border-slate-400/20 text-xs text-slate-900 dark:text-white"
+          >
+            <option value="Normal">Normal</option>
+            <option value="High">High</option>
+            <option value="Urgent">Urgent</option>
+          </select>
+        )}
+        <button
+          type="submit"
+          disabled={quickSaving || togglingTaskId !== null}
+          className="ml-auto px-3 py-1.5 rounded-lg text-xs font-bold skeuo-btn bg-emerald-600 hover:bg-emerald-500 text-white flex items-center gap-1 cursor-pointer"
+        >
+          <Send className="w-3 h-3" />
+          <span>
+            {quickSaving
+              ? '...'
+              : quickAddType === 'meeting'
+              ? 'Schedule Meeting'
+              : quickAddType === 'sprint'
+              ? 'Add Sprint Task'
+              : 'Save Task'}
+          </span>
+        </button>
+      </div>
+    </form>
+  );
+
+  return (
+    <div className="space-y-4">
+      {/* Compact Shift & Attendance Bar */}
+      <div className="glass-card rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3 flex-wrap">
+          <div className="flex items-center gap-2">
+            <Clock className="w-4 h-4 text-[#38bdf8]" />
+            <span className="text-xs font-black text-slate-900 dark:text-white">
+              {liveIST.timeStr} IST
+            </span>
+          </div>
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#38bdf8]/15 text-[#0284c7] dark:text-[#38bdf8] border border-[#38bdf8]/30">
+            09:30 AM – 06:30 PM ({monthMetrics.presentCount}/{monthMetrics.totalWorkdaysPassed} Present)
+          </span>
+          {isUserOnline && (
+            <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-black bg-[#10b981] text-white flex items-center gap-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping" />
+              <span>ONLINE</span>
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          <button
-            type="button"
-            onClick={() => setIsSyncModalOpen(true)}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold skeuo-btn border flex items-center gap-1.5 cursor-pointer transition-all ${
-              isSynced
-                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-400/45 shadow-[0_0_16px_rgba(16,185,129,0.28)]'
-                : 'bg-gradient-to-r from-[#2563eb] via-[#0ea5e9] to-[#10b981] text-white border-white/25'
-            }`}
-          >
-            {isSynced ? (
-              <>
-                <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_10px_#10b981] animate-pulse" />
-                <Check className="w-3.5 h-3.5" />
-                <span>✓ Tasks &amp; Calendar Synced</span>
-              </>
-            ) : (
-              <>
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>Sync to Google Calendar</span>
-              </>
-            )}
-          </button>
           {onOpenDailyTasks && (
             <button
               type="button"
@@ -1021,547 +1617,69 @@ export default function EmployeePersonalCalendar({
         </div>
       </div>
 
-      {/* TOP CONTROL BAR */}
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <MonthYearSelector
-            year={year}
-            monthIndex={month}
-            onChange={(ny, nm) => setCurrentDate(new Date(ny, nm, 1))}
-          />
-
-          <div className="inline-flex items-center gap-1 skeuo-well p-1 rounded-xl">
-            <button
-              type="button"
-              onClick={() => setCurrentDate(new Date(year, month - 1, 1))}
-              className="p-1.5 rounded-lg hover:bg-white/80 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setCurrentDate(new Date());
-                setSelectedDateStr(getISTNow().dateStr);
-              }}
-              className="px-2.5 py-1 rounded-lg text-xs font-bold text-slate-800 dark:text-white hover:bg-white/80 dark:hover:bg-slate-800 cursor-pointer"
-            >
-              Today
-            </button>
-            <button
-              type="button"
-              onClick={() => setCurrentDate(new Date(year, month + 1, 1))}
-              className="p-1.5 rounded-lg hover:bg-white/80 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1">
-            {(
-              [
-                { id: 'all', label: 'All Events' },
-                { id: 'attendance', label: 'Attendance & Shifts' },
-                { id: 'tasks', label: 'Tasks' },
-                { id: 'leaves', label: 'Leaves' },
-                { id: 'milestones', label: 'Project Deadlines & Milestones' },
-                { id: 'meetings', label: 'Meetings' },
-              ] as { id: PersonalFilterMode; label: string }[]
-            ).map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => setFilterMode(f.id)}
-                className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold transition-all cursor-pointer ${
-                  filterMode === f.id
-                    ? 'bg-[#053229] text-white dark:bg-[#38bdf8]/20 dark:border dark:border-[#38bdf8]/40'
-                    : 'skeuo-well text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="inline-flex items-center p-1 rounded-full glass-pill-nav self-start xl:self-auto shrink-0">
-          {(['month', 'week', 'list'] as PersonalViewMode[]).map((vm) => (
-            <button
-              key={vm}
-              type="button"
-              onClick={() => setViewMode(vm)}
-              className={`px-3.5 py-1 rounded-full text-xs font-bold capitalize transition-all cursor-pointer ${
-                viewMode === vm
-                  ? 'bg-white text-[#053229] shadow-xs dark:bg-[#38bdf8]/20 dark:text-white dark:border dark:border-[#38bdf8]/40'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              {vm}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* 70% / 30% MASTER-DETAIL SPLIT WORKSPACE */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-        {/* LEFT PANE (~70%) */}
-        <div className="xl:col-span-8 glass-card-static rounded-2xl overflow-hidden">
-          {viewMode === 'month' && (
-            <>
-              <div className="grid grid-cols-7 border-b border-slate-300/60 dark:border-slate-400/15 bg-slate-100/70 dark:bg-slate-900/60 text-center font-mono text-[10px] font-bold uppercase text-slate-600 dark:text-slate-300 py-2">
-                {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d, idx) => (
-                  <div key={d} className={idx === 0 ? 'text-rose-600 dark:text-rose-400 font-black' : ''}>
-                    {d}
-                  </div>
-                ))}
+      <AppleCalendarWorkspace
+        title="My Schedule & Calendar"
+        todayStr={todayStr}
+        selectedDate={selectedDateStr}
+        onSelectDate={handleSelectDate}
+        events={unifiedEvents}
+        loading={loading}
+        currentUserId={user?.id}
+        projects={projectsList}
+        projectHighlights={projectHighlights}
+        visibilityScope={activeScope}
+        onChangeVisibilityScope={handleScopeChange}
+        onRefresh={fetchCalendarData}
+        onOpenSyncModal={() => setIsSyncModalOpen(true)}
+        isSynced={isSynced}
+        onClickPlus={() => setIsQuickAddOpen(true)}
+        quickAddPanel={personalQuickAddNode}
+        onToggleTaskComplete={handleToggleTaskEvent}
+        onUpdateReminder={handleUpdateReminder}
+        onUpdateMeetingNotes={handleUpdateMeetingNotes}
+        onRespondRsvp={handleRespondRsvp}
+        extraFooterInspector={
+          <div className="space-y-3">
+            <div className="glass-card-static rounded-2xl p-3.5 space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 text-[#38bdf8]" />
+                  <span>Shift Progress ({formatShortDayHeader(selectedDateStr)})</span>
+                </span>
+                <span className={`px-2 py-0.5 rounded-full text-[9px] font-mono font-bold ${selectedDayStatus.badgeBg}`}>
+                  {selectedDayStatus.statusTag}
+                </span>
               </div>
-
-              <div className="grid grid-cols-7 gap-1 p-1.5 bg-slate-200/35 dark:bg-[#040711]/55">
-                {Array.from({ length: firstDayOfWeek }).map((_, idx) => (
-                  <div key={`b-${idx}`} className="min-h-[96px] rounded-xl bg-slate-900/5 dark:bg-slate-900/20 opacity-25" />
-                ))}
-
-                {Array.from({ length: lastDay }).map((_, idx) => {
-                  const dayNum = idx + 1;
-                  const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
-                  const { pills, extraCount, warm, cool } = buildDayPills(dateStr);
-                  const isToday = dateStr === todayStr;
-                  const isSelected = dateStr === selectedDateStr;
-
-                  return (
-                    <button
-                      key={dateStr}
-                      type="button"
-                      onClick={() => setSelectedDateStr(dateStr)}
-                      className={`min-h-[98px] p-1.5 rounded-xl text-left flex flex-col justify-between transition-all cursor-pointer border ${
-                        isSelected
-                          ? 'bg-sky-500/15 dark:bg-[#38bdf8]/15 border-[#38bdf8] ring-2 ring-[#38bdf8]/65 shadow-[0_0_18px_rgba(56,189,248,0.28)] z-10'
-                          : warm
-                          ? 'bg-amber-500/12 border-amber-400/30 hover:bg-amber-500/18'
-                          : cool
-                          ? 'bg-[#38bdf8]/10 border-[#38bdf8]/25 hover:bg-[#38bdf8]/15'
-                          : 'bg-white/65 dark:bg-slate-900/45 border-slate-300/40 dark:border-slate-400/10 hover:bg-white/85 dark:hover:bg-slate-800/50'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between w-full">
-                        <span
-                          className={`text-xs font-mono font-black w-6 h-6 rounded-full flex items-center justify-center ${
-                            isToday
-                              ? 'bg-gradient-to-br from-[#2563eb] to-[#10b981] text-white'
-                              : isSelected
-                              ? 'text-[#053229] dark:text-[#38bdf8]'
-                              : 'text-slate-800 dark:text-slate-200'
-                          }`}
-                        >
-                          {dayNum}
-                        </span>
-                        {extraCount > 0 && (
-                          <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-slate-900/10 dark:bg-slate-800 text-slate-700 dark:text-[#38bdf8]">
-                            +{extraCount} more
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="space-y-1 mt-1 w-full overflow-hidden">
-                        {pills.map((p) => (
-                          <div
-                            key={p.id}
-                            className={`px-1.5 py-0.5 rounded-md text-[9px] font-semibold border flex items-center gap-1 truncate ${p.cls}`}
-                          >
-                            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${p.dot}`} />
-                            <span className="truncate">{p.text}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </>
-          )}
-
-          {viewMode === 'week' && (
-            <div className="p-4 grid grid-cols-1 sm:grid-cols-7 gap-2">
-              {weekDates.map((ds) => {
-                const st = resolveDayByDateStr(ds);
-                const isSelected = ds === selectedDateStr;
-                return (
-                  <button
-                    key={ds}
-                    type="button"
-                    onClick={() => handleSelectDate(ds)}
-                    className={`min-h-[210px] p-2.5 rounded-2xl border text-left flex flex-col justify-between gap-2 transition-all cursor-pointer ${
-                      isSelected ? 'glass-card border-[#38bdf8] ring-2 ring-[#38bdf8]/60' : 'glass-card'
-                    }`}
-                  >
-                    <div className="text-xs font-mono font-black text-slate-900 dark:text-white border-b border-slate-300/40 dark:border-slate-400/15 pb-1">
-                      {formatShortDayHeader(ds)}
-                    </div>
-                    <div className="text-[10px] font-mono text-slate-600 dark:text-slate-300 space-y-1">
-                      <div className="font-bold text-[#10b981]">{st.statusTag}</div>
-                      <div>In: {st.checkIn}</div>
-                      <div>Out: {st.checkOut}</div>
-                      <div>{(tasksByDateMap.get(ds) || []).length} tasks</div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {viewMode === 'list' && (
-            <div className="p-4 space-y-2 max-h-[520px] overflow-y-auto">
-              {Array.from({ length: lastDay }).map((_, idx) => {
-                const ds = `${year}-${String(month + 1).padStart(2, '0')}-${String(idx + 1).padStart(2, '0')}`;
-                const st = resolveDayByDateStr(ds);
-                return (
-                  <button
-                    key={ds}
-                    type="button"
-                    onClick={() => setSelectedDateStr(ds)}
-                    className={`w-full text-left p-3 rounded-xl border flex items-center justify-between cursor-pointer ${
-                      ds === selectedDateStr ? 'glass-card border-[#38bdf8] ring-1 ring-[#38bdf8]' : 'glass-card'
-                    }`}
-                  >
-                    <div>
-                      <div className="text-xs font-bold text-slate-900 dark:text-white">
-                        {formatShortDayHeader(ds)}
-                      </div>
-                      <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                        {st.statusLabel} &bull; In: {st.checkIn} &bull; Out: {st.checkOut}
-                      </div>
-                    </div>
-                    <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold ${st.badgeBg}`}>
-                      {st.statusTag}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        {/* RIGHT PANE (~30% STICKY INSPECTOR + THIS WEEK WORKLOAD CHART) */}
-        <div className="xl:col-span-4 space-y-4 sticky top-4">
-          <div className="glass-card-static rounded-2xl p-4 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-300/60 dark:border-slate-400/15 pb-3">
-              <div>
-                <div className="text-[10px] font-mono uppercase tracking-wider text-slate-500 dark:text-[#38bdf8] font-bold">
-                  Selected Day Agenda
+              <div className="grid grid-cols-2 gap-2 text-[10px] font-mono text-slate-600 dark:text-slate-300">
+                <div className="p-1.5 rounded-lg skeuo-well">
+                  In: <strong className="text-slate-900 dark:text-white">{selectedDayStatus.checkIn}</strong>
                 </div>
-                <h3 className="text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
-                  <span>{formatShortDayHeader(selectedDateStr)}</span>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#38bdf8]/15 text-[#0284c7] dark:text-[#38bdf8] border border-[#38bdf8]/30">
-                    {totalSelectedCount}
-                  </span>
-                </h3>
-              </div>
-
-              <div className="inline-flex items-center gap-1 skeuo-well p-1 rounded-xl">
-                <button
-                  type="button"
-                  onClick={() => handleSelectDate(shiftYmd(selectedDateStr, -1))}
-                  className="p-1.5 rounded-lg hover:bg-white/80 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
-                >
-                  <ChevronLeft className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSelectDate(shiftYmd(selectedDateStr, 1))}
-                  className="p-1.5 rounded-lg hover:bg-white/80 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
-                >
-                  <ChevronRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-
-            {loading ? (
-              <div className="py-6 text-center text-xs font-mono text-slate-500">Synchronizing shift logs...</div>
-            ) : (
-              <div className="space-y-3 max-h-[340px] overflow-y-auto pr-1">
-                {/* Attendance & Shift Card */}
-                <div className="glass-card rounded-xl p-3 space-y-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                      <Clock className="w-3.5 h-3.5 text-[#38bdf8]" />
-                      Shift Log
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${selectedDayStatus.badgeBg}`}>
-                        {selectedDayStatus.checkIn} {selectedDayStatus.isOnlineNow ? '- Online Now' : selectedDayStatus.statusLabel}
-                      </span>
-                      {selectedDayStatus.statusTag !== 'OFF' && selectedDayStatus.statusTag !== 'FUTURE' && (
-                        <a
-                          href={buildGoogleCalendarUrl({
-                            title: `Shift: ${selectedDayStatus.statusLabel}`,
-                            date: selectedDateStr,
-                            startTime:
-                              selectedDayStatus.checkIn !== '—' ? selectedDayStatus.checkIn : undefined,
-                            endTime:
-                              selectedDayStatus.checkOut !== '—' &&
-                              selectedDayStatus.checkOut !== 'In Progress'
-                                ? selectedDayStatus.checkOut
-                                : undefined,
-                            description: selectedDayStatus.notes,
-                          })}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded skeuo-well text-[9px] font-mono font-bold text-[#0284c7] dark:text-[#38bdf8] hover:underline"
-                          title="Add shift log to Google Calendar"
-                        >
-                          <span>GCal</span>
-                          <ExternalLink className="w-2.5 h-2.5" />
-                        </a>
-                      )}
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2 text-[11px] font-mono text-slate-600 dark:text-slate-300">
-                    <div className="p-2 rounded-lg skeuo-well">
-                      In: <strong className="text-slate-900 dark:text-white">{selectedDayStatus.checkIn}</strong>
-                    </div>
-                    <div className="p-2 rounded-lg skeuo-well">
-                      Out: <strong className="text-slate-900 dark:text-white">{selectedDayStatus.checkOut}</strong>
-                    </div>
-                  </div>
-                  <div className="space-y-1 text-[10px] font-mono text-slate-500 dark:text-slate-400">
-                    <div className="flex justify-between">
-                      <span>9h Shift Progress</span>
-                      <span className="font-bold text-[#10b981]">{selectedDayProgress.durationFormatted}</span>
-                    </div>
-                    <div className="h-1.5 rounded-full skeuo-well overflow-hidden">
-                      <div
-                        className="h-full rounded-full bg-gradient-to-r from-[#38bdf8] to-[#10b981]"
-                        style={{ width: `${selectedDayProgress.progressPercent}%` }}
-                      />
-                    </div>
-                  </div>
+                <div className="p-1.5 rounded-lg skeuo-well">
+                  Out: <strong className="text-slate-900 dark:text-white">{selectedDayStatus.checkOut}</strong>
                 </div>
-
-                {/* Delegated Coverage */}
-                {selectedDayStatus.delegatedCoverage && (
-                  <div className="glass-card rounded-xl p-3 border border-sky-400/35 space-y-1 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                        <Shield className="w-3.5 h-3.5 text-[#38bdf8]" />
-                        Covering: {selectedDayStatus.delegatedCoverage.absentColleagueName}
-                      </span>
-                      <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-[#38bdf8]/15 text-[#38bdf8]">
-                        {selectedDayStatus.delegatedCoverage.status}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      {selectedDayStatus.delegatedCoverage.delegationNotes}
-                    </p>
-                  </div>
-                )}
-
-                {/* Milestones & Meetings */}
-                {selectedDayMilestones.map((m) => (
-                  <div key={m.id} className="glass-card rounded-xl p-3 flex items-center justify-between gap-2 text-xs">
-                    <div className="min-w-0">
-                      <div className="font-bold text-slate-900 dark:text-white truncate">{m.projectName}</div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{m.title}</div>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <span className={`px-2 py-0.5 rounded-full text-[9px] font-mono font-bold ${m.isCompleted ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300' : 'bg-amber-500/20 text-amber-800 dark:text-amber-300'}`}>
-                        {m.isCompleted ? 'On Track' : 'Deadline'}
-                      </span>
-                      <a
-                        href={buildGoogleCalendarUrl({
-                          title: `${m.projectName}: ${m.title}`,
-                          date: m.date,
-                          description: m.isCompleted ? 'Milestone On Track' : 'Milestone Deadline',
-                        })}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded skeuo-well text-[9px] font-mono font-bold text-[#0284c7] dark:text-[#38bdf8] hover:underline"
-                      >
-                        <span>GCal</span>
-                        <ExternalLink className="w-2.5 h-2.5" />
-                      </a>
-                    </div>
-                  </div>
-                ))}
-
-                {selectedDayMeetings.map((mtg) => (
-                  <div key={mtg.id} className="glass-card rounded-xl p-3 text-xs space-y-0.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5 min-w-0">
-                        <Briefcase className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />
-                        <span className="truncate">{mtg.title}</span>
-                      </div>
-                      <a
-                        href={buildGoogleCalendarUrl({
-                          title: `Meeting: ${mtg.title}`,
-                          date: mtg.date,
-                          startTime: mtg.time,
-                          description: `Project: ${mtg.projectName}`,
-                        })}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded skeuo-well text-[9px] font-mono font-bold text-[#0284c7] dark:text-[#38bdf8] hover:underline shrink-0"
-                      >
-                        <span>GCal</span>
-                        <ExternalLink className="w-2.5 h-2.5" />
-                      </a>
-                    </div>
-                    <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                      {mtg.projectName} {mtg.time ? `• ${mtg.time}` : ''}
-                    </div>
-                  </div>
-                ))}
-
-                {/* Daily Tasks (Interactive Toggle + GCal Sync Link) */}
-                {selectedDayTasks.map((t) => (
-                  <div key={t.id} className="glass-card rounded-xl p-2.5 flex items-center justify-between gap-2 text-xs">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <button
-                        type="button"
-                        disabled={togglingTaskId === t.id}
-                        onClick={() => handleToggleTask(t)}
-                        className="shrink-0 text-slate-400 hover:text-emerald-600 cursor-pointer disabled:opacity-50"
-                        title={t.is_completed ? 'Mark task pending' : 'Mark task complete'}
-                      >
-                        {togglingTaskId === t.id ? (
-                          <Loader2 className="w-4 h-4 animate-spin text-[#38bdf8]" />
-                        ) : t.is_completed ? (
-                          <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-                        ) : (
-                          <Circle className="w-4 h-4" />
-                        )}
-                      </button>
-                      <span className={`truncate font-medium ${t.is_completed ? 'line-through text-slate-400' : 'text-slate-900 dark:text-white'}`}>
-                        {t.title}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="text-[9px] font-mono px-1.5 py-0.5 rounded skeuo-well text-slate-700 dark:text-slate-300">
-                        {t.priority}
-                      </span>
-                      <a
-                        href={buildGoogleCalendarUrl({
-                          title: `[Task] ${t.title}`,
-                          date: t.task_date,
-                          description: `Priority: ${t.priority} | Synced from My Schedule`,
-                        })}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded skeuo-well text-[9px] font-mono font-bold text-[#0284c7] dark:text-[#38bdf8] hover:underline"
-                        title="Sync this task directly to Google Calendar"
-                      >
-                        <span>GCal</span>
-                        <ExternalLink className="w-2.5 h-2.5" />
-                      </a>
-                    </div>
-                  </div>
-                ))}
-
-                {selectedDayStatus.tasksMissingWarning && (
-                  <div className="p-2.5 rounded-xl bg-amber-500/15 border border-amber-400/35 text-[11px] text-amber-800 dark:text-amber-200 flex items-center gap-2">
-                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                    <span>0 daily tasks logged on this workday.</span>
-                  </div>
-                )}
-
-                {selectedDayTasks.length === 0 &&
-                  selectedDayMilestones.length === 0 &&
-                  selectedDayMeetings.length === 0 &&
-                  selectedDayStatus.statusTag === 'FUTURE' && (
-                    <div className="p-3 rounded-xl skeuo-well text-center text-xs text-slate-500 dark:text-slate-400 flex items-center justify-center gap-1.5">
-                      <CheckCircle2 className="w-4 h-4 text-[#10b981]" />
-                      <span>Upcoming studio workday</span>
-                    </div>
-                  )}
               </div>
-            )}
-
-            {/* Inline Quick-Add Task */}
-            {!isQuickAddOpen ? (
-              <button
-                type="button"
-                onClick={() => setIsQuickAddOpen(true)}
-                className="w-full py-2 px-3 rounded-xl text-xs font-bold skeuo-well text-slate-700 dark:text-[#38bdf8] flex items-center justify-center gap-1.5 cursor-pointer border border-dashed border-slate-400/40"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Add task on {formatShortDayHeader(selectedDateStr)}</span>
-              </button>
-            ) : (
-              <form onSubmit={handleQuickAddTask} className="p-3 rounded-xl skeuo-well space-y-2 relative">
-                <div className="relative">
-                  <MentionSuggestionPopover
-                    query={quickMentionToken ? quickMentionToken.query : null}
-                    profiles={teamProfiles}
-                    onSelect={(profile) => {
-                      if (!quickMentionToken) return;
-                      const { nextValue, nextCursor } = insertMentionIntoText(
-                        quickTitle,
-                        quickMentionToken,
-                        profile
-                      );
-                      setQuickTitle(nextValue);
-                      setQuickMentionToken(null);
-                      window.setTimeout(() => {
-                        quickTaskInputRef.current?.focus();
-                        quickTaskInputRef.current?.setSelectionRange(nextCursor, nextCursor);
-                      }, 0);
-                    }}
-                  />
-                  <input
-                    ref={quickTaskInputRef}
-                    type="text"
-                    required
-                    value={quickTitle}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setQuickTitle(val);
-                      setQuickMentionToken(getActiveMentionToken(val, e.target.selectionStart));
-                    }}
-                    onClick={(e) =>
-                      setQuickMentionToken(
-                        getActiveMentionToken(e.currentTarget.value, e.currentTarget.selectionStart)
-                      )
-                    }
-                    placeholder="Task title (type @ to mention a teammate)..."
-                    className="w-full px-3 py-1.5 rounded-lg bg-white/85 dark:bg-slate-900/75 border border-slate-300/60 dark:border-slate-400/20 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-[#38bdf8]"
+              <div className="space-y-1 text-[10px] font-mono text-slate-500">
+                <div className="flex justify-between">
+                  <span>9h Telemetry</span>
+                  <span className="font-bold text-[#10b981]">{selectedDayProgress.durationFormatted}</span>
+                </div>
+                <div className="h-1.5 rounded-full skeuo-well overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-[#38bdf8] to-[#10b981]"
+                    style={{ width: `${selectedDayProgress.progressPercent}%` }}
                   />
                 </div>
-                <div className="flex items-center gap-2">
-                  <select
-                    value={quickPriority}
-                    onChange={(e) => setQuickPriority(e.target.value as 'Normal' | 'High' | 'Urgent')}
-                    className="flex-1 px-2 py-1.5 rounded-lg bg-white/85 dark:bg-slate-900/75 border border-slate-300/60 dark:border-slate-400/20 text-xs text-slate-900 dark:text-white"
-                  >
-                    <option value="Normal">Normal</option>
-                    <option value="High">High</option>
-                    <option value="Urgent">Urgent</option>
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() => setIsQuickAddOpen(false)}
-                    className="px-2.5 py-1.5 text-xs text-slate-500 cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={quickSaving}
-                    className="px-3 py-1.5 rounded-lg text-xs font-bold skeuo-btn bg-[#053229] text-white dark:bg-[#38bdf8]/25 dark:border dark:border-[#38bdf8]/40 flex items-center gap-1 cursor-pointer"
-                  >
-                    <Send className="w-3 h-3" />
-                    <span>{quickSaving ? '...' : 'Save'}</span>
-                  </button>
-                </div>
-              </form>
-            )}
-          </div>
+              </div>
+            </div>
 
-          <ThisWeekWorkloadChart
-            days={weekDaysInput}
-            onSelectDate={handleSelectDate}
-            subtitle="Personal shift & task activity"
-          />
-        </div>
-      </div>
+            <ThisWeekWorkloadChart
+              days={weekDaysInput}
+              onSelectDate={handleSelectDate}
+              subtitle="Personal shift & task activity"
+            />
+          </div>
+        }
+      />
 
       {/* Policy Footer */}
       <div className="p-3 rounded-2xl glass-card flex items-start gap-2.5 text-xs text-slate-600 dark:text-slate-300">

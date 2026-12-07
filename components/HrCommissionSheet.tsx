@@ -9,7 +9,9 @@ import type { HrProjectNote } from '@/app/api/project-details/route';
 import ProjectChatBox from '@/components/ProjectChatBox';
 import {
   PROJECT_HIGHLIGHTS_EVENT,
+  PROJECT_HIGHLIGHT_THEMES,
   ProjectHighlightMap,
+  ProjectHighlightThemeId,
   getHighlightTheme,
   getProjectHighlights,
 } from '@/lib/projectHighlights';
@@ -206,6 +208,7 @@ export default function HrCommissionSheet() {
   const columnMenuRef = useRef<HTMLDivElement | null>(null);
 
   const [highlights, setHighlights] = useState<ProjectHighlightMap>({});
+  const [colorFilter, setColorFilter] = useState<'ALL' | 'HIGHLIGHTED' | ProjectHighlightThemeId>('ALL');
 
   // Synced HR Notes State
   const [hrNotesByProject, setHrNotesByProject] = useState<Record<string, HrProjectNote[]>>({});
@@ -567,6 +570,12 @@ export default function HrCommissionSheet() {
 
   const filteredRows = useMemo(() => {
     return rows.filter((item) => {
+      if (colorFilter === 'HIGHLIGHTED') {
+        if (!highlights[item.id]) return false;
+      } else if (colorFilter !== 'ALL') {
+        if (highlights[item.id] !== colorFilter) return false;
+      }
+
       for (const [colKey, termRaw] of Object.entries(columnFilters)) {
         const term = termRaw.trim();
         if (!term || term === '__ALL__') continue;
@@ -598,7 +607,7 @@ export default function HrCommissionSheet() {
       }
       return true;
     });
-  }, [rows, columnFilters, customFieldValues, hrNotesByProject]);
+  }, [rows, columnFilters, customFieldValues, hrNotesByProject, colorFilter, highlights]);
 
   const getSortWeightOrValue = (columnId: string, val: any, rowId?: string): number | string => {
     if (columnId === 'hr_notes' && rowId) {
@@ -828,7 +837,9 @@ export default function HrCommissionSheet() {
     }
   };
 
-  const hasFilters = Object.values(columnFilters).some((v) => v && v !== '__ALL__');
+  const hasFilters =
+    colorFilter !== 'ALL' ||
+    Object.values(columnFilters).some((v) => v && v !== '__ALL__');
 
   const renderCell = (row: SheetRow, colId: string) => {
     switch (colId) {
@@ -1035,7 +1046,10 @@ export default function HrCommissionSheet() {
             {hasFilters && (
               <button
                 type="button"
-                onClick={() => setColumnFilters({})}
+                onClick={() => {
+                  setColumnFilters({});
+                  setColorFilter('ALL');
+                }}
                 className="text-[11px] text-red-600 font-bold hover:underline flex items-center gap-1 cursor-pointer ml-1"
               >
                 <RotateCcw className="w-3 h-3" /> Reset Filters
@@ -1044,6 +1058,22 @@ export default function HrCommissionSheet() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={colorFilter}
+              onChange={(e) =>
+                setColorFilter(e.target.value as 'ALL' | 'HIGHLIGHTED' | ProjectHighlightThemeId)
+              }
+              className="px-2.5 py-1.5 rounded-xl text-xs font-bold border border-[#A78D78]/30 bg-white dark:bg-white/10 text-[#053229] dark:text-[#E1D4C2] cursor-pointer"
+              title="Filter rows by color coding"
+            >
+              <option value="ALL">All Colors</option>
+              <option value="HIGHLIGHTED">Any Highlighted</option>
+              {PROJECT_HIGHLIGHT_THEMES.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
             <button
               type="button"
               onClick={() => setIsColumnLocked((p) => !p)}

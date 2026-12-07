@@ -1,6 +1,6 @@
 'use client';
 
-import { Sparkles, Layers, Landmark, ArrowUpRight, Briefcase, PieChart, FileText } from 'lucide-react';
+import { Layers, Landmark, ArrowUpRight, Briefcase, PieChart, FileText } from 'lucide-react';
 import { formatCurrency } from '@/lib/finance/finance';
 import { PortfolioCashflowAreaChart } from '@/components/finance/ProjectCharts';
 
@@ -19,25 +19,6 @@ export default function HomeView({
 
   return (
     <div className="space-y-8 block">
-      {/* Welcome Banner */}
-      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#053229] via-[#0f172a] to-[#1e3a8a] dark:from-[#0f172a] dark:via-[#172554] dark:to-[#064e3b] p-6 sm:p-8 text-slate-100 shadow-xl border border-[#38bdf8]/30">
-        <div className="relative z-10 max-w-2xl">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#38bdf8]/15 text-[#38bdf8] border border-[#38bdf8]/35 text-xs font-mono font-bold mb-4 backdrop-blur-sm">
-            <Sparkles className="w-3.5 h-3.5 text-[#38bdf8]" />
-            Archemist Studio OS v2 &bull; Finance Command Workspace
-          </div>
-          <h2 className="text-2xl sm:text-3xl font-black tracking-tight mb-2 text-white">
-            Welcome to Financial Operations
-          </h2>
-          <p className="text-slate-300 text-sm sm:text-base font-normal leading-relaxed">
-            Select a module below to open its dedicated workspace tab. Each section operates as
-            its own view for bank balance audits, project burn rates, budget adjustments, and client quotation building.
-          </p>
-        </div>
-        {/* Decorative Glow */}
-        <div className="absolute -right-12 -top-12 w-64 h-64 bg-[#38bdf8]/20 rounded-full blur-3xl pointer-events-none"></div>
-      </div>
-
       {/* THE 4 CORE SECTION CARDS */}
       <div>
         <div className="flex items-center justify-between mb-4">

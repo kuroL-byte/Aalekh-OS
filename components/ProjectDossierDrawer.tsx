@@ -5,10 +5,23 @@ import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabaseClient';
 import { useAuth } from '@/context/AuthContext';
 import { isExecutiveRole } from '@/lib/projectAccess';
+import { FEATURE_FLAGS } from '@/lib/featureFlags';
 import type { HrProjectNote } from '@/app/api/project-details/route';
+import type { DailyTask } from '@/app/api/tasks/daily/route';
 import ProjectChatBox from '@/components/ProjectChatBox';
 import { studioToast } from '@/lib/toast';
-import { formatISTTime } from '@/lib/shiftGovernance';
+import { formatISTTime, toIstIsoTimestamp } from '@/lib/shiftGovernance';
+import {
+  formatMeetingTimeRange,
+  formatShortDate,
+  normalizeMeetingTimeHHMM,
+  sortMeetingsChronologically,
+  MEETING_MODE_OPTIONS,
+  MeetingMode,
+  getMeetingModeMeta,
+  type ProjectMeetingItem,
+} from '@/lib/projectMilestones';
+import TimePicker12h from '@/components/TimePicker12h';
 import { dispatchCeoUpdate } from '@/lib/ceoNotifications';
 import {
   PROJECT_HIGHLIGHT_THEMES,
@@ -37,7 +50,9 @@ import {
   Edit2,
   Lock,
   Sparkles,
-  CheckSquare,
+  Target,
+  CheckCircle2,
+  Circle,
 } from 'lucide-react';
 
 export interface ProjectDossierData {
@@ -72,12 +87,13 @@ interface StudioEmployee {
   designation?: string;
 }
 
-type EntryMode = 'general' | 'meeting' | 'task' | 'meeting_notes' | 'action_item';
+type EntryMode = 'general' | 'meeting' | 'task' | 'sprint' | 'meeting_notes' | 'action_item';
 
 const ENTRY_MODES: { id: EntryMode; label: string; category: string }[] = [
   { id: 'general', label: 'General Note', category: 'executive_update' },
   { id: 'meeting', label: 'Schedule Meeting', category: 'meeting' },
-  { id: 'task', label: 'Schedule Task', category: 'task_scheduled' },
+  { id: 'task', label: 'New Task', category: 'task_scheduled' },
+  { id: 'sprint', label: 'Sprint Task', category: 'sprint_task' },
   { id: 'meeting_notes', label: 'Meeting Notes', category: 'meeting_notes' },
   { id: 'action_item', label: 'Action Item', category: 'action_item' },
 ];
@@ -146,6 +162,33 @@ export default function ProjectDossierDrawer({
     new Date().toISOString().slice(0, 10)
   );
   const [meetingTime, setMeetingTime] = useState<string>('11:00');
+  const [meetingEndTime, setMeetingEndTime] = useState<string>('');
+  const [meetingReminder, setMeetingReminder] = useState<string>('30');
+  const [meetingLink, setMeetingLink] = useState<string>('');
+
+  // Project Deadline & Linked Tasks State
+  const [projectDeadline, setProjectDeadline] = useState<string>('');
+  const [savingDeadline, setSavingDeadline] = useState<boolean>(false);
+  const [linkedProjectTasks, setLinkedProjectTasks] = useState<DailyTask[]>([]);
+  const [taskStartTime, setTaskStartTime] = useState<string>('');
+  const [taskEndTime, setTaskEndTime] = useState<string>('');
+
+  // Scheduled Meetings State (Chronological Display + Edit)
+  const [scheduledMeetings, setScheduledMeetings] = useState<ProjectMeetingItem[]>([]);
+  const [loadingMeetings, setLoadingMeetings] = useState<boolean>(false);
+  const [editingMeetingId, setEditingMeetingId] = useState<string | null>(null);
+  const [editMeetingTitle, setEditMeetingTitle] = useState<string>('');
+  const [editMeetingDate, setEditMeetingDate] = useState<string>('');
+  const [editMeetingStartTime, setEditMeetingStartTime] = useState<string>('');
+  const [editMeetingEndTime, setEditMeetingEndTime] = useState<string>('');
+  const [editMeetingNotes, setEditMeetingNotes] = useState<string>('');
+  const [editMeetingMode, setEditMeetingMode] = useState<MeetingMode>('in_office');
+  const [editMeetingLocation, setEditMeetingLocation] = useState<string>('');
+  const [meetingMode, setMeetingMode] = useState<MeetingMode>('in_office');
+  const [meetingLocation, setMeetingLocation] = useState<string>('');
+  const [sprintCategory, setSprintCategory] = useState<'architecture' | 'site' | 'procurement' | 'approvals' | 'commercials' | 'snag'>('architecture');
+  const [sprintPoints, setSprintPoints] = useState<number>(3);
+  const [savingMeetingId, setSavingMeetingId] = useState<string | null>(null);
 
   // Schedule Task Fields (Start Date + End Date Deadline + Employee Assignee)
   const [taskTitle, setTaskTitle] = useState<string>('');
@@ -177,19 +220,22 @@ export default function ProjectDossierDrawer({
   // Load saved custom sub-options on mount
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    try {
-      const saved = window.localStorage.getItem(SUB_OPTIONS_STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setAvailableSubOptions(
-            Array.from(new Set([...DEFAULT_SUB_OPTIONS, ...parsed.map(String)]))
-          );
+    const t = window.setTimeout(() => {
+      try {
+        const saved = window.localStorage.getItem(SUB_OPTIONS_STORAGE_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            setAvailableSubOptions(
+              Array.from(new Set([...DEFAULT_SUB_OPTIONS, ...parsed.map(String)]))
+            );
+          }
         }
+      } catch {
+        // ignore storage errors
       }
-    } catch {
-      // ignore storage errors
-    }
+    }, 0);
+    return () => window.clearTimeout(t);
   }, []);
 
   // Sync highlight theme when drawer opens or highlights change elsewhere
@@ -214,14 +260,14 @@ export default function ProjectDossierDrawer({
         const res = await fetch('/api/hr/employees');
         const json = await res.json();
         if (!cancelled && json?.success && Array.isArray(json.employees)) {
-          const activeList: StudioEmployee[] = json.employees
-            .filter((emp: any) => emp.is_active !== false && (emp.full_name || emp.email))
-            .map((emp: any) => ({
+          const activeList: StudioEmployee[] = (json.employees as Array<Record<string, unknown>>)
+            .filter((emp) => emp.is_active !== false && (emp.full_name || emp.email))
+            .map((emp) => ({
               id: String(emp.id),
-              full_name: emp.full_name || emp.email?.split('@')[0] || 'Team Member',
-              email: emp.email || '',
-              department: emp.department || '',
-              designation: emp.designation || emp.role_title || '',
+              full_name: String(emp.full_name || String(emp.email || '').split('@')[0] || 'Team Member'),
+              email: String(emp.email || ''),
+              department: String(emp.department || ''),
+              designation: String(emp.designation || emp.role_title || ''),
             }));
           setEmployees(activeList);
           return;
@@ -237,12 +283,12 @@ export default function ProjectDossierDrawer({
           .order('full_name', { ascending: true });
         if (!cancelled && Array.isArray(data)) {
           setEmployees(
-            data.map((prof: any) => ({
+            (data as Array<Record<string, unknown>>).map((prof) => ({
               id: String(prof.id),
-              full_name: prof.full_name || prof.email?.split('@')[0] || 'Team Member',
-              email: prof.email || '',
-              department: prof.department || '',
-              designation: prof.role_title || '',
+              full_name: String(prof.full_name || String(prof.email || '').split('@')[0] || 'Team Member'),
+              email: String(prof.email || ''),
+              department: String(prof.department || ''),
+              designation: String(prof.role_title || ''),
             }))
           );
         }
@@ -257,7 +303,47 @@ export default function ProjectDossierDrawer({
     };
   }, [isOpen, supabase]);
 
-  // Load project notes + synced HR Notes
+  // Load project notes + synced HR Notes + Scheduled Meetings + Linked Project Tasks
+  const loadScheduledMeetings = React.useCallback(async (projectId: string) => {
+    setLoadingMeetings(true);
+    try {
+      const [res, tasksRes] = await Promise.all([
+        fetch(
+          `/api/project-details?projectId=${encodeURIComponent(projectId)}`,
+          { cache: 'no-store' }
+        ),
+        fetch(
+          `/api/tasks/daily?projectId=${encodeURIComponent(projectId)}&userId=ALL&range=all`,
+          { cache: 'no-store' }
+        )
+          .then((r) => r.json())
+          .catch(() => null),
+      ]);
+      const json = await res.json();
+      const raw = json?.details?.scheduled_meetings;
+      if (json?.success && Array.isArray(raw)) {
+        setScheduledMeetings(sortMeetingsChronologically(raw as ProjectMeetingItem[]));
+      } else {
+        setScheduledMeetings([]);
+      }
+      if (json?.success && json?.details?.project_deadline) {
+        setProjectDeadline(String(json.details.project_deadline));
+      } else {
+        setProjectDeadline('');
+      }
+      if (tasksRes?.success && Array.isArray(tasksRes.tasks)) {
+        setLinkedProjectTasks(tasksRes.tasks);
+      } else {
+        setLinkedProjectTasks([]);
+      }
+    } catch {
+      setScheduledMeetings([]);
+      setLinkedProjectTasks([]);
+    } finally {
+      setLoadingMeetings(false);
+    }
+  }, []);
+
   const loadHrNotes = React.useCallback(async (projectId: string) => {
     setLoadingHrNotes(true);
     try {
@@ -320,8 +406,11 @@ export default function ProjectDossierDrawer({
       }
     }
 
-    fetchNotes();
-    loadHrNotes(project.id);
+    const initTimer = window.setTimeout(() => {
+      void fetchNotes();
+      void loadHrNotes(project.id);
+      void loadScheduledMeetings(project.id);
+    }, 0);
 
     const channel = supabase
       .channel(`dossier_hr_notes_${project.id}`)
@@ -334,8 +423,8 @@ export default function ProjectDossierDrawer({
           filter: `project_id=eq.${project.id}`,
         },
         () => {
-          fetchNotes();
-          loadHrNotes(project.id);
+          void fetchNotes();
+          void loadHrNotes(project.id);
         }
       )
       .subscribe();
@@ -344,10 +433,11 @@ export default function ProjectDossierDrawer({
     window.addEventListener('archemist_hr_notes_updated', onHrNotesSync);
 
     return () => {
+      window.clearTimeout(initTimer);
       supabase.removeChannel(channel);
       window.removeEventListener('archemist_hr_notes_updated', onHrNotesSync);
     };
-  }, [isOpen, project, supabase, loadHrNotes]);
+  }, [isOpen, project, supabase, loadHrNotes, loadScheduledMeetings]);
 
   const handleAddHrNote = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -375,8 +465,8 @@ export default function ProjectDossierDrawer({
       setHrNoteDraft('');
       window.dispatchEvent(new Event('archemist_hr_notes_updated'));
       studioToast.success('HR Note Added', 'Synced with HR Commission Sheet & CEO Dashboard.');
-    } catch (err: any) {
-      studioToast.error('Save Failed', err?.message || 'Unable to add HR note');
+    } catch (err: unknown) {
+      studioToast.error('Save Failed', err instanceof Error ? err.message : 'Unable to add HR note');
     } finally {
       setSavingHrNote(false);
     }
@@ -406,8 +496,8 @@ export default function ProjectDossierDrawer({
       setEditingHrNoteText('');
       window.dispatchEvent(new Event('archemist_hr_notes_updated'));
       studioToast.success('HR Note Updated', 'Changes synced to HR Sheet.');
-    } catch (err: any) {
-      studioToast.error('Update Failed', err?.message || 'Unable to update HR note');
+    } catch (err: unknown) {
+      studioToast.error('Update Failed', err instanceof Error ? err.message : 'Unable to update HR note');
     } finally {
       setSavingHrNote(false);
     }
@@ -429,8 +519,8 @@ export default function ProjectDossierDrawer({
       setHrNotes(data.notes || []);
       window.dispatchEvent(new Event('archemist_hr_notes_updated'));
       studioToast.info('HR Note Deleted', 'Removed from synced HR notes.');
-    } catch (err: any) {
-      studioToast.error('Delete Failed', err?.message || 'Unable to delete HR note');
+    } catch (err: unknown) {
+      studioToast.error('Delete Failed', err instanceof Error ? err.message : 'Unable to delete HR note');
     }
   };
 
@@ -461,8 +551,8 @@ export default function ProjectDossierDrawer({
       setCeoCommentDrafts((prev) => ({ ...prev, [noteId]: '' }));
       window.dispatchEvent(new Event('archemist_hr_notes_updated'));
       studioToast.success('Comment Synced', 'Your comment is visible on HR Viewable Sheet.');
-    } catch (err: any) {
-      studioToast.error('Comment Failed', err?.message || 'Unable to post comment');
+    } catch (err: unknown) {
+      studioToast.error('Comment Failed', err instanceof Error ? err.message : 'Unable to post comment');
     } finally {
       setPostingCommentId(null);
     }
@@ -471,9 +561,12 @@ export default function ProjectDossierDrawer({
   // Reset transient inputs when switching project
   useEffect(() => {
     if (!isOpen) return;
-    setInlineMentionQuery(null);
-    setShowMentionPicker(false);
-    setMentionSearch('');
+    const t = window.setTimeout(() => {
+      setInlineMentionQuery(null);
+      setShowMentionPicker(false);
+      setMentionSearch('');
+    }, 0);
+    return () => window.clearTimeout(t);
   }, [isOpen, project?.id]);
 
   const activeTheme = getHighlightTheme(activeHighlightId);
@@ -640,17 +733,31 @@ export default function ProjectDossierDrawer({
     e.preventDefault();
     const rawBody = newNoteContent.trim();
     const isMeetingFlow = entryMode === 'meeting' || entryMode === 'meeting_notes';
+    const isSprintFlow = entryMode === 'sprint';
     const isTaskFlow = entryMode === 'task';
-    if (!rawBody && !(isMeetingFlow && meetingTitle.trim()) && !(isTaskFlow && taskTitle.trim())) {
+    if (
+      !rawBody &&
+      !(isMeetingFlow && meetingTitle.trim()) &&
+      !((isTaskFlow || isSprintFlow) && taskTitle.trim())
+    ) {
       return;
     }
 
-    if (isTaskFlow) {
+    if (isMeetingFlow) {
+      const cleanStart = normalizeMeetingTimeHHMM(meetingTime);
+      const cleanEnd = normalizeMeetingTimeHHMM(meetingEndTime);
+      if (cleanStart && cleanEnd && cleanEnd < cleanStart) {
+        studioToast.error('Invalid Time Range', 'Meeting end time cannot be earlier than start time.');
+        return;
+      }
+    }
+
+    if (isTaskFlow || isSprintFlow) {
       if (taskStartDate && taskEndDate && taskEndDate < taskStartDate) {
         studioToast.error('Invalid Dates', 'End date (deadline) cannot be earlier than start date.');
         return;
       }
-      if (!taskAssigneeId && mentionedEmployees.length === 0) {
+      if (isTaskFlow && !taskAssigneeId && mentionedEmployees.length === 0) {
         studioToast.error('Select Employee', 'Please select an employee to schedule this task for.');
         return;
       }
@@ -672,7 +779,7 @@ export default function ProjectDossierDrawer({
       // Collect both explicitly tagged employees and any @Name typed directly in the text
       const resolvedMentionMap = new Map<string, StudioEmployee>();
       mentionedEmployees.forEach((emp) => resolvedMentionMap.set(emp.id, emp));
-      if (isTaskFlow && taskAssigneeId) {
+      if ((isTaskFlow || isSprintFlow) && taskAssigneeId) {
         const assignedEmp = employees.find((emp) => emp.id === taskAssigneeId);
         if (assignedEmp) resolvedMentionMap.set(assignedEmp.id, assignedEmp);
       }
@@ -684,6 +791,12 @@ export default function ProjectDossierDrawer({
       });
       const finalMentions = Array.from(resolvedMentionMap.values());
 
+      const cleanMeetingStart = isMeetingFlow ? normalizeMeetingTimeHHMM(meetingTime) : '';
+      const cleanMeetingEnd = isMeetingFlow ? normalizeMeetingTimeHHMM(meetingEndTime) : '';
+      const formattedMeetingTimeRange = isMeetingFlow
+        ? formatMeetingTimeRange(cleanMeetingStart || meetingTime, cleanMeetingEnd)
+        : '';
+
       const modeConfig = ENTRY_MODES.find((m) => m.id === entryMode) || ENTRY_MODES[0];
       const headerParts: string[] = [];
       if (entryMode !== 'general') {
@@ -693,7 +806,9 @@ export default function ProjectDossierDrawer({
         headerParts.push(selectedSubOptions.join(', '));
       }
       if (isMeetingFlow && meetingDate) {
-        headerParts.push(`${meetingDate}${meetingTime ? ` · ${meetingTime}` : ''}`);
+        headerParts.push(
+          `${meetingDate}${cleanMeetingStart ? ` · ${formattedMeetingTimeRange}` : ''}`
+        );
       }
       if (isTaskFlow) {
         headerParts.push(`Start: ${taskStartDate}`);
@@ -743,11 +858,15 @@ export default function ProjectDossierDrawer({
         .select();
 
       if (!error && data && data.length > 0) {
-        setNotes((prev) => [data[0], ...prev]);
+        setNotes((prev) => {
+          const inserted = data[0];
+          return prev.some((n) => n.id === inserted.id) ? prev : [inserted, ...prev];
+        });
       } else {
+        const localId = `note_${Date.now()}`;
         setNotes((prev) => [
           {
-            id: `note_${Date.now()}`,
+            id: localId,
             project_id: project.id,
             content: formattedContent,
             author_name: authorName,
@@ -768,27 +887,51 @@ export default function ProjectDossierDrawer({
           const existingDetails = detailJson?.details || {};
 
           const attendeeNames = finalMentions.map((m) => m.full_name);
-          const nextMeetingItem = {
+          const resolvedMeetingDate = meetingDate || new Date().toISOString().slice(0, 10);
+          const nextMeetingItem: ProjectMeetingItem = {
             id: `mtg_${Date.now()}`,
             title: meetingTitle.trim() || `${project.project_name} ${modeConfig.label}`,
-            meeting_date: meetingDate || new Date().toISOString().slice(0, 10),
-            meeting_time: meetingTime || undefined,
-            attendees: attendeeNames,
-            notes: rawBody || undefined,
+            meeting_date: resolvedMeetingDate,
+            meeting_time: cleanMeetingStart || null,
+            end_time: cleanMeetingEnd || null,
+            start_at:
+              cleanMeetingStart && resolvedMeetingDate
+                ? toIstIsoTimestamp(resolvedMeetingDate, cleanMeetingStart)
+                : null,
+            end_at:
+              cleanMeetingEnd && resolvedMeetingDate
+                ? toIstIsoTimestamp(resolvedMeetingDate, cleanMeetingEnd)
+                : null,
+            attendees: attendeeNames.join(', ') || null,
+            attendee_ids: finalMentions.map((m) => m.id),
+            attendee_emails: finalMentions.map((m) => m.email).filter(Boolean),
+            notes: rawBody || null,
+            meeting_mode: meetingMode,
+            meeting_location: meetingLocation.trim() || null,
+            meeting_link: meetingLink.trim() || null,
+            reminder_minutes: meetingReminder ? Number(meetingReminder) : null,
+            reminder_method: 'both',
+            created_by_id: actorId,
             created_by_name: authorName,
             created_at: new Date().toISOString(),
           };
 
-          const existingMeetings = Array.isArray(existingDetails.scheduled_meetings)
+          const existingMeetings: ProjectMeetingItem[] = Array.isArray(
+            existingDetails.scheduled_meetings
+          )
             ? existingDetails.scheduled_meetings
             : [];
+          const nextMeetingsList =
+            entryMode === 'meeting'
+              ? sortMeetingsChronologically([nextMeetingItem, ...existingMeetings])
+              : sortMeetingsChronologically(existingMeetings);
 
           const updatedMeetingNotesBlock =
             entryMode === 'meeting_notes' || rawBody
               ? `${existingDetails.meeting_notes ? `${existingDetails.meeting_notes}\n\n` : ''}--- ${
                   nextMeetingItem.title
                 } (${nextMeetingItem.meeting_date}${
-                  nextMeetingItem.meeting_time ? ` ${nextMeetingItem.meeting_time}` : ''
+                  cleanMeetingStart ? ` · ${formattedMeetingTimeRange}` : ''
                 })${
                   selectedSubOptions.length > 0 ? ` [${selectedSubOptions.join(', ')}]` : ''
                 } ---\n${
@@ -803,23 +946,25 @@ export default function ProjectDossierDrawer({
               projectId: project.id,
               updatedBy: authorName,
               details: {
-                scheduled_meetings:
-                  entryMode === 'meeting'
-                    ? [nextMeetingItem, ...existingMeetings]
-                    : existingMeetings,
+                project_name: project.project_name,
+                company_name: project.company_name || undefined,
+                scheduled_meetings: nextMeetingsList,
                 meeting_notes: updatedMeetingNotesBlock,
               },
             }),
           });
+          if (entryMode === 'meeting') {
+            setScheduledMeetings(nextMeetingsList);
+          }
         } catch (syncErr) {
           console.warn('Non-blocking project-details meeting sync:', syncErr);
         }
       }
 
-      // 2b. Create Scheduled Task(s) with Start Date & End Date (Deadline) in daily_tasks
+      // 2b. Create Scheduled Task(s) with Start Date, End Date (Deadline), Time A-B & Project Link in daily_tasks
       if (isTaskFlow && finalMentions.length > 0) {
         try {
-          const cleanTaskLabel = `[${project.project_name}] ${taskTitle.trim() || rawBody.slice(0, 120)}`;
+          const cleanTaskLabel = taskTitle.trim() || rawBody.slice(0, 120);
           await Promise.all(
             finalMentions.map((emp) =>
               fetch('/api/tasks/daily', {
@@ -831,16 +976,23 @@ export default function ProjectDossierDrawer({
                   task_date: taskStartDate,
                   start_date: taskStartDate,
                   due_date: taskEndDate,
+                  start_time: taskStartTime || null,
+                  end_time: taskEndTime || null,
+                  project_id: project.id,
+                  project_name: project.project_name,
                   priority: taskPriority,
                   status: 'pending',
                   senderId: actorId,
                   senderName: authorName,
-                  linkUrl: `/projects/${project.id}`,
+                  linkUrl: FEATURE_FLAGS.ENABLE_SCRUM_MASTER_VIEW
+                    ? `/projects/${project.id}`
+                    : '/tasks',
                   explicitRecipientIds: [emp.id],
                 }),
               })
             )
           );
+          void loadScheduledMeetings(project.id);
           if (typeof window !== 'undefined') {
             window.dispatchEvent(new Event('archemist_tasks_updated'));
           }
@@ -849,66 +1001,64 @@ export default function ProjectDossierDrawer({
         }
       }
 
-      // 3. Notify mentioned / scheduled employees via /api/notifications + /api/notifications/mention
-      if (finalMentions.length > 0 || rawBody.includes('@')) {
+      // 2c. Create Sprint Task on Scrum Board when entryMode === 'sprint'
+      if (isSprintFlow) {
         try {
-          await Promise.all([
-            finalMentions.length > 0
-              ? fetch('/api/notifications', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    userIds: finalMentions.map((m) => m.id),
-                    type:
-                      entryMode === 'meeting'
-                        ? 'meeting_scheduled'
-                        : isTaskFlow
-                        ? 'task_scheduled'
-                        : 'milestone_tag',
-                    title:
-                      entryMode === 'meeting'
-                        ? `Meeting Scheduled: ${meetingTitle.trim() || project.project_name}`
-                        : isTaskFlow
-                        ? `Task Scheduled (${taskStartDate} → ${taskEndDate}): ${taskTitle.trim() || project.project_name}`
-                        : entryMode === 'meeting_notes'
-                        ? `Meeting Notes Tagged: ${project.project_name}`
-                        : `Mentioned in ${project.project_name}`,
-                    message:
-                      rawBody ||
-                      (isTaskFlow
-                        ? `${authorName} scheduled "${taskTitle.trim()}" for ${project.project_name} (${taskStartDate} → Deadline: ${taskEndDate})`
-                        : `${authorName} tagged you in ${modeConfig.label} for ${project.project_name}`),
-                    projectId: project.id,
-                    projectName: project.project_name,
-                    reviewDate: isTaskFlow ? taskEndDate : isMeetingFlow ? meetingDate : undefined,
-                    actorId: actorId || undefined,
-                    actorName: authorName,
-                    syncDailyTask: !isTaskFlow && (entryMode === 'meeting' || Boolean(isMeetingFlow && meetingDate)),
-                    taskTitle:
-                      isMeetingFlow
-                        ? `${meetingTitle.trim() || 'Meeting'}${meetingTime ? ` (${meetingTime})` : ''} — ${project.project_name}`
-                        : undefined,
-                  }),
-                })
-              : Promise.resolve(),
-            !isTaskFlow
-              ? fetch('/api/notifications/mention', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    text: rawBody || formattedContent,
-                    taskTitle: `${project.project_name} · ${modeConfig.label}`,
-                    dueDate: isMeetingFlow ? meetingDate : undefined,
-                    priority: selectedSubOptions.includes('Site Escalation') ? 'Urgent' : 'Normal',
-                    senderId: actorId || null,
-                    senderName: authorName,
-                    linkUrl: `/projects/${project.id}`,
-                    projectId: project.id,
-                    explicitRecipientIds: finalMentions.map((m) => m.id),
-                  }),
-                })
-              : Promise.resolve(),
-          ]);
+          const assignedEmp = employees.find((emp) => emp.id === taskAssigneeId) || finalMentions[0] || null;
+          await fetch(`/api/projects/${encodeURIComponent(project.id)}/scrum`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'create_task',
+              task: {
+                title: taskTitle.trim() || rawBody.slice(0, 120),
+                description: rawBody || undefined,
+                category: sprintCategory,
+                priority: taskPriority,
+                storyPoints: sprintPoints,
+                assigneeName: assignedEmp?.full_name || authorName,
+                dueDate: taskEndDate || undefined,
+                startTime: taskStartTime || undefined,
+                endTime: taskEndTime || undefined,
+              },
+            }),
+          });
+        } catch (sprintErr) {
+          console.warn('Non-blocking sprint task creation warning:', sprintErr);
+        }
+      }
+
+      // 3. Notify mentioned / scheduled employees via single unified channel (no duplicate bell/CEO alerts)
+      if (!isTaskFlow && !isSprintFlow && (finalMentions.length > 0 || rawBody.includes('@'))) {
+        try {
+          await fetch('/api/notifications/mention', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              text: rawBody || formattedContent,
+              taskTitle:
+                entryMode === 'meeting'
+                  ? `Meeting: ${meetingTitle.trim() || project.project_name}${
+                      cleanMeetingStart ? ` (${formattedMeetingTimeRange})` : ''
+                    }`
+                  : entryMode === 'meeting_notes'
+                  ? `Meeting Notes: ${project.project_name}`
+                  : `${project.project_name} · ${modeConfig.label}`,
+              dueDate: isMeetingFlow ? meetingDate : undefined,
+              priority: selectedSubOptions.includes('Site Escalation') ? 'Urgent' : 'Normal',
+              senderId: actorId || null,
+              senderName: authorName,
+              senderEmail: user?.email,
+              linkUrl: isMeetingFlow
+                ? '/calendar'
+                : FEATURE_FLAGS.ENABLE_SCRUM_MASTER_VIEW
+                ? `/projects/${project.id}`
+                : `/dashboard?project=${encodeURIComponent(project.id)}`,
+              projectId: project.id,
+              explicitRecipientIds: finalMentions.map((m) => m.id),
+              skipCeoAlert: true,
+            }),
+          });
         } catch (notifyErr) {
           console.warn('Non-blocking mention notification failure:', notifyErr);
         }
@@ -930,7 +1080,12 @@ export default function ProjectDossierDrawer({
 
       setNewNoteContent('');
       setMeetingTitle('');
+      setMeetingEndTime('');
+      setMeetingLink('');
+      setMeetingLocation('');
       setTaskTitle('');
+      setTaskStartTime('');
+      setTaskEndTime('');
       setTaskAssigneeId('');
       setMentionedEmployees([]);
       setSelectedSubOptions([]);
@@ -951,6 +1106,137 @@ export default function ProjectDossierDrawer({
     }
   };
 
+  const handleStartEditMeeting = (mtg: ProjectMeetingItem) => {
+    setEditingMeetingId(mtg.id);
+    setEditMeetingTitle(mtg.title || '');
+    setEditMeetingDate(mtg.meeting_date || new Date().toISOString().slice(0, 10));
+    setEditMeetingStartTime(normalizeMeetingTimeHHMM(mtg.meeting_time || mtg.start_at));
+    setEditMeetingEndTime(normalizeMeetingTimeHHMM(mtg.end_time || mtg.end_at));
+    setEditMeetingMode(mtg.meeting_mode || 'in_office');
+    setEditMeetingLocation(mtg.meeting_location || '');
+    setEditMeetingNotes(mtg.notes || '');
+  };
+
+  const handleSaveEditedMeeting = async (meetingId: string) => {
+    if (!project?.id) return;
+    const cleanTitle = editMeetingTitle.trim();
+    const cleanDate = editMeetingDate.trim() || new Date().toISOString().slice(0, 10);
+    const cleanStart = normalizeMeetingTimeHHMM(editMeetingStartTime);
+    const cleanEnd = normalizeMeetingTimeHHMM(editMeetingEndTime);
+
+    if (!cleanTitle) {
+      studioToast.error('Title Required', 'Please enter a meeting title.');
+      return;
+    }
+    if (cleanStart && cleanEnd && cleanEnd < cleanStart) {
+      studioToast.error('Invalid Time Range', 'End time cannot be earlier than start time.');
+      return;
+    }
+
+    setSavingMeetingId(meetingId);
+    try {
+      const detailRes = await fetch(
+        `/api/project-details?projectId=${encodeURIComponent(project.id)}`,
+        { cache: 'no-store' }
+      );
+      const detailJson = await detailRes.json();
+      const existingDetails = detailJson?.details || {};
+      const existingMeetings: ProjectMeetingItem[] = Array.isArray(existingDetails.scheduled_meetings)
+        ? existingDetails.scheduled_meetings
+        : scheduledMeetings;
+
+      const updatedMeetings = sortMeetingsChronologically(
+        existingMeetings.map((mtg) =>
+          mtg.id === meetingId
+            ? {
+                ...mtg,
+                title: cleanTitle,
+                meeting_date: cleanDate,
+                meeting_time: cleanStart || null,
+                end_time: cleanEnd || null,
+                start_at: cleanStart ? toIstIsoTimestamp(cleanDate, cleanStart) : null,
+                end_at: cleanEnd ? toIstIsoTimestamp(cleanDate, cleanEnd) : null,
+                meeting_mode: editMeetingMode,
+                meeting_location: editMeetingLocation.trim() || null,
+                notes: editMeetingNotes.trim() || null,
+              }
+            : mtg
+        )
+      );
+
+      const res = await fetch('/api/project-details', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          projectId: project.id,
+          updatedBy: user?.full_name || user?.email || 'Studio User',
+          details: {
+            project_name: project.project_name,
+            company_name: project.company_name || undefined,
+            scheduled_meetings: updatedMeetings,
+          },
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error(json.error || 'Failed to update meeting');
+
+      setScheduledMeetings(updatedMeetings);
+      setEditingMeetingId(null);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('archemist_tasks_updated'));
+      }
+      studioToast.success('Meeting Updated', 'Meeting date & timing updated chronologically.');
+    } catch (err: unknown) {
+      studioToast.error('Update Failed', err instanceof Error ? err.message : 'Unable to save meeting');
+    } finally {
+      setSavingMeetingId(null);
+    }
+  };
+
+  const handleDeleteScheduledMeeting = async (meetingId: string) => {
+    if (!project?.id) return;
+    setSavingMeetingId(meetingId);
+    try {
+      const detailRes = await fetch(
+        `/api/project-details?projectId=${encodeURIComponent(project.id)}`,
+        { cache: 'no-store' }
+      );
+      const detailJson = await detailRes.json();
+      const existingDetails = detailJson?.details || {};
+      const existingMeetings: ProjectMeetingItem[] = Array.isArray(existingDetails.scheduled_meetings)
+        ? existingDetails.scheduled_meetings
+        : scheduledMeetings;
+
+      const nextMeetings = sortMeetingsChronologically(
+        existingMeetings.filter((mtg) => mtg.id !== meetingId)
+      );
+
+      const res = await fetch('/api/project-details', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          projectId: project.id,
+          updatedBy: user?.full_name || user?.email || 'Studio User',
+          details: {
+            scheduled_meetings: nextMeetings,
+          },
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error(json.error || 'Failed to delete meeting');
+
+      setScheduledMeetings(nextMeetings);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('archemist_tasks_updated'));
+      }
+      studioToast.info('Meeting Removed', 'Removed from scheduled meetings.');
+    } catch (err: unknown) {
+      studioToast.error('Delete Failed', err instanceof Error ? err.message : 'Unable to delete meeting');
+    } finally {
+      setSavingMeetingId(null);
+    }
+  };
+
   const formattedTicket =
     project.ticket_size >= 100000
       ? `₹${(project.ticket_size / 100000).toFixed(1)} L`
@@ -958,7 +1244,7 @@ export default function ProjectDossierDrawer({
 
   return (
     <div className="fixed inset-0 z-50 overflow-hidden bg-black/40 backdrop-blur-xs flex justify-end animate-in fade-in duration-200">
-      <div className="w-full max-w-xl bg-white dark:bg-[#0c1815] h-full shadow-2xl flex flex-col border-l border-slate-200 dark:border-slate-800 animate-in slide-in-from-right duration-200">
+      <div className="w-full max-w-xl bg-white dark:bg-[#0c1815] h-[100dvh] max-h-[100dvh] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-2xl flex flex-col border-l border-slate-200 dark:border-slate-800 animate-in slide-in-from-right duration-200">
         {/* HEADER BAR */}
         <div
           className="p-5 border-b border-slate-100 dark:border-slate-800/80 flex items-start justify-between gap-4 shrink-0 transition-colors"
@@ -1193,6 +1479,124 @@ export default function ProjectDossierDrawer({
                 {project.location || 'Mumbai, MH'}
               </span>
             </div>
+          </div>
+
+          {/* SECTION 3.4: PROJECT TARGET DEADLINE & LINKED TASKS */}
+          <div className="p-4 rounded-2xl bg-slate-50/70 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 space-y-3">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                <Target className="w-3.5 h-3.5 text-rose-500" />
+                Project Deadline &amp; Linked Tasks ({linkedProjectTasks.length})
+              </span>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="date"
+                  value={projectDeadline}
+                  onChange={(e) => setProjectDeadline(e.target.value)}
+                  className="px-2 py-1 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-[11px] font-mono"
+                  title="Overall Project Target Deadline"
+                />
+                <button
+                  type="button"
+                  disabled={savingDeadline}
+                  onClick={async () => {
+                    setSavingDeadline(true);
+                    try {
+                      await Promise.all([
+                        fetch('/api/project-details', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({
+                            projectId: project.id,
+                            updatedBy: user?.full_name || user?.email || 'Studio User',
+                            details: {
+                              project_name: project.project_name,
+                              project_deadline: projectDeadline || null,
+                            },
+                          }),
+                        }),
+                        fetch('/api/pipeline/update', {
+                          method: 'PATCH',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({
+                            id: project.id,
+                            actorId: user?.id || '',
+                            updates: { deadline: projectDeadline || null },
+                          }),
+                        }).catch(() => null),
+                      ]);
+                      studioToast.success('Project Deadline Updated');
+                    } finally {
+                      setSavingDeadline(false);
+                    }
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-[#053229] text-[#E1D4C2] text-[10px] font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {savingDeadline ? '...' : 'Save'}
+                </button>
+              </div>
+            </div>
+
+            {linkedProjectTasks.length === 0 ? (
+              <p className="text-[11px] text-slate-400">
+                No tasks linked to this project yet. Use &ldquo;Schedule Task&rdquo; below or link tasks from Daily Tasks.
+              </p>
+            ) : (
+              <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                {linkedProjectTasks.map((lt) => (
+                  <div
+                    key={lt.id}
+                    className="p-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-200/70 dark:border-slate-800 flex items-center justify-between gap-2"
+                  >
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const nextDone = !lt.is_completed;
+                        setLinkedProjectTasks((prev) =>
+                          prev.map((x) =>
+                            x.id === lt.id
+                              ? { ...x, is_completed: nextDone, status: nextDone ? 'completed' : 'pending' }
+                              : x
+                          )
+                        );
+                        await fetch('/api/tasks/daily', {
+                          method: 'PATCH',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({
+                            taskId: lt.id,
+                            is_completed: nextDone,
+                            status: nextDone ? 'completed' : 'pending',
+                          }),
+                        });
+                        if (typeof window !== 'undefined') {
+                          window.dispatchEvent(new Event('archemist_tasks_updated'));
+                        }
+                      }}
+                      className="flex items-center gap-2 min-w-0 text-left cursor-pointer flex-1"
+                    >
+                      {lt.is_completed ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      ) : (
+                        <Circle className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      )}
+                      <span
+                        className={`truncate text-[11px] font-semibold ${
+                          lt.is_completed ? 'line-through text-slate-400' : 'text-slate-800 dark:text-slate-200'
+                        }`}
+                      >
+                        {lt.title}
+                      </span>
+                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0 text-[10px] font-mono text-slate-400">
+                      {(lt.start_time || lt.end_time) && (
+                        <span className="text-sky-600">{formatMeetingTimeRange(lt.start_time, lt.end_time)}</span>
+                      )}
+                      {lt.due_date && <span>Due {formatShortDate(lt.due_date)}</span>}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* SECTION 3.5: HR NOTES & EXECUTIVE FEEDBACK (SYNCED WITH HR SHEET) */}
@@ -1431,72 +1835,131 @@ export default function ProjectDossierDrawer({
               onSubmit={handlePostNote}
               className="space-y-3 p-3.5 rounded-2xl bg-slate-50/80 dark:bg-slate-900/50 border border-slate-200/80 dark:border-slate-800"
             >
-              {/* Entry Mode Choice Pills */}
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {ENTRY_MODES.map((m) => {
-                  const active = entryMode === m.id;
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => setEntryMode(m.id)}
-                      className={`px-2.5 py-1 rounded-xl text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
-                        active
-                          ? 'bg-[#053229] text-[#E1D4C2] border-[#053229] shadow-2xs'
-                          : 'bg-white text-slate-600 border-slate-200 hover:border-[#053229]/40'
-                      }`}
-                    >
-                      {m.id === 'meeting' && <Calendar className="w-3 h-3" />}
-                      {m.id === 'task' && <CheckSquare className="w-3 h-3" />}
-                      {m.id === 'meeting_notes' && <FileText className="w-3 h-3" />}
-                      <span>{m.label}</span>
-                    </button>
-                  );
-                })}
+              {/* Entry Mode Creation Type Dropdown */}
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <label className="text-[10px] font-mono font-bold uppercase text-slate-500">
+                  Entry / Creation Type
+                </label>
+                <select
+                  value={entryMode}
+                  onChange={(e) => setEntryMode(e.target.value as EntryMode)}
+                  aria-label="Entry or creation type"
+                  className="flex-1 sm:flex-initial min-w-[180px] px-3 py-1.5 rounded-xl text-xs font-bold bg-[#053229] text-[#E1D4C2] border border-[#053229] cursor-pointer focus:outline-none"
+                >
+                  {ENTRY_MODES.map((m) => (
+                    <option key={m.id} value={m.id} className="bg-white text-slate-900">
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               {/* Meeting / Meeting Notes Structured Inputs */}
               {(entryMode === 'meeting' || entryMode === 'meeting_notes') && (
-                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-0.5">
-                  <div className="sm:col-span-6">
+                <div className="space-y-2 pt-0.5">
+                  <div>
+                    <label className="text-[9px] font-mono font-bold uppercase text-slate-500 block mb-1">
+                      Meeting Topic
+                    </label>
                     <input
                       type="text"
                       value={meetingTitle}
                       onChange={(e) => setMeetingTitle(e.target.value)}
                       placeholder={
                         entryMode === 'meeting'
-                          ? 'Meeting topic (e.g., Client Review)'
+                          ? 'Meeting topic (e.g., Client Design Review)'
                           : 'Meeting title (optional)'
                       }
-                      className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-2.5 py-1.5 text-xs focus:outline-none focus:border-[#053229]"
+                      className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-2.5 py-1.5 text-base md:text-xs focus:outline-none focus:border-[#053229]"
                     />
                   </div>
-                  <div className="sm:col-span-4 relative">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <div>
+                      <label className="text-[9px] font-mono font-bold uppercase text-slate-500 block mb-1">
+                        Date *
+                      </label>
+                      <input
+                        type="date"
+                        value={meetingDate}
+                        onChange={(e) => setMeetingDate(e.target.value)}
+                        className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-2.5 py-1.5 text-base md:text-xs font-mono focus:outline-none focus:border-[#053229]"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[9px] font-mono font-bold uppercase text-slate-500 block mb-1">
+                        Start Time *
+                      </label>
+                      <TimePicker12h
+                        value={meetingTime}
+                        onChange={setMeetingTime}
+                        compact
+                        ariaLabel="Meeting Start Time"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[9px] font-mono font-bold uppercase text-slate-500 block mb-1">
+                        End Time (Optional)
+                      </label>
+                      <TimePicker12h
+                        value={meetingEndTime}
+                        onChange={setMeetingEndTime}
+                        compact
+                        allowClear
+                        ariaLabel="Meeting End Time"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <select
+                      value={meetingMode}
+                      onChange={(e) => setMeetingMode(e.target.value as MeetingMode)}
+                      aria-label="Meeting Location Type"
+                      className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-2.5 py-1.5 text-xs font-semibold focus:outline-none"
+                    >
+                      {MEETING_MODE_OPTIONS.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
                     <input
-                      type="date"
-                      value={meetingDate}
-                      onChange={(e) => setMeetingDate(e.target.value)}
-                      className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-2.5 py-1.5 text-xs focus:outline-none focus:border-[#053229]"
+                      type="text"
+                      value={meetingLocation}
+                      onChange={(e) => setMeetingLocation(e.target.value)}
+                      placeholder="Venue / Site address / Client office..."
+                      className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-2.5 py-1.5 text-xs focus:outline-none"
                     />
                   </div>
-                  <div className="sm:col-span-2 relative">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <select
+                      value={meetingReminder}
+                      onChange={(e) => setMeetingReminder(e.target.value)}
+                      className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-2.5 py-1.5 text-xs font-mono focus:outline-none"
+                    >
+                      <option value="">Reminder: None</option>
+                      <option value="10">Alert 10 min before</option>
+                      <option value="15">Alert 15 min before</option>
+                      <option value="30">Alert 30 min before</option>
+                      <option value="60">Alert 1 hr before</option>
+                    </select>
                     <input
-                      type="time"
-                      value={meetingTime}
-                      onChange={(e) => setMeetingTime(e.target.value)}
-                      className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-2 py-1.5 text-xs focus:outline-none focus:border-[#053229]"
+                      type="url"
+                      value={meetingLink}
+                      onChange={(e) => setMeetingLink(e.target.value)}
+                      placeholder="Meeting URL (Teams / Meet)..."
+                      className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-2.5 py-1.5 text-xs focus:outline-none"
                     />
                   </div>
                 </div>
               )}
 
-              {/* Schedule Task to Employee Inputs (Employee + Priority + Task Title + Start Date + End Date Deadline) */}
-              {entryMode === 'task' && (
+              {/* Schedule Task / Sprint Task Inputs */}
+              {(entryMode === 'task' || entryMode === 'sprint') && (
                 <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-[#053229]/20 space-y-2.5">
                   <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
                     <div className="sm:col-span-7">
                       <label className="text-[9px] font-mono font-bold uppercase text-slate-500 block mb-1">
-                        Assign Employee *
+                        Assign Employee {entryMode === 'task' ? '*' : ''}
                       </label>
                       <select
                         value={taskAssigneeId}
@@ -1530,6 +1993,54 @@ export default function ProjectDossierDrawer({
                       </select>
                     </div>
                   </div>
+
+                  {entryMode === 'sprint' && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="text-[9px] font-mono font-bold uppercase text-slate-500 block mb-1">
+                          Sprint Category
+                        </label>
+                        <select
+                          value={sprintCategory}
+                          onChange={(e) =>
+                            setSprintCategory(
+                              e.target.value as
+                                | 'architecture'
+                                | 'site'
+                                | 'procurement'
+                                | 'approvals'
+                                | 'commercials'
+                                | 'snag'
+                            )
+                          }
+                          className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100"
+                        >
+                          <option value="architecture">Architecture / Design</option>
+                          <option value="site">Civil / Site Eng</option>
+                          <option value="procurement">Procurement &amp; BOQ</option>
+                          <option value="approvals">Approvals &amp; NOC</option>
+                          <option value="commercials">Commercials</option>
+                          <option value="snag">Snag &amp; Handover</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="text-[9px] font-mono font-bold uppercase text-slate-500 block mb-1">
+                          Story Points
+                        </label>
+                        <select
+                          value={sprintPoints}
+                          onChange={(e) => setSprintPoints(Number(e.target.value))}
+                          className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 py-1.5 text-xs font-mono text-slate-800 dark:text-slate-100"
+                        >
+                          {[1, 2, 3, 5, 8].map((pt) => (
+                            <option key={pt} value={pt}>
+                              {pt} pt{pt === 1 ? '' : 's'}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  )}
 
                   <div>
                     <label className="text-[9px] font-mono font-bold uppercase text-slate-500 block mb-1">
@@ -1572,6 +2083,32 @@ export default function ProjectDossierDrawer({
                         value={taskEndDate}
                         onChange={(e) => setTaskEndDate(e.target.value)}
                         className="w-full bg-slate-50 dark:bg-slate-800 border border-rose-200 dark:border-rose-500/40 rounded-xl px-2.5 py-1.5 text-xs font-mono focus:outline-none focus:border-rose-500"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="text-[9px] font-mono font-bold uppercase text-slate-500 block mb-1">
+                        Start Time (A)
+                      </label>
+                      <TimePicker12h
+                        value={taskStartTime}
+                        onChange={setTaskStartTime}
+                        compact
+                        allowClear
+                        ariaLabel="Task Start Time A"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[9px] font-mono font-bold uppercase text-slate-500 block mb-1">
+                        End Time (B)
+                      </label>
+                      <TimePicker12h
+                        value={taskEndTime}
+                        onChange={setTaskEndTime}
+                        compact
+                        allowClear
+                        ariaLabel="Task End Time B"
                       />
                     </div>
                   </div>
@@ -1808,6 +2345,12 @@ export default function ProjectDossierDrawer({
                       Creates Employee Task with Start &amp; Deadline Dates
                     </>
                   )}
+                  {entryMode === 'sprint' && (
+                    <>
+                      <Clock className="w-3 h-3" />
+                      Creates Sprint Kanban Card on Project Scrum Board
+                    </>
+                  )}
                 </span>
                 <button
                   type="submit"
@@ -1818,7 +2361,7 @@ export default function ProjectDossierDrawer({
                         (entryMode === 'meeting' || entryMode === 'meeting_notes') &&
                         meetingTitle.trim()
                       ) &&
-                      !(entryMode === 'task' && taskTitle.trim()))
+                      !((entryMode === 'task' || entryMode === 'sprint') && taskTitle.trim()))
                   }
                   className="px-4 py-2 rounded-xl bg-[#52796F] hover:bg-[#355E58] text-white font-bold text-xs flex items-center gap-2 transition-all disabled:opacity-50 cursor-pointer shadow-xs"
                 >
@@ -1828,6 +2371,8 @@ export default function ProjectDossierDrawer({
                       ? 'Schedule & Notify'
                       : entryMode === 'task'
                       ? 'Schedule Task & Notify'
+                      : entryMode === 'sprint'
+                      ? 'Add Sprint Task'
                       : entryMode === 'meeting_notes'
                       ? 'Post Meeting Notes'
                       : entryMode === 'action_item'
@@ -1837,6 +2382,193 @@ export default function ProjectDossierDrawer({
                 </button>
               </div>
             </form>
+
+            {/* Chronological Scheduled Meetings List */}
+            <div className="p-3.5 rounded-2xl bg-sky-50/60 dark:bg-sky-950/20 border border-sky-200/80 dark:border-sky-800/40 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-sky-950 dark:text-sky-200 flex items-center gap-1.5">
+                  <Calendar className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+                  <span>Scheduled Meetings ({scheduledMeetings.length})</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setEntryMode('meeting')}
+                  className="min-h-[44px] md:min-h-0 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-sky-200 dark:border-sky-700 text-[10px] font-bold text-sky-800 dark:text-sky-300 hover:bg-sky-50 cursor-pointer flex items-center gap-1"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>Add Meeting</span>
+                </button>
+              </div>
+
+              {loadingMeetings ? (
+                <div className="py-3 text-center text-[11px] font-mono text-slate-500">
+                  Loading scheduled meetings...
+                </div>
+              ) : scheduledMeetings.length === 0 ? (
+                <div className="py-3 text-center text-[11px] text-slate-500 border border-dashed border-sky-300/60 dark:border-sky-800/40 rounded-xl bg-white/60 dark:bg-slate-900/30">
+                  No meetings scheduled for this project yet.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {scheduledMeetings.map((mtg) => {
+                    const isEditingThis = editingMeetingId === mtg.id;
+                    const isSavingThis = savingMeetingId === mtg.id;
+                    const displayTime = formatMeetingTimeRange(
+                      mtg.meeting_time || mtg.start_at,
+                      mtg.end_time || mtg.end_at
+                    );
+                    const attendeesLabel = Array.isArray(mtg.attendees)
+                      ? mtg.attendees.join(', ')
+                      : mtg.attendees || '';
+
+                    return (
+                      <div
+                        key={mtg.id}
+                        className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-sky-200/70 dark:border-sky-800/40 space-y-2 shadow-2xs"
+                      >
+                        {isEditingThis ? (
+                          <div className="space-y-2">
+                            <input
+                              type="text"
+                              value={editMeetingTitle}
+                              onChange={(e) => setEditMeetingTitle(e.target.value)}
+                              placeholder="Meeting title..."
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-sky-300 dark:border-sky-700 text-base md:text-xs font-bold text-slate-900 dark:text-white focus:outline-none"
+                            />
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                              <input
+                                type="date"
+                                value={editMeetingDate}
+                                onChange={(e) => setEditMeetingDate(e.target.value)}
+                                className="w-full px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-base md:text-xs font-mono focus:outline-none"
+                              />
+                              <TimePicker12h
+                                value={editMeetingStartTime}
+                                onChange={setEditMeetingStartTime}
+                                compact
+                                ariaLabel="Start Time"
+                              />
+                              <TimePicker12h
+                                value={editMeetingEndTime}
+                                onChange={setEditMeetingEndTime}
+                                compact
+                                allowClear
+                                ariaLabel="End Time (Optional)"
+                              />
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              <select
+                                value={editMeetingMode}
+                                onChange={(e) => setEditMeetingMode(e.target.value as MeetingMode)}
+                                className="w-full px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-base md:text-xs font-semibold focus:outline-none"
+                              >
+                                {MEETING_MODE_OPTIONS.map((opt) => (
+                                  <option key={opt.id} value={opt.id}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                              <input
+                                type="text"
+                                value={editMeetingLocation}
+                                onChange={(e) => setEditMeetingLocation(e.target.value)}
+                                placeholder="Venue / Site address / Client office..."
+                                className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-base md:text-xs focus:outline-none"
+                              />
+                            </div>
+                            <textarea
+                              rows={2}
+                              value={editMeetingNotes}
+                              onChange={(e) => setEditMeetingNotes(e.target.value)}
+                              placeholder="Agenda / room / link..."
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-base md:text-xs focus:outline-none resize-none"
+                            />
+                            <div className="flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setEditingMeetingId(null)}
+                                className="min-h-[44px] md:min-h-0 px-2.5 py-1 rounded-lg text-[11px] font-bold text-slate-500 hover:bg-slate-100 cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isSavingThis}
+                                onClick={() => void handleSaveEditedMeeting(mtg.id)}
+                                className="min-h-[44px] md:min-h-0 px-3 py-1 rounded-lg bg-[#053229] text-[#E1D4C2] text-[11px] font-bold hover:bg-[#355E58] cursor-pointer flex items-center gap-1 disabled:opacity-50"
+                              >
+                                <Check className="w-3 h-3 text-[#72B0AB]" />
+                                <span>{isSavingThis ? 'Saving...' : 'Save Timing'}</span>
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0 space-y-1">
+                                <div className="font-bold text-xs text-slate-900 dark:text-white truncate">
+                                  {mtg.title}
+                                </div>
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#053229]/10 dark:bg-[#053229] text-[#053229] dark:text-[#E1D4C2] text-[10px] font-mono font-bold">
+                                    <Calendar className="w-2.5 h-2.5" />
+                                    {formatShortDate(mtg.meeting_date)}
+                                  </span>
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-100 dark:bg-sky-900/50 text-sky-900 dark:text-sky-200 text-[10px] font-mono font-bold">
+                                    <Clock className="w-2.5 h-2.5" />
+                                    {displayTime}
+                                  </span>
+                                  {(() => {
+                                    const modeMeta = getMeetingModeMeta(mtg.meeting_mode);
+                                    return (
+                                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-mono font-bold ${modeMeta.badgeClass}`}>
+                                        {modeMeta.label}{mtg.meeting_location ? ` • ${mtg.meeting_location}` : ''}
+                                      </span>
+                                    );
+                                  })()}
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartEditMeeting(mtg)}
+                                  className="min-h-[44px] min-w-[44px] md:min-h-0 md:min-w-0 p-1.5 rounded-lg text-slate-500 hover:text-[#053229] hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer flex items-center justify-center"
+                                  title="Edit meeting timing & details"
+                                >
+                                  <Edit2 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isSavingThis}
+                                  onClick={() => void handleDeleteScheduledMeeting(mtg.id)}
+                                  className="min-h-[44px] min-w-[44px] md:min-h-0 md:min-w-0 p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer flex items-center justify-center disabled:opacity-50"
+                                  title="Delete scheduled meeting"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+
+                            {attendeesLabel && (
+                              <div className="text-[11px] text-slate-500 dark:text-slate-300 flex items-center gap-1 flex-wrap">
+                                <Users className="w-3 h-3 shrink-0" />
+                                <span>{attendeesLabel}</span>
+                              </div>
+                            )}
+                            {mtg.notes && (
+                              <p className="text-[11px] text-slate-600 dark:text-slate-300 whitespace-pre-wrap leading-relaxed">
+                                {mtg.notes}
+                              </p>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
 
             {/* Chronological Notes Feed */}
             <div className="space-y-2.5 pt-2">
@@ -1910,23 +2642,25 @@ export default function ProjectDossierDrawer({
         )}
 
         {/* FOOTER CTA TO FULL SCRUM DASHBOARD */}
-        <div className="p-4 bg-slate-50 dark:bg-slate-900/80 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
-          <div className="text-[11px] text-slate-400 hidden sm:block font-mono">
-            Double-click matrix row for full page
+        {FEATURE_FLAGS.ENABLE_SCRUM_MASTER_VIEW && (
+          <div className="p-4 bg-slate-50 dark:bg-slate-900/80 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
+            <div className="text-[11px] text-slate-400 hidden sm:block font-mono">
+              Double-click matrix row for full page
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                router.push(`/projects/${project.id}`);
+              }}
+              className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-[#053229] hover:bg-[#074337] active:scale-95 text-[#E1D4C2] font-bold text-xs flex items-center justify-center gap-2 transition-all shadow-xs cursor-pointer ml-auto"
+            >
+              <Kanban className="w-4 h-4 text-[#72B0AB]" />
+              <span>Launch Full Scrum Analytics Dashboard</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              router.push(`/projects/${project.id}`);
-            }}
-            className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-[#053229] hover:bg-[#074337] active:scale-95 text-[#E1D4C2] font-bold text-xs flex items-center justify-center gap-2 transition-all shadow-xs cursor-pointer ml-auto"
-          >
-            <Kanban className="w-4 h-4 text-[#72B0AB]" />
-            <span>Launch Full Scrum Analytics Dashboard</span>
-            <ArrowRight className="w-4 h-4" />
-          </button>
-        </div>
+        )}
       </div>
     </div>
   );

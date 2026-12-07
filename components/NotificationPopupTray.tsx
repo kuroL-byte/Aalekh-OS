@@ -2,7 +2,6 @@
 
 import React, { useState } from 'react';
 import {
-  UserCheck,
   CheckCircle2,
   XCircle,
   Clock,
@@ -229,7 +228,12 @@ export default function NotificationPopupTray({
                       {isDelegation
                         ? 'Open Delegation'
                         : isMention
-                        ? 'Open Mention'
+                        ? notif.status === 'PROJECT_CHAT' ||
+                          /project\s*chat|msg\s*sent\s*by/i.test(
+                            `${notif.leave_type || ''} ${notif.reason || ''}`
+                          )
+                          ? 'Reply'
+                          : 'Open Mention'
                         : isCalendarInvite
                         ? 'Open Calendar'
                         : 'View Leave'}

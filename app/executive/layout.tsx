@@ -3,9 +3,14 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { LayoutDashboard, GitPullRequest, Home, Shield } from 'lucide-react';
+import { FEATURE_FLAGS } from '@/lib/featureFlags';
 
 export default function ExecutiveLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+
+  if (!FEATURE_FLAGS.ENABLE_EXECUTIVE_DASHBOARD) {
+    return null;
+  }
 
   const navItems = [
     { label: 'CEO Cockpit', href: '/dashboard', icon: LayoutDashboard },

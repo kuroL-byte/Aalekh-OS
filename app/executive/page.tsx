@@ -3,7 +3,10 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabaseClient';
+import { useAuth, getDepartmentHome } from '@/context/AuthContext';
+import { FEATURE_FLAGS } from '@/lib/featureFlags';
 import {
   ShieldAlert,
   GitPullRequest,
@@ -16,6 +19,8 @@ import {
 } from 'lucide-react';
 
 export default function CEOExecutiveHome() {
+  const router = useRouter();
+  const { user, loading: authLoading } = useAuth();
   const [stats, setStats] = useState({
     pendingApprovals: 0,
     criticalItems: 0,
@@ -26,6 +31,13 @@ export default function CEOExecutiveHome() {
   const supabase = createClient();
 
   useEffect(() => {
+    if (!FEATURE_FLAGS.ENABLE_EXECUTIVE_DASHBOARD) {
+      if (!authLoading) {
+        router.replace(user ? getDepartmentHome(user.department) : '/login');
+      }
+      return;
+    }
+
     async function fetchHomePulse() {
       const [approvals, projects, clients] = await Promise.all([
         supabase.from('executive_approvals').select('priority', { count: 'exact' }).eq('status', 'pending'),
@@ -44,7 +56,11 @@ export default function CEOExecutiveHome() {
     }
 
     fetchHomePulse();
-  }, []);
+  }, [authLoading, router, user]);
+
+  if (!FEATURE_FLAGS.ENABLE_EXECUTIVE_DASHBOARD) {
+    return null;
+  }
 
   return (
     <div className="w-full p-6 space-y-8">

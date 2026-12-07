@@ -35,6 +35,7 @@ import {
 import { EmployeeExtendedRecord } from '@/app/api/hr/employees/route';
 import { createClient } from '@/lib/supabaseClient';
 import { useAuth } from '@/context/AuthContext';
+import TimePicker12h from '@/components/TimePicker12h';
 import { isExecutiveRole } from '@/lib/projectAccess';
 import {
   getISTNow,
@@ -42,6 +43,7 @@ import {
   evaluateShiftClockIn,
   evaluateShiftClockOut,
   calculateShiftProgress,
+  mapDbStatusToUiStatus,
   SHIFT_CONFIG
 } from '@/lib/shiftGovernance';
 
@@ -72,7 +74,7 @@ export default function EmployeeDossierModal({
   onEdit,
   onRemove,
 }: EmployeeDossierModalProps) {
-  const { user } = useAuth();
+  const { user, onlineUserIds } = useAuth();
   const supabase = createClient();
   const [activeTab, setActiveTab] = useState<'details' | 'sessions'>('details');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -91,8 +93,8 @@ export default function EmployeeDossierModal({
   const [savingTimestamp, setSavingTimestamp] = useState(false);
   const [timestampForm, setTimestampForm] = useState({
     status: 'present',
-    check_in: '09:30 AM',
-    check_out: '06:30 PM',
+    check_in: '',
+    check_out: '',
     notes: '',
   });
 
@@ -125,7 +127,9 @@ export default function EmployeeDossierModal({
           setSessionsList(data.sessions);
           // Check if active session exists today
           const isOnline = data.sessions.some(
-            (s: any) => s.work_date === liveIST.dateStr && s.session_status === 'ACTIVE'
+            (s: any) =>
+              s.work_date === liveIST.dateStr &&
+              (s.session_status === 'ACTIVE' || s.session_status === 'ONLINE')
           );
           setIsEmployeeOnline(isOnline);
         }
@@ -206,17 +210,17 @@ export default function EmployeeDossierModal({
       ? formatISTTime(todayAttendance.check_in, false)
       : firstSession
       ? formatISTTime(firstSession.login_at, false)
-      : '09:30 AM';
+      : '';
     const resolvedOut = todayAttendance?.check_out
       ? formatISTTime(todayAttendance.check_out, false)
       : sessionsList[0]?.logout_at
       ? formatISTTime(sessionsList[0].logout_at, false)
-      : '06:30 PM';
+      : '';
 
     setTimestampForm({
-      status: String(todayAttendance?.status || 'present').toLowerCase(),
-      check_in: resolvedIn !== '—' ? resolvedIn : '09:30 AM',
-      check_out: resolvedOut !== '—' ? resolvedOut : '06:30 PM',
+      status: mapDbStatusToUiStatus(todayAttendance?.status, todayAttendance?.system_remarks),
+      check_in: resolvedIn !== '—' ? resolvedIn : '',
+      check_out: resolvedOut !== '—' ? resolvedOut : '',
       notes: todayAttendance?.notes || `Timestamp updated by ${user?.full_name || 'HR / Executive'}`,
     });
     setIsEditingTimestamp(true);
@@ -274,9 +278,11 @@ export default function EmployeeDossierModal({
     }
   };
 
+  const isLiveOnline = (isEmployeeOnline || onlineUserIds.includes(employee.id)) && sessionDate === liveIST.dateStr;
+
   return (
     <div className="fixed inset-0 z-[100] bg-[#053229]/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 md:p-8 animate-in fade-in duration-150">
-      <div className="bg-[#FAF8F5] border border-[#A78D78]/30 rounded-3xl w-full max-w-3xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150 text-[#053229]">
+      <div className="bg-[#FAF8F5] border border-[#A78D78]/30 rounded-3xl w-full max-w-3xl max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150 text-[#053229]">
         
         {/* Header Bar */}
         <div className="bg-[#053229] text-[#E1D4C2] px-6 py-4 border-b border-[#A78D78]/30 flex items-center justify-between gap-4 shrink-0">
@@ -716,32 +722,30 @@ export default function EmployeeDossierModal({
                     </div>
                     <div>
                       <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
-                        Check-In Time
+                        Check-In Time (AM/PM)
                       </label>
-                      <input
-                        type="text"
-                        required
+                      <TimePicker12h
+                        outputFormat="12h"
                         value={timestampForm.check_in}
-                        onChange={(e) =>
-                          setTimestampForm((prev) => ({ ...prev, check_in: e.target.value }))
+                        onChange={(val) =>
+                          setTimestampForm((prev) => ({ ...prev, check_in: val }))
                         }
-                        placeholder="09:30 AM"
-                        className="w-full px-2.5 py-1.5 rounded-xl border border-[#A78D78]/30 bg-[#FAF8F5] text-xs font-mono font-bold text-[#053229]"
+                        ariaLabel="Check-In Time"
+                        className="w-full justify-between"
                       />
                     </div>
                     <div>
                       <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
-                        Check-Out Time
+                        Check-Out Time (AM/PM)
                       </label>
-                      <input
-                        type="text"
-                        required
+                      <TimePicker12h
+                        outputFormat="12h"
                         value={timestampForm.check_out}
-                        onChange={(e) =>
-                          setTimestampForm((prev) => ({ ...prev, check_out: e.target.value }))
+                        onChange={(val) =>
+                          setTimestampForm((prev) => ({ ...prev, check_out: val }))
                         }
-                        placeholder="06:30 PM"
-                        className="w-full px-2.5 py-1.5 rounded-xl border border-[#A78D78]/30 bg-[#FAF8F5] text-xs font-mono font-bold text-[#053229]"
+                        ariaLabel="Check-Out Time"
+                        className="w-full justify-between"
                       />
                     </div>
                   </div>
@@ -788,7 +792,7 @@ export default function EmployeeDossierModal({
                 <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-3.5 shadow-2xs space-y-1">
                   <span className="text-[10px] font-mono text-[#A78D78] uppercase block">Last Shutdown / Clock-Out</span>
                   <div className="font-mono font-black text-sm text-[#053229]">
-                    {isEmployeeOnline && sessionDate === liveIST.dateStr
+                    {isLiveOnline
                       ? '🟢 In Progress (Online)'
                       : todayAttendance?.check_out
                       ? formatISTTime(todayAttendance.check_out, false)
@@ -844,9 +848,13 @@ export default function EmployeeDossierModal({
                 ) : (
                   <div className="space-y-2.5">
                     {sessionsList.map((session, idx) => {
-                      const isActive = session.session_status === 'ACTIVE';
+                      const isActive =
+                        session.session_status === 'ACTIVE' ||
+                        session.session_status === 'ONLINE';
                       const isTabClosed = session.session_status === 'TAB_CLOSED';
-                      const isManualLogout = session.session_status === 'LOGOUT';
+                      const isManualLogout =
+                        session.session_status === 'LOGOUT' ||
+                        session.session_status === 'OFFLINE';
 
                       const loginFormatted = formatISTTime(session.login_at, false);
                       const logoutFormatted = session.logout_at ? formatISTTime(session.logout_at, false) : null;

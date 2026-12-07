@@ -69,6 +69,7 @@ export async function POST(req: NextRequest) {
       linkUrl = '/dashboard',
       projectId = null,
       explicitRecipientIds = [],
+      skipCeoAlert = false,
     } = body || {};
 
     if (!taskTitle && !text) {
@@ -91,6 +92,7 @@ export async function POST(req: NextRequest) {
       linkUrl: String(linkUrl || '/dashboard'),
       projectId: projectId ? String(projectId) : null,
       explicitRecipientIds: Array.isArray(explicitRecipientIds) ? explicitRecipientIds : [],
+      skipCeoAlert: Boolean(skipCeoAlert),
     });
 
     return NextResponse.json({

@@ -10,7 +10,6 @@ import { isExecutiveRole, canAccessItCommandDashboard } from '@/lib/projectAcces
 import ApplyLeaveModal from '@/components/ApplyLeaveModal';
 import DailyTasksModal from '@/components/DailyTasksModal';
 import ThemeSettingsModal from '@/components/ThemeSettingsModal';
-import AboutSystemModal from '@/components/AboutSystemModal';
 import SecuritySettingsModal from '@/components/SecuritySettingsModal';
 import { useTheme } from '@/context/ThemeContext';
 import { DailyTask } from '@/app/api/tasks/daily/route';
@@ -31,12 +30,12 @@ import {
   FileText,
   ListTodo,
   Palette,
-  ShieldCheck,
   ChevronDown,
   Wallet,
   Landmark,
   Lock,
   Terminal,
+  StickyNote,
 } from 'lucide-react';
 
 interface NavItem {
@@ -55,12 +54,13 @@ const ALL_NAV_ITEMS: NavItem[] = [
   { name: 'People & HR', href: '/hr', icon: Users2, deptKey: 'hr' },
   { name: 'Admin / Ops', href: '/admin', icon: Wallet, deptKey: 'admin' },
   { name: 'Finance Hub', href: '/finance', icon: Landmark, deptKey: 'finance' },
+  { name: 'Notes', href: '/notes', icon: StickyNote, deptKey: 'notes' },
 ];
 
 export default function StudioNav() {
   const pathname = usePathname();
   const { user, loading, signOut } = useAuth();
-  const { openSettings, openAbout, themeMode, colorTheme } = useTheme();
+  const { openSettings, themeMode, colorTheme } = useTheme();
   const supabase = createClient();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -293,6 +293,7 @@ export default function StudioNav() {
   const isCEO = isExecutiveRole(user.department, user.role_title, user.designation, user.email, user.full_name);
 
   const visibleNavItems = ALL_NAV_ITEMS.filter((item) => {
+    if (item.deptKey === 'notes') return true;
     if (item.deptKey === 'it') return canAccessItCommandDashboard(user);
     if (isSuperAdmin || isCEO) return true;
     if (item.deptKey === userDept) return true;
@@ -305,8 +306,8 @@ export default function StudioNav() {
 
   return (
     <>
-      <header className="sticky top-0 z-50 h-16 bg-[#053229] border-b border-[#A78D78]/30 text-[#E1D4C2]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-full flex items-center justify-between">
+      <header className="sticky top-0 z-50 min-h-16 pt-[env(safe-area-inset-top)] bg-[#053229] border-b border-[#A78D78]/30 text-[#E1D4C2]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
           
           {/* Logo & Identity */}
           <div className="flex items-center gap-6">
@@ -537,24 +538,6 @@ export default function StudioNav() {
                         Password &bull; 2FA
                       </span>
                     </button>
-
-                    <button
-                      id="profile-dropdown-about-button"
-                      type="button"
-                      onClick={() => {
-                        setIsProfileMenuOpen(false);
-                        openAbout();
-                      }}
-                      className="w-full px-3 py-2 rounded-xl text-xs font-bold text-[#E1D4C2] hover:bg-[#355E58]/60 transition-all flex items-center justify-between group cursor-pointer"
-                    >
-                      <div className="flex items-center gap-2.5">
-                        <div className="p-1.5 rounded-lg bg-[#72B0AB]/20 text-[#72B0AB] group-hover:scale-105 transition-transform">
-                          <ShieldCheck className="w-3.5 h-3.5" />
-                        </div>
-                        <span>About System</span>
-                      </div>
-                      <span className="text-[9px] font-mono text-[#BCDDDC]">v2.4.0</span>
-                    </button>
                   </div>
 
                   {/* Divider */}
@@ -631,7 +614,7 @@ export default function StudioNav() {
             <button
               type="button"
               onClick={() => setIsDailyTasksOpen(true)}
-              className="relative p-2 rounded-xl bg-[#355E58] text-[#E1D4C2] text-xs font-bold flex items-center gap-1 cursor-pointer"
+              className="relative min-h-[44px] min-w-[44px] p-2 rounded-xl bg-[#355E58] text-[#E1D4C2] text-xs font-bold flex items-center justify-center gap-1 cursor-pointer"
               title="Daily Tasks"
             >
               <ListTodo className="w-4 h-4 text-[#72B0AB]" />
@@ -648,7 +631,7 @@ export default function StudioNav() {
                   type="button"
                   data-notification-bell="true"
                   onClick={() => setIsNotificationOpen((prev) => !prev)}
-                  className="relative p-2 rounded-xl bg-[#355E58] text-[#E1D4C2] text-xs font-bold flex items-center gap-1 cursor-pointer"
+                  className="relative min-h-[44px] min-w-[44px] p-2 rounded-xl bg-[#355E58] text-[#E1D4C2] text-xs font-bold flex items-center justify-center gap-1 cursor-pointer"
                   title="Notifications"
                 >
                   <Bell className="w-4 h-4 text-[#72B0AB]" />
@@ -662,7 +645,7 @@ export default function StudioNav() {
                 <button
                   type="button"
                   onClick={handleOpenLedger}
-                  className="p-2 rounded-xl bg-[#355E58] text-[#E1D4C2] text-xs font-bold flex items-center gap-1"
+                  className="min-h-[44px] min-w-[44px] p-2 rounded-xl bg-[#355E58] text-[#E1D4C2] text-xs font-bold flex items-center justify-center gap-1"
                   title="My Leaves"
                 >
                   <CalendarDays className="w-4 h-4" />
@@ -671,7 +654,8 @@ export default function StudioNav() {
             )}
             <button
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              className="p-2 rounded-xl text-[#E1D4C2] hover:bg-[#355E58]/50 cursor-pointer"
+              className="min-h-[44px] min-w-[44px] p-2 rounded-xl text-[#E1D4C2] hover:bg-[#355E58]/50 cursor-pointer flex items-center justify-center"
+              aria-label="Toggle mobile navigation"
             >
               {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5 text-[#72B0AB]" />}
             </button>
@@ -681,7 +665,7 @@ export default function StudioNav() {
 
         {/* Mobile Drawer */}
         {mobileMenuOpen && (
-          <div className="md:hidden border-t border-[#A78D78]/30 bg-[#053229] px-4 pt-3 pb-5 space-y-2">
+          <div className="md:hidden border-t border-[#A78D78]/30 bg-[#053229] px-4 pt-3 pb-[calc(1.25rem+env(safe-area-inset-bottom))] max-h-[calc(100dvh-4rem-env(safe-area-inset-top))] overflow-y-auto space-y-2">
             <div className="p-2.5 rounded-xl bg-[#355E58]/30 border border-[#A78D78]/20 flex items-center justify-between mb-3">
               <div>
                 <div className="text-xs font-bold text-[#E1D4C2]">{user.full_name}</div>
@@ -754,7 +738,7 @@ export default function StudioNav() {
                     key={item.href}
                     href={item.href}
                     onClick={() => setMobileMenuOpen(false)}
-                    className={`w-full px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-2.5 transition-all ${
+                    className={`w-full min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-2.5 transition-all ${
                       isActive
                         ? 'bg-[#355E58] text-[#E1D4C2] border border-[#A78D78]/40'
                         : 'text-[#E1D4C2]/70 hover:bg-[#355E58]/30 hover:text-[#E1D4C2]'
@@ -787,22 +771,10 @@ export default function StudioNav() {
                   setMobileMenuOpen(false);
                   setIsSecurityModalOpen(true);
                 }}
-                className="p-2 rounded-xl bg-[#355E58]/40 border border-[#A78D78]/30 text-xs font-bold text-[#E1D4C2] flex items-center justify-center gap-1.5 hover:bg-[#355E58] transition-colors"
+                className="p-2 rounded-xl bg-[#355E58]/40 border border-[#A78D78]/30 text-xs font-bold text-[#E1D4C2] flex items-center justify-center gap-1.5 hover:bg-[#355E58] transition-colors col-span-2"
               >
                 <Lock className="w-3.5 h-3.5 text-[#72B0AB]" />
                 <span>Security</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  openAbout();
-                }}
-                className="p-2 rounded-xl bg-[#355E58]/40 border border-[#A78D78]/30 text-xs font-bold text-[#E1D4C2] flex items-center justify-center gap-1.5 hover:bg-[#355E58] transition-colors"
-              >
-                <ShieldCheck className="w-3.5 h-3.5 text-[#72B0AB]" />
-                <span>About</span>
               </button>
             </div>
           </div>
@@ -839,7 +811,6 @@ export default function StudioNav() {
       />
 
       <ThemeSettingsModal />
-      <AboutSystemModal />
       <SecuritySettingsModal
         isOpen={isSecurityModalOpen}
         onClose={() => setIsSecurityModalOpen(false)}

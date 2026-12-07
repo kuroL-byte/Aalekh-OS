@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabaseClient';
+import { FEATURE_FLAGS } from '@/lib/featureFlags';
 import { toast } from 'sonner';
 import {
   ArrowUpRight,
@@ -37,6 +38,8 @@ export default function CeoNotificationDrawer({
 }: CeoNotificationDrawerProps) {
   const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
+  const rawInstanceId = useId();
+  const channelIdRef = useRef(`ceo-notifications-drawer-${rawInstanceId.replace(/[^a-zA-Z0-9_-]/g, '')}`);
 
   const [isOpen, setIsOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -92,10 +95,12 @@ export default function CeoNotificationDrawer({
   }, [getLocalReadCeoIds]);
 
   useEffect(() => {
-    fetchNotifications();
+    const t = window.setTimeout(() => {
+      void fetchNotifications();
+    }, 0);
 
     const channel = supabase
-      .channel('ceo-notifications-realtime-drawer')
+      .channel(channelIdRef.current)
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'ceo_notifications' },
@@ -114,7 +119,11 @@ export default function CeoNotificationDrawer({
               body:
                 incoming.message ||
                 'New site, snag, or project update posted. Click to open Internal Tool.',
-              url: incoming.project_id ? `/projects/${incoming.project_id}` : '/dashboard',
+              url: incoming.project_id
+                ? FEATURE_FLAGS.ENABLE_SCRUM_MASTER_VIEW
+                  ? `/projects/${incoming.project_id}`
+                  : `/dashboard?project=${encodeURIComponent(incoming.project_id)}`
+                : '/dashboard',
               tag: `ceo-update-${incoming.id || Date.now()}`,
               requireInteraction: prio === 'Critical' || prio === 'Urgent',
               dedupeKey: incoming.id ? `ceo_${incoming.id}` : undefined,
@@ -125,6 +134,7 @@ export default function CeoNotificationDrawer({
       .subscribe();
 
     return () => {
+      window.clearTimeout(t);
       supabase.removeChannel(channel);
     };
   }, [supabase, fetchNotifications]);
@@ -442,6 +452,31 @@ export default function CeoNotificationDrawer({
                             >
                               <Check className="w-3 h-3 text-emerald-600" />
                               <span>Mark Read</span>
+                            </button>
+                          )}
+                          {n.project_id && n.source_module === 'PROJECT_CHAT' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!n.is_read) {
+                                  handleMarkRead(n.id);
+                                }
+                                setIsOpen(false);
+                                if (typeof window !== 'undefined') {
+                                  window.dispatchEvent(
+                                    new CustomEvent('archemist-open-project-chat', {
+                                      detail: {
+                                        projectId: n.project_id,
+                                        projectName: getProjectName(n),
+                                      },
+                                    })
+                                  );
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-[#1FA37A] hover:bg-[#178664] text-white font-bold flex items-center gap-1 cursor-pointer"
+                            >
+                              <span>Reply</span>
+                              <ArrowUpRight className="w-3 h-3" />
                             </button>
                           )}
                           {n.project_id && (

@@ -18,6 +18,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import ProjectBlockCard, { ProjectFinancialBarChart } from '@/components/finance/ProjectCharts';
+import ProjectFinancialSnapshot from '@/components/finance/ProjectFinancialSnapshot';
 import { formatCurrency } from '@/lib/finance/finance';
 
 /**
@@ -359,6 +360,15 @@ export default function ProjectsView({
           })}
         </div>
       </div>
+
+      {/* LIVE PROJECT FINANCIAL SNAPSHOT (Recorded Income + Committed Expenses + Pending Verification) */}
+      {activeProject && (
+        <ProjectFinancialSnapshot
+          projectId={activeProject.supabase_project_id || activeProject.id}
+          projectName={activeProject.name}
+          refreshTrigger={projectInvoices.length + projectExpenses.length}
+        />
+      )}
 
       {/* ACTIVE PROJECT FINANCIAL WORKSPACE */}
       {activeProject && (

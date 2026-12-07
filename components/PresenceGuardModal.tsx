@@ -46,24 +46,8 @@ export default function PresenceGuardModal() {
     if (!alreadyLogged) {
       loggedLoginSessionKeysRef.current.add(sessionKey);
       sessionStorage.setItem(sessionKey, 'true');
-      const totalMinutes = ist.totalMinutes;
 
-      // 09:30 AM = 570 mins, 09:45 AM = 585 mins, 10:15 AM = 615 mins
-      let effectiveCheckIn = '09:30 AM';
-      let notes = 'On-Time (Morning Grace Buffer Applied)';
-
-      if (totalMinutes <= 585) {
-        effectiveCheckIn = '09:30 AM';
-        notes = 'On-Time: Login within morning 15-min buffer stamped at 09:30 AM';
-      } else if (totalMinutes <= 615) {
-        effectiveCheckIn = ist.timeShortStr;
-        notes = 'Grace Period: Logged in between 09:45 AM and 10:15 AM';
-      } else {
-        effectiveCheckIn = ist.timeShortStr;
-        notes = 'Late Remark: First login recorded after 10:15 AM';
-      }
-
-      // Record in Supabase system_login_activity
+      // Record in Supabase system_login_activity (exact login timestamp is handled by /api/auth/log-event)
       supabase
         .from('system_login_activity')
         .insert({
@@ -76,22 +60,6 @@ export default function PresenceGuardModal() {
             console.warn('System login activity record notice:', error.message);
           }
         });
-
-      // Synchronize with attendance ledger while preserving first device / laptop check-in
-      fetch('/api/hr/attendance', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          user_id: user.id,
-          date: todayStr,
-          status: 'present',
-          check_in: effectiveCheckIn,
-          location: 'Studio',
-          notes,
-          updated_by: 'studio_os_auth',
-          preserve_existing_check_in: true,
-        }),
-      }).catch((e) => console.warn('Attendance sync notice:', e));
     }
   }, [user, supabase]);
 
@@ -124,7 +92,8 @@ export default function PresenceGuardModal() {
           user_id: user.id,
           date: todayStr,
           check_out: '06:30 PM',
-          notes: 'Shift Concluded at 06:30 PM: 5-minute overtime check unconfirmed, auto-logout executed.',
+          updated_by: 'studio_os_auth',
+          notes: 'Shift Concluded at 06:30 PM: Presence check unconfirmed within 5 minutes, auto-logout executed.',
         }),
       }).catch((e) => console.warn('Attendance auto-timeout record notice:', e));
 
@@ -138,8 +107,8 @@ export default function PresenceGuardModal() {
       studioToast.error('Shift Concluded', 'Overtime unconfirmed within 5 minutes. Stamping clock-out at 06:30 PM and logging out...');
       setIsOpen(false);
 
-      // 3. Direct, immediate sign-out
-      await signOut();
+      // 3. Direct, immediate sign-out (skip generic LOGOUT log so 06:30 PM auto-timeout stamp is preserved)
+      await signOut({ skipLogoutLog: true });
     } catch (err) {
       console.error('Timeout handler error:', err);
     } finally {
@@ -174,8 +143,9 @@ export default function PresenceGuardModal() {
 
       // 2. Accrue Overtime in attendance record
       const currentOutTime = ist.timeShortStr;
+      const otRemark = `Overtime Presence Verified via Shift Heartbeat at ${currentOutTime}`;
 
-      await fetch('/api/hr/attendance', {
+      const attRes = await fetch('/api/hr/attendance', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -183,9 +153,17 @@ export default function PresenceGuardModal() {
           date: todayStr,
           status: 'ot',
           check_out: currentOutTime,
-          notes: `Overtime Presence Verified via Shift Heartbeat at ${currentOutTime}`,
+          notes: otRemark,
+          system_remarks: otRemark,
+          updated_by: 'studio_os_overtime',
+          is_overtime_confirm: true,
         }),
       });
+
+      const attJson = await attRes.json().catch(() => null);
+      if (!attRes.ok || !attJson?.success) {
+        throw new Error(attJson?.error || 'Failed to persist overtime attendance record');
+      }
 
       sessionStorage.removeItem('archemist_ot_deadline');
       sessionStorage.removeItem('archemist_ot_current_slot');
@@ -200,12 +178,17 @@ export default function PresenceGuardModal() {
 
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new Event('archemist_overtime_status_changed'));
+        window.dispatchEvent(new Event('archemist_attendance_updated'));
       }
 
       studioToast.success('Overtime Logged', 'Presence confirmed: studio shift extended with active heartbeat (next check-in in 45 mins).');
       setIsOpen(false);
     } catch (err) {
       console.error('Error confirming overtime:', err);
+      studioToast.error(
+        'Overtime Save Failed',
+        err instanceof Error ? err.message : 'Unable to save overtime status. Please try again.'
+      );
     } finally {
       setSubmitting(false);
     }

@@ -5,8 +5,19 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { createClient } from '@/lib/supabaseClient';
 import { useAuth, getDepartmentHome } from '@/context/AuthContext';
 import { isExecutiveRole } from '@/lib/projectAccess';
+import { FEATURE_FLAGS } from '@/lib/featureFlags';
 import { studioToast } from '@/lib/toast';
 import ProjectDossierDrawer, { ProjectDossierData } from '@/components/ProjectDossierDrawer';
+import StatusPill from '@/components/StatusPill';
+import type { ProjectExtendedDetails } from '@/app/api/project-details/route';
+import {
+  PROJECT_HIGHLIGHT_THEMES,
+  PROJECT_HIGHLIGHTS_EVENT,
+  ProjectHighlightMap,
+  getHighlightTheme,
+  getProjectHighlights,
+  mergeServerProjectHighlights,
+} from '@/lib/projectHighlights';
 import {
   FolderKanban,
   Building2,
@@ -86,6 +97,9 @@ function ProjectsPortfolioHubContent() {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedStatus, setSelectedStatus] = useState<string>('ALL');
   const [selectedTypology, setSelectedTypology] = useState<string>('ALL');
+  const [selectedColorFilter, setSelectedColorFilter] = useState<string>('ALL');
+  const [projectHighlights, setProjectHighlights] = useState<ProjectHighlightMap>({});
+  const [projectDetailsMap, setProjectDetailsMap] = useState<Record<string, ProjectExtendedDetails>>({});
   const [sortBy, setSortBy] = useState<'highest_value' | 'newest' | 'name_asc' | 'priority'>('highest_value');
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
 
@@ -137,7 +151,7 @@ function ProjectsPortfolioHubContent() {
       const { count: tasksCount } = await supabase
         .from('daily_tasks')
         .select('id', { count: 'exact', head: true })
-        .eq('completed', false);
+        .eq('is_completed', false);
 
       if (tasksCount !== null && tasksCount !== undefined) {
         setActiveTasksCount(tasksCount);
@@ -215,6 +229,19 @@ function ProjectsPortfolioHubContent() {
 
       setProjects(unified);
 
+      // Sync project extended details (meetings, deadlines, server highlights)
+      fetch('/api/project-details', { cache: 'no-store' })
+        .then((r) => r.json())
+        .then((detJson) => {
+          if (detJson?.success && detJson.allDetails) {
+            setProjectDetailsMap(detJson.allDetails);
+            setProjectHighlights(mergeServerProjectHighlights(detJson.allDetails));
+          } else {
+            setProjectHighlights(getProjectHighlights());
+          }
+        })
+        .catch(() => setProjectHighlights(getProjectHighlights()));
+
       // If URL has project query param, open its dossier
       if (urlProjectId) {
         const found = unified.find((p) => p.id === urlProjectId);
@@ -231,6 +258,13 @@ function ProjectsPortfolioHubContent() {
   }, [supabase, urlProjectId]);
 
   // Strict Executive Route Guard: Portfolio Hub is restricted to CEO and executive leadership
+  useEffect(() => {
+    const syncHl = () => setProjectHighlights(getProjectHighlights());
+    syncHl();
+    window.addEventListener(PROJECT_HIGHLIGHTS_EVENT, syncHl);
+    return () => window.removeEventListener(PROJECT_HIGHLIGHTS_EVENT, syncHl);
+  }, []);
+
   useEffect(() => {
     if (!authLoading) {
       if (!user) {
@@ -417,6 +451,16 @@ function ProjectsPortfolioHubContent() {
           }
         }
 
+        // Color Coding Highlight Filter
+        if (selectedColorFilter !== 'ALL') {
+          const hl = projectHighlights[p.id] || 'none';
+          if (selectedColorFilter === 'HIGHLIGHTED') {
+            if (hl === 'none') return false;
+          } else if (hl !== selectedColorFilter) {
+            return false;
+          }
+        }
+
         return true;
       })
       .sort((a, b) => {
@@ -440,43 +484,12 @@ function ProjectsPortfolioHubContent() {
         }
         return 0;
       });
-  }, [projects, searchQuery, selectedStatus, selectedTypology, sortBy]);
+  }, [projects, searchQuery, selectedStatus, selectedTypology, selectedColorFilter, projectHighlights, sortBy]);
 
-  // Semantic Status Badge Helper
+  // Semantic Status Badge Helper (Fixed Data Layer)
   const renderStatusBadge = (status: string) => {
-    switch (status) {
-      case 'Active':
-      case 'WIP':
-        return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-            {status}
-          </span>
-        );
-      case 'Lead':
-      case 'ENQ':
-        return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800">
-            <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-            {status}
-          </span>
-        );
-      case 'Completed':
-        return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#053229] text-[#E1D4C2] border border-[#72B0AB]/30">
-            <CheckCircle2 className="w-2.5 h-2.5 text-[#72B0AB]" />
-            Completed
-          </span>
-        );
-      case 'Shelfed':
-      case 'Draft':
-      default:
-        return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-700">
-            {status}
-          </span>
-        );
-    }
+    const normalized = status === 'Active' ? 'WIP' : status;
+    return <StatusPill status={normalized} />;
   };
 
   // Render Guard: Block unauthorized departments from viewing the Portfolio Hub
@@ -676,6 +689,22 @@ function ProjectsPortfolioHubContent() {
               <option value="Self Redev">Self Redev</option>
             </select>
 
+            {/* Color Coding Filter */}
+            <select
+              value={selectedColorFilter}
+              onChange={(e) => setSelectedColorFilter(e.target.value)}
+              aria-label="Filter by color highlight"
+              className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:border-[#053229] cursor-pointer"
+            >
+              <option value="ALL">All Colors</option>
+              <option value="HIGHLIGHTED">Any Highlighted</option>
+              {PROJECT_HIGHLIGHT_THEMES.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.id === 'none' ? 'Uncolored (Default)' : t.label}
+                </option>
+              ))}
+            </select>
+
             {/* Sort Dropdown */}
             <select
               value={sortBy}
@@ -769,10 +798,27 @@ function ProjectsPortfolioHubContent() {
         /* Project Grid / Card View */
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
           {filteredProjects.map((proj, idx) => {
+            const hlId = projectHighlights[proj.id] || 'none';
+            const hlTheme = getHighlightTheme(hlId);
+            const det = projectDetailsMap[proj.id];
+            const upcomingMtg = (det?.scheduled_meetings || [])[0];
+            const deadline = det?.project_deadline;
             return (
               <div
                 key={`proj-card-${proj.id}-${idx}`}
-                onClick={() => router.push(`/projects/${proj.id}`)}
+                onClick={() =>
+                  FEATURE_FLAGS.ENABLE_SCRUM_MASTER_VIEW
+                    ? router.push(`/projects/${proj.id}`)
+                    : setSelectedProject(proj)
+                }
+                style={
+                  hlId !== 'none'
+                    ? {
+                        borderLeft: `4px solid ${hlTheme.accentHex}`,
+                        backgroundColor: hlTheme.rowBgHex,
+                      }
+                    : undefined
+                }
                 className="bg-white dark:bg-[#0c1815] border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs hover:shadow-md hover:border-[#053229]/50 transition-all flex flex-col justify-between cursor-pointer group"
               >
                 {/* Card Top: Code, Location, Status */}
@@ -798,6 +844,23 @@ function ProjectsPortfolioHubContent() {
                     <Building2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                     <span>{proj.client_name || proj.company_name}</span>
                   </div>
+
+                  {(upcomingMtg || deadline) && (
+                    <div className="flex items-center gap-1.5 flex-wrap mt-2">
+                      {upcomingMtg && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-50 text-sky-800 border border-sky-200 text-[10px] font-mono font-semibold">
+                          <Calendar className="w-2.5 h-2.5" />
+                          {upcomingMtg.meeting_date} · {upcomingMtg.title}
+                        </span>
+                      )}
+                      {deadline && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-mono font-semibold">
+                          <Clock className="w-2.5 h-2.5" />
+                          Due {deadline}
+                        </span>
+                      )}
+                    </div>
+                  )}
 
                   {/* Stage & Progress Bar */}
                   <div className="mt-4 space-y-1.5">
@@ -868,11 +931,15 @@ function ProjectsPortfolioHubContent() {
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      router.push(`/projects/${proj.id}`);
+                      if (FEATURE_FLAGS.ENABLE_SCRUM_MASTER_VIEW) {
+                        router.push(`/projects/${proj.id}`);
+                      } else {
+                        setSelectedProject(proj);
+                      }
                     }}
                     className="flex items-center gap-1 text-xs font-bold text-[#053229] dark:text-[#72B0AB] hover:underline cursor-pointer"
                   >
-                    <span>Scrum & Analytics</span>
+                    <span>{FEATURE_FLAGS.ENABLE_SCRUM_MASTER_VIEW ? 'Scrum & Analytics' : 'Open Dossier'}</span>
                     <ChevronRight className="w-3.5 h-3.5" />
                   </button>
                 </div>
@@ -885,8 +952,12 @@ function ProjectsPortfolioHubContent() {
         <div className="bg-white dark:bg-[#0c1815] border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-xs">
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="bg-slate-50 dark:bg-slate-900/80 border-b border-slate-200 dark:border-slate-800 text-slate-500 font-mono text-[11px] uppercase tracking-wider">
+              <thead
+                style={{
+                  backgroundColor: 'color-mix(in srgb, var(--accent) 7%, var(--surface))',
+                }}
+              >
+                <tr className="border-b border-[var(--row-divider)] text-[var(--ink-header)] font-medium text-[12px]">
                   <th className="py-3 px-4 font-bold">Commission</th>
                   <th className="py-3 px-4 font-bold">Client / Company</th>
                   <th className="py-3 px-4 font-bold">Typology & Stage</th>
@@ -901,7 +972,11 @@ function ProjectsPortfolioHubContent() {
                   return (
                     <tr
                       key={`proj-row-${proj.id}-${idx}`}
-                      onClick={() => router.push(`/projects/${proj.id}`)}
+                      onClick={() =>
+                        FEATURE_FLAGS.ENABLE_SCRUM_MASTER_VIEW
+                          ? router.push(`/projects/${proj.id}`)
+                          : setSelectedProject(proj)
+                      }
                       className="hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition-colors cursor-pointer"
                     >
                       <td className="py-3 px-4">
@@ -937,11 +1012,15 @@ function ProjectsPortfolioHubContent() {
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            router.push(`/projects/${proj.id}`);
+                            if (FEATURE_FLAGS.ENABLE_SCRUM_MASTER_VIEW) {
+                              router.push(`/projects/${proj.id}`);
+                            } else {
+                              setSelectedProject(proj);
+                            }
                           }}
                           className="px-2.5 py-1 rounded-lg text-xs font-bold text-[#053229] dark:text-[#72B0AB] bg-slate-100 dark:bg-slate-800 hover:bg-[#053229] hover:text-[#E1D4C2] transition-colors cursor-pointer"
                         >
-                          Scrum Analytics
+                          {FEATURE_FLAGS.ENABLE_SCRUM_MASTER_VIEW ? 'Scrum Analytics' : 'Open Dossier'}
                         </button>
                       </td>
                     </tr>

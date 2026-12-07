@@ -6,6 +6,8 @@ export interface ScrumSubtask {
   id: string;
   title: string;
   is_completed: boolean;
+  assigneeId?: string | null;
+  assigneeName?: string | null;
   createdAt: string;
 }
 
@@ -20,7 +22,10 @@ export interface ScrumTask {
   storyPoints: number; // 1, 2, 3, 5, 8
   assigneeName: string;
   assigneeRole?: string;
+  startDate?: string;
   dueDate?: string;
+  startTime?: string;
+  endTime?: string;
   blockerReason?: string;
   completedAt?: string;
   createdAt: string;
@@ -225,6 +230,36 @@ async function writeAllScrumData(data: Record<string, ProjectScrumPayload>): Pro
   return writeCloudJson(FILE_NAME, data);
 }
 
+function computeScrumMetrics(projectData: ProjectScrumPayload) {
+  const totalPoints = projectData.tasks.reduce((sum, t) => sum + (t.storyPoints || 0), 0);
+  const completedPoints = projectData.tasks
+    .filter((t) => t.status === 'done')
+    .reduce((sum, t) => sum + (t.storyPoints || 0), 0);
+  const inProgressPoints = projectData.tasks
+    .filter((t) => t.status === 'in_progress' || t.status === 'review')
+    .reduce((sum, t) => sum + (t.storyPoints || 0), 0);
+  const blockedPoints = projectData.tasks
+    .filter((t) => t.status === 'blocked')
+    .reduce((sum, t) => sum + (t.storyPoints || 0), 0);
+
+  const activeBlockersCount = projectData.blockers.filter((b) => b.status === 'active').length;
+
+  return {
+    totalPoints,
+    completedPoints,
+    inProgressPoints,
+    blockedPoints,
+    completionPercent: totalPoints > 0 ? Math.round((completedPoints / totalPoints) * 100) : 0,
+    activeBlockersCount,
+    sprintHealth:
+      activeBlockersCount > 0 || blockedPoints > 0
+        ? 'At Risk'
+        : totalPoints > 0 && completedPoints / totalPoints >= 0.6
+        ? 'On Track'
+        : 'Needs Focus',
+  };
+}
+
 export async function GET(
   req: NextRequest,
   context: { params: Promise<{ id: string }> | { id: string } }
@@ -276,29 +311,7 @@ export async function GET(
       // Graceful fallback to cached/stored scrum data
     }
 
-    // Calculate Scrum metrics
-    const totalPoints = projectData.tasks.reduce((sum, t) => sum + (t.storyPoints || 0), 0);
-    const completedPoints = projectData.tasks
-      .filter((t) => t.status === 'done')
-      .reduce((sum, t) => sum + (t.storyPoints || 0), 0);
-    const inProgressPoints = projectData.tasks
-      .filter((t) => t.status === 'in_progress' || t.status === 'review')
-      .reduce((sum, t) => sum + (t.storyPoints || 0), 0);
-    const blockedPoints = projectData.tasks
-      .filter((t) => t.status === 'blocked')
-      .reduce((sum, t) => sum + (t.storyPoints || 0), 0);
-
-    const activeBlockersCount = projectData.blockers.filter((b) => b.status === 'active').length;
-
-    const metrics = {
-      totalPoints,
-      completedPoints,
-      inProgressPoints,
-      blockedPoints,
-      completionPercent: totalPoints > 0 ? Math.round((completedPoints / totalPoints) * 100) : 0,
-      activeBlockersCount,
-      sprintHealth: activeBlockersCount > 0 ? 'At Risk' : completedPoints / totalPoints > 0.6 ? 'On Track' : 'Needs Focus',
-    };
+    const metrics = computeScrumMetrics(projectData);
 
     return NextResponse.json({
       success: true,
@@ -350,6 +363,11 @@ export async function POST(
               id: typeof obj.id === 'string' && obj.id ? obj.id : `sub_${Date.now()}_${idx}`,
               title,
               is_completed: Boolean(obj.is_completed),
+              assigneeId: typeof obj.assigneeId === 'string' && obj.assigneeId ? obj.assigneeId : null,
+              assigneeName:
+                typeof obj.assigneeName === 'string' && obj.assigneeName.trim()
+                  ? obj.assigneeName.trim()
+                  : null,
               createdAt: new Date().toISOString(),
             };
           }
@@ -374,7 +392,16 @@ export async function POST(
       };
       projectData.tasks.unshift(newTask);
     } else if (action === 'update_task_subtasks' && taskUpdate?.taskId) {
-      const { taskId, subtaskAction, subtaskTitle, subtaskId } = taskUpdate;
+      const { taskId, subtaskAction, subtaskTitle, subtaskId, subtaskAssigneeId, subtaskAssigneeName } =
+        taskUpdate;
+      const cleanAssigneeId =
+        typeof subtaskAssigneeId === 'string' && subtaskAssigneeId.trim()
+          ? subtaskAssigneeId.trim()
+          : null;
+      const cleanAssigneeName =
+        typeof subtaskAssigneeName === 'string' && subtaskAssigneeName.trim()
+          ? subtaskAssigneeName.trim()
+          : null;
       projectData.tasks = projectData.tasks.map((t) => {
         if (t.id !== taskId) return t;
         const current = Array.isArray(t.subtasks) ? [...t.subtasks] : [];
@@ -386,6 +413,8 @@ export async function POST(
               id: `sub_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
               title: String(subtaskTitle).trim(),
               is_completed: false,
+              assigneeId: cleanAssigneeId,
+              assigneeName: cleanAssigneeName,
               createdAt: new Date().toISOString(),
             },
           ];
@@ -395,7 +424,20 @@ export async function POST(
           );
         } else if (subtaskAction === 'edit' && subtaskId && String(subtaskTitle || '').trim()) {
           next = current.map((s) =>
-            s.id === subtaskId ? { ...s, title: String(subtaskTitle).trim() } : s
+            s.id === subtaskId
+              ? {
+                  ...s,
+                  title: String(subtaskTitle).trim(),
+                  ...(subtaskAssigneeId !== undefined ? { assigneeId: cleanAssigneeId } : {}),
+                  ...(subtaskAssigneeName !== undefined ? { assigneeName: cleanAssigneeName } : {}),
+                }
+              : s
+          );
+        } else if (subtaskAction === 'assign' && subtaskId) {
+          next = current.map((s) =>
+            s.id === subtaskId
+              ? { ...s, assigneeId: cleanAssigneeId, assigneeName: cleanAssigneeName }
+              : s
           );
         } else if (subtaskAction === 'delete' && subtaskId) {
           next = current.filter((s) => s.id !== subtaskId);
@@ -403,7 +445,19 @@ export async function POST(
         return { ...t, subtasks: next };
       });
     } else if (action === 'update_task' && taskUpdate?.taskId) {
-      const { taskId, title, description, priority, dueDate } = taskUpdate;
+      const {
+        taskId,
+        title,
+        description,
+        priority,
+        dueDate,
+        startDate,
+        startTime,
+        endTime,
+        assigneeName,
+        category,
+        storyPoints,
+      } = taskUpdate;
       projectData.tasks = projectData.tasks.map((t) =>
         t.id === taskId
           ? {
@@ -412,6 +466,12 @@ export async function POST(
               description: description !== undefined ? String(description) : t.description,
               priority: priority || t.priority,
               dueDate: dueDate !== undefined ? String(dueDate) : t.dueDate,
+              startDate: startDate !== undefined ? String(startDate) : t.startDate,
+              startTime: startTime !== undefined ? String(startTime) : t.startTime,
+              endTime: endTime !== undefined ? String(endTime) : t.endTime,
+              assigneeName: assigneeName !== undefined ? String(assigneeName).trim() || t.assigneeName : t.assigneeName,
+              category: category || t.category,
+              storyPoints: storyPoints !== undefined ? Number(storyPoints) || t.storyPoints : t.storyPoints,
             }
           : t
       );
@@ -456,8 +516,10 @@ export async function POST(
         // Silently continue if Supabase write fails
       }
     } else if (action === 'resolve_blocker' && blocker?.id) {
+      let foundInJson = false;
       projectData.blockers = projectData.blockers.map((b) => {
         if (b.id === blocker.id) {
+          foundInJson = true;
           return {
             ...b,
             status: 'resolved',
@@ -467,11 +529,39 @@ export async function POST(
         }
         return b;
       });
+      if (!foundInJson) {
+        projectData.blockers.unshift({
+          id: blocker.id,
+          projectId,
+          title: blocker.title || 'Resolved Impediment',
+          description: blocker.description || '',
+          severity: blocker.severity || 'High',
+          status: 'resolved',
+          loggedBy: 'Site Team',
+          loggedAt: new Date().toISOString(),
+          resolvedAt: new Date().toISOString(),
+          resolutionNotes: blocker.resolutionNotes || 'Resolved by Executive Scrum Master',
+        });
+      }
+      try {
+        const supabase = getSupabaseAdmin();
+        await supabase
+          .from('blocker_alerts')
+          .update({ status: 'resolved' })
+          .eq('id', blocker.id);
+      } catch {
+        // Non-blocking Supabase update
+      }
     } else if (action === 'update_sprint' && sprint) {
       projectData.sprint = {
         ...projectData.sprint,
         ...sprint,
       };
+    } else {
+      return NextResponse.json(
+        { success: false, error: `Unsupported or incomplete scrum action: ${String(action || 'unknown')}` },
+        { status: 400 }
+      );
     }
 
     projectData.updatedAt = new Date().toISOString();
@@ -481,6 +571,7 @@ export async function POST(
     return NextResponse.json({
       success: true,
       scrumData: projectData,
+      metrics: computeScrumMetrics(projectData),
       message: 'Scrum data updated successfully',
     });
   } catch (error: unknown) {

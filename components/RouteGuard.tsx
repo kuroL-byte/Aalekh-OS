@@ -5,8 +5,30 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useAuth, getDepartmentHome } from '@/context/AuthContext';
 import { isRouteAllowed } from '@/lib/rolePermissions';
 import { isExecutiveRole } from '@/lib/projectAccess';
+import { FEATURE_FLAGS } from '@/lib/featureFlags';
 import { studioToast } from '@/lib/toast';
 import PresenceGuardModal from '@/components/PresenceGuardModal';
+
+function getHiddenViewRedirect(
+  pathname: string,
+  targetHome: string,
+  isExec: boolean
+): string | null {
+  if (
+    !FEATURE_FLAGS.ENABLE_EXECUTIVE_DASHBOARD &&
+    (pathname === '/executive' || pathname.startsWith('/executive/'))
+  ) {
+    return targetHome;
+  }
+  if (!FEATURE_FLAGS.ENABLE_SCRUM_MASTER_VIEW && pathname.startsWith('/projects/')) {
+    const projectId = pathname.slice('/projects/'.length).split('/')[0];
+    if (isExec && projectId) {
+      return `/dashboard?project=${encodeURIComponent(decodeURIComponent(projectId))}`;
+    }
+    return targetHome;
+  }
+  return null;
+}
 
 export default function RouteGuard({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
@@ -35,6 +57,12 @@ export default function RouteGuard({ children }: { children: React.ReactNode }) 
       }
 
       const isExec = isExecutiveRole(user.department, user.role_title, user.designation, user.email, user.full_name);
+      const hiddenRedirect = getHiddenViewRedirect(pathname, targetHome, isExec);
+      if (hiddenRedirect) {
+        router.replace(hiddenRedirect);
+        return;
+      }
+
       const allowed = isExec || isRouteAllowed(pathname, user.department as any, user);
       if (!allowed) {
         studioToast.error(
@@ -70,6 +98,9 @@ export default function RouteGuard({ children }: { children: React.ReactNode }) 
   const isExec = user
     ? isExecutiveRole(user.department, user.role_title, user.designation, user.email, user.full_name)
     : false;
+  if (user && getHiddenViewRedirect(pathname, getDepartmentHome(user.department) || '/dashboard', isExec)) {
+    return null;
+  }
   if (user && !isExec && !isRouteAllowed(pathname, user.department as any, user)) {
     return null;
   }

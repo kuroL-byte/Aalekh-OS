@@ -223,7 +223,17 @@ export default function EmployeeNotificationCenter({
 
   const mergedNotifications = React.useMemo(() => {
     const existingIds = new Set(notifications.map((n) => n.id));
-    const uniqueLocal = localMentions.filter((m) => !existingIds.has(m.id));
+    const existingSignatures = new Set(
+      notifications.map(
+        (n) =>
+          `${n.kind || 'own'}::${(n.start_date || '').slice(0, 10)}::${(n.leave_type || '').toLowerCase()}::${(n.reason || '').toLowerCase().slice(0, 60)}`
+      )
+    );
+    const uniqueLocal = localMentions.filter((m) => {
+      if (existingIds.has(m.id)) return false;
+      const sig = `${m.kind || 'own'}::${(m.start_date || '').slice(0, 10)}::${(m.leave_type || '').toLowerCase()}::${(m.reason || '').toLowerCase().slice(0, 60)}`;
+      return !existingSignatures.has(sig);
+    });
     return [...uniqueLocal, ...notifications];
   }, [notifications, localMentions]);
 
@@ -415,13 +425,31 @@ export default function EmployeeNotificationCenter({
                       <p className="text-[11px] text-slate-700 dark:text-slate-200 mt-0.5 leading-snug">
                         {notif.reason}
                       </p>
-                      <div className="flex items-center justify-between text-[10px] font-mono text-slate-500 dark:text-slate-400 mt-1">
-                        <span>{notif.senderName || 'Studio Colleague'}</span>
-                        {notif.emailSent && (
-                          <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300">
-                            <Mail className="w-2.5 h-2.5" /> Email sent
-                          </span>
-                        )}
+                      <div className="flex items-center justify-between text-[10px] font-mono text-slate-500 dark:text-slate-400 mt-1.5 gap-2">
+                        <span className="truncate">{notif.senderName || 'Studio Colleague'}</span>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {notif.emailSent && (
+                            <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300">
+                              <Mail className="w-2.5 h-2.5" /> Email sent
+                            </span>
+                          )}
+                          {(notif.status === 'PROJECT_CHAT' ||
+                            /project\s*chat|msg\s*sent\s*by/i.test(
+                              `${notif.leave_type || ''} ${notif.reason || ''}`
+                            )) && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleCardClick(notif);
+                              }}
+                              className="px-2 py-0.5 rounded-md bg-[#1FA37A] hover:bg-[#178664] text-white font-sans font-semibold text-[11px] inline-flex items-center gap-1 cursor-pointer transition-colors"
+                            >
+                              <span>Reply</span>
+                              <ArrowUpRight className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
                   </div>

@@ -17,6 +17,9 @@ const ALLOWED_FIELDS = new Set([
   'team',
   'team_value',
   'sr_no',
+  'start_date',
+  'deadline',
+  'highlight_theme',
   'has_unread_ceo_update',
   'last_updated_at',
 ]);

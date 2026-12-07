@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createClient } from '@/lib/supabaseClient';
 import { useAuth } from '@/context/AuthContext';
 import { isExecutiveRole } from '@/lib/projectAccess';
+import { FEATURE_FLAGS } from '@/lib/featureFlags';
 import { formatISTTime } from '@/lib/shiftGovernance';
 import { studioToast } from '@/lib/toast';
 import { compressImage } from '@/lib/compressImage';
@@ -551,7 +552,9 @@ export default function ProjectChatBox({
             senderId: user?.id || null,
             senderName,
             senderEmail: user?.email || undefined,
-            linkUrl: `/projects/${encodeURIComponent(projectId)}`,
+            linkUrl: FEATURE_FLAGS.ENABLE_SCRUM_MASTER_VIEW
+              ? `/projects/${encodeURIComponent(projectId)}`
+              : '/tasks',
             explicitRecipientIds: [assignee.id],
           }),
         });

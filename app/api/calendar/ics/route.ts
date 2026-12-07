@@ -2,7 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { readCloudJson } from '@/lib/cloudStorage';
 import type { ProjectExtendedDetails } from '@/app/api/project-details/route';
-import type { ProjectMeetingItem, ProjectMilestoneItem } from '@/lib/projectMilestones';
+import {
+  formatMeetingTimeRange,
+  getMeetingModeMeta,
+  ProjectMeetingItem,
+  ProjectMilestoneItem,
+} from '@/lib/projectMilestones';
 import { isApprovedLeaveStatus } from '@/lib/leaveWorkflow';
 
 export const dynamic = 'force-dynamic';
@@ -82,8 +87,11 @@ interface IcsVEventInput {
   date: string; // YYYY-MM-DD
   endDateInclusive?: string;
   startTime?: string | null;
+  endTime?: string | null;
+  reminderMinutes?: number | null;
   summary: string;
   description?: string;
+  location?: string;
 }
 
 export async function GET(req: NextRequest) {
@@ -201,14 +209,24 @@ export async function GET(req: NextRequest) {
 
       meetings.forEach((mtg) => {
         if (!mtg?.meeting_date) return;
+        const startVal = mtg.meeting_time || mtg.start_at || null;
+        const endVal = mtg.end_time || mtg.end_at || null;
+        const timeRange = startVal || endVal ? formatMeetingTimeRange(startVal, endVal) : '';
+        const modeMeta = getMeetingModeMeta(mtg.meeting_mode);
+        const locationLabel = mtg.meeting_location
+          ? `${modeMeta.label} (${mtg.meeting_location})`
+          : modeMeta.label;
         pushEvent({
           uid: `meeting-${pid}-${mtg.id}@archemist.studio`,
           date: String(mtg.meeting_date).slice(0, 10),
-          startTime: mtg.meeting_time || null,
-          summary: `[Meeting] ${mtg.title} — ${pName}`,
+          startTime: startVal,
+          endTime: endVal,
+          reminderMinutes: typeof mtg.reminder_minutes === 'number' ? mtg.reminder_minutes : 30,
+          summary: `[Meeting · ${modeMeta.shortLabel}] ${mtg.title} — ${pName}`,
+          location: locationLabel,
           description: `${mtg.notes ? `${mtg.notes} | ` : ''}${
-            mtg.meeting_time ? `Time: ${mtg.meeting_time} IST` : 'Scheduled Studio Meeting'
-          }`,
+            timeRange ? `Time: ${timeRange} IST | ` : ''
+          }Mode: ${locationLabel}`,
         });
       });
     };
@@ -233,6 +251,9 @@ export async function GET(req: NextRequest) {
       pushEvent({
         uid: `task-${t.id}@archemist.studio`,
         date: String(d).slice(0, 10),
+        startTime: t.start_time || null,
+        endTime: t.end_time || null,
+        reminderMinutes: typeof t.reminder_minutes === 'number' ? t.reminder_minutes : 15,
         summary: `[Task] ${title}`,
         description: `Priority: ${t.priority || 'Normal'} | Status: ${
           t.is_completed ? 'Completed' : 'Pending'
@@ -282,10 +303,12 @@ export async function GET(req: NextRequest) {
       lines.push(`DTSTAMP:${dtStamp}`);
 
       const parsedTime = parseTimeToHHMM(ev.startTime);
+      const parsedEndTime = parseTimeToHHMM(ev.endTime);
       if (parsedTime) {
-        const endHours = (parsedTime.hours + 1) % 24;
+        const endHours = parsedEndTime ? parsedEndTime.hours : (parsedTime.hours + 1) % 24;
+        const endMins = parsedEndTime ? parsedEndTime.minutes : parsedTime.minutes;
         lines.push(`DTSTART;TZID=Asia/Kolkata:${toIcsLocalDateTime(ev.date, parsedTime.hours, parsedTime.minutes)}`);
-        lines.push(`DTEND;TZID=Asia/Kolkata:${toIcsLocalDateTime(ev.date, endHours, parsedTime.minutes)}`);
+        lines.push(`DTEND;TZID=Asia/Kolkata:${toIcsLocalDateTime(ev.date, endHours, endMins)}`);
       } else {
         const endExclusive = shiftYmd(ev.endDateInclusive || ev.date, 1);
         lines.push(`DTSTART;VALUE=DATE:${toIcsDateCompact(ev.date)}`);
@@ -293,8 +316,18 @@ export async function GET(req: NextRequest) {
       }
 
       lines.push(foldIcsLine(`SUMMARY:${escapeIcsText(ev.summary)}`));
+      if (ev.location) {
+        lines.push(foldIcsLine(`LOCATION:${escapeIcsText(ev.location)}`));
+      }
       if (ev.description) {
         lines.push(foldIcsLine(`DESCRIPTION:${escapeIcsText(ev.description)}`));
+      }
+      if (typeof ev.reminderMinutes === 'number' && ev.reminderMinutes >= 0) {
+        lines.push('BEGIN:VALARM');
+        lines.push('ACTION:DISPLAY');
+        lines.push(foldIcsLine(`DESCRIPTION:${escapeIcsText(ev.summary)}`));
+        lines.push(`TRIGGER:-PT${Math.max(0, Math.round(ev.reminderMinutes))}M`);
+        lines.push('END:VALARM');
       }
       lines.push('END:VEVENT');
     });

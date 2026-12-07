@@ -1,0 +1,118 @@
+name: Desktop Release (Windows & macOS)
+
+on:
+  push:
+    tags:
+      - 'desktop-v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (e.g. 1.0.0)'
+        required: true
+        default: '1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Configure Production Studio URL
+        shell: pwsh
+        env:
+          STUDIO_OS_URL: ${{ vars.STUDIO_OS_URL }}
+        run: |
+          if ($env:STUDIO_OS_URL) {
+            "module.exports = { STUDIO_OS_URL: '$($env:STUDIO_OS_URL.Trim())' };" | Set-Content -Path desktop/src/studioConfig.cjs -Encoding UTF8
+          }
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm install
+      - name: Verify desktop syntax
+        working-directory: desktop
+        run: npm run check
+      - name: Build Windows Installer (.exe / .msi)
+        working-directory: desktop
+        env:
+          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: npx electron-builder --win nsis msi --config electron-builder.yml
+      - name: Sign Windows Release Manifest (Ed25519)
+        shell: pwsh
+        env:
+          DESKTOP_UPDATER_PRIVATE_KEY: ${{ secrets.DESKTOP_UPDATER_PRIVATE_KEY }}
+        run: |
+          if ($env:DESKTOP_UPDATER_PRIVATE_KEY) {
+            $exe = Get-ChildItem desktop/dist/*.exe | Select-Object -First 1
+            if ($exe) {
+              $ver = if ("${{ inputs.version }}") { "${{ inputs.version }}" } else { "1.0.0" }
+              node scripts/sign-desktop-release.mjs --version "$ver" --platform win32 --file "$($exe.FullName)" --url "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/$($exe.Name)" --out desktop/dist/manifest-win32.json
+            }
+          } else {
+            Write-Host "DESKTOP_UPDATER_PRIVATE_KEY secret not set; skipping manifest signing."
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-os-windows
+          path: |
+            desktop/dist/*.exe
+            desktop/dist/*.msi
+            desktop/dist/manifest-win32.json
+          if-no-files-found: warn
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Configure Production Studio URL
+        env:
+          STUDIO_OS_URL: ${{ vars.STUDIO_OS_URL }}
+        run: |
+          if [ -n "$STUDIO_OS_URL" ]; then
+            printf "module.exports = { STUDIO_OS_URL: '%s' };\n" "$STUDIO_OS_URL" > desktop/src/studioConfig.cjs
+          fi
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm install
+      - name: Verify desktop syntax
+        working-directory: desktop
+        run: npm run check
+      - name: Build macOS Installer (.dmg / .zip)
+        working-directory: desktop
+        env:
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: npx electron-builder --mac dmg zip --config electron-builder.yml
+      - name: Sign macOS Release Manifest (Ed25519)
+        env:
+          DESKTOP_UPDATER_PRIVATE_KEY: ${{ secrets.DESKTOP_UPDATER_PRIVATE_KEY }}
+        run: |
+          if [ -n "$DESKTOP_UPDATER_PRIVATE_KEY" ]; then
+            DMG_FILE=$(ls desktop/dist/*.dmg | head -n 1)
+            if [ -n "$DMG_FILE" ]; then
+              VER="${{ inputs.version }}"
+              VER="${VER:-1.0.0}"
+              node scripts/sign-desktop-release.mjs --version "$VER" --platform darwin --file "$DMG_FILE" --url "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/$(basename "$DMG_FILE")" --out desktop/dist/manifest-darwin.json
+            fi
+          else
+            echo "DESKTOP_UPDATER_PRIVATE_KEY secret not set; skipping manifest signing."
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-os-macos
+          path: |
+            desktop/dist/*.dmg
+            desktop/dist/*.zip
+            desktop/dist/manifest-darwin.json
+          if-no-files-found: warn

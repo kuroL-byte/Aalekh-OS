@@ -9,6 +9,7 @@ import { useAuth, getDepartmentHome } from '@/context/AuthContext';
 import { useTheme } from '@/context/ThemeContext';
 import { studioToast } from '@/lib/toast';
 import { canAccessItCommandDashboard, isExecutiveRole } from '@/lib/projectAccess';
+import { FEATURE_FLAGS } from '@/lib/featureFlags';
 import type { ItCustomColumnDef, ItProjectRecord, ItMatrixMeta } from '@/app/api/it/projects/route';
 import {
   PROJECT_HIGHLIGHT_THEMES,
@@ -166,6 +167,7 @@ export default function ItCommandMatrixPage() {
   // Filtering, Search, Sorting & Excel Popovers
   const [globalSearch, setGlobalSearch] = useState('');
   const [quickFilter, setQuickFilter] = useState<'ALL' | 'WIP' | 'LEAD' | 'PRIORITY'>('ALL');
+  const [colorFilter, setColorFilter] = useState<'ALL' | 'HIGHLIGHTED' | ProjectHighlightThemeId>('ALL');
   const [columnFilters, setColumnFilters] = useState<Record<string, string[]>>({});
   const [sortRule, setSortRule] = useState<SortRule | null>(null);
   const [openFilterColId, setOpenFilterColId] = useState<string | null>(null);
@@ -515,6 +517,12 @@ export default function ItCommandMatrixPage() {
       list = list.filter((p) => ['priority', 'urgent'].includes((p.priority || '').toLowerCase()));
     }
 
+    if (colorFilter === 'HIGHLIGHTED') {
+      list = list.filter((p) => Boolean(highlights[p.id]));
+    } else if (colorFilter !== 'ALL') {
+      list = list.filter((p) => highlights[p.id] === colorFilter);
+    }
+
     const q = globalSearch.trim().toLowerCase();
     if (q) {
       list = list.filter((row) => {
@@ -559,7 +567,7 @@ export default function ItCommandMatrixPage() {
     }
 
     return list;
-  }, [projects, quickFilter, globalSearch, columnFilters, sortRule, getCellValue]);
+  }, [projects, quickFilter, colorFilter, highlights, globalSearch, columnFilters, sortRule, getCellValue]);
 
   const metrics = useMemo(() => {
     const total = projects.length;
@@ -575,12 +583,14 @@ export default function ItCommandMatrixPage() {
   const hasActiveFilter =
     Boolean(globalSearch.trim()) ||
     quickFilter !== 'ALL' ||
+    colorFilter !== 'ALL' ||
     Boolean(sortRule) ||
     Object.values(columnFilters).some((arr) => arr.length > 0);
 
   const handleResetFilters = () => {
     setGlobalSearch('');
     setQuickFilter('ALL');
+    setColorFilter('ALL');
     setSortRule(null);
     setColumnFilters({});
     setOpenFilterColId(null);
@@ -995,9 +1005,9 @@ export default function ItCommandMatrixPage() {
   const alertsCount = pendingLeaves.length + financeAlerts.length;
 
   return (
-    <div className="min-h-screen bg-[var(--studio-bg)] text-[var(--studio-text)] font-sans pb-16">
+    <div className="min-h-[100dvh] overflow-x-hidden bg-[var(--studio-bg)] text-[var(--studio-text)] font-sans pb-[calc(4rem+env(safe-area-inset-bottom))]">
       {/* Top Command Header */}
-      <div className="bg-[var(--studio-card)] border-b border-[var(--studio-border)] px-4 sm:px-6 lg:px-8 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 sticky top-0 z-40 shadow-2xs">
+      <div className="bg-[var(--studio-card)] border-b border-[var(--studio-border)] px-4 sm:px-6 lg:px-8 py-4 pt-[calc(1rem+env(safe-area-inset-top))] flex flex-col lg:flex-row lg:items-center justify-between gap-4 sticky top-0 z-40 shadow-2xs">
         <div className="flex items-center gap-3.5">
           {/* Dynamic Left Studio Menu */}
           <div className="relative" ref={studioMenuRef}>
@@ -1062,14 +1072,16 @@ export default function ItCommandMatrixPage() {
                         <span>Executive Cockpit (CEO)</span>
                       </Link>
 
-                      <Link
-                        href="/executive/dashboard"
-                        onClick={() => setIsStudioMenuOpen(false)}
-                        className="w-full px-3 py-2 rounded-xl text-xs font-semibold hover:bg-[#355E58]/50 text-[#E1D4C2]/90 flex items-center gap-2.5 transition-all"
-                      >
-                        <FolderKanban className="w-4 h-4 text-[#FE9179]" />
-                        <span>Executive Overview</span>
-                      </Link>
+                      {FEATURE_FLAGS.ENABLE_EXECUTIVE_DASHBOARD && (
+                        <Link
+                          href="/executive/dashboard"
+                          onClick={() => setIsStudioMenuOpen(false)}
+                          className="w-full px-3 py-2 rounded-xl text-xs font-semibold hover:bg-[#355E58]/50 text-[#E1D4C2]/90 flex items-center gap-2.5 transition-all"
+                        >
+                          <FolderKanban className="w-4 h-4 text-[#FE9179]" />
+                          <span>Executive Overview</span>
+                        </Link>
+                      )}
                     </>
                   )}
 
@@ -1200,7 +1212,11 @@ export default function ItCommandMatrixPage() {
               if (found) {
                 handleOpenDossier(found);
               } else {
-                router.push(`/projects/${projectId}`);
+                router.push(
+                  FEATURE_FLAGS.ENABLE_SCRUM_MASTER_VIEW
+                    ? `/projects/${projectId}`
+                    : `/dashboard?project=${encodeURIComponent(projectId)}`
+                );
               }
             }}
           />
@@ -1497,6 +1513,23 @@ export default function ItCommandMatrixPage() {
                 <Download className="w-3.5 h-3.5 text-[#72B0AB]" />
                 <span>Export CSV</span>
               </button>
+
+              <select
+                value={colorFilter}
+                onChange={(e) =>
+                  setColorFilter(e.target.value as 'ALL' | 'HIGHLIGHTED' | ProjectHighlightThemeId)
+                }
+                className="px-2.5 py-1.5 rounded-xl border border-[#A78D78]/30 bg-white hover:bg-[#FAF8F5] text-[#053229] text-xs font-bold cursor-pointer"
+                title="Filter rows by color coding"
+              >
+                <option value="ALL">All Colors</option>
+                <option value="HIGHLIGHTED">Any Highlighted</option>
+                {PROJECT_HIGHLIGHT_THEMES.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
 
               {hasActiveFilter && (
                 <button
@@ -2221,7 +2254,7 @@ export default function ItCommandMatrixPage() {
       {/* Add IT Project Modal */}
       {isAddModalOpen && (
         <div className="fixed inset-0 z-50 bg-[#053229]/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-[#A78D78]/30 rounded-3xl w-full max-w-2xl p-6 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto text-[#053229]">
+          <div className="bg-white border border-[#A78D78]/30 rounded-3xl w-full max-w-2xl p-6 shadow-2xl space-y-5 max-h-[90dvh] overflow-y-auto text-[#053229]">
             <div className="flex items-center justify-between border-b border-zinc-200 pb-3">
               <div>
                 <p className="text-[10px] font-mono uppercase tracking-widest text-[#355E58]">

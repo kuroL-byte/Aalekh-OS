@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { randomUUID } from 'node:crypto';
 import { readCloudJson, writeCloudJson } from '@/lib/cloudStorage';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import {
   formatDisplayClockTime,
   formatISTTime,
   getMonthDateBounds,
+  mapDbStatusToUiStatus,
   normalizeDbAttendanceStatus,
   toIstIsoTimestamp,
 } from '@/lib/shiftGovernance';
@@ -39,8 +41,47 @@ const getSupabaseAdmin = () => {
   );
 };
 
+interface DbAttendanceRow {
+  id?: string;
+  user_id?: string;
+  work_date?: string;
+  status?: string;
+  clock_in?: string | null;
+  clock_out?: string | null;
+  location?: string | null;
+  project_id?: string | null;
+  notes?: string | null;
+  is_late?: boolean;
+  system_remarks?: string | null;
+  updated_by?: string | null;
+  updated_at?: string | null;
+}
+
+type StoredAttendanceLedgerEntry = Partial<AttendanceRecord> & { work_date?: string };
+
 export async function readAllAttendanceRecords(): Promise<Record<string, AttendanceRecord>> {
-  return readCloudJson<Record<string, AttendanceRecord>>(STORAGE_KEY, {});
+  const raw = await readCloudJson<Record<string, StoredAttendanceLedgerEntry | null>>(STORAGE_KEY, {});
+  const normalized: Record<string, AttendanceRecord> = {};
+
+  for (const [entryKey, rec] of Object.entries(raw || {})) {
+    if (!rec || typeof rec !== 'object') continue;
+    const keyParts = entryKey.split('_');
+    const inferredDate = keyParts.length >= 2 ? keyParts[keyParts.length - 1] : '';
+    const inferredUserId = keyParts.length >= 2 ? keyParts.slice(0, -1).join('_') : '';
+    const resolvedDate = String(rec.date || rec.work_date || inferredDate || '').trim();
+    const resolvedUserId = String(rec.user_id || inferredUserId || '').trim();
+    if (!resolvedDate || !resolvedUserId) continue;
+
+    normalized[entryKey] = {
+      ...(rec as AttendanceRecord),
+      id: `${resolvedUserId}_${resolvedDate}`,
+      user_id: resolvedUserId,
+      date: resolvedDate,
+      status: (rec.status || 'present') as AttendanceRecord['status'],
+    };
+  }
+
+  return normalized;
 }
 
 export async function writeAllAttendanceRecords(data: Record<string, AttendanceRecord>): Promise<void> {
@@ -56,7 +97,12 @@ function isValidPunchTime(val?: string | null): boolean {
 function isManualOverrideAuthor(updatedBy?: string | null): boolean {
   if (!updatedBy) return false;
   const clean = updatedBy.trim().toLowerCase();
-  return clean !== '' && clean !== 'system' && clean !== 'studio_os_auth';
+  return (
+    clean !== '' &&
+    clean !== 'system' &&
+    clean !== 'studio_os_auth' &&
+    clean !== 'studio_os_overtime'
+  );
 }
 
 /**
@@ -91,7 +137,7 @@ async function resolveExistingAttendanceForKey(
       .maybeSingle(),
   ]);
 
-  const dbRow = dbAttRes?.data as any;
+  const dbRow = dbAttRes?.data as DbAttendanceRow | null | undefined;
   const dbCheckInDisplay = formatDisplayClockTime(dbRow?.clock_in);
   const dbCheckOutDisplay = formatDisplayClockTime(dbRow?.clock_out);
   const firstSessionClockIn = firstSessionRes?.data?.login_at
@@ -111,15 +157,21 @@ async function resolveExistingAttendanceForKey(
     firstSessionClockIn;
 
   return {
-    status: ((localNewer ? localRec?.status : dbRow?.status) || localRec?.status || dbRow?.status || 'present').toLowerCase() as AttendanceRecord['status'],
+    status: (
+      localNewer
+        ? localRec?.status
+        : dbRow?.status
+        ? mapDbStatusToUiStatus(dbRow.status, dbRow.system_remarks)
+        : localRec?.status
+    ) || 'present',
     check_in: resolvedCheckIn,
     check_out: (localNewer ? localRec?.check_out : dbCheckOutDisplay) ?? localRec?.check_out ?? dbCheckOutDisplay,
-    location: localRec?.location || dbRow?.location,
-    notes: localRec?.notes || dbRow?.notes,
+    location: (localRec?.location || dbRow?.location) ?? undefined,
+    notes: (localRec?.notes || dbRow?.notes || dbRow?.system_remarks) ?? undefined,
     is_late: localRec?.is_late ?? dbRow?.is_late,
-    system_remarks: localRec?.system_remarks || dbRow?.system_remarks,
-    updated_by: localRec?.updated_by || dbRow?.updated_by,
-    updated_at: localRec?.updated_at || dbRow?.updated_at,
+    system_remarks: (localRec?.system_remarks || dbRow?.system_remarks) ?? undefined,
+    updated_by: (localRec?.updated_by || dbRow?.updated_by) ?? undefined,
+    updated_at: (localRec?.updated_at || dbRow?.updated_at) ?? undefined,
   };
 }
 
@@ -147,7 +199,8 @@ async function upsertAttendanceRowsSafe(
 ) {
   if (rows.length === 0) return { ok: true };
 
-  // Check if rows already exist by (user_id, work_date) with a different primary key ID
+  // Check if rows already exist by (user_id, work_date) with a different primary key UUID;
+  // otherwise assign a fresh RFC 4122 UUID so UUID PK inserts never fail with 22P02.
   for (const r of rows) {
     const { data: existingByComposite } = await supabaseAdmin
       .from('attendance_records')
@@ -159,45 +212,48 @@ async function upsertAttendanceRowsSafe(
 
     if (existingByComposite?.id) {
       r.id = String(existingByComposite.id);
+    } else if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(r.id)) {
+      r.id = randomUUID();
     }
   }
 
   const attempts: Array<() => Record<string, unknown>[]> = [
-    // 1. Full schema with updated_by, notes, location
-    () => rows,
-    // 2. Without updated_by
-    () =>
-      rows.map(({ updated_by: _ub, ...rest }) => rest),
-    // 3. Core operational columns (matches log-event schema)
+    // 1. Live Postgres attendance_records operational columns
     () =>
       rows.map(({ id, user_id, work_date, status, clock_in, clock_out, is_late, system_remarks, updated_at }) => ({
         id,
         user_id,
         work_date,
-        status,
+        status: normalizeDbAttendanceStatus(status),
         clock_in,
         clock_out,
         is_late,
         system_remarks,
         updated_at,
       })),
-    // 4. Minimal columns with lowercase status
+    // 2. Full schema (in case optional notes/location/updated_by columns exist)
+    () =>
+      rows.map((r) => ({
+        ...r,
+        status: normalizeDbAttendanceStatus(r.status),
+      })),
+    // 3. Minimal columns preserving uppercase DB status code
     () =>
       rows.map(({ id, user_id, work_date, status, clock_in, clock_out, updated_at }) => ({
         id,
         user_id,
         work_date,
-        status: String(status || 'present').toLowerCase(),
+        status: normalizeDbAttendanceStatus(status),
         clock_in,
         clock_out,
         updated_at,
       })),
-    // 5. Strict minimal columns (user_id, work_date, clock_in, clock_out, status)
+    // 4. Strict minimal columns preserving uppercase DB status code
     () =>
       rows.map(({ user_id, work_date, status, clock_in, clock_out }) => ({
         user_id,
         work_date,
-        status: String(status || 'present').toLowerCase(),
+        status: normalizeDbAttendanceStatus(status),
         clock_in,
         clock_out,
       })),
@@ -262,9 +318,11 @@ export async function GET(req: NextRequest) {
     const { data: dbRecords, error: dbError } = await dbQuery.order('work_date', { ascending: true });
 
     const allLocalRecords = await readAllAttendanceRecords();
-    let localRecords = Object.values(allLocalRecords);
+    let localRecords = Object.values(allLocalRecords).filter(
+      (r): r is AttendanceRecord => Boolean(r && typeof r === 'object' && r.date && r.user_id)
+    );
 
-    if (month) localRecords = localRecords.filter((r) => r.date.startsWith(month));
+    if (month) localRecords = localRecords.filter((r) => Boolean(r.date) && r.date.startsWith(month));
     if (date) localRecords = localRecords.filter((r) => r.date === date);
     if (userId) localRecords = localRecords.filter((r) => r.user_id === userId);
 
@@ -275,7 +333,8 @@ export async function GET(req: NextRequest) {
     });
 
     if (!dbError && dbRecords && dbRecords.length > 0) {
-      dbRecords.forEach((dbr: any) => {
+      dbRecords.forEach((dbr: DbAttendanceRow) => {
+        if (!dbr.user_id || !dbr.work_date) return;
         const key = `${dbr.user_id}_${dbr.work_date}`;
         const existing = mergedMap.get(key);
         const existingTs = existing?.updated_at ? new Date(existing.updated_at).getTime() : 0;
@@ -287,21 +346,30 @@ export async function GET(req: NextRequest) {
           return;
         }
 
+        const dbMappedStatus = mapDbStatusToUiStatus(dbr.status, dbr.system_remarks);
         const preferExisting = existing && existingTs > dbTs;
         const dbClockInDisplay = formatDisplayClockTime(dbr.clock_in);
         const dbClockOutDisplay = formatDisplayClockTime(dbr.clock_out);
+        const resolvedStatus = (
+          preferExisting
+            ? existing?.status
+            : dbMappedStatus === 'present' &&
+              (existing?.status === 'site' || existing?.status === 'wfh' || existing?.status === 'late')
+            ? existing.status
+            : dbMappedStatus
+        ) || 'present';
         mergedMap.set(key, {
           id: key,
           user_id: dbr.user_id,
           date: dbr.work_date,
-          status: ((preferExisting ? existing?.status : dbr.status) || dbr.status || 'present').toLowerCase(),
+          status: resolvedStatus,
           check_in: (preferExisting ? existing?.check_in : dbClockInDisplay) || existing?.check_in || dbClockInDisplay,
           check_out: (preferExisting ? existing?.check_out : dbClockOutDisplay) ?? dbClockOutDisplay ?? existing?.check_out,
           location: dbr.location || existing?.location || 'Studio',
           project_id: dbr.project_id || existing?.project_id,
           is_late: preferExisting ? (existing?.is_late ?? dbr.is_late ?? false) : (dbr.is_late ?? existing?.is_late ?? false),
           system_remarks: (preferExisting ? existing?.system_remarks : dbr.system_remarks) || dbr.system_remarks || existing?.system_remarks || '',
-          notes: (preferExisting ? existing?.notes : dbr.notes) || dbr.notes || existing?.notes || '',
+          notes: (preferExisting ? existing?.notes : undefined) || dbr.notes || dbr.system_remarks || existing?.notes || '',
           updated_at: preferExisting ? existing?.updated_at : (dbr.updated_at || existing?.updated_at),
           updated_by: (preferExisting ? existing?.updated_by : dbr.updated_by) || dbr.updated_by || existing?.updated_by || 'system',
         });
@@ -333,7 +401,20 @@ export async function POST(req: NextRequest) {
     const supabaseAdmin = getSupabaseAdmin();
 
     if (Array.isArray(body.records)) {
-      const dbPayloads: any[] = [];
+      const dbPayloads: Array<{
+        id: string;
+        user_id: string;
+        work_date: string;
+        status: string;
+        clock_in?: string | null;
+        clock_out?: string | null;
+        location?: string | null;
+        notes?: string | null;
+        is_late?: boolean;
+        system_remarks?: string | null;
+        updated_by?: string | null;
+        updated_at: string;
+      }> = [];
       const savedRecords: AttendanceRecord[] = [];
       for (const rec of body.records) {
         if (!rec.user_id || !rec.date) continue;
@@ -355,23 +436,26 @@ export async function POST(req: NextRequest) {
           ? existing!.check_in!
           : rec.check_in !== undefined
           ? rec.check_in
-          : existing?.check_in || '09:30 AM';
+          : existing?.check_in || undefined;
 
         const updatedRec: AttendanceRecord = {
           ...(allRecords[key] || {}),
           ...(existing || {}),
           ...rec,
           id: key,
-          status: rec.status || existing?.status || 'present',
+          status: (rec.status || existing?.status || 'present').toLowerCase() as AttendanceRecord['status'],
           check_in: resolvedCheckIn,
           check_out:
             rec.check_out !== undefined
               ? rec.check_out
-              : existing?.check_out || '06:30 PM',
+              : existing?.check_out || undefined,
           location: rec.location || existing?.location || 'Studio',
           notes: rec.notes !== undefined ? rec.notes : existing?.notes || '',
           is_late: rec.is_late ?? existing?.is_late ?? false,
-          system_remarks: rec.system_remarks || existing?.system_remarks || '',
+          system_remarks:
+            rec.system_remarks ||
+            (rec.notes ? String(rec.notes) : existing?.system_remarks) ||
+            '',
           updated_by: updatedByVal,
           updated_at: now,
         };
@@ -413,7 +497,9 @@ export async function POST(req: NextRequest) {
       is_late,
       system_remarks,
       is_manual_override,
+      is_overtime_confirm,
       preserve_existing_check_in,
+      keep_null_check_out,
     } = body;
 
     if (!user_id || !date) {
@@ -428,10 +514,13 @@ export async function POST(req: NextRequest) {
 
     const updatedByVal = updated_by || 'hr_manager';
     const isManual = is_manual_override === true || isManualOverrideAuthor(updatedByVal);
+    const isOvertimeConfirm =
+      is_overtime_confirm === true ||
+      String(updatedByVal).toLowerCase() === 'studio_os_overtime';
 
-    // If this comes from an auto-client login/presence guard (NOT an HR/CEO manual edit),
+    // If this comes from an auto-client login/presence guard (NOT HR/CEO manual edit or OT confirm),
     // preserve both manual HR/CEO edits and the employee's first device login check-in.
-    if (!isManual && existing && isManualOverrideAuthor(existing.updated_by)) {
+    if (!isManual && !isOvertimeConfirm && existing && isManualOverrideAuthor(existing.updated_by)) {
       return NextResponse.json({
         success: true,
         preservedManualOverride: true,
@@ -448,16 +537,28 @@ export async function POST(req: NextRequest) {
         ? existing!.check_in!
         : check_in !== undefined
         ? check_in
-        : existing?.check_in || '09:30 AM';
+        : existing?.check_in || undefined;
+
+    const resolvedStatus = (status || existing?.status || 'present').toLowerCase() as AttendanceRecord['status'];
+    const resolvedSystemRemarks =
+      system_remarks ||
+      (isOvertimeConfirm && notes ? String(notes) : undefined) ||
+      (isManual && notes ? String(notes) : undefined) ||
+      existing?.system_remarks ||
+      '';
 
     const updated: AttendanceRecord = {
       id: key,
       user_id,
       date,
-      status: status || existing?.status || 'present',
+      status: resolvedStatus,
       check_in: resolvedCheckIn,
       check_out:
-        check_out !== undefined ? check_out : existing?.check_out || '06:30 PM',
+        check_out !== undefined
+          ? check_out
+          : keep_null_check_out === true
+          ? existing?.check_out || undefined
+          : existing?.check_out || undefined,
       location: location || existing?.location || 'Studio',
       project_id: project_id || existing?.project_id,
       notes: notes !== undefined ? notes : existing?.notes || '',
@@ -465,7 +566,7 @@ export async function POST(req: NextRequest) {
         shouldPreserveFirstCheckIn && existing?.is_late !== undefined
           ? existing.is_late
           : is_late ?? existing?.is_late ?? false,
-      system_remarks: system_remarks || existing?.system_remarks || '',
+      system_remarks: resolvedSystemRemarks,
       updated_at: now,
       updated_by: updatedByVal,
     };
@@ -473,7 +574,7 @@ export async function POST(req: NextRequest) {
     allRecords[key] = updated;
     await writeAllAttendanceRecords(allRecords);
 
-    await upsertAttendanceRowsSafe(supabaseAdmin, [
+    const dbSaveResult = await upsertAttendanceRowsSafe(supabaseAdmin, [
       {
         id: key,
         user_id,
@@ -489,6 +590,17 @@ export async function POST(req: NextRequest) {
         updated_at: now,
       },
     ]);
+
+    if (!dbSaveResult.ok) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: dbSaveResult.error || 'Failed to persist attendance to Supabase',
+          record: updated,
+        },
+        { status: 500 }
+      );
+    }
 
     return NextResponse.json({
       success: true,

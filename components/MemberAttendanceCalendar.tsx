@@ -40,12 +40,17 @@ import { LeaveRequestRecord } from '@/components/LeaveDetailsModal';
 import { extractDelegationInfo } from '@/lib/delegationUtils';
 import { isExecutiveRole } from '@/lib/projectAccess';
 import { createClient } from '@/lib/supabaseClient';
+import { useAuth } from '@/context/AuthContext';
+import TimePicker12h from '@/components/TimePicker12h';
 import {
   getISTNow,
   evaluateShiftClockIn,
   evaluateShiftClockOut,
   calculateShiftProgress,
+  formatDisplayClockTime,
   formatISTTime,
+  isOvertimeConfirmedRemark,
+  mapDbStatusToUiStatus,
   SHIFT_CONFIG
 } from '@/lib/shiftGovernance';
 import {
@@ -94,6 +99,7 @@ export default function MemberAttendanceCalendar({
   currentUserName = 'HR Lead',
 }: MemberAttendanceCalendarProps) {
   const supabase = createClient();
+  const { onlineUserIds } = useAuth();
 
   // 1-second live ticking clock in IST
   const [liveIST, setLiveIST] = useState(() => getISTNow());
@@ -173,8 +179,13 @@ export default function MemberAttendanceCalendar({
 
   // Attendance Records Store: key = `${userId}_${dateStr}`
   const [attendanceRecords, setAttendanceRecords] = useState<Record<string, AttendanceRecord>>({});
-  // Set of currently online staff IDs (active browser tabs / sessions today)
-  const [activeOnlineUsers, setActiveOnlineUsers] = useState<Set<string>>(new Set());
+  // Set of currently online staff IDs (active browser tabs / sessions today + Realtime Presence)
+  const [apiOnlineUsers, setApiOnlineUsers] = useState<Set<string>>(new Set());
+  const activeOnlineUsers = useMemo(() => {
+    const merged = new Set<string>(apiOnlineUsers);
+    onlineUserIds.forEach((id) => merged.add(id));
+    return merged;
+  }, [apiOnlineUsers, onlineUserIds]);
   const [loading, setLoading] = useState(false);
 
   // Quick Adjustment Modal for Any Member & Date (single or studio-wide bulk)
@@ -185,8 +196,8 @@ export default function MemberAttendanceCalendar({
   const [applyToAllStaff, setApplyToAllStaff] = useState<boolean>(false);
   const [adjustForm, setAdjustForm] = useState({
     status: 'present' as AttendanceRecord['status'],
-    check_in: '09:30 AM',
-    check_out: '06:30 PM',
+    check_in: '',
+    check_out: '',
     location: 'Studio Headquarters',
     notes: 'Verified via System Login Activity',
   });
@@ -200,11 +211,11 @@ export default function MemberAttendanceCalendar({
         if (data.success && Array.isArray(data.sessions)) {
           const onlineSet = new Set<string>();
           data.sessions.forEach((s: any) => {
-            if (s.user_id && s.session_status === 'ACTIVE') {
+            if (s.user_id && (s.session_status === 'ACTIVE' || s.session_status === 'ONLINE')) {
               onlineSet.add(s.user_id);
             }
           });
-          setActiveOnlineUsers(onlineSet);
+          setApiOnlineUsers(onlineSet);
         }
       }
     } catch (err) {
@@ -256,14 +267,15 @@ export default function MemberAttendanceCalendar({
                 id: key,
                 user_id: rec.user_id,
                 date: rec.work_date,
-                status: (rec.status || 'present').toLowerCase(),
-                check_in: rec.clock_in,
-                check_out: rec.clock_out,
+                status: mapDbStatusToUiStatus(rec.status, rec.system_remarks),
+                check_in: formatDisplayClockTime(rec.clock_in),
+                check_out: formatDisplayClockTime(rec.clock_out),
                 location: rec.location || 'Studio',
                 is_late: rec.is_late ?? false,
                 system_remarks: rec.system_remarks || '',
                 notes: rec.notes || '',
                 updated_at: rec.updated_at,
+                updated_by: rec.updated_by || 'studio_os_auth',
               },
             }));
           }
@@ -447,7 +459,7 @@ export default function MemberAttendanceCalendar({
 
       const recStatus = (record.status || 'present').toLowerCase();
 
-      if (recStatus === 'holiday') {
+      if (recStatus === 'holiday' || recStatus === 'off') {
         return {
           tag: 'OFF' as const,
           label: 'Studio Holiday',
@@ -462,7 +474,7 @@ export default function MemberAttendanceCalendar({
         };
       }
 
-      if (recStatus === 'leave') {
+      if (recStatus === 'leave' || recStatus === 'cl' || recStatus === 'sl') {
         return {
           tag: 'CL' as const,
           label: 'Authorized Leave',
@@ -485,32 +497,36 @@ export default function MemberAttendanceCalendar({
           ? Boolean(record.is_late)
           : Boolean(record.is_late) ||
             (normalizedCheckIn ? evaluateShiftClockIn(normalizedCheckIn).isLate : false);
-      const isCurrentlyOnline = isToday && (isOnlineNow || !normalizedCheckOut);
+      const isCurrentlyOnline = isToday && (isOnlineNow || (!normalizedCheckOut && Boolean(normalizedCheckIn)));
 
-      const isOt = recStatus === 'ot' || (record.notes && record.notes.toLowerCase().includes('overtime'));
+      const isOt =
+        recStatus === 'ot' ||
+        recStatus === 'overtime' ||
+        isOvertimeConfirmedRemark(record.notes) ||
+        isOvertimeConfirmedRemark(record.system_remarks);
       if (isOt) {
         return {
           tag: 'OT' as const,
           label: 'Over Time',
           color: 'bg-purple-100 text-purple-900 border-purple-300',
           badgeBg: 'bg-purple-600 text-white',
-          check_in: normalizedCheckIn || '09:30 AM',
-          check_out: normalizedCheckOut || (isCurrentlyOnline ? 'In Progress' : '07:45 PM'),
+          check_in: normalizedCheckIn || '—',
+          check_out: normalizedCheckOut || (isCurrentlyOnline ? 'In Progress' : '—'),
           verified: true,
           is_late: isLateArrival,
           is_online: isCurrentlyOnline,
-          notes: record.notes || 'Extended Overtime Confirmed',
+          notes: record.notes || record.system_remarks || 'Extended Overtime Confirmed',
         };
       }
 
-      if (recStatus === 'half_day') {
+      if (recStatus === 'half_day' || recStatus === 'h' || recStatus === 'hd') {
         return {
           tag: 'HD' as const,
           label: 'Half Day',
           color: 'bg-sky-100 text-sky-900 border-sky-300',
           badgeBg: 'bg-sky-500 text-white',
-          check_in: normalizedCheckIn || '09:30 AM',
-          check_out: normalizedCheckOut || '01:30 PM',
+          check_in: normalizedCheckIn || '—',
+          check_out: normalizedCheckOut || (isCurrentlyOnline ? 'In Progress' : '—'),
           verified: true,
           is_late: isLateArrival,
           is_online: isCurrentlyOnline,
@@ -518,7 +534,7 @@ export default function MemberAttendanceCalendar({
         };
       }
 
-      if (recStatus === 'absent') {
+      if (recStatus === 'absent' || recStatus === 'a') {
         return {
           tag: 'A' as const,
           label: 'Absent',
@@ -539,8 +555,8 @@ export default function MemberAttendanceCalendar({
           label: 'On-Site',
           color: 'bg-teal-100 text-teal-950 border-teal-300',
           badgeBg: 'bg-teal-600 text-white',
-          check_in: normalizedCheckIn || '09:30 AM',
-          check_out: normalizedCheckOut || (isCurrentlyOnline ? 'In Progress' : '06:30 PM'),
+          check_in: normalizedCheckIn || '—',
+          check_out: normalizedCheckOut || (isCurrentlyOnline ? 'In Progress' : '—'),
           verified: true,
           is_late: isLateArrival,
           is_online: isCurrentlyOnline,
@@ -554,8 +570,8 @@ export default function MemberAttendanceCalendar({
           label: 'Work From Home',
           color: 'bg-indigo-100 text-indigo-950 border-indigo-300',
           badgeBg: 'bg-indigo-600 text-white',
-          check_in: normalizedCheckIn || '09:30 AM',
-          check_out: normalizedCheckOut || (isCurrentlyOnline ? 'In Progress' : '06:30 PM'),
+          check_in: normalizedCheckIn || '—',
+          check_out: normalizedCheckOut || (isCurrentlyOnline ? 'In Progress' : '—'),
           verified: true,
           is_late: isLateArrival,
           is_online: isCurrentlyOnline,
@@ -570,8 +586,8 @@ export default function MemberAttendanceCalendar({
           label: 'Late In',
           color: 'bg-amber-100 text-amber-950 border-amber-300',
           badgeBg: 'bg-amber-500 text-white',
-          check_in: normalizedCheckIn || '09:40 AM',
-          check_out: normalizedCheckOut || (isCurrentlyOnline ? 'In Progress' : '06:30 PM'),
+          check_in: normalizedCheckIn || '—',
+          check_out: normalizedCheckOut || (isCurrentlyOnline ? 'In Progress' : '—'),
           verified: true,
           is_late: true,
           is_online: isCurrentlyOnline,
@@ -584,8 +600,8 @@ export default function MemberAttendanceCalendar({
         label: 'Present',
         color: 'bg-emerald-100 text-emerald-950 border-emerald-300',
         badgeBg: 'bg-[#053229] text-[#E1D4C2]',
-        check_in: normalizedCheckIn || '09:30 AM',
-        check_out: normalizedCheckOut || (isCurrentlyOnline ? 'In Progress' : '06:30 PM'),
+        check_in: normalizedCheckIn || '—',
+        check_out: normalizedCheckOut || (isCurrentlyOnline ? 'In Progress' : '—'),
         verified: true,
         is_late: false,
         is_online: isCurrentlyOnline,
@@ -593,8 +609,22 @@ export default function MemberAttendanceCalendar({
       };
     }
 
-    // For today: if no login record exists yet, show Awaiting Login
+    // For today: if live presence says online even before attendance row arrives, show Active; else Awaiting Login
     if (isToday) {
+      if (isOnlineNow) {
+        return {
+          tag: 'P' as const,
+          label: 'Present (Online)',
+          color: 'bg-emerald-100 text-emerald-950 border-emerald-300',
+          badgeBg: 'bg-[#053229] text-[#E1D4C2]',
+          check_in: 'Active Session',
+          check_out: 'In Progress',
+          verified: true,
+          is_late: false,
+          is_online: true,
+          notes: 'Live active session detected via Realtime Presence',
+        };
+      }
       return {
         tag: '—' as const,
         label: 'Awaiting Login',
@@ -605,23 +635,23 @@ export default function MemberAttendanceCalendar({
         verified: false,
         is_late: false,
         is_online: false,
-        notes: 'No system login recorded yet today (Shift start: 09:30 AM)',
+        notes: 'No system login recorded yet today',
       };
     }
 
-    // Default for past working days: Present
+    // Past working days without a recorded login: do NOT fabricate 09:30 AM - 06:30 PM
     if (dateStr < todayStr) {
       return {
-        tag: 'P' as const,
-        label: 'Present',
-        color: 'bg-emerald-50 text-emerald-950 border-emerald-200',
-        badgeBg: 'bg-[#053229] text-[#E1D4C2]',
-        check_in: '09:30 AM',
-        check_out: '06:30 PM',
-        verified: true,
+        tag: '—' as const,
+        label: 'No Log',
+        color: 'bg-zinc-50 text-zinc-500 border-zinc-200',
+        badgeBg: 'bg-zinc-200 text-zinc-600',
+        check_in: '—',
+        check_out: '—',
+        verified: false,
         is_late: false,
         is_online: false,
-        notes: 'Verified by System Login Activity (On-Time)',
+        notes: 'No login/logout record stored for this workday',
       };
     }
 
@@ -685,7 +715,7 @@ export default function MemberAttendanceCalendar({
       overtimeDays,
       lateRemarks,
     };
-  }, [selectedStaff, daysArray, attendanceRecords, approvedLeavesMap, liveIST.dateStr]);
+  }, [selectedStaff, daysArray, attendanceRecords, approvedLeavesMap, liveIST.dateStr, activeOnlineUsers]);
 
   // Selected Day Timestamp Details & Work Progress Math
   const selectedDayInfo = useMemo(() => {
@@ -706,7 +736,7 @@ export default function MemberAttendanceCalendar({
 
     // Calculate shift progress against 9h 0m
     const progress = calculateShiftProgress(
-      resolved?.check_in !== '—' ? resolved?.check_in : null,
+      resolved?.check_in !== '—' && resolved?.check_in !== 'Active Session' ? resolved?.check_in : null,
       resolved?.check_out !== '—' && resolved?.check_out !== 'In Progress' ? resolved?.check_out : null
     );
 
@@ -717,7 +747,7 @@ export default function MemberAttendanceCalendar({
       resolved,
       progress,
     };
-  }, [selectedStaff, selectedDateStr, attendanceRecords, approvedLeavesMap, liveIST]);
+  }, [selectedStaff, selectedDateStr, attendanceRecords, approvedLeavesMap, liveIST, activeOnlineUsers]);
 
   // Open adjustment modal for any staff member & selected date
   const handleOpenAdjustModal = (targetStaffId?: string, targetDate?: string) => {
@@ -744,11 +774,11 @@ export default function MemberAttendanceCalendar({
     setApplyToAllStaff(false);
     setAdjustForm({
       status: currentStatus,
-      check_in: resolved.check_in !== '—' ? resolved.check_in : '09:30 AM',
+      check_in: resolved.check_in !== '—' ? resolved.check_in : '',
       check_out:
         resolved.check_out !== '—' && resolved.check_out !== 'In Progress'
           ? resolved.check_out
-          : '06:30 PM',
+          : '',
       location: 'Studio Headquarters',
       notes: resolved.notes || `Punch adjusted by ${currentUserName}`,
     });
@@ -2031,26 +2061,26 @@ export default function MemberAttendanceCalendar({
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
-                    First Punch In
+                    First Punch In (AM/PM)
                   </label>
-                  <input
-                    type="text"
+                  <TimePicker12h
+                    outputFormat="12h"
                     value={adjustForm.check_in}
-                    onChange={(e) => setAdjustForm({ ...adjustForm, check_in: e.target.value })}
-                    placeholder="09:30 AM"
-                    className="w-full px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-mono font-bold text-[#053229] bg-white focus:outline-none"
+                    onChange={(val) => setAdjustForm({ ...adjustForm, check_in: val })}
+                    ariaLabel="First Punch In"
+                    className="w-full justify-between"
                   />
                 </div>
                 <div>
                   <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
-                    Last Punch Out
+                    Last Punch Out (AM/PM)
                   </label>
-                  <input
-                    type="text"
+                  <TimePicker12h
+                    outputFormat="12h"
                     value={adjustForm.check_out}
-                    onChange={(e) => setAdjustForm({ ...adjustForm, check_out: e.target.value })}
-                    placeholder="06:30 PM"
-                    className="w-full px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-mono font-bold text-[#053229] bg-white focus:outline-none"
+                    onChange={(val) => setAdjustForm({ ...adjustForm, check_out: val })}
+                    ariaLabel="Last Punch Out"
+                    className="w-full justify-between"
                   />
                 </div>
               </div>

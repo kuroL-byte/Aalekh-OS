@@ -9,6 +9,10 @@ export interface CalendarIcsEventInput {
   date: string; // YYYY-MM-DD
   title: string;
   description?: string;
+  location?: string | null;
+  startTime?: string | null;
+  endTime?: string | null;
+  reminderMinutes?: number | null;
 }
 
 export interface WeekBarDayInput {
@@ -96,16 +100,56 @@ export function syncCalendarIcs(events: CalendarIcsEventInput[], filePrefix = 'a
 
     const stamp = new Date().toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
 
+    const parseHHMM = (t?: string | null): { hours: number; minutes: number } | null => {
+      if (!t) return null;
+      const cleaned = t.trim().toUpperCase();
+      const m12 = cleaned.match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)$/);
+      if (m12) {
+        let h = parseInt(m12[1], 10);
+        const m = parseInt(m12[2], 10);
+        if (m12[3] === 'PM' && h < 12) h += 12;
+        if (m12[3] === 'AM' && h === 12) h = 0;
+        return { hours: h, minutes: m };
+      }
+      const m24 = cleaned.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+      if (m24) {
+        const h = parseInt(m24[1], 10);
+        const m = parseInt(m24[2], 10);
+        if (h >= 0 && h <= 23 && m >= 0 && m <= 59) return { hours: h, minutes: m };
+      }
+      return null;
+    };
+
     events.slice(0, 250).forEach((evt) => {
       const compactDate = evt.date.replace(/-/g, '');
       if (!/^\d{8}$/.test(compactDate)) return;
+      const startP = parseHHMM(evt.startTime);
+      const endP = parseHHMM(evt.endTime);
+      const pad2 = (n: number) => String(n).padStart(2, '0');
       lines.push(
         'BEGIN:VEVENT',
         `UID:${escapeIcs(evt.id)}@archemist.studio`,
         `DTSTAMP:${stamp}`,
-        `DTSTART;VALUE=DATE:${compactDate}`,
+        ...(startP
+          ? [
+              `DTSTART;TZID=Asia/Kolkata:${compactDate}T${pad2(startP.hours)}${pad2(startP.minutes)}00`,
+              `DTEND;TZID=Asia/Kolkata:${compactDate}T${pad2(
+                endP ? endP.hours : Math.min(23, startP.hours + 1)
+              )}${pad2(endP ? endP.minutes : startP.minutes)}00`,
+            ]
+          : [`DTSTART;VALUE=DATE:${compactDate}`]),
         `SUMMARY:${escapeIcs(evt.title)}`,
+        ...(evt.location ? [`LOCATION:${escapeIcs(evt.location)}`] : []),
         ...(evt.description ? [`DESCRIPTION:${escapeIcs(evt.description)}`] : []),
+        ...(typeof evt.reminderMinutes === 'number' && evt.reminderMinutes >= 0
+          ? [
+              'BEGIN:VALARM',
+              'ACTION:DISPLAY',
+              `DESCRIPTION:${escapeIcs(evt.title)}`,
+              `TRIGGER:-PT${Math.max(0, Math.round(evt.reminderMinutes))}M`,
+              'END:VALARM',
+            ]
+          : []),
         'END:VEVENT'
       );
     });
@@ -143,6 +187,7 @@ export function buildGoogleCalendarUrl({
   startTime,
   endTime,
   description,
+  location,
   attendees,
 }: {
   title: string;
@@ -150,6 +195,7 @@ export function buildGoogleCalendarUrl({
   startTime?: string | null;
   endTime?: string | null;
   description?: string;
+  location?: string | null;
   attendees?: string[];
 }): string {
   const cleanDate = (date || '').slice(0, 10);
@@ -176,9 +222,18 @@ export function buildGoogleCalendarUrl({
   };
 
   let datesParam = `${compactDate}/${shiftYmd(cleanDate, 1).replace(/-/g, '')}`;
-  const startParsed = parseHHMM(startTime);
+  let resolvedStartStr = startTime || '';
+  let resolvedEndStr = endTime || '';
+  if (resolvedStartStr && !resolvedEndStr && /(?:–|—|-|\bto\b)/i.test(resolvedStartStr)) {
+    const parts = resolvedStartStr.split(/\s*(?:–|—|-|to)\s*/i).filter(Boolean);
+    if (parts.length >= 2) {
+      resolvedStartStr = parts[0];
+      resolvedEndStr = parts[1];
+    }
+  }
+  const startParsed = parseHHMM(resolvedStartStr);
   if (startParsed && /^\d{8}$/.test(compactDate)) {
-    const endParsed = parseHHMM(endTime);
+    const endParsed = parseHHMM(resolvedEndStr);
     const pad2 = (n: number) => String(n).padStart(2, '0');
     const sStr = `${compactDate}T${pad2(startParsed.hours)}${pad2(startParsed.minutes)}00`;
     const endH = endParsed ? endParsed.hours : Math.min(23, startParsed.hours + 1);
@@ -194,6 +249,9 @@ export function buildGoogleCalendarUrl({
     details: description || 'Scheduled in Internal Tool',
     ctz: 'Asia/Kolkata',
   });
+  if (location && location.trim()) {
+    params.set('location', location.trim());
+  }
 
   const cleanAttendees = Array.from(
     new Set(

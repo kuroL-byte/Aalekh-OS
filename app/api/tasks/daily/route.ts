@@ -12,6 +12,8 @@ export interface DailySubtask {
   id: string;
   title: string;
   is_completed: boolean;
+  assignee_id?: string | null;
+  assignee_name?: string | null;
   created_at: string;
   completed_at?: string | null;
 }
@@ -26,11 +28,17 @@ export interface DailyTask {
   status?: DailyTaskStatus;
   start_date?: string | null;
   due_date?: string | null;
+  start_time?: string | null;
+  end_time?: string | null;
+  reminder_minutes?: number | null;
+  project_id?: string | null;
+  project_name?: string | null;
   carried_from_date?: string | null;
   completed_at?: string | null;
   created_at?: string;
   subtasks?: DailySubtask[];
   // Compatibility aliases
+  assignee_name?: string | null;
   task_text?: string;
   date_assigned?: string;
   category?: string;
@@ -41,6 +49,11 @@ interface DailyTaskMetaRecord {
   status?: DailyTaskStatus;
   start_date?: string | null;
   due_date?: string | null;
+  start_time?: string | null;
+  end_time?: string | null;
+  reminder_minutes?: number | null;
+  project_id?: string | null;
+  project_name?: string | null;
   carried_from_date?: string | null;
   subtasks?: DailySubtask[];
 }
@@ -57,6 +70,8 @@ function normalizeSubtasksInput(raw: unknown): DailySubtask[] {
           id: `sub-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
           title: t,
           is_completed: false,
+          assignee_id: null,
+          assignee_name: null,
           created_at: nowIso,
           completed_at: null,
         });
@@ -75,6 +90,9 @@ function normalizeSubtasksInput(raw: unknown): DailySubtask[] {
               : `sub-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
           title: t,
           is_completed: done,
+          assignee_id: typeof obj.assignee_id === 'string' && obj.assignee_id ? obj.assignee_id : null,
+          assignee_name:
+            typeof obj.assignee_name === 'string' && obj.assignee_name ? obj.assignee_name.trim() : null,
           created_at: typeof obj.created_at === 'string' ? obj.created_at : nowIso,
           completed_at: done
             ? typeof obj.completed_at === 'string'
@@ -90,6 +108,7 @@ function normalizeSubtasksInput(raw: unknown): DailySubtask[] {
 
 const META_FILE = 'daily_tasks_meta.json';
 const STORAGE_BUCKET = 'app-data';
+let metaMemoryCache: Record<string, DailyTaskMetaRecord> | null = null;
 
 const getSupabaseAdmin = () => {
   return createClient(
@@ -106,6 +125,10 @@ function getLocalMetaPath(): string {
 }
 
 async function readTaskMetaMap(): Promise<Record<string, DailyTaskMetaRecord>> {
+  if (metaMemoryCache) {
+    return { ...metaMemoryCache };
+  }
+
   const merged: Record<string, DailyTaskMetaRecord> = {};
 
   try {
@@ -128,21 +151,21 @@ async function readTaskMetaMap(): Promise<Record<string, DailyTaskMetaRecord>> {
       const text = await data.text();
       const cloudParsed = JSON.parse(text || '{}');
       if (cloudParsed && typeof cloudParsed === 'object') {
-        for (const [k, v] of Object.entries(cloudParsed)) {
-          if (!merged[k]) {
-            merged[k] = v as DailyTaskMetaRecord;
-          }
-        }
+        // Cloud Storage holds the latest persisted updates across serverless/dev instances
+        Object.assign(merged, cloudParsed);
       }
     }
   } catch {
     // non-blocking cloud storage fallback
   }
 
+  metaMemoryCache = { ...merged };
   return merged;
 }
 
 async function writeTaskMetaMap(metaMap: Record<string, DailyTaskMetaRecord>): Promise<void> {
+  metaMemoryCache = { ...metaMap };
+
   try {
     const localPath = getLocalMetaPath();
     const dir = path.dirname(localPath);
@@ -196,6 +219,16 @@ function hydrateTask(row: Record<string, unknown>, metaMap: Record<string, Daily
     status: effectiveStatus,
     start_date: (meta.start_date ?? (row.start_date as string | null) ?? null) || String(row.task_date || ''),
     due_date: (meta.due_date ?? (row.due_date as string | null) ?? null),
+    start_time: (meta.start_time ?? (row.start_time as string | null) ?? null),
+    end_time: (meta.end_time ?? (row.end_time as string | null) ?? null),
+    reminder_minutes:
+      meta.reminder_minutes !== undefined
+        ? meta.reminder_minutes
+        : typeof row.reminder_minutes === 'number'
+        ? row.reminder_minutes
+        : null,
+    project_id: (meta.project_id ?? (row.project_id as string | null) ?? null),
+    project_name: (meta.project_name ?? (row.project_name as string | null) ?? null),
     carried_from_date: (meta.carried_from_date ?? (row.carried_from_date as string | null) ?? null),
     completed_at: (row.completed_at as string | null) ?? null,
     created_at: (row.created_at as string | undefined),
@@ -205,6 +238,36 @@ function hydrateTask(row: Record<string, unknown>, metaMap: Record<string, Daily
   };
 }
 
+function computeDateRangeWindow(
+  anchorDate: string,
+  range: string | null,
+  explicitStart?: string | null,
+  explicitEnd?: string | null
+): { startDate: string; endDate: string } {
+  if (explicitStart && explicitEnd && /^\d{4}-\d{2}-\d{2}$/.test(explicitStart) && /^\d{4}-\d{2}-\d{2}$/.test(explicitEnd)) {
+    return { startDate: explicitStart, endDate: explicitEnd };
+  }
+  const [y, m, d] = anchorDate.split('-').map(Number);
+  const base =
+    y && m && d ? new Date(Date.UTC(y, m - 1, d)) : new Date();
+  const fmt = (dt: Date) =>
+    `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+
+  if (range === 'week') {
+    const dow = base.getUTCDay(); // 0=Sun..6=Sat
+    const diffToMon = dow === 0 ? -6 : 1 - dow;
+    const mon = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth(), base.getUTCDate() + diffToMon));
+    const sun = new Date(Date.UTC(mon.getUTCFullYear(), mon.getUTCMonth(), mon.getUTCDate() + 6));
+    return { startDate: fmt(mon), endDate: fmt(sun) };
+  }
+  if (range === 'month') {
+    const first = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth(), 1));
+    const last = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth() + 1, 0));
+    return { startDate: fmt(first), endDate: fmt(last) };
+  }
+  return { startDate: anchorDate, endDate: anchorDate };
+}
+
 export function getDefaultDailyTasks(): DailyTask[] {
   return [];
 }
@@ -212,24 +275,75 @@ export function getDefaultDailyTasks(): DailyTask[] {
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
-    const userId = searchParams.get('userId');
+    const userId = searchParams.get('userId')?.trim() || '';
+    const projectId = searchParams.get('projectId')?.trim() || '';
     const date = searchParams.get('date') || new Date().toISOString().split('T')[0];
+    const range = searchParams.get('range'); // 'day' | 'week' | 'month' | 'all'
+    const explicitStart = searchParams.get('startDate');
+    const explicitEnd = searchParams.get('endDate');
     const includePriorIncomplete = searchParams.get('includePriorIncomplete') === 'true';
 
-    if (!userId) {
-      return NextResponse.json({ success: false, error: 'User ID is required' }, { status: 400 });
+    if (!userId && !projectId) {
+      return NextResponse.json({ success: false, error: 'User ID or Project ID is required' }, { status: 400 });
     }
 
+    const { startDate, endDate } = computeDateRangeWindow(date, range, explicitStart, explicitEnd);
     const supabase = getSupabaseAdmin();
-    const [{ data, error }, metaMap] = await Promise.all([
-      supabase
+
+    const buildTaskQuery = () => {
+      let query = supabase
         .from('daily_tasks')
         .select('*')
-        .eq('user_id', userId)
-        .eq('task_date', date)
-        .order('created_at', { ascending: true }),
+        .order('task_date', { ascending: true })
+        .order('created_at', { ascending: true })
+        .order('id', { ascending: true });
+
+      if (userId && userId !== 'ALL') {
+        query = query.eq('user_id', userId);
+      }
+
+      if (range !== 'all' && !(projectId && !range && !explicitStart)) {
+        if (startDate === endDate) {
+          query = query.eq('task_date', startDate);
+        } else {
+          query = query.gte('task_date', startDate).lte('task_date', endDate);
+        }
+      }
+      return query;
+    };
+
+    const fetchAllTaskPages = async () => {
+      const PAGE_SIZE = 1000;
+      const MAX_PAGES = 20;
+      const allRows: Record<string, unknown>[] = [];
+      for (let page = 0; page < MAX_PAGES; page += 1) {
+        const from = page * PAGE_SIZE;
+        const to = from + PAGE_SIZE - 1;
+        const { data: batch, error: batchError } = await buildTaskQuery().range(from, to);
+        if (batchError) {
+          return { data: null, error: batchError };
+        }
+        const rows = (batch || []) as Record<string, unknown>[];
+        allRows.push(...rows);
+        if (rows.length < PAGE_SIZE) {
+          break;
+        }
+      }
+      return { data: allRows, error: null };
+    };
+
+    const [{ data, error }, metaMap, profilesRes] = await Promise.all([
+      fetchAllTaskPages(),
       readTaskMetaMap(),
+      supabase.from('user_profiles').select('id, full_name'),
     ]);
+
+    const nameMap = new Map<string, string>();
+    if (Array.isArray(profilesRes?.data)) {
+      profilesRes.data.forEach((p: { id?: string; full_name?: string }) => {
+        if (p?.id && p?.full_name) nameMap.set(String(p.id), String(p.full_name));
+      });
+    }
 
     if (error) {
       console.warn('Supabase daily_tasks fetch warning:', error);
@@ -238,20 +352,31 @@ export async function GET(req: NextRequest) {
         tasks: [],
         priorIncompleteTasks: [],
         date,
+        startDate,
+        endDate,
         totalCount: 0,
         completedCount: 0,
       });
     }
 
-    const activeTasks: DailyTask[] = (data || []).map((t) =>
-      hydrateTask(t as Record<string, unknown>, metaMap)
-    );
+    let activeTasks: DailyTask[] = (data || []).map((t) => {
+      const hydrated = hydrateTask(t as Record<string, unknown>, metaMap);
+      return {
+        ...hydrated,
+        assignee_name: nameMap.get(hydrated.user_id) || null,
+      };
+    });
+
+    if (projectId) {
+      activeTasks = activeTasks.filter((t) => t.project_id === projectId);
+    }
+
     const completedCount = activeTasks.filter((t) => t.is_completed).length;
 
     let priorIncompleteTasks: DailyTask[] = [];
-    if (includePriorIncomplete) {
+    if (includePriorIncomplete && userId && userId !== 'ALL') {
       const targetAnchor = new Date(`${date}T00:00:00`);
-      const lookbackAnchor = new Date(targetAnchor.getTime() - 14 * 86400000);
+      const lookbackAnchor = new Date(targetAnchor.getTime() - 120 * 86400000);
       const lookbackStr = lookbackAnchor.toISOString().split('T')[0];
 
       const { data: priorRows } = await supabase
@@ -277,6 +402,9 @@ export async function GET(req: NextRequest) {
       tasks: activeTasks,
       priorIncompleteTasks,
       date,
+      startDate,
+      endDate,
+      range: range || 'day',
       totalCount: activeTasks.length,
       completedCount,
     });
@@ -355,6 +483,11 @@ export async function POST(req: NextRequest) {
             status: nextStatus,
             start_date: src.start_date || src.task_date,
             due_date: src.due_date || null,
+            start_time: src.start_time || null,
+            end_time: src.end_time || null,
+            reminder_minutes: src.reminder_minutes ?? null,
+            project_id: src.project_id || null,
+            project_name: src.project_name || null,
             carried_from_date: src.task_date,
             subtasks: Array.isArray(src.subtasks) ? src.subtasks.filter((s) => !s.is_completed) : [],
           };
@@ -382,6 +515,11 @@ export async function POST(req: NextRequest) {
       task_date,
       start_date,
       due_date,
+      start_time,
+      end_time,
+      reminder_minutes,
+      project_id,
+      project_name,
       status = 'pending',
       carried_from_date,
       subtasks,
@@ -400,20 +538,47 @@ export async function POST(req: NextRequest) {
     const targetDate = start_date || task_date || date || new Date().toISOString().split('T')[0];
     const formattedPriority = formatPriority(priority);
     const effectiveStatus: DailyTaskStatus = status === 'wip' ? 'wip' : 'pending';
+    const cleanProjectId = project_id ? String(project_id).trim() : null;
+    const cleanProjectName = project_name ? String(project_name).trim() : null;
+    const cleanStartTime = start_time ? String(start_time).trim() : null;
+    const cleanEndTime = end_time ? String(end_time).trim() : null;
+    const cleanReminder =
+      reminder_minutes !== undefined && reminder_minutes !== null && reminder_minutes !== ''
+        ? Number(reminder_minutes)
+        : null;
 
-    const { data, error } = await supabase
+    const coreInsert = {
+      user_id: userId,
+      task_date: targetDate,
+      title: finalTitle,
+      priority: formattedPriority,
+      is_completed: false,
+    };
+
+    const extendedInsert = {
+      ...coreInsert,
+      ...(cleanProjectId ? { project_id: cleanProjectId } : {}),
+      ...(cleanProjectName ? { project_name: cleanProjectName } : {}),
+      ...(cleanStartTime ? { start_time: cleanStartTime } : {}),
+      ...(cleanEndTime ? { end_time: cleanEndTime } : {}),
+      ...(cleanReminder !== null && Number.isFinite(cleanReminder) ? { reminder_minutes: cleanReminder } : {}),
+    };
+
+    let { data, error } = await supabase
       .from('daily_tasks')
-      .insert([
-        {
-          user_id: userId,
-          task_date: targetDate,
-          title: finalTitle,
-          priority: formattedPriority,
-          is_completed: false,
-        },
-      ])
+      .insert([extendedInsert])
       .select()
       .single();
+
+    if (error && (cleanProjectId || cleanProjectName || cleanStartTime || cleanEndTime || cleanReminder !== null)) {
+      const retry = await supabase
+        .from('daily_tasks')
+        .insert([coreInsert])
+        .select()
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error) {
       throw new Error(error.message);
@@ -424,6 +589,11 @@ export async function POST(req: NextRequest) {
       status: effectiveStatus,
       start_date: start_date || targetDate,
       due_date: due_date || null,
+      start_time: cleanStartTime,
+      end_time: cleanEndTime,
+      reminder_minutes: cleanReminder !== null && Number.isFinite(cleanReminder) ? cleanReminder : null,
+      project_id: cleanProjectId,
+      project_name: cleanProjectName,
       carried_from_date: carried_from_date || null,
       subtasks: normalizeSubtasksInput(subtasks),
     };
@@ -476,6 +646,8 @@ export async function PATCH(req: NextRequest) {
     const body = await req.json();
     const {
       taskId,
+      userId,
+      assignee_id,
       is_completed,
       status,
       title,
@@ -483,11 +655,20 @@ export async function PATCH(req: NextRequest) {
       priority,
       start_date,
       due_date,
+      start_time,
+      end_time,
+      reminder_minutes,
+      project_id,
+      project_name,
       task_date,
       subtasks,
       subtaskAction,
       subtaskId,
       subtaskTitle,
+      subtaskAssigneeId,
+      subtaskAssigneeName,
+      actorId,
+      actorName,
     } = body;
 
     if (!taskId) {
@@ -496,6 +677,12 @@ export async function PATCH(req: NextRequest) {
 
     const supabase = getSupabaseAdmin();
     const updates: Record<string, unknown> = {};
+    const extendedOnlyUpdates: Record<string, unknown> = {};
+
+    const reassignedUserId = (userId || assignee_id) ? String(userId || assignee_id).trim() : null;
+    if (reassignedUserId) {
+      updates.user_id = reassignedUserId;
+    }
 
     const nextCompleted =
       status === 'completed'
@@ -521,14 +708,30 @@ export async function PATCH(req: NextRequest) {
       updates.task_date = String(task_date);
     }
 
+    if (project_id !== undefined) extendedOnlyUpdates.project_id = project_id || null;
+    if (project_name !== undefined) extendedOnlyUpdates.project_name = project_name || null;
+    if (start_time !== undefined) extendedOnlyUpdates.start_time = start_time || null;
+    if (end_time !== undefined) extendedOnlyUpdates.end_time = end_time || null;
+    if (reminder_minutes !== undefined) {
+      extendedOnlyUpdates.reminder_minutes =
+        reminder_minutes !== null && reminder_minutes !== '' ? Number(reminder_minutes) : null;
+    }
+
+    const mergedUpdates = { ...updates, ...extendedOnlyUpdates };
+
     let data: Record<string, unknown> | null = null;
-    if (Object.keys(updates).length > 0) {
-      const res = await supabase
+    if (Object.keys(mergedUpdates).length > 0) {
+      let res = await supabase
         .from('daily_tasks')
-        .update(updates)
+        .update(mergedUpdates)
         .eq('id', taskId)
         .select()
         .single();
+      if (res.error && Object.keys(extendedOnlyUpdates).length > 0) {
+        res = Object.keys(updates).length > 0
+          ? await supabase.from('daily_tasks').update(updates).eq('id', taskId).select().single()
+          : await supabase.from('daily_tasks').select('*').eq('id', taskId).single();
+      }
       if (res.error) throw new Error(res.error.message);
       data = res.data as Record<string, unknown>;
     } else {
@@ -555,8 +758,25 @@ export async function PATCH(req: NextRequest) {
 
     if (start_date !== undefined) nextMeta.start_date = start_date;
     if (due_date !== undefined) nextMeta.due_date = due_date;
+    if (start_time !== undefined) nextMeta.start_time = start_time || null;
+    if (end_time !== undefined) nextMeta.end_time = end_time || null;
+    if (reminder_minutes !== undefined) {
+      nextMeta.reminder_minutes =
+        reminder_minutes !== null && reminder_minutes !== '' ? Number(reminder_minutes) : null;
+    }
+    if (project_id !== undefined) nextMeta.project_id = project_id || null;
+    if (project_name !== undefined) nextMeta.project_name = project_name || null;
 
     const existingSubtasks = Array.isArray(prevMeta.subtasks) ? [...prevMeta.subtasks] : [];
+    const cleanSubAssigneeId =
+      typeof subtaskAssigneeId === 'string' && subtaskAssigneeId.trim()
+        ? subtaskAssigneeId.trim()
+        : null;
+    const cleanSubAssigneeName =
+      typeof subtaskAssigneeName === 'string' && subtaskAssigneeName.trim()
+        ? subtaskAssigneeName.trim()
+        : null;
+
     if (Array.isArray(subtasks)) {
       nextMeta.subtasks = normalizeSubtasksInput(subtasks);
     } else if (subtaskAction === 'add' && String(subtaskTitle || '').trim()) {
@@ -566,6 +786,8 @@ export async function PATCH(req: NextRequest) {
           id: `sub-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           title: String(subtaskTitle).trim(),
           is_completed: false,
+          assignee_id: cleanSubAssigneeId,
+          assignee_name: cleanSubAssigneeName,
           created_at: new Date().toISOString(),
           completed_at: null,
         },
@@ -582,7 +804,24 @@ export async function PATCH(req: NextRequest) {
       );
     } else if (subtaskAction === 'edit' && subtaskId && String(subtaskTitle || '').trim()) {
       nextMeta.subtasks = existingSubtasks.map((s) =>
-        s.id === subtaskId ? { ...s, title: String(subtaskTitle).trim() } : s
+        s.id === subtaskId
+          ? {
+              ...s,
+              title: String(subtaskTitle).trim(),
+              ...(subtaskAssigneeId !== undefined ? { assignee_id: cleanSubAssigneeId } : {}),
+              ...(subtaskAssigneeName !== undefined ? { assignee_name: cleanSubAssigneeName } : {}),
+            }
+          : s
+      );
+    } else if (subtaskAction === 'assign' && subtaskId) {
+      nextMeta.subtasks = existingSubtasks.map((s) =>
+        s.id === subtaskId
+          ? {
+              ...s,
+              assignee_id: cleanSubAssigneeId,
+              assignee_name: cleanSubAssigneeName,
+            }
+          : s
       );
     } else if (subtaskAction === 'delete' && subtaskId) {
       nextMeta.subtasks = existingSubtasks.filter((s) => s.id !== subtaskId);
@@ -591,7 +830,44 @@ export async function PATCH(req: NextRequest) {
     metaMap[String(taskId)] = nextMeta;
     await writeTaskMetaMap(metaMap);
 
-    const mappedTask: DailyTask = hydrateTask(data, metaMap);
+    const hydratedTask: DailyTask = hydrateTask(data, metaMap);
+    let resolvedAssigneeName: string | null = null;
+    if (hydratedTask.user_id) {
+      const { data: ownerProf } = await supabase
+        .from('user_profiles')
+        .select('full_name')
+        .eq('id', hydratedTask.user_id)
+        .maybeSingle();
+      resolvedAssigneeName = ownerProf?.full_name || null;
+    }
+
+    const mappedTask: DailyTask = {
+      ...hydratedTask,
+      assignee_name: resolvedAssigneeName,
+    };
+
+    // Notify newly assigned subtask owner (non-blocking)
+    if (
+      (subtaskAction === 'add' || subtaskAction === 'assign' || subtaskAction === 'edit') &&
+      cleanSubAssigneeId &&
+      cleanSubAssigneeId !== actorId
+    ) {
+      const subLabel =
+        String(subtaskTitle || '').trim() ||
+        nextMeta.subtasks?.find((s) => s.id === subtaskId)?.title ||
+        'Subtask';
+      void dispatchMentionNotifications({
+        supabaseAdmin: supabase,
+        text: `Subtask assigned: ${subLabel}`,
+        taskTitle: `${mappedTask.title} → ${subLabel}`,
+        dueDate: mappedTask.due_date || mappedTask.task_date,
+        priority: mappedTask.priority,
+        senderId: actorId || mappedTask.user_id,
+        senderName: actorName || 'Studio Colleague',
+        linkUrl: mappedTask.project_id ? `/projects/${mappedTask.project_id}` : '/tasks',
+        explicitRecipientIds: [cleanSubAssigneeId],
+      }).catch(() => {});
+    }
 
     return NextResponse.json({ success: true, task: mappedTask });
   } catch (err: unknown) {

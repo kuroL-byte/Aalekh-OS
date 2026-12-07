@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import fs from 'fs';
 import path from 'path';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
+import { FEATURE_FLAGS } from '@/lib/featureFlags';
 import { dispatchMentionNotifications, dispatchDirectEmployeeNotifications } from '@/lib/mentionNotifications';
 
 export const dynamic = 'force-dynamic';
@@ -389,7 +390,9 @@ export async function POST(req: NextRequest) {
           senderId: senderId ? String(senderId) : null,
           senderName: String(senderName || 'Studio Colleague'),
           senderEmail: senderEmail ? String(senderEmail) : undefined,
-          linkUrl: `/projects/${encodeURIComponent(String(projectId))}`,
+          linkUrl: FEATURE_FLAGS.ENABLE_SCRUM_MASTER_VIEW
+            ? `/projects/${encodeURIComponent(String(projectId))}`
+            : `/?chat=${encodeURIComponent(String(projectId))}`,
           projectId: String(projectId),
           explicitRecipientIds: taskPayload?.assigneeId ? [String(taskPayload.assigneeId)] : [],
         });
@@ -471,7 +474,9 @@ export async function POST(req: NextRequest) {
           message: snippet,
           senderName: String(senderName || 'Studio Member'),
           senderId: senderId ? String(senderId) : null,
-          linkUrl: `/projects/${encodeURIComponent(String(projectId))}`,
+          linkUrl: FEATURE_FLAGS.ENABLE_SCRUM_MASTER_VIEW
+            ? `/projects/${encodeURIComponent(String(projectId))}`
+            : `/?chat=${encodeURIComponent(String(projectId))}`,
           priority: messageType === 'ceo_directive' ? 'High' : 'Normal',
           projectId: String(projectId),
           alsoNotifyCeoDrawer: true,

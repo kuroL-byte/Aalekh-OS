@@ -112,6 +112,36 @@ export async function POST(req: NextRequest) {
 
     const supabaseAdmin = getSupabaseAdmin();
     const validProjectId = await resolveValidProjectsFkId(supabaseAdmin, projectId);
+    const normalizedModule = String(sourceModule).toUpperCase().trim();
+    const cleanTitle = String(title).trim();
+    const cleanMessage = String(message).trim();
+
+    // 0. Deduplicate identical CEO notifications within a 10-second window
+    try {
+      const recentCutoff = new Date(Date.now() - 10_000).toISOString();
+      let dupQ = supabaseAdmin
+        .from('ceo_notifications')
+        .select('id, project_id, sender_id, source_module, title, message, priority, media_urls, is_read, created_at')
+        .eq('source_module', normalizedModule)
+        .eq('title', cleanTitle)
+        .eq('message', cleanMessage)
+        .gte('created_at', recentCutoff)
+        .limit(1);
+      if (validProjectId) {
+        dupQ = dupQ.eq('project_id', validProjectId);
+      }
+      const { data: existingDup } = await dupQ;
+      if (Array.isArray(existingDup) && existingDup.length > 0) {
+        return NextResponse.json({
+          success: true,
+          deduplicated: true,
+          notification: existingDup[0],
+          project: null,
+        });
+      }
+    } catch {
+      // non-blocking dedupe check
+    }
 
     // 1. Insert notification record into public.ceo_notifications (project_id: null if pipeline-only/non-FK)
     const { data: notifRow, error: notifError } = await supabaseAdmin
@@ -119,9 +149,9 @@ export async function POST(req: NextRequest) {
       .insert({
         project_id: validProjectId,
         sender_id: senderId || null,
-        source_module: String(sourceModule).toUpperCase().trim(),
-        title: String(title).trim(),
-        message: String(message).trim(),
+        source_module: normalizedModule,
+        title: cleanTitle,
+        message: cleanMessage,
         priority: normalizedPriority,
         media_urls: cleanMediaUrls,
         is_read: false,

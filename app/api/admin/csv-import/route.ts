@@ -4,6 +4,7 @@ import { readCloudJson, writeCloudJson } from '@/lib/cloudStorage';
 import { TargetModule } from '@/lib/csvParser';
 import { syncCeoRowToProjects } from '@/lib/projectSync';
 import { normalizeDbAttendanceStatus, toIstIsoTimestamp } from '@/lib/shiftGovernance';
+import { requireAuthorizedActor } from '@/lib/serverSessionAuth';
 
 const getSupabaseAdmin = () => {
   return createClient(
@@ -17,6 +18,12 @@ const getSupabaseAdmin = () => {
 
 export async function GET(req: NextRequest) {
   try {
+    const auth = await requireAuthorizedActor(req, {
+      allowedDepartments: ['hr', 'admin', 'finance'],
+      allowExecutive: true,
+    });
+    if (auth.errorResponse) return auth.errorResponse;
+
     const fs = await import('fs');
     const path = await import('path');
     const filePath = path.join(process.cwd(), 'data', 'studio_master_pipeline.csv');
@@ -37,6 +44,12 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    const auth = await requireAuthorizedActor(req, {
+      allowedDepartments: ['hr', 'admin', 'finance'],
+      allowExecutive: true,
+    });
+    if (auth.errorResponse) return auth.errorResponse;
+
     const body = await req.json();
     const { target, rows, importedBy, mode } = body as {
       target: TargetModule;

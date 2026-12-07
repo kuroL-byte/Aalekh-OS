@@ -13,13 +13,11 @@ import {
   EyeOff,
   Smartphone,
   CheckCircle2,
-  AlertCircle,
   Laptop,
   Globe,
   Fingerprint,
   RefreshCw,
   Bell,
-  Check,
   Info
 } from 'lucide-react';
 
@@ -33,7 +31,6 @@ export default function SecuritySettingsModal({ isOpen, onClose }: SecuritySetti
   const supabase = createClient();
 
   // Password change state
-  const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -71,7 +68,6 @@ export default function SecuritySettingsModal({ isOpen, onClose }: SecuritySetti
         'Password Updated Successfully',
         'Your Internal Tool credentials have been updated securely.'
       );
-      setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
       onClose();
@@ -85,7 +81,7 @@ export default function SecuritySettingsModal({ isOpen, onClose }: SecuritySetti
 
   return (
     <div className="fixed inset-0 z-[120] bg-[#053229]/75 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
-      <div className="bg-white dark:bg-[#121a18] border border-[#A78D78]/30 dark:border-[#72B0AB]/30 rounded-3xl w-full max-w-2xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+      <div className="bg-white dark:bg-[#121a18] border border-[#A78D78]/30 dark:border-[#72B0AB]/30 rounded-3xl w-full max-w-2xl max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
         
         {/* Modal Header */}
         <div className="px-6 py-5 bg-[#053229] dark:bg-[#091513] text-[#E1D4C2] flex items-center justify-between border-b border-[#72B0AB]/20 shrink-0">

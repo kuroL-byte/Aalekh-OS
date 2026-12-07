@@ -141,6 +141,8 @@ export async function verifyDelegatePresence({
     clock_out: string | null;
   } | null = null;
 
+  const todayIstStartIso = new Date(`${todayStr}T00:00:00+05:30`).toISOString();
+
   const [todayAttRes, sessionLogsRes, loginHistoryRes, attendanceLedger] = await Promise.all([
     supabaseAdmin
       .from('attendance_records')
@@ -157,7 +159,7 @@ export async function verifyDelegatePresence({
       .from('user_login_history')
       .select('id, created_at')
       .eq('user_id', delegatedPersonId)
-      .gte('created_at', `${todayStr}T00:00:00Z`)
+      .gte('created_at', todayIstStartIso)
       .limit(1),
     readCloudJson<Record<string, any>>('member_attendance.json', {}),
   ]);
@@ -181,9 +183,10 @@ export async function verifyDelegatePresence({
     }) || null;
 
   const sessionRows = sessionLogsRes.data || [];
-  const hasActiveSessionToday = sessionRows.some(
-    (s) => String(s.session_status || '').toUpperCase() === 'ACTIVE'
-  );
+  const hasActiveSessionToday = sessionRows.some((s) => {
+    const st = String(s.session_status || '').toUpperCase();
+    return st === 'ACTIVE' || st === 'ONLINE';
+  });
 
   const ledgerClockIn = ledgerRec?.clock_in || ledgerRec?.check_in;
   const ledgerClockOut = ledgerRec?.clock_out || ledgerRec?.check_out;
@@ -197,9 +200,11 @@ export async function verifyDelegatePresence({
   );
 
   const anyDbClockOut = todayRecords.some((row) => Boolean(row.clock_out && row.clock_out !== '—'));
+  const latestSessionStatus = String(sessionRows[0]?.session_status || '').toUpperCase();
   const latestSessionClosed =
     sessionRows.length > 0 &&
-    String(sessionRows[0].session_status || '').toUpperCase() !== 'ACTIVE';
+    latestSessionStatus !== 'ACTIVE' &&
+    latestSessionStatus !== 'ONLINE';
   const hasLoginHistoryToday = (loginHistoryRes.data || []).length > 0;
 
   const isPresentToday =

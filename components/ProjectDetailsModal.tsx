@@ -7,6 +7,7 @@ import { useAuth } from '@/context/AuthContext';
 import { studioToast } from '@/lib/toast';
 import { dispatchCeoUpdate } from '@/lib/ceoNotifications';
 import { isExecutiveRole } from '@/lib/projectAccess';
+import { FEATURE_FLAGS } from '@/lib/featureFlags';
 import CompanyAutocompleteInput, { CompanySuggestionOption } from '@/components/CompanyAutocompleteInput';
 import MentionSuggestionPopover, {
   getActiveMentionToken,
@@ -164,6 +165,11 @@ export default function ProjectDetailsModal({
   const [notes, setNotes] = useState('');
   const [nextSteps, setNextSteps] = useState('');
   const [meetingNotes, setMeetingNotes] = useState('');
+  const initialNotesSnapshotRef = React.useRef<{ notes: string; nextSteps: string; meetingNotes: string }>({
+    notes: '',
+    nextSteps: '',
+    meetingNotes: '',
+  });
   const [permissions, setPermissions] = useState<{
     can_edit_users: string[];
     can_view_users: string[];
@@ -295,6 +301,11 @@ export default function ProjectDetailsModal({
           setNotes(d.notes || '');
           setNextSteps(d.next_steps || '');
           setMeetingNotes(d.meeting_notes || '');
+          initialNotesSnapshotRef.current = {
+            notes: d.notes || '',
+            nextSteps: d.next_steps || '',
+            meetingNotes: d.meeting_notes || '',
+          };
           setPermissions(d.permissions || { can_edit_users: [], can_view_users: [] });
         }
         if (notesRes.data) {
@@ -463,20 +474,45 @@ export default function ProjectDetailsModal({
         priority: formData.priority === 'Critical' || formData.priority === 'Urgent' ? formData.priority : 'Normal',
       });
 
-      const combinedNotes = `${notes}\n${nextSteps}\n${meetingNotes}`;
-      if (combinedNotes.includes('@')) {
+      const prevSnap = initialNotesSnapshotRef.current;
+      const newlyAddedLines: string[] = [];
+      if (notes !== prevSnap.notes) {
+        const prevSet = new Set(prevSnap.notes.split(/\r?\n/));
+        notes.split(/\r?\n/).forEach((line) => {
+          if (!prevSet.has(line)) newlyAddedLines.push(line);
+        });
+      }
+      if (nextSteps !== prevSnap.nextSteps) {
+        const prevSet = new Set(prevSnap.nextSteps.split(/\r?\n/));
+        nextSteps.split(/\r?\n/).forEach((line) => {
+          if (!prevSet.has(line)) newlyAddedLines.push(line);
+        });
+      }
+      if (meetingNotes !== prevSnap.meetingNotes) {
+        const prevSet = new Set(prevSnap.meetingNotes.split(/\r?\n/));
+        meetingNotes.split(/\r?\n/).forEach((line) => {
+          if (!prevSet.has(line)) newlyAddedLines.push(line);
+        });
+      }
+      const deltaNotesText = newlyAddedLines.join('\n').trim();
+      initialNotesSnapshotRef.current = { notes, nextSteps, meetingNotes };
+
+      if (deltaNotesText.includes('@')) {
         fetch('/api/notifications/mention', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            text: combinedNotes,
+            text: deltaNotesText,
             taskTitle: `Project Dossier · ${formData.project_name.trim()}`,
             priority: formData.priority,
             senderId: user?.id || null,
             senderName: user?.full_name || user?.email || 'Studio Leadership',
             senderEmail: user?.email,
-            linkUrl: `/projects/${project.id}`,
+            linkUrl: FEATURE_FLAGS.ENABLE_SCRUM_MASTER_VIEW
+              ? `/projects/${project.id}`
+              : `/dashboard?project=${encodeURIComponent(project.id)}`,
             projectId: project.id,
+            skipCeoAlert: true,
           }),
         }).catch(() => {});
       }
@@ -536,7 +572,9 @@ export default function ProjectDetailsModal({
               senderId: user?.id || null,
               senderName: authorName,
               senderEmail: user?.email,
-              linkUrl: `/projects/${project.id}`,
+              linkUrl: FEATURE_FLAGS.ENABLE_SCRUM_MASTER_VIEW
+              ? `/projects/${project.id}`
+              : `/dashboard?project=${encodeURIComponent(project.id)}`,
               projectId: project.id,
             }),
           });
@@ -598,7 +636,7 @@ export default function ProjectDetailsModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="glass-panel rounded-3xl w-full max-w-4xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150 text-[#053229] dark:text-[#E1D4C2]"
+        className="glass-panel rounded-3xl w-full max-w-4xl max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150 text-[#053229] dark:text-[#E1D4C2]"
       >
         {/* =========================================================
             HEADER BAR

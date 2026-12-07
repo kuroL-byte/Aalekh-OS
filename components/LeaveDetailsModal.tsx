@@ -7,7 +7,6 @@ import { studioToast } from '@/lib/toast';
 import { extractDelegationInfo, getCleanReason } from '@/lib/delegationUtils';
 import {
   X,
-  User,
   Calendar,
   Clock,
   Shield,
@@ -15,18 +14,14 @@ import {
   XCircle,
   AlertTriangle,
   FileText,
-  Building,
   Mail,
   Phone,
-  Briefcase,
   Check,
-  Send,
   Info,
   Edit2,
   Save,
   Trash2,
   UserCheck,
-  UserX
 } from 'lucide-react';
 
 export interface LeaveRequestRecord {
@@ -119,16 +114,16 @@ export default function LeaveDetailsModal({
   useEffect(() => {
     if (!leave || !isOpen) return;
 
-    setReviewNote('');
-    setIsEditingTerms(false);
-    if (leave) {
+    const targetUserId = leave.user_id || leave.user?.id;
+    const initTimer = window.setTimeout(() => {
+      setReviewNote('');
+      setIsEditingTerms(false);
       setEditLeaveType(leave.leave_type || 'Casual Leave');
       setEditStartDate(leave.start_date || '');
       setEditEndDate(leave.end_date || '');
       setEditDaysCount(Number(leave.days_count) || 1);
       setEditReason(leave.reason || '');
-    }
-    const targetUserId = leave.user_id || leave.user?.id;
+    }, 0);
 
     if (targetUserId) {
       supabase
@@ -149,6 +144,7 @@ export default function LeaveDetailsModal({
           }
         });
     }
+    return () => window.clearTimeout(initTimer);
   }, [leave, isOpen, supabase]);
 
   // Close on ESC
@@ -177,7 +173,6 @@ export default function LeaveDetailsModal({
   const currentDelegationStatus = delegationStatusState || delegation.delegation_status;
   const isDelegationAccepted = currentDelegationStatus === 'accepted';
   const isDelegationPending = currentDelegationStatus === 'pending';
-  const isDelegationDeclined = currentDelegationStatus === 'declined';
   const isCurrentUserDelegated = !!user?.id && delegation.delegated_to_id === user.id;
 
   const handleRespondDelegation = async (decision: 'accepted' | 'declined') => {
@@ -199,9 +194,6 @@ export default function LeaveDetailsModal({
       }
 
       setDelegationStatusState(decision);
-      if (leave) {
-        (leave as any).delegation_status = decision;
-      }
 
       if (decision === 'accepted') {
         studioToast.success(
@@ -214,9 +206,9 @@ export default function LeaveDetailsModal({
           `You declined handover coverage. ${staffName} will need to re-delegate duties.`
         );
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Failed to respond to delegation:', err);
-      studioToast.error('Delegation Action Failed', err.message || 'Could not update delegation');
+      studioToast.error('Delegation Action Failed', err instanceof Error ? err.message : 'Could not update delegation');
     } finally {
       setDelegationActionLoading(false);
     }
@@ -259,7 +251,6 @@ export default function LeaveDetailsModal({
 
       if (reqError) throw reqError;
 
-      leave.status = 'hr_verified';
       studioToast.success(
         'Leave Verified by HR',
         `Application for ${staffName} verified and escalated to the CEO for final approval. Quota not deducted.`
@@ -270,9 +261,9 @@ export default function LeaveDetailsModal({
       }
 
       onClose();
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('HR verification failed:', err);
-      studioToast.error('Verification Failed', err.message || 'Could not verify leave request.');
+      studioToast.error('Verification Failed', err instanceof Error ? err.message : 'Could not verify leave request.');
     } finally {
       setSubmitting(false);
     }
@@ -327,7 +318,7 @@ export default function LeaveDetailsModal({
           .eq('id', targetUserId);
 
         // Fallback if column is still integer
-        if (profError && (profError as any).code === '22P02') {
+        if (profError && (profError as { code?: string }).code === '22P02') {
           const roundedTaken = Math.ceil(newTaken);
           const fallbackProfRes = await supabase
             .from('user_profiles')
@@ -341,7 +332,6 @@ export default function LeaveDetailsModal({
         setEmployeeProfile((prev) => ({ ...prev, leaves_taken: newTaken }));
       }
 
-      leave.status = 'approved';
       studioToast.success(
         'Leave Approved & Quota Deducted',
         `Approved ${Number(leave.days_count) === 0.5 ? '0.5 day (Half Day)' : `${leave.days_count} ${leave.days_count === 1 ? 'day' : 'days'}`} for ${staffName}. Annual quota updated.`
@@ -352,9 +342,9 @@ export default function LeaveDetailsModal({
       }
 
       onClose();
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('CEO approval failed:', err);
-      studioToast.error('Approval Failed', err.message || 'Could not approve leave application.');
+      studioToast.error('Approval Failed', err instanceof Error ? err.message : 'Could not approve leave application.');
     } finally {
       setSubmitting(false);
     }
@@ -390,7 +380,6 @@ export default function LeaveDetailsModal({
 
       if (reqError) throw reqError;
 
-      leave.status = 'rejected';
       studioToast.info(
         'Leave Application Denied',
         `Request for ${staffName} was denied by ${authorityLabel}. No days deducted.`
@@ -401,9 +390,9 @@ export default function LeaveDetailsModal({
       }
 
       onClose();
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Rejection failed:', err);
-      studioToast.error('Action Failed', err.message || 'Could not deny leave request.');
+      studioToast.error('Action Failed', err instanceof Error ? err.message : 'Could not deny leave request.');
     } finally {
       setSubmitting(false);
     }
@@ -521,7 +510,7 @@ export default function LeaveDetailsModal({
         })
         .eq('id', leave.id);
 
-      if (error && (error as any).code === '22P02') {
+      if (error && (error as { code?: string }).code === '22P02') {
         const fallbackRes = await supabase
           .from('leave_requests')
           .update({
@@ -545,11 +534,11 @@ export default function LeaveDetailsModal({
           const diff = finalDays - oldDays;
           if (diff !== 0) {
             const newTaken = employeeProfile.leaves_taken + diff;
-            let { error: pErr } = await supabase
+            const { error: pErr } = await supabase
               .from('user_profiles')
               .update({ leaves_taken: newTaken })
               .eq('id', targetUserId);
-            if (pErr && (pErr as any).code === '22P02') {
+            if (pErr && (pErr as { code?: string }).code === '22P02') {
               await supabase
                 .from('user_profiles')
                 .update({ leaves_taken: Math.ceil(newTaken) })
@@ -560,20 +549,14 @@ export default function LeaveDetailsModal({
         }
       }
 
-      leave.leave_type = editLeaveType;
-      leave.start_date = editStartDate;
-      leave.end_date = finalEnd;
-      leave.days_count = finalDays;
-      leave.reason = editReason.trim();
-
       studioToast.success(
         'Leave Terms Updated',
         `Successfully modified leave parameters for ${staffName}.`
       );
       setIsEditingTerms(false);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Error saving leave terms:', err);
-      studioToast.error('Save Failed', err.message || 'Could not update leave terms.');
+      studioToast.error('Save Failed', err instanceof Error ? err.message : 'Could not update leave terms.');
     } finally {
       setSubmitting(false);
     }
@@ -600,7 +583,7 @@ export default function LeaveDetailsModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-[#FAF8F5] border border-[#A78D78]/30 rounded-3xl w-full max-w-2xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150 text-[#053229]"
+        className="bg-[#FAF8F5] border border-[#A78D78]/30 rounded-3xl w-full max-w-2xl max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150 text-[#053229]"
       >
         {/* =========================================================
             HEADER BAR
@@ -920,7 +903,7 @@ export default function LeaveDetailsModal({
               <div className="p-3 bg-red-50 border border-red-200 text-red-800 rounded-xl text-xs flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
                 <span>
-                  <strong>Quota Warning:</strong> This request for {leave.days_count} days exceeds {staffName}'s remaining balance of {remainingQuota} days by {leave.days_count - remainingQuota} days.
+                  <strong>Quota Warning:</strong> This request for {leave.days_count} days exceeds {staffName}&apos;s remaining balance of {remainingQuota} days by {leave.days_count - remainingQuota} days.
                 </span>
               </div>
             )}

@@ -27,6 +27,7 @@ import ProjectNotesModal from '@/components/ProjectNotesModal';
 import DailyTasksModal from '@/components/DailyTasksModal';
 import EmployeePersonalCalendar from '@/components/EmployeePersonalCalendar';
 import QuotationPage from '@/components/finance/views/CustomModuleView';
+import BoqRevisionWorkspace from '@/components/site/BoqRevisionWorkspace';
 import PrioritySelector from '@/components/PrioritySelector';
 import { CeoPriority, dispatchCeoUpdate } from '@/lib/ceoNotifications';
 import { compressImage } from '@/lib/compressImage';
@@ -102,6 +103,7 @@ export default function CivilSiteMaster() {
 
   const [selectedProjectId, setSelectedProjectId] = useState<string>('all');
   const [activeTab, setActiveTab] = useState<'dsr' | 'snags' | 'boq' | 'surveys' | 'attendance'>('dsr');
+  const [boqSubMode, setBoqSubMode] = useState<'revisions' | 'quotation'>('revisions');
   const [loading, setLoading] = useState(true);
   const [isDailyTasksOpen, setIsDailyTasksOpen] = useState(false);
 
@@ -623,7 +625,7 @@ export default function CivilSiteMaster() {
     : surveys.filter((s) => s.project_id === selectedProjectId);
 
   return (
-    <div className="min-h-screen bg-[#FAF8F5] text-[#053229] p-4 md:p-6 space-y-6 font-sans selection:bg-[#A78D78] selection:text-white">
+    <div className="min-h-[100dvh] overflow-x-hidden bg-[#FAF8F5] text-[#053229] p-4 md:p-6 space-y-6 font-sans selection:bg-[#A78D78] selection:text-white">
       
       {/* Top Banner */}
       <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-6 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -771,11 +773,52 @@ export default function CivilSiteMaster() {
           />
         </div>
       ) : activeTab === 'boq' ? (
-        <QuotationPage
-          onSave={() => {
-            // Autosave & Supabase quotation persistence handled internally by CustomModuleView
-          }}
-        />
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-[#A78D78]/25 rounded-2xl px-4 py-3 shadow-xs">
+            <div>
+              <div className="text-xs font-bold text-[#053229]">
+                Site Engineering &bull; BOQ Mode
+              </div>
+              <div className="text-[11px] text-[#355E58]">
+                Switch between 4-layer Revision Control (Segregate / Consolidate / Excel) and Printable Client Quotations
+              </div>
+            </div>
+            <div className="inline-flex items-center gap-1.5 bg-[#FAF8F5] p-1 rounded-xl border border-[#A78D78]/25">
+              <button
+                type="button"
+                onClick={() => setBoqSubMode('revisions')}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  boqSubMode === 'revisions'
+                    ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
+                    : 'text-[#355E58] hover:text-[#053229]'
+                }`}
+              >
+                BOQ 2.0 (Revisions &amp; Compare)
+              </button>
+              <button
+                type="button"
+                onClick={() => setBoqSubMode('quotation')}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  boqSubMode === 'quotation'
+                    ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
+                    : 'text-[#355E58] hover:text-[#053229]'
+                }`}
+              >
+                Outbound Quotation PDF
+              </button>
+            </div>
+          </div>
+
+          {boqSubMode === 'revisions' ? (
+            <BoqRevisionWorkspace
+              studioProjects={projects}
+              activeStudioProjectId={selectedProjectId !== 'all' ? selectedProjectId : undefined}
+              preparedByName={user?.full_name || user?.email || undefined}
+            />
+          ) : (
+            <QuotationPage />
+          )}
+        </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Projects Selector Sidebar */}
@@ -1065,7 +1108,7 @@ export default function CivilSiteMaster() {
       {/* DSR MODAL */}
       {isDsrModalOpen && (
         <div className="fixed inset-0 z-50 bg-[#053229]/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-[#A78D78]/30 rounded-3xl w-full max-w-xl p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+          <div className="bg-white border border-[#A78D78]/30 rounded-3xl w-full max-w-xl p-6 shadow-2xl space-y-4 max-h-[90dvh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-[#A78D78]/20 pb-3">
               <h3 className="font-bold text-[#053229] text-base">File Daily Site Progress Report (DSR)</h3>
               <button onClick={() => setIsDsrModalOpen(false)} className="text-[#355E58] hover:text-[#053229]">

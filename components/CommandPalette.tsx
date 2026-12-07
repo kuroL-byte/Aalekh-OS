@@ -299,16 +299,16 @@ export default function CommandPalette({
                   onMouseEnter={() => setSelectedIndex(index)}
                   className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl cursor-pointer transition-all ${
                     isSelected
-                      ? 'bg-[#053229] text-white shadow-xs'
-                      : 'hover:bg-slate-50 dark:hover:bg-slate-800/60 text-slate-800 dark:text-slate-200'
+                      ? 'bg-[var(--accent)] text-white shadow-xs'
+                      : 'hover:bg-[var(--row-divider)] text-[var(--ink)]'
                   }`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <div
                       className={`p-2 rounded-lg shrink-0 ${
                         isSelected
-                          ? 'bg-white/15 text-[#72B0AB]'
-                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                          ? 'bg-white/20 text-white'
+                          : 'bg-[var(--row-divider)] text-[var(--ink-secondary)]'
                       }`}
                     >
                       <Icon className="w-4 h-4" />
@@ -320,8 +320,8 @@ export default function CommandPalette({
                           <span
                             className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${
                               isSelected
-                                ? 'bg-white/20 text-[#BCDDDC] border-white/20'
-                                : item.badgeColor || 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-700'
+                                ? 'bg-white/20 text-white border-white/25'
+                                : item.badgeColor || 'bg-[var(--row-divider)] text-[var(--ink-secondary)] border-[var(--border)]'
                             }`}
                           >
                             {item.badge}
@@ -331,7 +331,7 @@ export default function CommandPalette({
                       {item.subtitle && (
                         <span
                           className={`text-xs truncate block mt-0.5 ${
-                            isSelected ? 'text-slate-300' : 'text-slate-500 dark:text-slate-400'
+                            isSelected ? 'text-white/80' : 'text-[var(--ink-secondary)]'
                           }`}
                         >
                           {item.subtitle}
@@ -344,8 +344,8 @@ export default function CommandPalette({
                     <span
                       className={`text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded-md ${
                         isSelected
-                          ? 'text-[#72B0AB] bg-white/10'
-                          : 'text-slate-400 bg-slate-100 dark:bg-slate-800'
+                          ? 'text-white bg-white/15'
+                          : 'text-[var(--ink-secondary)] bg-[var(--row-divider)]'
                       }`}
                     >
                       {item.category}

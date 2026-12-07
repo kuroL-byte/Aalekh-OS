@@ -24,6 +24,7 @@ import {
   ChevronRight,
   ChevronDown,
   X,
+  StickyNote,
 } from 'lucide-react';
 
 export interface NavGroup {
@@ -53,6 +54,7 @@ export const ERP_NAV_GROUPS: NavGroup[] = [
     items: [
       { name: 'Executive Cockpit', href: '/dashboard', icon: LayoutDashboard, badge: 'CEO', deptKey: 'ceo' },
       { name: 'Portfolio Hub', href: '/projects', icon: FolderKanban, badge: 'CEO', badgeColor: 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-300', deptKey: 'ceo' },
+      { name: 'Notes', href: '/notes', icon: StickyNote, deptKey: 'all' },
     ],
   },
   {
@@ -144,7 +146,7 @@ export default function EnterpriseSidebar({
         <button
           type="button"
           onClick={onCloseMobile}
-          className="md:hidden p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
+          className="md:hidden min-h-[44px] min-w-[44px] p-2 rounded-xl text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer flex items-center justify-center"
         >
           <X className="w-5 h-5" />
         </button>
@@ -199,7 +201,7 @@ export default function EnterpriseSidebar({
                         key={`${group.title}-${item.name}-${idx}`}
                         href={item.href}
                         onClick={onCloseMobile}
-                        className={`group relative flex items-center gap-3 px-2.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                        className={`group relative flex items-center gap-3 px-2.5 py-2 min-h-[44px] md:min-h-0 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
                           isActive
                             ? 'bg-white/95 text-[#053229] skeuo-btn border border-white shadow-[0_6px_16px_-4px_rgba(15,23,42,0.12)] dark:bg-[#38bdf8]/15 dark:text-white dark:border-[#38bdf8]/40 dark:shadow-[0_0_16px_rgba(56,189,248,0.3)]'
                             : 'text-slate-600 dark:text-slate-300/80 hover:text-slate-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-slate-800/45 border border-transparent'
@@ -279,7 +281,7 @@ export default function EnterpriseSidebar({
     <>
       {/* Desktop Persistent Floating Glass Dock */}
       <aside
-        className={`hidden md:flex flex-col shrink-0 h-[calc(100vh-1.5rem)] sticky top-3 m-3 mr-0 z-30 transition-all duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        className={`hidden md:flex flex-col shrink-0 h-[calc(100dvh-1.5rem)] sticky top-3 m-3 mr-0 z-30 transition-all duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] ${
           isCollapsed ? 'w-[72px]' : 'w-64'
         }`}
       >
@@ -294,7 +296,7 @@ export default function EnterpriseSidebar({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="fixed inset-y-3 left-3 w-72 max-w-[85vw] animate-in slide-in-from-left duration-200"
+            className="fixed left-3 top-[max(0.75rem,env(safe-area-inset-top))] bottom-[max(0.75rem,env(safe-area-inset-bottom))] w-72 max-w-[85vw] animate-in slide-in-from-left duration-200"
           >
             {sidebarContent}
           </div>

@@ -38,6 +38,11 @@ export const ROUTE_PERMISSIONS: Record<string, Department[]> = {
   '/procurement': ['super_admin', 'ceo', 'executive', 'it', 'procurement'],
   '/admin': ['super_admin', 'ceo', 'executive', 'it', 'hr', 'admin'],
   '/finance': ['super_admin', 'ceo', 'executive', 'it', 'finance'],
+  '/notes': ['super_admin', 'ceo', 'executive', 'it', 'hr', 'architecture', 'design', 'site_engineering', 'procurement', 'admin', 'finance'],
+  '/tasks': ['super_admin', 'ceo', 'executive', 'it', 'hr', 'architecture', 'design', 'site_engineering', 'procurement', 'admin', 'finance'],
+  '/calendar': ['super_admin', 'ceo', 'executive', 'it', 'hr', 'architecture', 'design', 'site_engineering', 'procurement', 'admin', 'finance'],
+  '/assistant': ['super_admin', 'ceo', 'executive', 'it', 'hr', 'architecture', 'design', 'site_engineering', 'procurement', 'admin', 'finance'],
+  '/lan-drive': ['super_admin', 'ceo', 'executive', 'it', 'hr', 'architecture', 'design', 'site_engineering', 'procurement', 'admin', 'finance'],
 };
 
 export function isRouteAllowed(

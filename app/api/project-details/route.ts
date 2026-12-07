@@ -4,6 +4,7 @@ import type {
   MilestoneActivityLog,
   ProjectMeetingItem,
   ProjectMilestoneItem,
+  ProjectPlannedTaskItem,
 } from '@/lib/projectMilestones';
 
 export interface HrNoteComment {
@@ -36,6 +37,10 @@ export interface ProjectExtendedDetails {
   notes?: string;
   next_steps?: string;
   meeting_notes?: string;
+  project_start_date?: string | null;
+  project_deadline?: string | null;
+  highlight_theme?: string | null;
+  planned_tasks?: ProjectPlannedTaskItem[];
   milestones?: ProjectMilestoneItem[];
   milestone_logs?: MilestoneActivityLog[];
   scheduled_meetings?: ProjectMeetingItem[];

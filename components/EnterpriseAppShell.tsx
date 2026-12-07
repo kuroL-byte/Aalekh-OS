@@ -6,15 +6,18 @@ import { useAuth } from '@/context/AuthContext';
 import { useTheme } from '@/context/ThemeContext';
 import { createClient } from '@/lib/supabaseClient';
 import { studioToast } from '@/lib/toast';
-import EnterpriseHeader from './EnterpriseHeader';
+import Sidebar from './Sidebar';
+import TopBar from './TopBar';
 import CommandPalette from './CommandPalette';
 import ApplyLeaveModal from './ApplyLeaveModal';
 import DailyTasksModal from './DailyTasksModal';
 import ThemeSettingsModal from './ThemeSettingsModal';
-import AboutSystemModal from './AboutSystemModal';
 import SecuritySettingsModal from './SecuritySettingsModal';
 import EmployeePersonalCalendar from './EmployeePersonalCalendar';
 import ProjectChatBox from './ProjectChatBox';
+import RohitChatbotWidget from './RohitChatbotWidget';
+import GetStartedModal from './GetStartedModal';
+import SectionHelpDrawer from './SectionHelpDrawer';
 import { BellRing, CalendarDays, MessageSquare, X, Loader2 } from 'lucide-react';
 import { DailyTask } from '@/app/api/tasks/daily/route';
 import { EmployeeLeaveNotification } from './EmployeeNotificationCenter';
@@ -33,6 +36,7 @@ import {
   subscribeWebNotificationPermissionChange,
   WebNotificationPermissionState,
 } from '@/lib/webNotifications';
+import { useCalendarReminders } from '@/lib/useCalendarReminders';
 
 interface EnterpriseAppShellProps {
   children: React.ReactNode;
@@ -78,6 +82,58 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
   const [isDailyTasksOpen, setIsDailyTasksOpen] = useState<boolean>(false);
   const [isSecurityModalOpen, setIsSecurityModalOpen] = useState<boolean>(false);
   const [isPersonalCalendarOpen, setIsPersonalCalendarOpen] = useState<boolean>(false);
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState<boolean>(false);
+  const [isNotificationDrawerOpen, setIsNotificationDrawerOpen] = useState<boolean>(false);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
+  const [isSectionHelpOpen, setIsSectionHelpOpen] = useState<boolean>(false);
+  const [isGetStartedReplayOpen, setIsGetStartedReplayOpen] = useState<boolean>(false);
+
+  // Restore sidebar state cleanly after mount + support Cmd+B / Ctrl+B shortcut
+  useEffect(() => {
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      try {
+        if (localStorage.getItem('internal_tool_sidebar_collapsed') === 'true') {
+          setIsSidebarCollapsed(true);
+        }
+      } catch {
+        // ignore storage errors
+      }
+    });
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        setIsSidebarCollapsed((prev) => {
+          const next = !prev;
+          try {
+            localStorage.setItem('internal_tool_sidebar_collapsed', String(next));
+          } catch {
+            // ignore
+          }
+          return next;
+        });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      active = false;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, []);
+
+  const handleToggleSidebarCollapsed = useCallback(() => {
+    setIsSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('internal_tool_sidebar_collapsed', String(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
 
   // Assigned Project Chat Rooms Drawer State (Accessible to All Employees)
   const [isProjectChatOpen, setIsProjectChatOpen] = useState<boolean>(false);
@@ -87,59 +143,107 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
   >([]);
   const [selectedChatProjectId, setSelectedChatProjectId] = useState<string>('');
 
-  const openAssignedProjectChat = useCallback(async () => {
-    setIsProjectChatOpen(true);
-    if (!user) return;
-    setLoadingChatProjects(true);
-    try {
-      const [projRes, pipeRes, extRes] = await Promise.all([
-        supabase
-          .from('projects')
-          .select('id, project_name, name, company_name, client_name, status, project_owner, project_manager_id, site_lead_id')
-          .order('created_at', { ascending: false }),
-        supabase
-          .from('ceo_pipeline_projects')
-          .select('id, project_name, company_name, status, project_owner, team')
-          .order('created_at', { ascending: false }),
-        fetch('/api/project-details', { cache: 'no-store' })
-          .then((r) => r.json())
-          .catch(() => ({ allDetails: {} })),
-      ]);
+  const openAssignedProjectChat = useCallback(
+    async (targetProjectId?: string, targetProjectName?: string) => {
+      const cleanTargetId = typeof targetProjectId === 'string' ? targetProjectId.trim() : '';
+      if (cleanTargetId) {
+        setSelectedChatProjectId(cleanTargetId);
+      }
+      setIsProjectChatOpen(true);
+      if (!user) return;
+      setLoadingChatProjects(true);
+      try {
+        const [projRes, pipeRes, extRes] = await Promise.all([
+          supabase
+            .from('projects')
+            .select(
+              'id, project_name, name, company_name, client_name, status, project_owner, project_manager_id, site_lead_id'
+            )
+            .order('created_at', { ascending: false }),
+          supabase
+            .from('ceo_pipeline_projects')
+            .select('id, project_name, company_name, status, project_owner, team')
+            .order('created_at', { ascending: false }),
+          fetch('/api/project-details', { cache: 'no-store' })
+            .then((r) => r.json())
+            .catch(() => ({ allDetails: {} })),
+        ]);
 
-      const extMap = extRes?.allDetails || {};
-      const pipeRows = (pipeRes.data || []) as Array<Record<string, unknown>>;
-      const projRows = (projRes.data || []) as Array<Record<string, unknown>>;
+        const extMap = extRes?.allDetails || {};
+        const pipeRows = (pipeRes.data || []) as Array<Record<string, unknown>>;
+        const projRows = (projRes.data || []) as Array<Record<string, unknown>>;
 
-      const combinedRaw = crossReferenceWithCeoMatrix(projRows, pipeRows);
+        const combinedRaw = crossReferenceWithCeoMatrix(projRows, pipeRows);
 
-      const isExec = isExecutiveRole(
-        user.department,
-        user.role_title,
-        user.designation,
-        user.email,
-        user.full_name
-      );
-      const allowed = isExec
-        ? combinedRaw
-        : filterProjectsForUser(combinedRaw, user, pipeRows as never[], extMap);
+        const isExec = isExecutiveRole(
+          user.department,
+          user.role_title,
+          user.designation,
+          user.email,
+          user.full_name
+        );
+        const allowed = isExec
+          ? combinedRaw
+          : filterProjectsForUser(combinedRaw, user, pipeRows as never[], extMap);
 
-      const mapped = allowed.map((p) => ({
-        id: p.id,
-        name: p.project_name,
-        company: p.company_name,
-        status: p.status,
-        team: p.team || undefined,
-      }));
-      setChatProjects(mapped);
-      setSelectedChatProjectId((prev) =>
-        prev && mapped.some((m) => m.id === prev) ? prev : mapped[0]?.id || ''
-      );
-    } catch (err) {
-      console.warn('Failed to load assigned projects for chat:', err);
-    } finally {
-      setLoadingChatProjects(false);
+        const mapped = allowed.map((p) => ({
+          id: p.id,
+          name: p.project_name,
+          company: p.company_name,
+          status: p.status,
+          team: p.team || undefined,
+        }));
+
+        if (cleanTargetId && !mapped.some((m) => m.id === cleanTargetId)) {
+          const fromCombined = combinedRaw.find((p) => p.id === cleanTargetId);
+          mapped.unshift({
+            id: cleanTargetId,
+            name: fromCombined?.project_name || targetProjectName || 'Project Chat',
+            company: fromCombined?.company_name || '',
+            status: fromCombined?.status || '',
+            team: fromCombined?.team || undefined,
+          });
+        }
+
+        setChatProjects(mapped);
+        setSelectedChatProjectId((prev) => {
+          if (cleanTargetId && mapped.some((m) => m.id === cleanTargetId)) return cleanTargetId;
+          if (prev && mapped.some((m) => m.id === prev)) return prev;
+          return mapped[0]?.id || cleanTargetId || '';
+        });
+      } catch (err) {
+        console.warn('Failed to load assigned projects for chat:', err);
+      } finally {
+        setLoadingChatProjects(false);
+      }
+    },
+    [user, supabase]
+  );
+
+  // Listen for direct project-chat reply triggers (notifications / drawers / query param)
+  useEffect(() => {
+    const onOpenChatEvent = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ projectId?: string; projectName?: string }>).detail;
+      if (detail?.projectId) {
+        void openAssignedProjectChat(detail.projectId, detail.projectName);
+      } else {
+        void openAssignedProjectChat();
+      }
+    };
+    window.addEventListener('archemist-open-project-chat', onOpenChatEvent);
+
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const chatParam = params.get('chat');
+      if (chatParam && user?.id) {
+        queueMicrotask(() => {
+          void openAssignedProjectChat(chatParam);
+        });
+      }
     }
-  }, [user, supabase]);
+
+    return () => window.removeEventListener('archemist-open-project-chat', onOpenChatEvent);
+  }, [openAssignedProjectChat, user?.id]);
 
   // Overtime state
   const [isOvertimeActive, setIsOvertimeActive] = useState<boolean>(false);
@@ -237,6 +341,9 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
     window.addEventListener('archemist_tasks_updated', onTasksUpdated);
     return () => window.removeEventListener('archemist_tasks_updated', onTasksUpdated);
   }, [fetchDailyTasks]);
+
+  // Global 60s calendar & task reminder poller
+  useCalendarReminders(user?.id);
 
   const NOTIFICATION_POLL_INTERVAL_MS = 45_000;
   const lastNotifFetchAtRef = useRef<number>(0);
@@ -432,8 +539,19 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
       const pendingDelegations = delegationNotifs.filter((d) => d.delegationStatus === 'pending');
       const unreadMentions = mentionNotifs.filter((m) => !m.isRead);
       const readMentions = mentionNotifs.filter((m) => m.isRead);
-      const unreadCalInvites = calendarInviteNotifs.filter((c) => !c.isRead);
-      const readCalInvites = calendarInviteNotifs.filter((c) => c.isRead);
+      const mentionSignatures = new Set(
+        mentionNotifs.map(
+          (m) => `${(m.start_date || '').slice(0, 10)}::${(m.reason || '').toLowerCase().slice(0, 60)}`
+        )
+      );
+      const dedupedCalInvites = calendarInviteNotifs.filter(
+        (c) =>
+          !mentionSignatures.has(
+            `${(c.start_date || '').slice(0, 10)}::${(c.reason || '').toLowerCase().slice(0, 60)}`
+          )
+      );
+      const unreadCalInvites = dedupedCalInvites.filter((c) => !c.isRead);
+      const readCalInvites = dedupedCalInvites.filter((c) => c.isRead);
       const resolvedDelegations = delegationNotifs.filter((d) => d.delegationStatus !== 'pending');
       setNotifications([
         ...pendingDelegations,
@@ -812,6 +930,21 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
         setNotifications((prev) =>
           prev.map((n) => (n.id === notif.id ? { ...n, isRead: true } : n))
         );
+
+        const isChatNotification =
+          notif.status === 'PROJECT_CHAT' ||
+          /project\s*chat|msg\s*sent\s*by/i.test(`${notif.leave_type || ''} ${notif.reason || ''}`);
+        const urlStr = notif.actionUrl || '';
+        const projectMatch =
+          urlStr.match(/\/projects\/([^/?#]+)/i)?.[1] ||
+          urlStr.match(/[?&]chat=([^&]+)/i)?.[1];
+
+        if (isChatNotification && projectMatch) {
+          setIsNotificationDrawerOpen(false);
+          void openAssignedProjectChat(decodeURIComponent(projectMatch), notif.projectName);
+          return;
+        }
+
         router.push(notif.actionUrl || '/dashboard');
       } else if (notif.kind === 'calendar_invite') {
         handleMarkOneAsRead(`cal_${notif.id}`);
@@ -828,7 +961,13 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
         handleOpenLeaveModal('history');
       }
     },
-    [handleMarkOneAsRead, persistDismissedPopupIds, router, syncReadStateToServer]
+    [
+      handleMarkOneAsRead,
+      openAssignedProjectChat,
+      persistDismissedPopupIds,
+      router,
+      syncReadStateToServer,
+    ]
   );
 
   // If on /login or not authenticated, render without enterprise shell
@@ -836,122 +975,105 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
     return <>{children}</>;
   }
 
-  const activeDailyTasksCount = dailyTasks.filter((t) => !t.is_completed).length;
+  const unreadNotificationsCount = notifications.filter((n) => !n.isRead).length;
 
   return (
-    <div className="min-h-screen bg-[var(--bg-canvas)] flex flex-col antialiased relative overflow-x-clip transition-colors duration-350 ease-[cubic-bezier(0.22,1,0.36,1)]">
-      {/* Ambient Radial Spotlight & Midnight Cobalt / Emerald Mesh Glow Layer */}
-      <div className="fixed inset-0 pointer-events-none overflow-hidden z-0" aria-hidden="true">
-        <div
-          className="absolute inset-0"
-          style={{ background: 'var(--bg-spotlight)' }}
-        />
-        {/* Royal Blue Spotlight Ambient Glow */}
-        <div
-          className="ambient-orb absolute -top-36 -left-24 w-[540px] h-[540px] rounded-full opacity-20 dark:opacity-45"
-          style={{
-            background: 'radial-gradient(circle, rgba(37, 99, 235, 0.38) 0%, transparent 72%)',
-            filter: 'blur(120px)',
-          }}
-        />
-        {/* Electric Sky / Cyan Highlight Glow */}
-        <div
-          className="ambient-orb absolute top-1/4 -right-24 w-[520px] h-[520px] rounded-full opacity-15 dark:opacity-30"
-          style={{
-            background: 'radial-gradient(circle, rgba(56, 189, 248, 0.30) 0%, transparent 72%)',
-            filter: 'blur(120px)',
-            animationDelay: '-6s',
-          }}
-        />
-        {/* Studio Emerald Ambient Glow */}
-        <div
-          className="ambient-orb absolute -bottom-32 left-1/3 w-[500px] h-[500px] rounded-full opacity-15 dark:opacity-25"
-          style={{
-            background: 'radial-gradient(circle, rgba(16, 185, 129, 0.28) 0%, transparent 72%)',
-            filter: 'blur(120px)',
-            animationDelay: '-12s',
-          }}
-        />
-      </div>
+    <div
+      style={{ '--sidebar-w': isSidebarCollapsed ? '72px' : '248px' } as React.CSSProperties}
+      className="min-h-[100dvh] lg:h-[100dvh] w-full flex text-[var(--text)] antialiased relative transition-colors duration-350 ease-[cubic-bezier(0.22,1,0.36,1)]"
+    >
+      {/* Dedicated fixed background mesh layer (never background-attachment: fixed for iOS Safari) */}
+      <div className="app-bg fixed inset-0 -z-10 pointer-events-none" aria-hidden="true" />
 
-      <div className="flex flex-1 relative z-10">
-        {/* Main Content Area (Full Width — No Left Side Panel) */}
-        <div className="flex-1 flex flex-col min-w-0">
-          {/* Floating Glass Top Bar */}
-          <EnterpriseHeader
-            onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
-            onOpenLeaveModal={(tab) => handleOpenLeaveModal(tab || 'history')}
-            onOpenDailyTasks={() => setIsDailyTasksOpen(true)}
-            notifications={notifications}
-            onMarkAllNotificationsRead={handleMarkAllAsRead}
-            onNotificationClick={handleNotificationNavigate}
-            onRespondDelegation={handleRespondDelegation}
-            activeDailyTasksCount={activeDailyTasksCount}
-            isOvertimeActive={isOvertimeActive}
-            onOpenSecurityModal={() => setIsSecurityModalOpen(true)}
-            onOpenPersonalCalendar={() => setIsPersonalCalendarOpen(true)}
-            onOpenProjectChat={openAssignedProjectChat}
-          />
+      {/* Left Floating Glass Navigation Rail (Desktop >= 1024px) & Slide-over Drawer (< 1024px) */}
+      <Sidebar
+        collapsed={isSidebarCollapsed}
+        onToggleCollapse={handleToggleSidebarCollapsed}
+        unreadCount={unreadNotificationsCount}
+        mobileOpen={isMobileSidebarOpen}
+        onCloseMobile={() => setIsMobileSidebarOpen(false)}
+        onOpenInbox={() => setIsNotificationDrawerOpen(true)}
+        onOpenCalendar={() => setIsPersonalCalendarOpen(true)}
+      />
 
-          {/* Floating Pop-Up Notifications (Auto-visible on OS entry & real-time events) */}
-          <NotificationPopupTray
-            notifications={notifications}
-            dismissedIds={dismissedPopupIds}
-            onDismiss={handleDismissPopup}
-            onDismissAll={handleDismissAllPopups}
-            onNotificationClick={handleNotificationNavigate}
-            onRespondDelegation={handleRespondDelegation}
-            onOpenCenter={() => {
-              const hasPendingDelegation = notifications.some(
-                (n) => n.kind === 'delegation_request' && (n.delegationStatus || 'pending') === 'pending'
-              );
-              handleOpenLeaveModal(hasPendingDelegation ? 'delegated' : 'history');
-            }}
-          />
+      {/* Right Main Column (offset only at >= 1024px via .shell-main-column) */}
+      <div className="shell-main-column flex-1 flex flex-col min-w-0 min-h-[100dvh] lg:h-[100dvh] lg:overflow-hidden p-2.5 sm:p-3 gap-2.5 relative z-10">
+        {/* 48px Slim Workspace TopBar */}
+        <TopBar
+          onOpenMobileSidebar={() => setIsMobileSidebarOpen(true)}
+          onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
+          onOpenProjectChat={() => {
+            void openAssignedProjectChat();
+          }}
+          onOpenDailyTasks={() => setIsDailyTasksOpen(true)}
+          onOpenLeaveModal={(tab) => handleOpenLeaveModal(tab || 'history')}
+          onOpenCalendar={() => setIsPersonalCalendarOpen(true)}
+          onOpenChangePassword={() => setIsSecurityModalOpen(true)}
+          onStartTour={() => setIsGetStartedReplayOpen(true)}
+          onOpenSectionHelp={() => setIsSectionHelpOpen((prev) => !prev)}
+          isSectionHelpOpen={isSectionHelpOpen}
+          notifications={notifications}
+          unreadNotificationsCount={unreadNotificationsCount}
+          isNotificationOpen={isNotificationDrawerOpen}
+          setIsNotificationOpen={setIsNotificationDrawerOpen}
+          onMarkAllNotificationsRead={handleMarkAllAsRead}
+          onSelectNotification={handleNotificationNavigate}
+          onRespondDelegation={handleRespondDelegation}
+        />
 
-          {/* Chrome / Edge Browser Web Notification Opt-In Strip */}
-          {webNotifPerm === 'default' && !isWebNotifBannerDismissed && (
-            <div className="mx-3 mt-2.5 px-4 py-2 rounded-xl border border-sky-400/35 bg-sky-500/10 dark:bg-sky-500/15 backdrop-blur-md flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-2 text-slate-800 dark:text-sky-100">
-                <BellRing className="w-4 h-4 text-sky-600 dark:text-[#38bdf8] shrink-0" />
-                <span>
-                  <strong className="font-bold">Enable Chrome / Edge Desktop Alerts:</strong> Get instant popups to open Internal Tool for Overtime checks (5-min window), @mentions &amp; CEO updates even when this tab is minimized.
-                </span>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    void requestWebNotificationPermission();
-                  }}
-                  className="px-3 py-1 rounded-lg bg-[#053229] dark:bg-[#38bdf8] text-white dark:text-[#04111d] font-bold text-[11px] cursor-pointer hover:opacity-90 transition-opacity"
-                >
-                  Enable Web Alerts
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsWebNotifBannerDismissed(true);
-                    try {
-                      localStorage.setItem('archemist_web_notif_banner_dismissed', 'true');
-                    } catch {
-                      // ignore storage errors
-                    }
-                  }}
-                  className="p-1 rounded-lg text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white cursor-pointer"
-                  title="Dismiss"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
+        {/* Floating Pop-Up Notifications (Auto-visible on OS entry & real-time events) */}
+        <NotificationPopupTray
+          notifications={notifications}
+          dismissedIds={dismissedPopupIds}
+          onDismiss={handleDismissPopup}
+          onDismissAll={handleDismissAllPopups}
+          onNotificationClick={handleNotificationNavigate}
+          onRespondDelegation={handleRespondDelegation}
+          onOpenCenter={() => setIsNotificationDrawerOpen(true)}
+        />
+
+        {/* Chrome / Edge Browser Web Notification Opt-In Strip */}
+        {webNotifPerm === 'default' && !isWebNotifBannerDismissed && (
+          <div className="mx-3 mt-2 px-3.5 py-2 rounded-lg border border-[var(--border)] bg-[var(--card)] flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+            <div className="flex items-center gap-2 text-[var(--text)]">
+              <BellRing className="w-4 h-4 text-[var(--accent)] shrink-0" />
+              <span>
+                <strong className="font-semibold">Enable Desktop Alerts:</strong> Get instant popups for Overtime checks, chat replies &amp; @mentions even when minimized.
+              </span>
             </div>
-          )}
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  void requestWebNotificationPermission();
+                }}
+                className="px-3 py-1 rounded-md bg-[var(--accent)] hover:bg-[var(--accent-strong)] text-white font-semibold text-xs cursor-pointer transition-colors"
+              >
+                Enable Web Alerts
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsWebNotifBannerDismissed(true);
+                  try {
+                    localStorage.setItem('archemist_web_notif_banner_dismissed', 'true');
+                  } catch {
+                    // ignore storage errors
+                  }
+                }}
+                className="p-1 rounded-md text-[var(--muted)] hover:text-[var(--text)] cursor-pointer"
+                title="Dismiss"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
 
-          {/* Page Canvas */}
-          <main className="flex-1 min-w-0 relative">
-            {children}
-          </main>
-        </div>
+        {/* Scrollable Workspace Content */}
+        <main className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden safe-bottom">
+          {children}
+        </main>
       </div>
 
       {/* Global Command Palette */}
@@ -991,33 +1113,45 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
         onClose={() => setIsSecurityModalOpen(false)}
       />
 
-      {/* Employee Personal Attendance & Schedule Calendar Modal */}
+      {/* Employee Personal Attendance & Schedule Calendar Modal (Full Screen) */}
       {isPersonalCalendarOpen && (
-        <div className="fixed inset-0 z-[115] bg-black/50 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 animate-in fade-in duration-150">
-          <div className="glass-panel rounded-3xl w-full max-w-5xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150">
-            <div className="px-6 py-4 bg-gradient-to-r from-[#053229] via-[#074337] to-[#053229] text-[#E1D4C2] flex items-center justify-between shrink-0 border-b border-white/15">
+        <div className="fixed inset-0 z-[115] bg-slate-950/75 backdrop-blur-md flex items-center justify-center animate-in fade-in duration-150">
+          <div className="glass-panel w-full h-full max-w-none max-h-none rounded-none flex flex-col shadow-2xl overflow-hidden">
+            <div className="px-6 py-3.5 bg-slate-900 text-white flex items-center justify-between shrink-0 border-b border-slate-800">
               <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-[#10b981]/20 border border-[#10b981]/40 text-[#72B0AB] flex items-center justify-center skeuo-btn">
+                <div className="w-9 h-9 rounded-xl bg-sky-500/20 border border-sky-400/35 text-sky-300 flex items-center justify-center">
                   <CalendarDays className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-base text-[#E1D4C2]">My Attendance, Schedule &amp; Coverage</h3>
-                  <p className="text-xs text-[#BCDDDC] font-mono">Daily check-in / check-out records and delegated duty assignments</p>
+                  <h3 className="font-bold text-base text-white">My Attendance, Schedule &amp; Coverage</h3>
+                  <p className="text-xs text-slate-300 font-mono">Full-screen personal calendar, shift telemetry &amp; scheduled meetings</p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setIsPersonalCalendarOpen(false)}
-                className="p-1.5 rounded-xl hover:bg-white/15 text-[#E1D4C2] transition-colors cursor-pointer skeuo-btn"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsPersonalCalendarOpen(false);
+                    router.push('/calendar?mode=personal');
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-sky-300 border border-slate-700 cursor-pointer"
+                >
+                  Open Studio Calendar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsPersonalCalendarOpen(false)}
+                  className="p-1.5 rounded-xl hover:bg-slate-800 text-white transition-colors cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
-            <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5">
               <EmployeePersonalCalendar
                 onOpenDailyTasks={() => {
                   setIsPersonalCalendarOpen(false);
-                  setIsDailyTasksOpen(true);
+                  router.push('/tasks');
                 }}
                 onOpenLeaveModal={() => {
                   setIsPersonalCalendarOpen(false);
@@ -1029,9 +1163,8 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
         </div>
       )}
 
-      {/* Theme Settings & System Info Modals */}
+      {/* Theme Settings Modal */}
       <ThemeSettingsModal />
-      <AboutSystemModal />
 
       {/* Assigned Project Chat Rooms Drawer (Available across All Employee Portals) */}
       {isProjectChatOpen && (
@@ -1041,19 +1174,19 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-2xl bg-white dark:bg-[#0c1815] h-full shadow-2xl flex flex-col border-l border-white/20 p-4 sm:p-5 space-y-3 animate-in slide-in-from-right duration-200"
+            className="w-full max-w-2xl bg-white dark:bg-[#0c1815] h-[100dvh] max-h-[100dvh] pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl flex flex-col border-l border-white/20 px-4 sm:p-5 space-y-3 animate-in slide-in-from-right duration-200"
           >
-            <div className="flex items-center justify-between gap-3 pb-3 border-b border-[#053229]/10 dark:border-white/10 shrink-0">
+            <div className="flex items-center justify-between gap-3 pb-3 border-b border-[var(--row-divider)] shrink-0">
               <div className="flex items-center gap-2 min-w-0 flex-1">
-                <MessageSquare className="w-4 h-4 text-[#38bdf8] shrink-0" />
-                <span className="text-xs font-mono font-bold uppercase tracking-wider text-[#053229] dark:text-white shrink-0">
+                <MessageSquare className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                <span className="text-xs font-mono font-bold uppercase tracking-wider text-[var(--ink)] shrink-0">
                   My Project Chat:
                 </span>
                 {chatProjects.length > 0 && (
                   <select
                     value={selectedChatProjectId}
                     onChange={(e) => setSelectedChatProjectId(e.target.value)}
-                    className="flex-1 min-w-0 rounded-xl px-3 py-1.5 text-xs font-bold bg-[#FAF8F5] dark:bg-slate-900 border border-[#A78D78]/30 dark:border-sky-400/30 text-[#053229] dark:text-white focus:outline-none"
+                    className="flex-1 min-w-0 rounded-xl px-3 py-1.5 text-xs font-bold bg-[var(--surface)] border border-[var(--border)] text-[var(--ink)] focus:outline-none focus:border-[var(--accent)]"
                   >
                     {chatProjects.map((proj) => (
                       <option key={proj.id} value={proj.id}>
@@ -1110,6 +1243,24 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
           </div>
         </div>
       )}
+
+      {/* Role-Aware First-Time Onboarding & Contextual Help Drawer (Authenticated Users Only) */}
+      {user && (
+        <>
+          <GetStartedModal
+            forceOpen={isGetStartedReplayOpen}
+            onCloseForceOpen={() => setIsGetStartedReplayOpen(false)}
+          />
+          <SectionHelpDrawer
+            isOpen={isSectionHelpOpen}
+            onClose={() => setIsSectionHelpOpen(false)}
+            onReplayTour={() => setIsGetStartedReplayOpen(true)}
+          />
+        </>
+      )}
+
+      {/* Floating Rohit Personal Assistant Widget */}
+      <RohitChatbotWidget />
     </div>
   );
 }

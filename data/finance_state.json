@@ -39,16 +39,52 @@
       "id": "inc-1795433507992",
       "particular": "EWB",
       "categoryProject": "",
-      "amount": 15200,
+      "amount": 0,
       "priority": "Critical",
       "status": "Pending",
       "date": "12/11/2026"
     },
     {
       "id": "inc-1795433629414",
+      "particular": "Croda Work Station",
+      "categoryProject": "KOPAR KHAINE",
+      "amount": 0,
+      "priority": "Critical",
+      "status": "Pending",
+      "date": ""
+    },
+    {
+      "id": "inc-1795686588976",
+      "particular": "",
+      "categoryProject": "Ar",
+      "amount": 0,
+      "priority": "Critical",
+      "status": "Pending",
+      "date": ""
+    },
+    {
+      "id": "inc-1795686589158",
+      "particular": "",
+      "categoryProject": "Production Office",
+      "amount": 0,
+      "priority": "Critical",
+      "status": "Pending",
+      "date": ""
+    },
+    {
+      "id": "inc-1795686589350",
       "particular": "",
       "categoryProject": "EWB",
-      "amount": 123551,
+      "amount": 0,
+      "priority": "Critical",
+      "status": "Pending",
+      "date": ""
+    },
+    {
+      "id": "inc-1795686589528",
+      "particular": "",
+      "categoryProject": "EWB",
+      "amount": 0,
       "priority": "Critical",
       "status": "Pending",
       "date": ""
@@ -63,7 +99,7 @@
         {
           "id": "exp-item-1795433539208",
           "particular": "EWB",
-          "amount": 12000,
+          "amount": 0,
           "priority": "Others",
           "status": "Paid",
           "project": "EWB",
@@ -72,15 +108,83 @@
         {
           "id": "exp-item-1795433651263",
           "particular": "",
-          "amount": 120025,
+          "amount": 0,
+          "priority": "Critical",
+          "status": "Pending",
+          "project": "EWB",
+          "remarks": ""
+        },
+        {
+          "id": "exp-item-1795683370255",
+          "particular": "",
+          "amount": 0,
+          "priority": "Critical",
+          "status": "Pending",
+          "project": "EWB",
+          "remarks": ""
+        },
+        {
+          "id": "exp-item-1795683371191",
+          "particular": "",
+          "amount": 0,
+          "priority": "Critical",
+          "status": "Pending",
+          "project": "EWB",
+          "remarks": ""
+        },
+        {
+          "id": "exp-item-1795683371375",
+          "particular": "",
+          "amount": 0,
+          "priority": "Critical",
+          "status": "Pending",
+          "project": "EWB",
+          "remarks": ""
+        },
+        {
+          "id": "exp-item-1795683371543",
+          "particular": "",
+          "amount": 0,
           "priority": "Critical",
           "status": "Pending",
           "project": "EWB",
           "remarks": ""
         }
       ]
+    },
+    {
+      "id": "exp-grp-1795683380767",
+      "heading": "EWB",
+      "category": "Project expenses",
+      "items": [
+        {
+          "id": "exp-item-1795683380768",
+          "particular": "",
+          "amount": 0,
+          "priority": "Critical",
+          "status": "Pending",
+          "project": "EWB",
+          "remarks": ""
+        }
+      ]
+    },
+    {
+      "id": "exp-grp-1795759881086",
+      "heading": "ACP",
+      "category": "Project expenses",
+      "items": [
+        {
+          "id": "exp-item-1795759881089",
+          "particular": "ewbv",
+          "amount": 124856516,
+          "priority": "Critical",
+          "status": "Pending",
+          "project": "ACP",
+          "remarks": ""
+        }
+      ]
     }
   ],
-  "updatedAt": "2026-11-23T12:59:40.349Z",
+  "updatedAt": "2026-12-01T05:00:44.490Z",
   "updatedBy": "Anagh Kulkarni"
 }

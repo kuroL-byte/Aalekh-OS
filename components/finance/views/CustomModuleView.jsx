@@ -621,49 +621,78 @@ export function QuotationPage({ initialData = null, onSave = null, onPrint = nul
 
   // Track in-flight Supabase autosave per quotation ID to prevent duplicate inserts
   const inFlightSaveRef = useRef({});
-  const lastSavedSnapshotRef = useRef({});
+  const dirtyDocIdsRef = useRef(new Set());
+  const [editTick, setEditTick] = useState(0);
   const autosaveClearTimerRef = useRef(null);
+  const localPersistTimerRef = useRef(null);
+  const latestQuotationsRef = useRef(quotations);
+  const onSaveRef = useRef(onSave);
+  const hasSyncedSupabaseRef = useRef(false);
 
-  const getEditableSignature = useCallback((q) => {
-    if (!q) return '';
-    const { supabaseId, file_path, file_url, ...editableFields } = q;
-    return JSON.stringify(editableFields);
+  useEffect(() => {
+    onSaveRef.current = onSave;
+  }, [onSave]);
+
+  useEffect(() => {
+    latestQuotationsRef.current = quotations;
+  }, [quotations]);
+
+  useEffect(() => {
+    return () => {
+      if (localPersistTimerRef.current) clearTimeout(localPersistTimerRef.current);
+      if (autosaveClearTimerRef.current) clearTimeout(autosaveClearTimerRef.current);
+    };
   }, []);
 
-  // Helper to update the active quotation (or any quotation by ID), persist to localStorage, and trigger onSave
+  const scheduleLocalStoragePersist = useCallback((nextList) => {
+    if (localPersistTimerRef.current) {
+      clearTimeout(localPersistTimerRef.current);
+    }
+    localPersistTimerRef.current = setTimeout(() => {
+      try {
+        localStorage.setItem(QUOTATIONS_STORAGE_KEY, JSON.stringify(nextList));
+      } catch (err) {
+        console.warn('Could not save quotations to localStorage:', err);
+      }
+    }, 450);
+  }, []);
+
+  // Helper to update the active quotation (or any quotation by ID), debounced persist to localStorage, and trigger onSave
   const updateQuotationsList = useCallback(
-    (updater) => {
+    (updater, { markDirtyId = null, immediatePersist = false } = {}) => {
+      if (markDirtyId) {
+        dirtyDocIdsRef.current.add(markDirtyId);
+        setEditTick((n) => n + 1);
+      }
       setQuotations((prev) => {
         const next = typeof updater === 'function' ? updater(prev) : updater;
-        try {
-          localStorage.setItem(QUOTATIONS_STORAGE_KEY, JSON.stringify(next));
-        } catch (err) {
-          console.warn('Could not save quotations to localStorage:', err);
+        if (immediatePersist) {
+          if (localPersistTimerRef.current) clearTimeout(localPersistTimerRef.current);
+          try {
+            localStorage.setItem(QUOTATIONS_STORAGE_KEY, JSON.stringify(next));
+          } catch (err) {
+            console.warn('Could not save quotations to localStorage:', err);
+          }
+        } else {
+          scheduleLocalStoragePersist(next);
         }
-        if (onSave) onSave(next);
+        if (onSaveRef.current) onSaveRef.current(next);
         return next;
       });
     },
-    [onSave]
+    [scheduleLocalStoragePersist]
   );
 
-  // Seed lastSavedSnapshotRef on initial mount so opening an untouched existing quotation does not show "Autosaving..."
+  // On mount (runs once), sync with Supabase `quotation_files` so any DB records are reflected on the main Quotation page
   useEffect(() => {
-    quotations.forEach((q) => {
-      if (q?.id && lastSavedSnapshotRef.current[q.id] === undefined) {
-        lastSavedSnapshotRef.current[q.id] = getEditableSignature(q);
-      }
-    });
-  }, [quotations, getEditableSignature]);
-
-  // On mount, sync with Supabase `quotation_files` so any DB records are reflected on the main Quotation page
-  useEffect(() => {
+    if (hasSyncedSupabaseRef.current) return;
+    hasSyncedSupabaseRef.current = true;
     let isMounted = true;
     (async () => {
       try {
         const { data: dbRows, error } = await supabase
           .from(QUOTATION_TABLE)
-          .select('*')
+          .select('id, title, file_name, file_path, file_url, file_size_bytes, created_at')
           .order('created_at', { ascending: false });
 
         if (error || !Array.isArray(dbRows) || !isMounted) return;
@@ -743,7 +772,7 @@ export function QuotationPage({ initialData = null, onSave = null, onPrint = nul
         }
 
         if (isMounted) {
-          updateQuotationsList(merged);
+          updateQuotationsList(merged, { immediatePersist: true });
         }
       } catch (err) {
         console.warn('Supabase initial sync warning:', err);
@@ -796,11 +825,13 @@ export function QuotationPage({ initialData = null, onSave = null, onPrint = nul
 
   const setActiveDoc = (updater) => {
     if (!activeQuotationId) return;
-    updateQuotationsList((prev) =>
-      prev.map((q) => {
-        if (q.id !== activeQuotationId) return q;
-        return typeof updater === 'function' ? updater(q) : { ...q, ...updater };
-      })
+    updateQuotationsList(
+      (prev) =>
+        prev.map((q) => {
+          if (q.id !== activeQuotationId) return q;
+          return typeof updater === 'function' ? updater(q) : { ...q, ...updater };
+        }),
+      { markDirtyId: activeQuotationId }
     );
   };
 
@@ -819,16 +850,18 @@ export function QuotationPage({ initialData = null, onSave = null, onPrint = nul
     setEditingNameDraft('');
 
     let targetQuo = null;
-    updateQuotationsList((prev) =>
-      prev.map((q) => {
-        if (q.id !== quoId) return q;
-        const updated = {
-          ...q,
-          name: trimmed || q.recipientLine1 || 'Untitled Quotation',
-        };
-        targetQuo = updated;
-        return updated;
-      })
+    updateQuotationsList(
+      (prev) =>
+        prev.map((q) => {
+          if (q.id !== quoId) return q;
+          const updated = {
+            ...q,
+            name: trimmed || q.recipientLine1 || 'Untitled Quotation',
+          };
+          targetQuo = updated;
+          return updated;
+        }),
+      { immediatePersist: true, markDirtyId: quoId }
     );
 
     if (targetQuo?.supabaseId && trimmed) {
@@ -853,7 +886,10 @@ export function QuotationPage({ initialData = null, onSave = null, onPrint = nul
       id: `quo-${Date.now()}`,
       name: `Quotation #${nextIndex}`,
     });
-    updateQuotationsList((prev) => [newQuo, ...prev]);
+    updateQuotationsList((prev) => [newQuo, ...prev], {
+      immediatePersist: true,
+      markDirtyId: newQuo.id,
+    });
     setActiveQuotationId(newQuo.id);
   };
 
@@ -862,7 +898,9 @@ export function QuotationPage({ initialData = null, onSave = null, onPrint = nul
     if (e) e.stopPropagation();
     const targetQuo = quotations.find((q) => q.id === quoId);
 
-    updateQuotationsList((prev) => prev.filter((q) => q.id !== quoId));
+    updateQuotationsList((prev) => prev.filter((q) => q.id !== quoId), {
+      immediatePersist: true,
+    });
     if (activeQuotationId === quoId) {
       setActiveQuotationId(null);
     }
@@ -1324,23 +1362,127 @@ export function QuotationPage({ initialData = null, onSave = null, onPrint = nul
     setTimeout(() => setSavedNotice(false), 2000);
   };
 
-  // Auto-resize all textareas so multi-line content never clips on screen or in print
-  const syncAllTextareas = () => {
-    const textareas = document.querySelectorAll('.print-sheet textarea');
+  // Auto-resize all textareas in a two-pass batch so multi-line content never clips without layout thrashing
+  const syncAllTextareas = useCallback(() => {
+    const textareas = Array.from(document.querySelectorAll('.print-sheet textarea'));
+    if (textareas.length === 0) return;
+    // Pass 1: reset height
     textareas.forEach((ta) => {
       ta.style.height = 'auto';
-      ta.style.height = `${ta.scrollHeight}px`;
     });
-  };
+    // Pass 2: read all scrollHeights in one batch before writing
+    const heights = textareas.map((ta) => ta.scrollHeight);
+    // Pass 3: apply heights
+    textareas.forEach((ta, i) => {
+      ta.style.height = `${heights[i]}px`;
+    });
+  }, []);
 
+  // Only batch-resize textareas when opening a quotation (keystroke edits resize only the active textarea via handleTextareaInput)
   useEffect(() => {
-    if (doc) {
+    if (!activeQuotationId) return;
+    const rafId = requestAnimationFrame(() => {
       syncAllTextareas();
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [activeQuotationId, syncAllTextareas]);
+
+  // Explicit background PDF snapshot upload (only triggered on Print / Save PDF click, never on keystroke autosave)
+  const syncPdfSnapshotToSupabase = useCallback(async (quotationToSave) => {
+    if (!quotationToSave?.id) return;
+    const sheetElement = document.getElementById('quotation-printable-sheet');
+    if (!sheetElement) return;
+    try {
+      const quoNo = (quotationToSave.quoNo || '').trim() || 'QUO-NEW';
+      const clientName =
+        (quotationToSave.recipientLine1 || '').trim() ||
+        (quotationToSave.name || '').trim() ||
+        'Untitled Client';
+      const quotationTitle = `${quoNo} - ${clientName}`;
+      const safeSlug = quotationTitle
+        .replace(/[^a-zA-Z0-9._-]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 80);
+      const fileName = `${safeSlug || 'Quotation'}.pdf`;
+      const pdfFilePath = quotationToSave.file_path || `quotations/${quotationToSave.id}.pdf`;
+
+      const html2pdfMod = await import('html2pdf.js');
+      const html2pdf = html2pdfMod.default || html2pdfMod;
+      const pdfOptions = {
+        margin: [4, 4, 4, 4],
+        filename: fileName,
+        image: { type: 'jpeg', quality: 0.95 },
+        html2canvas: {
+          scale: 1.5,
+          useCORS: true,
+          logging: false,
+          backgroundColor: '#ffffff',
+          windowWidth: 1220,
+          onclone: (clonedDoc) => {
+            const clonedSheet = clonedDoc.getElementById('quotation-printable-sheet');
+            if (!clonedSheet) return;
+            clonedSheet.querySelectorAll('.no-print').forEach((el) => el.remove());
+            clonedSheet
+              .querySelectorAll('textarea, input[type="text"], input[type="number"]')
+              .forEach((field) => {
+                const span = clonedDoc.createElement('div');
+                span.textContent = field.value || '';
+                span.style.whiteSpace = 'pre-wrap';
+                span.style.wordBreak = 'break-word';
+                span.style.minHeight = '1.2em';
+                if (field.parentNode) {
+                  field.parentNode.replaceChild(span, field);
+                }
+              });
+          },
+        },
+        jsPDF: {
+          unit: 'mm',
+          format: 'a4',
+          orientation: 'portrait',
+        },
+        pagebreak: { mode: ['css', 'legacy'] },
+      };
+
+      const pdfBlob = await html2pdf()
+        .set(pdfOptions)
+        .from(sheetElement)
+        .outputPdf('blob');
+
+      if (pdfBlob) {
+        await supabase.storage
+          .from(QUOTATION_BUCKET)
+          .upload(pdfFilePath, pdfBlob, {
+            contentType: 'application/pdf',
+            upsert: true,
+          });
+
+        if (quotationToSave.supabaseId) {
+          await supabase
+            .from(QUOTATION_TABLE)
+            .update({ file_size_bytes: pdfBlob.size })
+            .eq('id', quotationToSave.supabaseId);
+        }
+      }
+
+      notifyCeoFinanceEvent({
+        title: `Quotation Saved: ${quotationTitle}`,
+        message: `Quotation / Custom Sheet (${quoNo}) for ${clientName} was saved & exported.`,
+        eventType: 'QUOTATION_SAVED',
+        severity: 'info',
+        projectName: clientName,
+        metadata: { quotationId: quotationToSave.id, quoNo, clientName },
+      });
+    } catch {
+      // Non-blocking explicit PDF sync
     }
-  }, [doc]);
+  }, []);
 
   const handlePrint = () => {
     syncAllTextareas();
+    if (doc) {
+      void syncPdfSnapshotToSupabase(doc);
+    }
     if (onPrint && doc) {
       onPrint(doc, financials);
     } else {
@@ -1438,112 +1580,27 @@ export function QuotationPage({ initialData = null, onSave = null, onPrint = nul
             }
           }
 
-          // Only update state if DB metadata fields actually changed (avoids re-triggering useEffect)
+          // 4. Persist JSON snapshot metadata to state without re-marking dirty
           if (
             existingDbId &&
             (quotationToSave.supabaseId !== existingDbId ||
               quotationToSave.file_path !== pdfFilePath ||
               quotationToSave.file_url !== fileUrl)
           ) {
-            updateQuotationsList((prev) =>
-              prev.map((q) =>
-                q.id === qId
-                  ? {
-                      ...q,
-                      supabaseId: existingDbId,
-                      file_path: pdfFilePath,
-                      file_url: fileUrl,
-                    }
-                  : q
-              )
+            updateQuotationsList(
+              (prev) =>
+                prev.map((q) =>
+                  q.id === qId
+                    ? {
+                        ...q,
+                        supabaseId: existingDbId,
+                        file_path: pdfFilePath,
+                        file_url: fileUrl,
+                      }
+                    : q
+                ),
+              { markDirtyId: null }
             );
-          }
-
-          // Notify CEO Notification Stream (`source_module = 'FINANCE'`)
-          notifyCeoFinanceEvent({
-            title: `Quotation Updated: ${quotationTitle}`,
-            message: `Quotation / Custom Sheet (${quoNo}) for ${clientName} was updated & saved.`,
-            eventType: 'QUOTATION_SAVED',
-            severity: 'info',
-            projectName: clientName,
-            metadata: { quotationId: qId, quoNo, clientName },
-          });
-
-          // 4. Silently update the rendered PDF in `quotation-files` Storage in the background
-          const sheetElement = document.getElementById(
-            'quotation-printable-sheet'
-          );
-          if (sheetElement) {
-            (async () => {
-              try {
-                const html2pdfMod = await import('html2pdf.js');
-                const html2pdf = html2pdfMod.default || html2pdfMod;
-                const pdfOptions = {
-                  margin: [4, 4, 4, 4],
-                  filename: fileName,
-                  image: { type: 'jpeg', quality: 0.95 },
-                  html2canvas: {
-                    scale: 1.5,
-                    useCORS: true,
-                    logging: false,
-                    backgroundColor: '#ffffff',
-                    windowWidth: 1220,
-                    onclone: (clonedDoc) => {
-                      const clonedSheet = clonedDoc.getElementById(
-                        'quotation-printable-sheet'
-                      );
-                      if (!clonedSheet) return;
-                      clonedSheet.querySelectorAll('.no-print').forEach((el) => {
-                        el.remove();
-                      });
-                      clonedSheet
-                        .querySelectorAll(
-                          'textarea, input[type="text"], input[type="number"]'
-                        )
-                        .forEach((field) => {
-                          const span = clonedDoc.createElement('div');
-                          span.textContent = field.value || '';
-                          span.style.whiteSpace = 'pre-wrap';
-                          span.style.wordBreak = 'break-word';
-                          span.style.minHeight = '1.2em';
-                          if (field.parentNode) {
-                            field.parentNode.replaceChild(span, field);
-                          }
-                        });
-                    },
-                  },
-                  jsPDF: {
-                    unit: 'mm',
-                    format: 'a4',
-                    orientation: 'portrait',
-                  },
-                  pagebreak: { mode: ['css', 'legacy'] },
-                };
-
-                const pdfBlob = await html2pdf()
-                  .set(pdfOptions)
-                  .from(sheetElement)
-                  .outputPdf('blob');
-
-                if (pdfBlob) {
-                  await supabase.storage
-                    .from(QUOTATION_BUCKET)
-                    .upload(pdfFilePath, pdfBlob, {
-                      contentType: 'application/pdf',
-                      upsert: true,
-                    });
-
-                  if (existingDbId) {
-                    await supabase
-                      .from(QUOTATION_TABLE)
-                      .update({ file_size_bytes: pdfBlob.size })
-                      .eq('id', existingDbId);
-                  }
-                }
-              } catch {
-                // Silent background PDF refresh
-              }
-            })();
           }
         } catch (err) {
           console.warn('Autosave to Supabase warning:', err);
@@ -1559,33 +1616,29 @@ export function QuotationPage({ initialData = null, onSave = null, onPrint = nul
     [updateQuotationsList]
   );
 
-  // Automatically save the active quotation to Supabase whenever the user edits it (debounced)
+  // Automatically save active quotation JSON snapshot to Supabase only after real user edits (debounced 1.5s, no PDF/canvas on keystrokes)
   useEffect(() => {
-    if (!doc) {
+    if (!doc || !dirtyDocIdsRef.current.has(doc.id)) {
       setAutosaveState('idle');
       return;
     }
-    const serialized = getEditableSignature(doc);
-    if (lastSavedSnapshotRef.current[doc.id] === serialized) {
-      return;
-    }
 
-    // Show "Auto-saving..." for 2.5 seconds and then close it automatically
     setAutosaveState('saving');
     if (autosaveClearTimerRef.current) {
       clearTimeout(autosaveClearTimerRef.current);
     }
     autosaveClearTimerRef.current = setTimeout(() => {
       setAutosaveState('idle');
-    }, 2500);
+    }, 2200);
 
+    const targetDoc = doc;
     const timer = setTimeout(() => {
-      lastSavedSnapshotRef.current[doc.id] = serialized;
-      autosaveQuotationToSupabase(doc);
-    }, 700);
+      dirtyDocIdsRef.current.delete(targetDoc.id);
+      void autosaveQuotationToSupabase(targetDoc);
+    }, 1500);
 
     return () => clearTimeout(timer);
-  }, [doc, getEditableSignature, autosaveQuotationToSupabase]);
+  }, [editTick, doc, autosaveQuotationToSupabase]);
 
   // Auto-resize helper for inline textareas
   const handleTextareaInput = (e) => {

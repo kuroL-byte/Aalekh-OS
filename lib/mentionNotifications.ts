@@ -23,6 +23,7 @@ export interface DispatchMentionParams {
   linkUrl?: string;
   projectId?: string | null;
   explicitRecipientIds?: string[];
+  skipCeoAlert?: boolean;
 }
 
 export interface DispatchMentionResult {
@@ -297,6 +298,7 @@ export async function dispatchMentionNotifications({
   linkUrl = '/dashboard',
   projectId = null,
   explicitRecipientIds = [],
+  skipCeoAlert = false,
 }: DispatchMentionParams): Promise<DispatchMentionResult> {
   const { data: allProfiles } = await supabaseAdmin
     .from('user_profiles')
@@ -344,6 +346,24 @@ export async function dispatchMentionNotifications({
     const notifTitle = `You were mentioned by ${senderName}`;
     const notifMessage = `${senderName} mentioned you in "${taskTitle}"${dueDate ? ` (Due: ${dueDate})` : ''}.`;
 
+    // Deduplicate identical alerts within a 15-second window to prevent repeated updates
+    try {
+      const recentCutoff = new Date(Date.now() - 15_000).toISOString();
+      const { data: recentDup } = await supabaseAdmin
+        .from('employee_notifications')
+        .select('id')
+        .eq('recipient_user_id', recipient.id)
+        .eq('title', notifTitle)
+        .eq('message', notifMessage)
+        .gte('created_at', recentCutoff)
+        .limit(1);
+      if (Array.isArray(recentDup) && recentDup.length > 0) {
+        continue;
+      }
+    } catch {
+      // non-blocking dedupe check
+    }
+
     let insertedRowId: string | null = null;
 
     // 1. Insert into public.employee_notifications
@@ -387,8 +407,8 @@ export async function dispatchMentionNotifications({
       console.warn('[dispatchMentionNotifications] employee_notifications insert error:', empNotifErr.message);
     }
 
-    // 2. Insert into public.ceo_notifications if recipient is an executive
-    if (isExecutiveRole(recipient.department, recipient.role_title, recipient.designation)) {
+    // 2. Insert into public.ceo_notifications if recipient is an executive (unless caller dispatches its own CEO alert)
+    if (!skipCeoAlert && isExecutiveRole(recipient.department, recipient.role_title, recipient.designation)) {
       try {
         const validProjectId = await resolveValidProjectsFkId(supabaseAdmin, projectId);
         await supabaseAdmin.from('ceo_notifications').insert({

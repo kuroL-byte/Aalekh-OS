@@ -99,18 +99,63 @@ export function formatDisplayClockTime(val?: string | null): string | undefined 
 }
 
 /**
- * Normalizes UI/API attendance status strings to the canonical uppercase values
- * accepted by Postgres `attendance_records_status_check`.
+ * Normalizes UI/API attendance status strings to the canonical uppercase short codes
+ * accepted by Postgres `attendance_records_status_check` ('P', 'A', 'H', 'OT', 'OFF', 'CL', 'SL').
  */
 export function normalizeDbAttendanceStatus(
   status?: string | null
-): 'PRESENT' | 'ABSENT' | 'HALF_DAY' | 'LEAVE' | 'LATE' {
-  const s = String(status || 'PRESENT').trim().toUpperCase();
-  if (s === 'LATE') return 'LATE';
-  if (s === 'HALF_DAY' || s === 'HALF DAY') return 'HALF_DAY';
-  if (s === 'LEAVE' || s === 'ON_LEAVE' || s === 'HOLIDAY') return 'LEAVE';
-  if (s === 'ABSENT') return 'ABSENT';
-  return 'PRESENT';
+): 'P' | 'A' | 'H' | 'OT' | 'OFF' | 'CL' | 'SL' {
+  const s = String(status || 'P').trim().toUpperCase();
+  if (s === 'OT' || s === 'OVERTIME') return 'OT';
+  if (s === 'H' || s === 'HD' || s === 'HALF_DAY' || s === 'HALF DAY') return 'H';
+  if (s === 'A' || s === 'ABSENT') return 'A';
+  if (s === 'CL' || s === 'LEAVE' || s === 'ON_LEAVE') return 'CL';
+  if (s === 'SL' || s === 'SICK_LEAVE') return 'SL';
+  if (s === 'OFF' || s === 'HOLIDAY') return 'OFF';
+  return 'P';
+}
+
+/**
+ * Maps Postgres `attendance_records.status` codes ('P', 'OT', 'H', 'A', 'OFF', 'CL', 'SL')
+ * to the lowercase UI status union used across HR calendars and dossiers.
+ */
+export function mapDbStatusToUiStatus(
+  dbStatus?: string | null,
+  systemRemarks?: string | null
+): 'present' | 'site' | 'wfh' | 'half_day' | 'leave' | 'absent' | 'holiday' | 'ot' | 'late' {
+  const s = String(dbStatus || 'P').trim().toUpperCase();
+  const remarks = String(systemRemarks || '').toLowerCase();
+  if (s === 'OT' || s === 'OVERTIME') return 'ot';
+  if (s === 'H' || s === 'HD' || s === 'HALF_DAY' || s === 'HALF DAY') return 'half_day';
+  if (s === 'A' || s === 'ABSENT') return 'absent';
+  if (s === 'CL' || s === 'SL' || s === 'LEAVE' || s === 'ON_LEAVE') return 'leave';
+  if (s === 'OFF' || s === 'HOLIDAY') return 'holiday';
+  if (s === 'LATE') return 'late';
+  if (s === 'S' || s === 'SITE' || remarks.includes('on-site')) return 'site';
+  if (s === 'W' || s === 'WFH' || remarks.includes('work from home')) return 'wfh';
+  return 'present';
+}
+
+/**
+ * Returns true only for genuine confirmed/logged overtime remarks (excluding unconfirmed timeout notices).
+ */
+export function isOvertimeConfirmedRemark(text?: string | null): boolean {
+  if (!text) return false;
+  const lower = String(text).toLowerCase();
+  if (
+    lower.includes('unconfirmed') ||
+    lower.includes('auto-logout') ||
+    lower.includes('timed out')
+  ) {
+    return false;
+  }
+  return (
+    lower.includes('overtime presence verified') ||
+    lower.includes('overtime confirmed') ||
+    lower.includes('extended overtime confirmed') ||
+    lower.includes('post-06:30 pm overtime') ||
+    lower.includes('post-06:30 pm)')
+  );
 }
 
 /**

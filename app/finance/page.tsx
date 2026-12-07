@@ -18,6 +18,7 @@ import BankBalanceView from '@/components/finance/views/BankBalanceView';
 import BudgetView from '@/components/finance/views/BudgetView';
 import ProjectsView from '@/components/finance/views/ProjectsView';
 import QuotationPage from '@/components/finance/views/CustomModuleView';
+import ExpenseIncomeWorkflowView from '@/components/finance/ExpenseIncomeWorkflowView';
 import {
   formatCurrency,
   calculateRecordCbb,
@@ -46,6 +47,8 @@ import {
   Lock,
   ArrowDownLeft,
   ArrowUpRight,
+  FileSpreadsheet,
+  ShieldAlert,
 } from 'lucide-react';
 import { DailyTask } from '@/app/api/tasks/daily/route';
 
@@ -105,7 +108,18 @@ function FinanceHubContent() {
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (urlTab && ['home', 'bank-balance', 'projects', 'budget', 'custom-module'].includes(urlTab)) {
+    if (
+      urlTab &&
+      [
+        'home',
+        'bank-balance',
+        'projects',
+        'expense-income',
+        'pending-verification',
+        'budget',
+        'custom-module',
+      ].includes(urlTab)
+    ) {
       setActiveTab(urlTab);
     } else if (urlProjectId) {
       setActiveTab('projects');
@@ -233,12 +247,30 @@ function FinanceHubContent() {
   const fetchLiveSupabaseFinanceData = useCallback(async () => {
     try {
       const [projRes, pipeRes, budgetsRes, invRes, expRes, payRes] = await Promise.all([
-        supabase.from('projects').select('*').order('created_at', { ascending: false }),
-        supabase.from('ceo_pipeline_projects').select('*').order('created_at', { ascending: false }),
-        supabase.from('project_budgets').select('*').order('updated_at', { ascending: false }),
-        supabase.from('finance_invoices').select('*').order('created_at', { ascending: false }),
-        supabase.from('finance_expenses').select('*').order('created_at', { ascending: false }),
-        supabase.from('payroll_records').select('*').order('created_at', { ascending: false }),
+        supabase
+          .from('projects')
+          .select('id, project_code, project_name, client_name, current_stage, total_budget, is_active, created_at, code, name, company_name, typology, status, project_owner, updated_at')
+          .order('created_at', { ascending: false }),
+        supabase
+          .from('ceo_pipeline_projects')
+          .select('id, project_name, referred_by, probability, priority, status, typology, ticket_size, project_owner, team, team_value, sr_no, created_at, updated_at, company_name')
+          .order('created_at', { ascending: false }),
+        supabase
+          .from('project_budgets')
+          .select('id, project_id, project_name, client_name, status, total_sanctioned_budget, allocated_material_budget, allocated_labour_budget, total_spent, total_invoiced_to_client, total_received_from_client, excel_income_data, excel_expense_data, updated_at')
+          .order('updated_at', { ascending: false }),
+        supabase
+          .from('finance_invoices')
+          .select('id, project_id, project_name, invoice_number, client_name, amount, gst_amount, status, priority, invoice_date, notes, created_by, created_at')
+          .order('created_at', { ascending: false }),
+        supabase
+          .from('finance_expenses')
+          .select('id, project_id, project_name, particular, vendor_name, category, amount, gst_amount, tds_amount, status, priority, expense_date, remarks, created_by, created_at')
+          .order('created_at', { ascending: false }),
+        supabase
+          .from('payroll_records')
+          .select('id, payroll_month, payroll_year, month, email, user_id, full_name, base_salary, present_days, half_days, absent_days, paid_leaves, overtime_hours, ot_bonus_amount, deductions_amount, net_payable, status, created_at')
+          .order('created_at', { ascending: false }),
       ]);
 
       const projRows = !projRes.error && Array.isArray(projRes.data) ? projRes.data : [];
@@ -264,7 +296,7 @@ function FinanceHubContent() {
           name: cr.project_name,
           company_name: cr.company_name || matchedPipe?.company_name || '',
           client_name: cr.client_name || matchedPipe?.company_name || '',
-          ticket_size: Number(matchedPipe?.ticket_size || matchedProj?.budget || matchedProj?.ticket_size || 0),
+          ticket_size: Number(matchedPipe?.ticket_size || matchedProj?.total_budget || 0),
           status: cr.status || 'Active',
           source: 'supabase',
         };
@@ -1353,10 +1385,21 @@ function FinanceHubContent() {
     );
   }
 
+  const isFinanceHeadOrCeo =
+    isExecutiveRole(user?.department) ||
+    String(user?.email || '').toLowerCase().trim() === 'finance@archemist.com' ||
+    /(head|lead|chief|cfo|director|vp|controller|admin)/i.test(
+      String((user as { designation?: string; role_title?: string } | null)?.designation || (user as { role_title?: string } | null)?.role_title || '')
+    );
+
   const navTabs = [
     { id: 'home', label: 'Overview Hub', icon: Home },
     { id: 'bank-balance', label: 'Bank Balance (CBB)', icon: Landmark },
     { id: 'projects', label: `Projects (${projectsList.length})`, icon: Briefcase },
+    { id: 'expense-income', label: 'Expense Sheets & Income', icon: FileSpreadsheet },
+    ...(isFinanceHeadOrCeo
+      ? [{ id: 'pending-verification', label: 'Pending Verification', icon: ShieldAlert }]
+      : []),
     { id: 'budget', label: 'Budget Tracker', icon: PieChart },
     { id: 'custom-module', label: 'Quotations & Builder', icon: FileText },
   ];
@@ -1551,6 +1594,19 @@ function FinanceHubContent() {
           />
         )}
 
+        {(activeTab === 'expense-income' || activeTab === 'pending-verification') && (
+          <ExpenseIncomeWorkflowView
+            key={activeTab}
+            projectsList={projectsList}
+            selectedProjectId={selectedProjectId}
+            onSelectProjectId={setSelectedProjectId}
+            initialSubTab={activeTab === 'pending-verification' ? 'pending' : 'upload'}
+            onDataChanged={() => {
+              void fetchLiveSupabaseFinanceData();
+            }}
+          />
+        )}
+
         {activeTab === 'budget' && (
           <BudgetView
             switchTab={switchTab}
@@ -1569,13 +1625,7 @@ function FinanceHubContent() {
           />
         )}
 
-        {activeTab === 'custom-module' && (
-          <QuotationPage
-            onSave={() => {
-              // Autosave notifications emitted inside CustomModuleView
-            }}
-          />
-        )}
+        {activeTab === 'custom-module' && <QuotationPage />}
       </div>
 
       {/* Bank Entry Modal */}

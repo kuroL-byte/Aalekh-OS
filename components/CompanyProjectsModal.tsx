@@ -173,7 +173,7 @@ export default function CompanyProjectsModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-[#FAF8F5] border border-[#A78D78]/30 rounded-3xl w-full max-w-3xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150 text-[#053229]"
+        className="bg-[#FAF8F5] border border-[#A78D78]/30 rounded-3xl w-full max-w-3xl max-h-[90dvh] flex flex-col shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150 text-[#053229]"
       >
         {/* =========================================================
             HEADER BAR

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabaseClient';
 import { useAuth, getDepartmentHome } from '@/context/AuthContext';
@@ -206,7 +206,7 @@ interface LeaveRequest {
 
 export default function PeopleAndHRHub() {
   const router = useRouter();
-  const { user, loading: authLoading } = useAuth();
+  const { user, loading: authLoading, onlineUserIds } = useAuth();
   const supabase = createClient();
 
   const isCEOUser = (user?.department || '').toLowerCase().trim() === 'ceo' || (user?.department || '').toLowerCase().trim() === 'super_admin';
@@ -222,7 +222,11 @@ export default function PeopleAndHRHub() {
 
   // Live 1-second ticking clock in IST & Real-time online headcount
   const [liveIST, setLiveIST] = useState(() => getISTNow());
-  const [onlineStaffCount, setOnlineStaffCount] = useState<number>(0);
+  const [apiOnlineUserIds, setApiOnlineUserIds] = useState<string[]>([]);
+  const onlineStaffCount = useMemo(() => {
+    const merged = new Set<string>([...apiOnlineUserIds, ...onlineUserIds]);
+    return merged.size;
+  }, [apiOnlineUserIds, onlineUserIds]);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -237,7 +241,9 @@ export default function PeopleAndHRHub() {
       if (res.ok) {
         const data = await res.json();
         if (data.success && Array.isArray(data.sessions)) {
-          setOnlineStaffCount(data.sessions.length);
+          setApiOnlineUserIds(
+            data.sessions.map((s: { user_id?: string }) => s.user_id).filter(Boolean) as string[]
+          );
         }
       }
     } catch {
@@ -252,6 +258,9 @@ export default function PeopleAndHRHub() {
     const channel = supabase
       .channel('hr_page_online_sessions')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'user_session_logs' }, () => {
+        fetchOnlineStaff();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance_records' }, () => {
         fetchOnlineStaff();
       })
       .subscribe();
@@ -2329,7 +2338,7 @@ export default function PeopleAndHRHub() {
       {/* EDIT STAFF MODAL */}
       {isEditStaffModalOpen && editingStaff && (
         <div className="fixed inset-0 z-50 bg-[#053229]/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
-          <div className="bg-white border border-[#A78D78]/30 rounded-3xl w-full max-w-3xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+          <div className="bg-white border border-[#A78D78]/30 rounded-3xl w-full max-w-3xl max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
             {/* Modal Header */}
             <div className="px-6 py-4 bg-gradient-to-r from-[#053229] to-[#074337] text-[#E1D4C2] flex items-center justify-between shrink-0 border-b border-[#A78D78]/20">
               <div className="flex items-center gap-3">

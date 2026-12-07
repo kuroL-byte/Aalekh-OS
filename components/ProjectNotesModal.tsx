@@ -327,7 +327,7 @@ export default function ProjectNotesModal({
     <div className="fixed inset-0 z-[120] flex items-center justify-center p-3 sm:p-6 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150">
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl bg-white border border-[#A78D78]/30 rounded-3xl shadow-2xl flex flex-col max-h-[92vh] overflow-hidden select-none"
+        className="w-full max-w-2xl bg-white border border-[#A78D78]/30 rounded-3xl shadow-2xl flex flex-col max-h-[92dvh] overflow-hidden select-none"
       >
         {/* Modal Header */}
         <div className="p-4 sm:p-5 bg-[#FAF8F5] border-b border-[#A78D78]/20 flex items-start justify-between gap-3">

@@ -1,5 +1,5 @@
-import type { Metadata } from 'next';
-import { Geist, Geist_Mono } from 'next/font/google';
+import type { Metadata, Viewport } from 'next';
+import { Inter, JetBrains_Mono } from 'next/font/google';
 import './globals.css';
 import { AuthProvider } from '@/context/AuthContext';
 import { ThemeProvider } from '@/context/ThemeContext';
@@ -9,19 +9,27 @@ import { Toaster } from 'sonner';
 import { Analytics } from '@vercel/analytics/next';
 import { SpeedInsights } from '@vercel/speed-insights/next';
 
-const geistSans = Geist({
-  variable: '--font-geist-sans',
+const inter = Inter({
+  variable: '--font-inter',
   subsets: ['latin'],
+  display: 'swap',
 });
 
-const geistMono = Geist_Mono({
-  variable: '--font-geist-mono',
+const jetbrainsMono = JetBrains_Mono({
+  variable: '--font-jetbrains-mono',
   subsets: ['latin'],
+  display: 'swap',
 });
 
 export const metadata: Metadata = {
   title: 'Internal Tool',
   description: 'Enterprise Operations System for Architecture, Site, Procurement, HR & Commercials',
+};
+
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  viewportFit: 'cover',
 };
 
 export default function RootLayout({
@@ -30,22 +38,22 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" data-theme="frosted-light" suppressHydrationWarning>
-      <body className={`${geistSans.variable} ${geistMono.variable} antialiased min-h-screen bg-[#eef2f6] dark:bg-[#040711] text-[#053229] dark:text-slate-100 transition-colors duration-350 ease-[cubic-bezier(0.22,1,0.36,1)]`}>
+    <html lang="en" data-theme="frosted-light" data-accent="emerald" suppressHydrationWarning>
+      <body
+        className={`${inter.variable} ${jetbrainsMono.variable} antialiased min-h-[100dvh] bg-[var(--app-bg-base)] text-[var(--text)] transition-colors duration-200 overflow-x-clip`}
+      >
         <AuthProvider>
           <ThemeProvider>
             <RouteGuard>
-              <EnterpriseAppShell>
-                {children}
-              </EnterpriseAppShell>
+              <EnterpriseAppShell>{children}</EnterpriseAppShell>
             </RouteGuard>
             <Toaster
               position="bottom-right"
               toastOptions={{
                 className:
-                  '!rounded-2xl !backdrop-blur-2xl !border !border-white/80 dark:!border-sky-400/25 !bg-white/90 dark:!bg-[#080d1c]/90 !text-slate-900 dark:!text-slate-100 !shadow-[0_18px_40px_-10px_rgba(15,23,42,0.2)] dark:!shadow-[0_22px_48px_-12px_rgba(0,0,0,0.85)]',
+                  '!rounded-lg !border !border-[var(--border)] !bg-[var(--card)] !text-[var(--text)] !shadow-sm',
                 descriptionClassName:
-                  '!text-slate-600 dark:!text-slate-300 text-[11px] mt-0.5',
+                  '!text-[var(--muted)] text-xs mt-0.5',
               }}
             />
             <Analytics />

@@ -61,7 +61,7 @@ export default function ApplyLeaveModal({
   onSubmitted,
   initialTab = 'history',
 }: ApplyLeaveModalProps) {
-  const { user } = useAuth();
+  const { user, onlineUserIds } = useAuth();
   const supabase = createClient();
 
   const [activeTab, setActiveTab] = useState<'apply' | 'history' | 'delegated'>(initialTab);
@@ -603,7 +603,7 @@ export default function ApplyLeaveModal({
   return (
     <>
       <div className="fixed inset-0 z-50 bg-[#053229]/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-        <div className="bg-white border border-[#A78D78]/30 rounded-3xl w-full max-w-2xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+        <div className="bg-white border border-[#A78D78]/30 rounded-3xl w-full max-w-2xl max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
 
           {/* Header */}
           <div className="px-6 py-4 bg-gradient-to-r from-[#053229] to-[#074337] text-[#E1D4C2] flex items-center justify-between shrink-0 border-b border-[#A78D78]/20">
@@ -838,7 +838,7 @@ export default function ApplyLeaveModal({
                       >
                         <option value="">-- Select Colleague to Cover Duties --</option>
                         {colleagues.map((c) => {
-                          const isOnlineNow = activeUserIds.has(c.id);
+                          const isOnlineNow = activeUserIds.has(c.id) || onlineUserIds.includes(c.id);
                           return (
                             <option key={c.id} value={c.id}>
                               {isOnlineNow ? '●' : '○'} {c.full_name} ({c.department || 'Studio'}

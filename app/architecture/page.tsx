@@ -649,7 +649,7 @@ export default function ArchitectureStudioMaster() {
   );
 
   return (
-    <div className="min-h-screen bg-[#FAF8F5] text-[#053229] p-4 md:p-6 space-y-6 font-sans selection:bg-[#A78D78] selection:text-white">
+    <div className="min-h-[100dvh] overflow-x-hidden bg-[#FAF8F5] text-[#053229] p-4 md:p-6 space-y-6 font-sans selection:bg-[#A78D78] selection:text-white">
       
       {/* Studio Header */}
       <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-6 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -740,7 +740,7 @@ export default function ArchitectureStudioMaster() {
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-2 border-b border-[#A78D78]/30 pb-3">
+      <div className="flex items-center gap-2 border-b border-[#A78D78]/30 pb-3 overflow-x-auto">
         <button
           onClick={() => setActiveTab('gfc')}
           className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${

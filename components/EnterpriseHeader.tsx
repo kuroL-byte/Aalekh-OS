@@ -7,6 +7,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useTheme } from '@/context/ThemeContext';
 import { getISTNow } from '@/lib/shiftGovernance';
 import { isExecutiveRole } from '@/lib/projectAccess';
+import { FEATURE_FLAGS } from '@/lib/featureFlags';
 import {
   Menu,
   Bell,
@@ -20,6 +21,7 @@ import {
   Sun,
   Moon,
   MessageSquare,
+  StickyNote,
 } from 'lucide-react';
 import EmployeeNotificationCenter, {
   EmployeeLeaveNotification,
@@ -71,7 +73,9 @@ export default function EnterpriseHeader({
 
   const headerNavPills = isExec
     ? [
-        { label: 'Overview', href: '/executive/dashboard' },
+        ...(FEATURE_FLAGS.ENABLE_EXECUTIVE_DASHBOARD
+          ? [{ label: 'Overview', href: '/executive/dashboard' }]
+          : []),
         { label: 'Matrix', href: '/dashboard' },
         { label: 'IT Hub', href: '/it' },
         { label: 'Site', href: '/site' },
@@ -79,6 +83,7 @@ export default function EnterpriseHeader({
         { label: 'Proc', href: '/procurement' },
         { label: 'HR', href: '/hr' },
         { label: 'Finance', href: '/finance' },
+        { label: 'Notes', href: '/notes' },
       ]
     : [];
 
@@ -182,7 +187,7 @@ export default function EnterpriseHeader({
   }, []);
 
   return (
-    <header className="sticky top-2 sm:top-3 z-40 mx-2 sm:mx-3 mt-2 sm:mt-3 min-h-13 sm:min-h-14 py-1.5 sm:py-2 rounded-2xl glass-card-static text-slate-900 dark:text-slate-100 px-2.5 sm:px-5 flex items-center justify-between gap-1.5 sm:gap-3">
+    <header className="sticky top-[max(0.5rem,env(safe-area-inset-top))] sm:top-3 z-40 mx-2 sm:mx-3 mt-2 sm:mt-3 pt-[env(safe-area-inset-top)] sm:pt-2 min-h-13 sm:min-h-14 py-1.5 sm:py-2 rounded-2xl glass-card-static text-slate-900 dark:text-slate-100 px-2.5 sm:px-5 flex items-center justify-between gap-1.5 sm:gap-3">
       {/* Left: Blank space for staff, Department Switcher Navbar strictly for CEO / Executive */}
       <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 flex-1">
         {(isExec || onOpenPersonalCalendar || onOpenProjectChat) && (
@@ -190,14 +195,14 @@ export default function EnterpriseHeader({
             <button
               type="button"
               onClick={() => setIsCompactNavOpen((prev) => !prev)}
-              className="p-2 rounded-xl skeuo-well text-slate-700 dark:text-slate-200 hover:opacity-80 cursor-pointer"
+              className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 p-2 rounded-xl skeuo-well text-slate-700 dark:text-slate-200 hover:opacity-80 cursor-pointer flex items-center justify-center"
               aria-label="Toggle workspace navigation menu"
             >
               <Menu className="w-5 h-5" />
             </button>
 
             {isCompactNavOpen && (
-              <div className="absolute left-0 top-full mt-2 w-64 max-w-[calc(100vw-1.5rem)] rounded-2xl bg-white/95 dark:bg-[#0b1329]/95 backdrop-blur-2xl border border-slate-200/90 dark:border-sky-400/25 shadow-2xl z-[120] p-2 space-y-1">
+              <div className="absolute left-0 top-full mt-2 w-64 max-w-[calc(100vw-1.5rem)] max-h-[calc(100dvh-5.5rem)] overflow-y-auto rounded-2xl bg-white/95 dark:bg-[#0b1329]/95 backdrop-blur-2xl border border-slate-200/90 dark:border-sky-400/25 shadow-2xl z-[120] p-2 space-y-1">
                 <div className="px-3 py-1.5 mb-1 border-b border-slate-200/70 dark:border-white/10 flex items-center justify-between text-[11px] font-mono">
                   <span className="flex items-center gap-1.5 font-bold text-slate-700 dark:text-slate-200">
                     <Clock className="w-3.5 h-3.5 text-[#10b981]" />
@@ -227,6 +232,14 @@ export default function EnterpriseHeader({
                   })}
 
                 <div className={`${isExec ? 'pt-1.5 mt-1.5 border-t border-slate-200/70 dark:border-white/10' : ''} space-y-1 sm:hidden`}>
+                  <Link
+                    href="/notes"
+                    onClick={() => setIsCompactNavOpen(false)}
+                    className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-[#053229] dark:text-[#2DBE8C] hover:bg-black/5 dark:hover:bg-white/10"
+                  >
+                    <StickyNote className="w-3.5 h-3.5" />
+                    <span>Notes</span>
+                  </Link>
                   {onOpenPersonalCalendar && (
                     <button
                       type="button"
@@ -289,6 +302,18 @@ export default function EnterpriseHeader({
             {themeToggleButton}
             {dailyTasksButton}
             {myScheduleButton}
+            <Link
+              href="/notes"
+              className={`hidden sm:flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer skeuo-btn transition-all ${
+                pathname === '/notes'
+                  ? 'bg-[#053229] text-white border-[#1FA37A]/50'
+                  : 'border-white/80 dark:border-white/15 bg-white/75 dark:bg-white/10 hover:bg-white dark:hover:bg-white/15 text-[#053229] dark:text-[#E1D4C2]'
+              }`}
+              title="Studio Notes & Documentation"
+            >
+              <StickyNote className="w-4 h-4 text-[#1FA37A]" />
+              <span className="hidden md:inline">Notes</span>
+            </Link>
           </div>
         )}
       </div>

@@ -2,11 +2,15 @@ import { withWorkflow } from 'workflow/next';
 import type { NextConfig } from 'next';
 
 const nextConfig: NextConfig = {
+  serverExternalPackages: ['natural', 'compromise'],
   typescript: {
     ignoreBuildErrors: true,
   },
   images: {
     unoptimized: true,
+  },
+  outputFileTracingIncludes: {
+    '/api/chatbot/**/*': ['./data/**/*'],
   },
   allowedDevOrigins: [
     '192.168.98.1',

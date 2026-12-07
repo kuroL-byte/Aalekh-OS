@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabaseClient';
 import { useAuth, getDepartmentHome } from '@/context/AuthContext';
 import { isExecutiveRole } from '@/lib/projectAccess';
+import { FEATURE_FLAGS } from '@/lib/featureFlags';
 import {
   normalizeCeoPriority,
   sortProjectsClickUpStyle,
@@ -64,12 +65,19 @@ export default function PipelinePage() {
   const [searchQuery, setSearchQuery] = useState('');
 
   useEffect(() => {
+    if (!FEATURE_FLAGS.ENABLE_EXECUTIVE_DASHBOARD) {
+      if (!authLoading) {
+        router.replace(user ? getDepartmentHome(user.department) : '/login');
+      }
+      return;
+    }
     if (!authLoading && user && !isExec) {
       router.replace(getDepartmentHome(user.department));
     }
   }, [authLoading, user, isExec, router]);
 
   const loadPipeline = useCallback(async () => {
+    if (!FEATURE_FLAGS.ENABLE_EXECUTIVE_DASHBOARD) return;
     setLoading(true);
     try {
       const [projRes, pipeRes] = await Promise.all([
@@ -137,6 +145,10 @@ export default function PipelinePage() {
       );
     });
   }, [rows, stageFilter, searchQuery]);
+
+  if (!FEATURE_FLAGS.ENABLE_EXECUTIVE_DASHBOARD) {
+    return null;
+  }
 
   return (
     <div className="w-full p-4 sm:p-6 lg:p-8 space-y-6">

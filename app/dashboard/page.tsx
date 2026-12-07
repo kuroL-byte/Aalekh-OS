@@ -3,7 +3,16 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Suspense } from 'react';
+import ViewTabs, { WorkspaceViewMode } from '@/components/ViewTabs';
+import KpiStrip from '@/components/KpiStrip';
+import GroupedTable, { GroupByOption, ProjectExtraMeta } from '@/components/GroupedTable';
+import DetailDrawer from '@/components/DetailDrawer';
+import StatusPill, { getStatusMeta } from '@/components/StatusPill';
+import PriorityFlag from '@/components/PriorityFlag';
+import ProbabilityMeter from '@/components/ProbabilityMeter';
+import AvatarStack from '@/components/AvatarStack';
 import { createClient } from '@/lib/supabaseClient';
 import { useAuth, getDepartmentHome } from '@/context/AuthContext';
 import { studioToast } from '@/lib/toast';
@@ -66,6 +75,7 @@ import LeaveDetailsModal, { LeaveRequestRecord } from '@/components/LeaveDetails
 import SaveViewModal from '@/components/SaveViewModal';
 import CsvUploader from '@/components/CsvUploader';
 import ProjectDossierDrawer, { ProjectDossierData } from '@/components/ProjectDossierDrawer';
+import { FEATURE_FLAGS } from '@/lib/featureFlags';
 import CompanyAutocompleteInput, { CompanySuggestionOption } from '@/components/CompanyAutocompleteInput';
 import {
   SavedMatrixView,
@@ -73,10 +83,15 @@ import {
   STORAGE_KEY_ACTIVE_VIEW_ID,
 } from '@/lib/savedViews';
 import {
+  ORDERED_PROJECT_HIGHLIGHT_THEMES,
   PROJECT_HIGHLIGHTS_EVENT,
   ProjectHighlightMap,
+  ProjectHighlightThemeId,
+  getHighlightDisplayName,
+  getHighlightSortWeight,
   getHighlightTheme,
   getProjectHighlights,
+  mergeServerProjectHighlights,
 } from '@/lib/projectHighlights';
 
 export interface EmployeeOption {
@@ -186,10 +201,12 @@ export const TYPOLOGY_WEIGHTS: Record<string, number> = {
 };
 
 export const DEFAULT_SORT_RULES: SortRule[] = [
+  { columnId: 'highlight_color', field: 'highlight_color', direction: 'asc' },
   { columnId: 'company_name', field: 'company_name', direction: 'asc' },
 ];
 
 export const ALL_TIE_BREAKER_COLUMNS: SortRule[] = [
+  { columnId: 'highlight_color', field: 'highlight_color', direction: 'asc' },
   { columnId: 'priority', field: 'priority', direction: 'desc' },
   { columnId: 'probability', field: 'probability', direction: 'desc' },
   { columnId: 'status', field: 'status', direction: 'desc' },
@@ -216,34 +233,51 @@ export interface ColumnDef {
 }
 
 const DEFAULT_COLUMNS: ColumnDef[] = [
-  { id: 'company_name', label: 'Company Name', minWidth: '170px', align: 'left', locked: true },
-  { id: 'project_name', label: 'Project', minWidth: '260px', align: 'left', locked: true },
+  { id: 'project_name', label: 'Project', minWidth: '240px', align: 'left', locked: true },
+  { id: 'company_name', label: 'Company Name', minWidth: '160px', align: 'left', locked: true },
+  { id: 'status', label: 'Status', minWidth: '115px', align: 'center' },
+  { id: 'segregation', label: 'Segregation', minWidth: '135px', align: 'center' },
+  { id: 'priority', label: 'Priority', minWidth: '115px', align: 'center' },
+  { id: 'probability', label: 'Probability', minWidth: '125px', align: 'center' },
+  { id: 'typology', label: 'Typology', minWidth: '135px', align: 'center' },
+  { id: 'ticket_size', label: 'Value (₹)', minWidth: '130px', align: 'right' },
+  { id: 'referred_by', label: 'Referred by', minWidth: '145px', align: 'left' },
+  { id: 'project_owner', label: 'Project Owner', minWidth: '125px', align: 'center' },
+  { id: 'next_action', label: 'Next action + due', minWidth: '190px', align: 'left' },
+  { id: 'team_value', label: 'Team', minWidth: '140px', align: 'left' },
+  { id: 'last_activity', label: 'Last activity', minWidth: '115px', align: 'right' },
   { id: 'sr_no', label: 'Sr. No.', minWidth: '90px', align: 'center' },
-  { id: 'referred_by', label: 'Referred by', minWidth: '160px', align: 'left' },
-  { id: 'probability', label: 'Probability', minWidth: '130px', align: 'center' },
-  { id: 'priority', label: 'Priority', minWidth: '130px', align: 'center' },
-  { id: 'status', label: 'Status', minWidth: '120px', align: 'center' },
-  { id: 'segregation', label: 'Segregation', minWidth: '140px', align: 'center' },
-  { id: 'typology', label: 'Typology', minWidth: '150px', align: 'center' },
-  { id: 'ticket_size', label: 'Ticket Size', minWidth: '140px', align: 'right' },
-  { id: 'project_owner', label: 'Project Owner', minWidth: '130px', align: 'center' },
-  { id: 'team_value', label: 'Team', minWidth: '170px', align: 'left' },
-  { id: 'created_at', label: 'Date Added', minWidth: '130px', align: 'center' },
+  { id: 'created_at', label: 'Date Added', minWidth: '120px', align: 'center' },
 ];
 
 const INITIAL_VISIBLE_COLUMNS = [
-  'company_name',
   'project_name',
-  'referred_by',
-  'probability',
-  'priority',
+  'company_name',
   'status',
   'segregation',
+  'priority',
+  'probability',
   'typology',
   'ticket_size',
+  'referred_by',
   'project_owner',
+  'next_action',
   'team_value',
+  'last_activity',
 ];
+
+function ProjectUrlQuerySync({
+  onQueryProjectId,
+}: {
+  onQueryProjectId: (projectId: string | null) => void;
+}) {
+  const searchParams = useSearchParams();
+  const projectParam = searchParams.get('project');
+  useEffect(() => {
+    onQueryProjectId(projectParam);
+  }, [projectParam, onQueryProjectId]);
+  return null;
+}
 
 export default function CEODashboardMaster() {
   const router = useRouter();
@@ -252,6 +286,18 @@ export default function CEODashboardMaster() {
 
   const [pipelineData, setPipelineData] = useState<PipelineProject[]>([]);
   const [loading, setLoading] = useState(true);
+
+  // ClickUp-style Workspace States
+  const [viewMode, setViewMode] = useState<WorkspaceViewMode>('table');
+  const [groupBy, setGroupBy] = useState<GroupByOption>('status');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [projectExtrasMap, setProjectExtrasMap] = useState<Record<string, ProjectExtraMeta>>({});
+  const [detailProjectId, setDetailProjectId] = useState<string | null>(null);
+  const [isFilterMenuOpen, setIsFilterMenuOpen] = useState(false);
+  const [isGroupMenuOpen, setIsGroupMenuOpen] = useState(false);
+  const [isSortMenuOpen, setIsSortMenuOpen] = useState(false);
+  const [showInlineFilterRow, setShowInlineFilterRow] = useState(true);
 
   // Dynamic Left-side Archemist Studio OS Menu
   const [isStudioMenuOpen, setIsStudioMenuOpen] = useState(false);
@@ -300,8 +346,11 @@ export default function CEODashboardMaster() {
   const [columnActiveFilters, setColumnActiveFilters] = useState<{ [key: string]: string[] }>({});
   const headerMenuRef = useRef<HTMLDivElement | null>(null);
 
-  // Project Row Pastel Highlight Themes
+  // Project Row Pastel Highlight Themes & Color Filter
   const [projectHighlights, setProjectHighlights] = useState<ProjectHighlightMap>({});
+  const [colorFilter, setColorFilter] = useState<'ALL' | 'HIGHLIGHTED' | ProjectHighlightThemeId>('ALL');
+  const [draggedBoardCardId, setDraggedBoardCardId] = useState<string | null>(null);
+  const [boardDropTargetStatus, setBoardDropTargetStatus] = useState<string | null>(null);
   const [pendingFocusRowId, setPendingFocusRowId] = useState<string | null>(null);
   const [activeDraftRowId, setActiveDraftRowId] = useState<string | null>(null);
 
@@ -445,6 +494,10 @@ export default function CEODashboardMaster() {
 
   const handleOpenProjectDetails = (row: PipelineProject) => {
     if (!hasRowMinIdentity(row)) return;
+    if (!FEATURE_FLAGS.ENABLE_SCRUM_MASTER_VIEW) {
+      handleSingleClickProject(row);
+      return;
+    }
     router.push(`/projects/${row.id}`);
   };
 
@@ -544,84 +597,102 @@ export default function CEODashboardMaster() {
 
   // Hydrate local preferences for columns & custom fields on mount
   useEffect(() => {
-    try {
-      const savedDeletedRaw = localStorage.getItem('ceo_matrix_deleted_columns');
-      const deletedSet = new Set<string>(
-        savedDeletedRaw ? (JSON.parse(savedDeletedRaw) as string[]) : []
-      );
-
-      const savedOverridesRaw = localStorage.getItem('ceo_matrix_column_overrides');
-      const overrides: Record<
-        string,
-        { label?: string; type?: 'text' | 'number' | 'date'; align?: 'left' | 'center' | 'right' }
-      > = savedOverridesRaw ? JSON.parse(savedOverridesRaw) : {};
-
-      const savedCols = localStorage.getItem('ceo_matrix_custom_columns');
-      const customCols: ColumnDef[] = savedCols ? JSON.parse(savedCols) : [];
-
-      setColumns((prev) => {
-        const baseWithoutDeleted = prev.filter((c) => !deletedSet.has(c.id));
-        const existingIds = new Set(baseWithoutDeleted.map((c) => c.id));
-        const toAdd = Array.isArray(customCols)
-          ? customCols.filter((c: ColumnDef) => !existingIds.has(c.id) && !deletedSet.has(c.id))
-          : [];
-        return [...baseWithoutDeleted, ...toAdd].map((col) => {
-          const ov = overrides[col.id];
-          return ov ? { ...col, ...ov } : col;
-        });
-      });
-
-      const savedVals = localStorage.getItem('ceo_matrix_custom_field_values');
-      if (savedVals) {
-        setCustomFieldValues(JSON.parse(savedVals));
-      }
-
-      const savedLocked = localStorage.getItem('ceo_matrix_project_locked');
-      if (savedLocked !== null) {
-        setIsProjectLocked(savedLocked === 'true');
-      }
-
-      const savedCustomSeg = localStorage.getItem('ceo_matrix_custom_segregations');
-      if (savedCustomSeg) {
-        const parsedSeg = JSON.parse(savedCustomSeg);
-        if (Array.isArray(parsedSeg)) {
-          setCustomSegregationOptions(parsedSeg.map((s: any) => String(s).trim()).filter(Boolean));
-        }
-      }
-
-      const savedVisible = localStorage.getItem('ceo_matrix_visible_columns');
-      if (savedVisible) {
-        const parsed = JSON.parse(savedVisible);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const filtered = parsed.filter((id: string) => !deletedSet.has(id));
-          const segSeeded = localStorage.getItem('ceo_matrix_segregation_seeded_v1');
-          if (!segSeeded && !deletedSet.has('segregation') && !filtered.includes('segregation')) {
-            const stIdx = filtered.indexOf('status');
-            if (stIdx !== -1) filtered.splice(stIdx + 1, 0, 'segregation');
-            else filtered.push('segregation');
-            localStorage.setItem('ceo_matrix_segregation_seeded_v1', '1');
-            localStorage.setItem('ceo_matrix_visible_columns', JSON.stringify(filtered));
-          }
-          setVisibleColumnIds(filtered);
-          return;
-        }
-      }
-
-      if (Array.isArray(customCols) && customCols.length > 0) {
-        setVisibleColumnIds((prev) =>
-          Array.from(
-            new Set([
-              ...prev.filter((id) => !deletedSet.has(id)),
-              ...customCols.map((c: ColumnDef) => c.id).filter((id) => !deletedSet.has(id)),
-            ])
-          )
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      try {
+        const savedDeletedRaw = localStorage.getItem('ceo_matrix_deleted_columns');
+        const deletedSet = new Set<string>(
+          savedDeletedRaw ? (JSON.parse(savedDeletedRaw) as string[]) : []
         );
-      } else if (deletedSet.size > 0) {
-        setVisibleColumnIds((prev) => prev.filter((id) => !deletedSet.has(id)));
+
+        const savedOverridesRaw = localStorage.getItem('ceo_matrix_column_overrides');
+        const overrides: Record<
+          string,
+          { label?: string; type?: 'text' | 'number' | 'date'; align?: 'left' | 'center' | 'right' }
+        > = savedOverridesRaw ? JSON.parse(savedOverridesRaw) : {};
+
+        const savedCols = localStorage.getItem('ceo_matrix_custom_columns');
+        const customCols: ColumnDef[] = savedCols ? JSON.parse(savedCols) : [];
+
+        setColumns((prev) => {
+          const baseWithoutDeleted = prev.filter((c) => !deletedSet.has(c.id));
+          const existingIds = new Set(baseWithoutDeleted.map((c) => c.id));
+          const toAdd = Array.isArray(customCols)
+            ? customCols.filter((c: ColumnDef) => !existingIds.has(c.id) && !deletedSet.has(c.id))
+            : [];
+          return [...baseWithoutDeleted, ...toAdd].map((col) => {
+            const ov = overrides[col.id];
+            return ov ? { ...col, ...ov } : col;
+          });
+        });
+
+        const savedVals = localStorage.getItem('ceo_matrix_custom_field_values');
+        if (savedVals) {
+          setCustomFieldValues(JSON.parse(savedVals));
+        }
+
+        const savedLocked = localStorage.getItem('ceo_matrix_project_locked');
+        if (savedLocked !== null) {
+          setIsProjectLocked(savedLocked === 'true');
+        }
+
+        const savedCustomSeg = localStorage.getItem('ceo_matrix_custom_segregations');
+        if (savedCustomSeg) {
+          const parsedSeg = JSON.parse(savedCustomSeg);
+          if (Array.isArray(parsedSeg)) {
+            setCustomSegregationOptions(parsedSeg.map((s: any) => String(s).trim()).filter(Boolean));
+          }
+        }
+
+        const savedVisible = localStorage.getItem('ceo_matrix_visible_columns');
+        if (savedVisible) {
+          const parsed = JSON.parse(savedVisible);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            const filtered = parsed.filter((id: string) => !deletedSet.has(id));
+            const segSeeded = localStorage.getItem('ceo_matrix_segregation_seeded_v1');
+            if (!segSeeded && !deletedSet.has('segregation') && !filtered.includes('segregation')) {
+              const stIdx = filtered.indexOf('status');
+              if (stIdx !== -1) filtered.splice(stIdx + 1, 0, 'segregation');
+              else filtered.push('segregation');
+              localStorage.setItem('ceo_matrix_segregation_seeded_v1', '1');
+              localStorage.setItem('ceo_matrix_visible_columns', JSON.stringify(filtered));
+            }
+            const cuSeeded = localStorage.getItem('ceo_matrix_clickup_cols_seeded_v1');
+            if (!cuSeeded) {
+              if (!deletedSet.has('next_action') && !filtered.includes('next_action')) {
+                filtered.push('next_action');
+              }
+              if (!deletedSet.has('last_activity') && !filtered.includes('last_activity')) {
+                filtered.push('last_activity');
+              }
+              localStorage.setItem('ceo_matrix_clickup_cols_seeded_v1', '1');
+              localStorage.setItem('ceo_matrix_visible_columns', JSON.stringify(filtered));
+            }
+            setVisibleColumnIds(filtered);
+            return;
+          }
+        }
+
+        if (Array.isArray(customCols) && customCols.length > 0) {
+          setVisibleColumnIds((prev) =>
+            Array.from(
+              new Set([
+                ...prev.filter((id) => !deletedSet.has(id)),
+                ...customCols.map((c: ColumnDef) => c.id).filter((id) => !deletedSet.has(id)),
+              ])
+            )
+          );
+        } else if (deletedSet.size > 0) {
+          setVisibleColumnIds((prev) => prev.filter((id) => !deletedSet.has(id)));
+        }
+      } catch (e) {
+        console.warn('Failed to hydrate local column preferences', e);
       }
-    } catch (e) {
-      console.warn('Failed to hydrate local column preferences', e);
-    }
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Outside click listener for Brand Menu, Filter Popovers, and Column Menu
@@ -673,48 +744,67 @@ export default function CEODashboardMaster() {
 
   async function fetchPipeline() {
     setLoading(true);
-    const [{ data }, detailsRes] = await Promise.all([
-      supabase.from('ceo_pipeline_projects').select('*').order('created_at', { ascending: true }),
+    const [{ data, error }, detailsRes] = await Promise.all([
+      supabase
+        .from('ceo_pipeline_projects')
+        .select(
+          'id, sr_no, project_name, company_name, referred_by, probability, priority, status, typology, ticket_size, project_owner, team, team_value, created_at, updated_at'
+        )
+        .order('created_at', { ascending: true }),
       fetch('/api/project-details', { cache: 'no-store' }).catch(() => null),
     ]);
 
-    let allDetails: Record<string, any> = {};
+    let rowsData = data;
+    if (error && !rowsData) {
+      console.warn('[Dashboard] Primary pipeline query fallback:', error.message);
+      const fallbackRes = await supabase
+        .from('ceo_pipeline_projects')
+        .select('id, project_name, company_name, referred_by, probability, priority, status, typology, ticket_size, project_owner, team, created_at')
+        .order('created_at', { ascending: true });
+      rowsData = fallbackRes.data as typeof data;
+    }
+
+    let allDetails: Record<string, Record<string, unknown>> = {};
     if (detailsRes && detailsRes.ok) {
       const dJson = await detailsRes.json().catch(() => null);
       if (dJson?.success && dJson.allDetails) {
-        allDetails = dJson.allDetails;
+        allDetails = dJson.allDetails as Record<string, Record<string, unknown>>;
       }
     }
 
-    if (data) {
-      const enriched = data
-        .map((d: any) => ({
-          ...d,
-          segregation:
-            (d.segregation && String(d.segregation).trim()) ||
-            (allDetails?.[d.id]?.segregation && String(allDetails[d.id].segregation).trim()) ||
-            (d.status && String(d.status).trim()) ||
-            '',
-          company_name:
-            d.company_name !== undefined && d.company_name !== null
-              ? d.company_name
-              : d.project_name?.includes('Croda')
-              ? 'Croda'
-              : d.project_name?.includes('MAN')
-              ? 'MAN Group'
-              : '',
-        }))
-        .sort((a: any, b: any) => {
-          const unreadA = Boolean(a.has_unread_ceo_update);
-          const unreadB = Boolean(b.has_unread_ceo_update);
-          if (unreadA !== unreadB) return unreadA ? -1 : 1;
-          if (unreadA && unreadB) {
-            const tA = a.last_updated_at ? new Date(a.last_updated_at).getTime() : 0;
-            const tB = b.last_updated_at ? new Date(b.last_updated_at).getTime() : 0;
-            if (tA !== tB) return tB - tA;
-          }
-          return 0;
-        });
+    const extras: Record<string, ProjectExtraMeta> = {};
+    for (const [pid, meta] of Object.entries(allDetails)) {
+      if (meta && typeof meta === 'object') {
+        extras[pid] = {
+          next_action: typeof meta.next_action === 'string' ? meta.next_action : undefined,
+          next_action_due: typeof meta.next_action_due === 'string' ? meta.next_action_due : undefined,
+          next_milestone: typeof meta.next_milestone === 'string' ? meta.next_milestone : undefined,
+          due_date: typeof meta.due_date === 'string' ? meta.due_date : undefined,
+        };
+      }
+    }
+    setProjectExtrasMap(extras);
+    setProjectHighlights(
+      mergeServerProjectHighlights(allDetails as Record<string, { highlight_theme?: string | null }>)
+    );
+
+    if (rowsData) {
+      const enriched = rowsData.map((d: any) => ({
+        ...d,
+        segregation:
+          (d.segregation && String(d.segregation).trim()) ||
+          (allDetails?.[d.id]?.segregation && String(allDetails[d.id].segregation).trim()) ||
+          (d.status && String(d.status).trim()) ||
+          '',
+        company_name:
+          d.company_name !== undefined && d.company_name !== null
+            ? d.company_name
+            : d.project_name?.includes('Croda')
+            ? 'Croda'
+            : d.project_name?.includes('MAN')
+            ? 'MAN Group'
+            : '',
+      }));
       setPipelineData(enriched as PipelineProject[]);
     }
     setLoading(false);
@@ -1150,6 +1240,15 @@ export default function CEODashboardMaster() {
         if (!aIsDraft && bIsDraft) return -1;
       }
 
+      // When explicitly sorting by Color Code, group colors strictly Red -> Amber -> Green -> Blue first
+      if (getRuleColumnId(sortRules[0]) === 'highlight_color') {
+        const wA = getHighlightSortWeight(projectHighlights[a.id]);
+        const wB = getHighlightSortWeight(projectHighlights[b.id]);
+        if (wA !== wB) {
+          return sortRules[0]?.direction === 'desc' ? wB - wA : wA - wB;
+        }
+      }
+
       const unreadA = Boolean(a.has_unread_ceo_update);
       const unreadB = Boolean(b.has_unread_ceo_update);
       if (unreadA !== unreadB) {
@@ -1166,6 +1265,15 @@ export default function CEODashboardMaster() {
       for (const rule of effectiveSortRules) {
         const colId = getRuleColumnId(rule);
         if (!colId) continue;
+
+        if (colId === 'highlight_color') {
+          const wA = getHighlightSortWeight(projectHighlights[a.id]);
+          const wB = getHighlightSortWeight(projectHighlights[b.id]);
+          if (wA !== wB) {
+            return rule.direction === 'desc' ? wB - wA : wA - wB;
+          }
+          continue;
+        }
 
         const rawA = (a as any)[colId] ?? customFieldValues[`${a.id}_${colId}`];
         const rawB = (b as any)[colId] ?? customFieldValues[`${b.id}_${colId}`];
@@ -1197,14 +1305,14 @@ export default function CEODashboardMaster() {
       }
       return 0;
     });
-  }, [filteredPipeline, sortRules, customFieldValues, activeDraftRowId]);
+  }, [filteredPipeline, sortRules, customFieldValues, activeDraftRowId, projectHighlights]);
 
   // Clear active draft lock once both Company Name and Project Name are provided
   useEffect(() => {
     if (!activeDraftRowId) return;
     const draftRow = pipelineData.find((p) => p.id === activeDraftRowId);
     if (!draftRow || hasRowMinIdentity(draftRow)) {
-      setActiveDraftRowId(null);
+      queueMicrotask(() => setActiveDraftRowId(null));
     }
   }, [pipelineData, activeDraftRowId]);
 
@@ -1530,13 +1638,15 @@ export default function CEODashboardMaster() {
   }, [filteredPipeline]);
 
   const hasAnyFilterActive = useMemo(() => {
+    if (colorFilter !== 'ALL') return true;
     return Object.values(columnActiveFilters).some(
       (arr) => arr && arr.length > 0 && !(arr.length === 1 && arr[0] === '__ALL__')
     );
-  }, [columnActiveFilters]);
+  }, [columnActiveFilters, colorFilter]);
 
   const handleResetAllFilters = () => {
     setColumnActiveFilters({});
+    setColorFilter('ALL');
     setActiveHeaderMenu(null);
     setHeaderSearchTerm('');
     studioToast.info('Filters Reset', 'Displaying all studio master commissions.');
@@ -2124,6 +2234,7 @@ export default function CEODashboardMaster() {
     e.preventDefault();
     if (enteredPin === '2026' || enteredPin === 'Archemist@123') {
       setIsCashflowUnlocked(true);
+      setIsTicketSizeHidden(false);
       setShowPinModal(false);
       setEnteredPin('');
       setPinError(false);
@@ -2145,57 +2256,57 @@ export default function CEODashboardMaster() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Badges
+  // Badges (tinted data-layer classes — never solid saturated fills)
   const getProbabilityBadge = (prob: string) => {
     switch (prob) {
-      case 'High': return 'bg-[#0f6b43] text-white border-transparent';
-      case 'Medium': return 'bg-[#1b72e8] text-white border-transparent';
-      case 'Low': return 'bg-[#d93025] text-white border-transparent';
-      default: return 'bg-zinc-50 text-zinc-400 border-zinc-200 font-normal';
+      case 'High': return 'bg-[#334155]/12 text-[#334155] dark:text-[#CBD5E1] border border-[#334155]/25';
+      case 'Medium': return 'bg-[#64748B]/12 text-[#475569] dark:text-[#94A3B8] border border-[#64748B]/25';
+      case 'Low': return 'bg-[#94A3B8]/12 text-[#64748B] dark:text-[#94A3B8] border border-[#94A3B8]/25';
+      default: return 'bg-transparent text-[var(--ink-secondary)] border border-[var(--border)] font-normal';
     }
   };
 
   const getPriorityBadge = (prio: string) => {
     switch (prio) {
-      case 'Critical': return 'bg-[#a50e0e] text-white';
-      case 'Urgent': return 'bg-[#fce8e6] text-[#c5221f] border border-[#ea4335]/30 font-bold';
-      case 'Important': return 'bg-[#fef7e0] text-[#b06000] border border-[#f9ab00]/40 font-bold';
-      case 'Other': return 'bg-zinc-100 text-zinc-700 font-bold';
-      default: return 'bg-zinc-50 text-zinc-400 border-zinc-200 font-normal';
+      case 'Critical': return 'bg-[#DC2626]/12 text-[#DC2626] font-semibold border border-[#DC2626]/25';
+      case 'Urgent': return 'bg-[#EA580C]/12 text-[#EA580C] font-medium border border-[#EA580C]/25';
+      case 'Important': return 'bg-[#CA8A04]/12 text-[#CA8A04] font-medium border border-[#CA8A04]/25';
+      case 'Other': return 'bg-[#94A3B8]/12 text-[#64748B] font-normal border border-[#94A3B8]/25';
+      default: return 'bg-transparent text-[var(--ink-secondary)] border border-[var(--border)] font-normal';
     }
   };
 
   const getStatusBadge = (status: string) => {
     switch (status) {
-      case 'Lead': return 'bg-[#fef3d6] text-[#b06000] font-bold border border-[#f9ab00]/40';
-      case 'WIP': return 'bg-[#e6f4ea] text-[#137333] font-bold border border-[#34a853]/40';
-      case 'ENQ': return 'bg-[#f3e8fd] text-[#7627bb] font-bold border border-[#9334e6]/30';
-      case 'REF': return 'bg-[#e0f2fe] text-[#0369a1] font-bold border border-[#0284c7]/30';
-      case 'Completed': return 'bg-[#053229] text-[#E1D4C2] font-bold';
-      case 'Shelfed': return 'bg-zinc-200 text-zinc-600 font-bold';
-      default: return 'bg-zinc-50 text-zinc-400 border-zinc-200 font-normal';
+      case 'Lead': return 'bg-[#D9901A]/14 text-[#7D5310] dark:text-[#F2C77E] font-medium border border-[#D9901A]/25';
+      case 'WIP': return 'bg-[#22A06B]/14 text-[#165D41] dark:text-[#7FD1AD] font-medium border border-[#22A06B]/25';
+      case 'ENQ': return 'bg-[#64748B]/14 text-[#374151] dark:text-[#CBD5E1] font-medium border border-[#64748B]/25';
+      case 'REF': return 'bg-[#0E9AA7]/14 text-[#0C5A64] dark:text-[#7CD0D9] font-medium border border-[#0E9AA7]/25';
+      case 'Completed': return 'bg-[#15803D]/14 text-[#11502B] dark:text-[#86EFAC] font-medium border border-[#15803D]/25';
+      case 'Shelfed': return 'bg-[#9CA3AF]/14 text-[#4B5563] dark:text-[#D1D5DB] font-medium border border-[#9CA3AF]/25';
+      default: return 'bg-transparent text-[var(--ink-secondary)] border border-[var(--border)] font-normal';
     }
   };
 
   const getSegregationBadge = (seg: string) => {
     const clean = (seg || '').trim();
     switch (clean.toLowerCase()) {
-      case 'hot lead': return 'bg-rose-100 text-rose-800 font-bold border border-rose-300';
-      case 'warm lead': return 'bg-amber-100 text-amber-800 font-bold border border-amber-300';
-      case 'cold lead': return 'bg-sky-100 text-sky-800 font-bold border border-sky-300';
-      case 'design': return 'bg-violet-100 text-violet-800 font-bold border border-violet-300';
-      case 'approval': return 'bg-cyan-100 text-cyan-800 font-bold border border-cyan-300';
-      case 'procurement': return 'bg-orange-100 text-orange-800 font-bold border border-orange-300';
-      case 'execution': return 'bg-emerald-100 text-emerald-800 font-bold border border-emerald-300';
-      case 'interior': return 'bg-fuchsia-100 text-fuchsia-800 font-bold border border-fuchsia-300';
-      case 'lead': return 'bg-[#fef3d6] text-[#b06000] font-bold border border-[#f9ab00]/40';
-      case 'wip': return 'bg-[#e6f4ea] text-[#137333] font-bold border border-[#34a853]/40';
-      case 'enq': return 'bg-[#f3e8fd] text-[#7627bb] font-bold border border-[#9334e6]/30';
-      case 'ref': return 'bg-[#e0f2fe] text-[#0369a1] font-bold border border-[#0284c7]/30';
-      case 'completed': return 'bg-[#053229] text-[#E1D4C2] font-bold';
-      case 'shelfed': return 'bg-zinc-200 text-zinc-700 font-bold border border-zinc-300';
-      case '': return 'bg-zinc-50 text-zinc-400 border-zinc-200 font-normal';
-      default: return 'bg-indigo-50 text-indigo-800 font-bold border border-indigo-200';
+      case 'hot lead': return 'bg-[#DC2626]/12 text-[#DC2626] font-medium border border-[#DC2626]/25';
+      case 'warm lead': return 'bg-[#D9901A]/12 text-[#B45309] dark:text-[#FBBF24] font-medium border border-[#D9901A]/25';
+      case 'cold lead': return 'bg-[#64748B]/12 text-[#475569] dark:text-[#94A3B8] font-medium border border-[#64748B]/25';
+      case 'design': return 'bg-[#7C3AED]/12 text-[#6D28D9] dark:text-[#C4B5FD] font-medium border border-[#7C3AED]/25';
+      case 'approval': return 'bg-[#0E9AA7]/12 text-[#0E7490] dark:text-[#67E8F9] font-medium border border-[#0E9AA7]/25';
+      case 'procurement': return 'bg-[#EA580C]/12 text-[#C2410C] dark:text-[#FDBA74] font-medium border border-[#EA580C]/25';
+      case 'execution': return 'bg-[#22A06B]/12 text-[#15803D] dark:text-[#6EE7B7] font-medium border border-[#22A06B]/25';
+      case 'interior': return 'bg-[#DB2777]/12 text-[#BE185D] dark:text-[#F9A8D4] font-medium border border-[#DB2777]/25';
+      case 'lead': return getStatusBadge('Lead');
+      case 'wip': return getStatusBadge('WIP');
+      case 'enq': return getStatusBadge('ENQ');
+      case 'ref': return getStatusBadge('REF');
+      case 'completed': return getStatusBadge('Completed');
+      case 'shelfed': return getStatusBadge('Shelfed');
+      case '': return 'bg-transparent text-[var(--ink-secondary)] border border-[var(--border)] font-normal';
+      default: return 'bg-[#475569]/12 text-[var(--ink)] font-medium border border-[var(--border)]';
     }
   };
 
@@ -2238,23 +2349,23 @@ export default function CEODashboardMaster() {
   const getTypologyBadge = (typ: string) => {
     switch (typ) {
       case 'Turnkey':
-      case 'Turn-key': return 'bg-[#880e4f] text-white font-bold';
-      case 'EPC': return 'bg-[#c2410c] text-white font-bold';
-      case 'PMC': return 'bg-[#1e3a8a] text-white font-bold';
-      case 'Architectural': return 'bg-[#053229] text-[#E1D4C2] font-bold';
+      case 'Turn-key': return 'bg-[#DB2777]/12 text-[#BE185D] dark:text-[#F9A8D4] font-medium border border-[#DB2777]/25';
+      case 'EPC': return 'bg-[#C2410C]/12 text-[#C2410C] dark:text-[#FDBA74] font-medium border border-[#C2410C]/25';
+      case 'PMC': return 'bg-[#1D4ED8]/12 text-[#1D4ED8] dark:text-[#93C5FD] font-medium border border-[#1D4ED8]/25';
+      case 'Architectural': return 'bg-[#0F766E]/12 text-[#0F766E] dark:text-[#5EEAD4] font-medium border border-[#0F766E]/25';
       case 'Self Redev':
       case 'Self-Re-Development':
-      case 'Self-Re-Dev': return 'bg-[#581c87] text-white font-bold';
-      default: return 'bg-zinc-50 text-zinc-400 border-zinc-200 font-normal';
+      case 'Self-Re-Dev': return 'bg-[#9333EA]/12 text-[#7E22CE] dark:text-[#D8B4FE] font-medium border border-[#9333EA]/25';
+      default: return 'bg-transparent text-[var(--ink-secondary)] border border-[var(--border)] font-normal';
     }
   };
 
   const getOwnerBadge = (owner: string) => {
     switch (owner) {
-      case 'Sarang': return 'bg-[#78350f] text-white font-bold';
-      case 'Jayesh': return 'bg-[#1d4ed8] text-white font-bold';
-      case 'Anagh': return 'bg-[#053229] text-[#E1D4C2] font-bold';
-      default: return 'bg-zinc-50 text-zinc-400 border-zinc-200 font-normal';
+      case 'Sarang': return 'bg-[#B45309]/12 text-[#B45309] dark:text-[#FCD34D] font-medium border border-[#B45309]/25';
+      case 'Jayesh': return 'bg-[#1D4ED8]/12 text-[#1D4ED8] dark:text-[#93C5FD] font-medium border border-[#1D4ED8]/25';
+      case 'Anagh': return 'bg-[#0F766E]/12 text-[#0F766E] dark:text-[#5EEAD4] font-medium border border-[#0F766E]/25';
+      default: return 'bg-transparent text-[var(--ink-secondary)] border border-[var(--border)] font-normal';
     }
   };
 
@@ -2292,15 +2403,15 @@ export default function CEODashboardMaster() {
               setHeaderSearchTerm('');
             }
           }}
-          className={`flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md cursor-grab active:cursor-grabbing select-none transition-all ${dragOverColIndex === cIdx ? 'bg-[#72B0AB]/40 border-l-2 border-[#053229]' : ''
+          className={`flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md cursor-grab active:cursor-grabbing select-none transition-all ${dragOverColIndex === cIdx ? 'bg-[#72B0AB]/40 border-l-2 border-[#3B82C4]' : ''
             } ${hasFilter
-              ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
-              : 'hover:bg-[#FCEBA2] text-[#053229]'
+              ? 'bg-[#3B82C4] text-[#E1D4C2] shadow-xs'
+              : 'hover:bg-[#FCEBA2] text-[#1E4E79]'
             }`}
           title="Drag column to reorder • Click to Filter & Sort"
         >
           <div className="flex items-center gap-1.5 truncate">
-            <GripHorizontal className="w-3 h-3 text-zinc-400 group-hover:text-[#053229] shrink-0" />
+            <GripHorizontal className="w-3 h-3 text-zinc-400 group-hover:text-[#1E4E79] shrink-0" />
             <span className="font-black text-xs truncate">{colDef.label}</span>
           </div>
 
@@ -2312,8 +2423,8 @@ export default function CEODashboardMaster() {
               <span
                 className={`p-1 rounded text-[10px] flex items-center ${
                   hasFilter
-                    ? 'bg-[#E1D4C2] text-[#053229]'
-                    : 'bg-[#053229] text-[#E1D4C2]'
+                    ? 'bg-[#E1D4C2] text-[#1E4E79]'
+                    : 'bg-[#3B82C4] text-[#E1D4C2]'
                 }`}
                 title={activeSortRule?.direction === 'desc' ? 'Sorted Descending' : 'Sorted Ascending'}
               >
@@ -2377,7 +2488,7 @@ export default function CEODashboardMaster() {
                       onClick={() => handleSortCommand(colDef.id, primarySortDir)}
                       className={`w-full text-left px-3 py-2 rounded-xl flex items-center justify-between text-xs font-semibold transition-all cursor-pointer ${
                         isSorted && activeSortRule?.direction === primarySortDir
-                          ? 'bg-[#053229] text-[#E1D4C2]'
+                          ? 'bg-[#3B82C4] text-[#E1D4C2]'
                           : 'hover:bg-zinc-100 text-zinc-800'
                       }`}
                     >
@@ -2394,7 +2505,7 @@ export default function CEODashboardMaster() {
                       onClick={() => handleSortCommand(colDef.id, secondarySortDir)}
                       className={`w-full text-left px-3 py-2 rounded-xl flex items-center justify-between text-xs font-semibold transition-all cursor-pointer ${
                         isSorted && activeSortRule?.direction === secondarySortDir
-                          ? 'bg-[#053229] text-[#E1D4C2]'
+                          ? 'bg-[#3B82C4] text-[#E1D4C2]'
                           : 'hover:bg-zinc-100 text-zinc-800'
                       }`}
                     >
@@ -2422,7 +2533,7 @@ export default function CEODashboardMaster() {
                         <button
                           type="button"
                           onClick={() => handleSelectMatching(colDef.id, visibleOptions, allValues)}
-                          className="text-[#053229] hover:underline cursor-pointer"
+                          className="text-[#1E4E79] hover:underline cursor-pointer"
                         >
                           Select Matching ({visibleOptions.length})
                         </button>
@@ -2440,7 +2551,7 @@ export default function CEODashboardMaster() {
                         <button
                           type="button"
                           onClick={() => handleSelectAllForColumn(colDef.id)}
-                          className="text-[#053229] hover:underline cursor-pointer"
+                          className="text-[#1E4E79] hover:underline cursor-pointer"
                         >
                           Select All
                         </button>
@@ -2487,7 +2598,7 @@ export default function CEODashboardMaster() {
                               type="checkbox"
                               checked={isChecked}
                               onChange={() => toggleColumnValue(colDef.id, optVal, allValues)}
-                              className="w-3.5 h-3.5 rounded text-[#053229] focus:ring-0 cursor-pointer"
+                              className="w-3.5 h-3.5 rounded text-[#1E4E79] focus:ring-0 cursor-pointer"
                             />
                             <span className={`truncate ${isBlankOpt ? 'italic text-zinc-500 font-semibold' : ''}`}>
                               {optVal}
@@ -2519,7 +2630,7 @@ export default function CEODashboardMaster() {
               <button
                 type="button"
                 onClick={() => setActiveHeaderMenu(null)}
-                className="ml-auto px-4 py-1.5 bg-[#053229] text-[#E1D4C2] rounded-xl font-bold hover:bg-[#355E58] transition-all cursor-pointer text-xs"
+                className="ml-auto px-4 py-1.5 bg-[#3B82C4] text-[#E1D4C2] rounded-xl font-bold hover:bg-[#355E58] transition-all cursor-pointer text-xs"
               >
                 Apply
               </button>
@@ -2530,7 +2641,7 @@ export default function CEODashboardMaster() {
                 <button
                   type="button"
                   onClick={() => handleOpenEditColumn(colDef)}
-                  className="flex-1 px-2.5 py-1.5 rounded-xl bg-zinc-50 hover:bg-zinc-100 border border-zinc-200 text-[#053229] font-bold text-[11px] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  className="flex-1 px-2.5 py-1.5 rounded-xl bg-zinc-50 hover:bg-zinc-100 border border-zinc-200 text-[#1E4E79] font-bold text-[11px] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                 >
                   <Pencil className="w-3 h-3 text-[#72B0AB]" />
                   <span>Edit Column</span>
@@ -2581,7 +2692,7 @@ export default function CEODashboardMaster() {
             onChange={(e) => setColumnSingleFilter(colDef.id, e.target.value)}
             className={`w-full py-1 px-1.5 rounded-lg text-[11px] font-bold border transition-all cursor-pointer focus:outline-none ${
               isFiltered
-                ? 'bg-[#053229] text-[#E1D4C2] border-[#053229] shadow-2xs'
+                ? 'bg-[#3B82C4] text-[#E1D4C2] border-[#3B82C4] shadow-2xs'
                 : 'bg-white text-zinc-700 border-zinc-200 hover:border-zinc-300'
             }`}
           >
@@ -2607,7 +2718,7 @@ export default function CEODashboardMaster() {
               onChange={(e) => setColumnSingleFilter(colDef.id, e.target.value)}
               className={`w-full py-1 pl-2 pr-5 rounded-lg text-[11px] border transition-all focus:outline-none placeholder:text-zinc-400 ${
                 isFiltered
-                  ? 'bg-[#053229] text-[#E1D4C2] placeholder:text-[#E1D4C2]/60 border-[#053229] font-bold'
+                  ? 'bg-[#3B82C4] text-[#E1D4C2] placeholder:text-[#E1D4C2]/60 border-[#3B82C4] font-bold'
                   : 'bg-white text-zinc-800 border-zinc-200 hover:border-zinc-300'
               }`}
             />
@@ -2668,7 +2779,7 @@ export default function CEODashboardMaster() {
                   handleInlineUpdate(row.id, 'company_name', finalVal);
                 }
               }}
-              className={`w-full min-w-0 bg-transparent font-bold text-[#053229] focus:outline-none rounded px-1.5 py-0.5 border placeholder:text-zinc-400 placeholder:font-normal cursor-pointer ${
+              className={`w-full min-w-0 bg-transparent font-bold text-[#1E4E79] focus:outline-none rounded px-1.5 py-0.5 border placeholder:text-zinc-400 placeholder:font-normal cursor-pointer ${
                 !rowReady
                   ? 'border-amber-300/80 bg-amber-50/40 focus:bg-white'
                   : 'border-transparent'
@@ -2684,9 +2795,9 @@ export default function CEODashboardMaster() {
                   handleOpenCompanyProjects(row.company_name);
                 }}
                 title={`View & Highlight "${row.company_name}" projects`}
-                className="opacity-0 group-hover/comp:opacity-100 p-1 rounded-md hover:bg-[#053229] hover:text-[#E1D4C2] text-zinc-400 transition-all cursor-pointer shrink-0"
+                className="opacity-0 group-hover/comp:opacity-100 p-1 rounded-md hover:bg-[#3B82C4] hover:text-[#E1D4C2] text-zinc-400 transition-all cursor-pointer shrink-0"
               >
-                <Palette className="w-3.5 h-3.5 text-[#053229] group-hover/comp:text-[#053229] hover:text-[#E1D4C2]" />
+                <Palette className="w-3.5 h-3.5 text-[#1E4E79] group-hover/comp:text-[#1E4E79] hover:text-[#E1D4C2]" />
               </button>
             )}
           </div>
@@ -2709,7 +2820,9 @@ export default function CEODashboardMaster() {
             className="w-full flex items-center group/prj"
             title={
               rowReady
-                ? 'Single-click for Project Dossier Drawer • Double-click for Full Scrum Page'
+                ? FEATURE_FLAGS.ENABLE_SCRUM_MASTER_VIEW
+                  ? 'Single-click for Project Dossier Drawer • Double-click for Full Scrum Page'
+                  : 'Click to open Project Dossier Drawer'
                 : 'Required: Enter Project Name first to unlock row actions'
             }
           >
@@ -2740,7 +2853,7 @@ export default function CEODashboardMaster() {
                   handleInlineUpdate(row.id, 'project_name', e.target.value);
                 }
               }}
-              className={`w-full bg-transparent font-semibold text-[#053229] focus:outline-none rounded px-1.5 py-0.5 border placeholder:text-zinc-400 placeholder:font-normal cursor-pointer ${
+              className={`w-full bg-transparent font-semibold text-[#1E4E79] focus:outline-none rounded px-1.5 py-0.5 border placeholder:text-zinc-400 placeholder:font-normal cursor-pointer ${
                 !rowReady
                   ? 'border-amber-300/80 bg-amber-50/40 focus:bg-white'
                   : 'border-transparent'
@@ -2756,7 +2869,7 @@ export default function CEODashboardMaster() {
                 Finance Update
               </span>
             )}
-            {rowReady && (
+            {rowReady && FEATURE_FLAGS.ENABLE_SCRUM_MASTER_VIEW && (
               <button
                 type="button"
                 onClick={(e) => {
@@ -2764,9 +2877,9 @@ export default function CEODashboardMaster() {
                   router.push(`/projects/${row.id}`);
                 }}
                 title="Double-click or click to open Full Scrum Master & Analytics Dashboard"
-                className="opacity-0 group-hover/prj:opacity-100 p-1 rounded-md hover:bg-[#053229] hover:text-[#E1D4C2] text-zinc-400 transition-all cursor-pointer shrink-0 ml-1"
+                className="opacity-65 group-hover/prj:opacity-100 p-1 rounded-md hover:bg-[#3B82C4] hover:text-[#E1D4C2] text-zinc-500 transition-all cursor-pointer shrink-0 ml-1"
               >
-                <Kanban className="w-3.5 h-3.5 text-[#053229] group-hover/prj:text-[#72B0AB]" />
+                <Kanban className="w-3.5 h-3.5 text-[#1E4E79] group-hover/prj:text-[#72B0AB]" />
               </button>
             )}
           </div>
@@ -2866,7 +2979,7 @@ export default function CEODashboardMaster() {
                   }
                 }}
                 placeholder="Custom tag..."
-                className="w-full px-2 py-1 text-[11px] font-bold text-[#053229] bg-white border border-[#053229]/40 rounded-md focus:outline-none focus:ring-1 focus:ring-[#053229]"
+                className="w-full px-2 py-1 text-[11px] font-bold text-[#1E4E79] bg-white border border-[#3B82C4]/40 rounded-md focus:outline-none focus:ring-1 focus:ring-[#053229]"
               />
               <button
                 type="button"
@@ -2878,7 +2991,7 @@ export default function CEODashboardMaster() {
                   setEditingSegregationRowId(null);
                   setCustomSegregationDraft('');
                 }}
-                className="p-1 rounded bg-[#053229] text-[#E1D4C2] hover:bg-[#355E58] cursor-pointer shrink-0"
+                className="p-1 rounded bg-[#3B82C4] text-[#E1D4C2] hover:bg-[#355E58] cursor-pointer shrink-0"
                 title="Save custom segregation"
               >
                 <Check className="w-3 h-3" />
@@ -2930,7 +3043,7 @@ export default function CEODashboardMaster() {
               </option>
             ))}
             {canManageCRUD && (
-              <option value="__ADD_CUSTOM__" className="bg-emerald-50 text-[#053229] font-bold">
+              <option value="__ADD_CUSTOM__" className="bg-emerald-50 text-[#1E4E79] font-bold">
                 + Add Custom Tag...
               </option>
             )}
@@ -3055,7 +3168,7 @@ export default function CEODashboardMaster() {
               <span
                 className={`w-5 h-5 shrink-0 rounded-full font-mono text-[10px] font-bold flex items-center justify-center transition-colors ${
                   members.length > 0
-                    ? 'bg-[#053229] text-[#E1D4C2] shadow-2xs'
+                    ? 'bg-[#3B82C4] text-[#E1D4C2] shadow-2xs'
                     : 'bg-zinc-100 border border-zinc-200 text-zinc-400'
                 }`}
                 title={`${headcount} allocated team members`}
@@ -3073,7 +3186,7 @@ export default function CEODashboardMaster() {
                     {members.slice(0, 2).map((mem) => (
                       <span
                         key={mem}
-                        className="inline-flex items-center gap-1 bg-[#FAF8F5] border border-[#A78D78]/30 text-[#053229] text-[10px] font-bold px-1.5 py-0.5 rounded-md truncate max-w-[85px]"
+                        className="inline-flex items-center gap-1 bg-[#FAF8F5] border border-[#A78D78]/30 text-[#1E4E79] text-[10px] font-bold px-1.5 py-0.5 rounded-md truncate max-w-[85px]"
                         title={mem}
                       >
                         <span className="truncate">{mem}</span>
@@ -3081,7 +3194,7 @@ export default function CEODashboardMaster() {
                     ))}
                     {members.length > 2 && (
                       <span
-                        className="text-[9px] font-mono font-bold text-[#355E58] bg-[#053229]/5 border border-[#A78D78]/20 px-1 py-0.5 rounded"
+                        className="text-[9px] font-mono font-bold text-[#355E58] bg-[#3B82C4]/5 border border-[#A78D78]/20 px-1 py-0.5 rounded"
                         title={members.slice(2).join(', ')}
                       >
                         +{members.length - 2}
@@ -3146,7 +3259,7 @@ export default function CEODashboardMaster() {
                       {members.map((mem) => (
                         <span
                           key={mem}
-                          className="inline-flex items-center gap-1 bg-white border border-[#A78D78]/30 text-[#053229] text-[10px] font-bold px-2 py-0.5 rounded-full shadow-2xs"
+                          className="inline-flex items-center gap-1 bg-white border border-[#A78D78]/30 text-[#1E4E79] text-[10px] font-bold px-2 py-0.5 rounded-full shadow-2xs"
                         >
                           <span className="truncate max-w-[100px]">{mem}</span>
                           <button
@@ -3197,7 +3310,7 @@ export default function CEODashboardMaster() {
                             onClick={() => handleToggleMember(cleanEmpName)}
                             className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg cursor-pointer transition-all ${
                               isSelected
-                                ? 'bg-[#053229] text-[#E1D4C2]'
+                                ? 'bg-[#3B82C4] text-[#E1D4C2]'
                                 : 'hover:bg-white text-zinc-800'
                             }`}
                           >
@@ -3205,7 +3318,7 @@ export default function CEODashboardMaster() {
                               <div
                                 className={`w-3.5 h-3.5 rounded flex items-center justify-center border transition-colors shrink-0 ${
                                   isSelected
-                                    ? 'bg-[#E1D4C2] border-[#E1D4C2] text-[#053229]'
+                                    ? 'bg-[#E1D4C2] border-[#E1D4C2] text-[#1E4E79]'
                                     : 'border-zinc-300 bg-white'
                                 }`}
                               >
@@ -3253,7 +3366,7 @@ export default function CEODashboardMaster() {
                         handleToggleMember(customTeamMemberDraft);
                         setCustomTeamMemberDraft('');
                       }}
-                      className="px-2.5 py-1 bg-[#355E58] text-white rounded-lg text-[11px] font-bold hover:bg-[#053229] cursor-pointer shrink-0"
+                      className="px-2.5 py-1 bg-[#355E58] text-white rounded-lg text-[11px] font-bold hover:bg-[#3B82C4] cursor-pointer shrink-0"
                     >
                       Add
                     </button>
@@ -3272,7 +3385,7 @@ export default function CEODashboardMaster() {
                         setTeamSearchTerm('');
                         setCustomTeamMemberDraft('');
                       }}
-                      className="px-3 py-1 bg-[#053229] text-[#E1D4C2] rounded-lg font-bold text-xs hover:bg-[#355E58] transition-colors cursor-pointer"
+                      className="px-3 py-1 bg-[#3B82C4] text-[#E1D4C2] rounded-lg font-bold text-xs hover:bg-[#355E58] transition-colors cursor-pointer"
                     >
                       Done
                     </button>
@@ -3353,6 +3466,38 @@ export default function CEODashboardMaster() {
     }
   };
 
+  // ClickUp Workspace Derived Lists & Helpers (must run before any conditional return)
+  const displayedRows = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return sortedPipeline.filter((row) => {
+      if (colorFilter === 'HIGHLIGHTED') {
+        if (!projectHighlights[row.id]) return false;
+      } else if (colorFilter !== 'ALL') {
+        if (projectHighlights[row.id] !== colorFilter) return false;
+      }
+      if (!q) return true;
+      return `${row.project_name || ''} ${row.company_name || ''} ${row.project_owner || ''} ${row.status || ''} ${row.referred_by || ''} ${row.typology || ''}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [sortedPipeline, searchQuery, colorFilter, projectHighlights]);
+
+  const overdueProjectsCount = useMemo(() => {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    return displayedRows.filter((row) => {
+      const due = projectExtrasMap[row.id]?.next_action_due || projectExtrasMap[row.id]?.due_date;
+      if (!due) return false;
+      const d = new Date(due);
+      return !Number.isNaN(d.getTime()) && d.getTime() < today.getTime();
+    }).length;
+  }, [displayedRows, projectExtrasMap]);
+
+  const activeDetailProject = useMemo(() => {
+    if (!detailProjectId) return null;
+    return pipelineData.find((p) => p.id === detailProjectId) || null;
+  }, [detailProjectId, pipelineData]);
+
   // Render Guard: Block unauthorized departments from viewing the Executive Dashboard
   const activeDept = (user?.department || '').toLowerCase().trim();
   const canRenderExecutiveCockpit = isExecutiveRole(
@@ -3365,1203 +3510,966 @@ export default function CEODashboardMaster() {
   if (user && !canRenderExecutiveCockpit) {
     return (
       <div className="min-h-screen bg-[#FAF8F5] flex flex-col items-center justify-center p-6 text-center">
-        <div className="w-16 h-16 rounded-3xl bg-[#053229] text-[#72B0AB] flex items-center justify-center font-bold text-2xl shadow-xl mb-4">
+        <div className="w-16 h-16 rounded-3xl bg-[#3B82C4] text-[#72B0AB] flex items-center justify-center font-bold text-2xl shadow-xl mb-4">
           <Lock className="w-8 h-8 text-[#FE9179]" />
         </div>
-        <h2 className="text-xl font-black text-[#053229]">Access Restricted</h2>
+        <h2 className="text-xl font-black text-[#1E4E79]">Access Restricted</h2>
         <p className="text-xs text-[#355E58] max-w-sm mt-1 mb-4">
           The CEO Executive Cockpit is restricted exclusively to executive leadership. Redirecting you to your department home...
         </p>
-        <div className="w-6 h-6 border-2 border-[#053229] border-t-transparent rounded-full animate-spin mx-auto" />
+        <div className="w-6 h-6 border-2 border-[#3B82C4] border-t-transparent rounded-full animate-spin mx-auto" />
       </div>
     );
   }
 
+  const handleOpenDetailDrawer = (proj: { id: string }) => {
+    setDetailProjectId(proj.id);
+    const params = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '');
+    params.set('project', proj.id);
+    router.replace(`/dashboard?${params.toString()}`, { scroll: false });
+  };
+
+  const handleCloseDetailDrawer = () => {
+    setDetailProjectId(null);
+    const params = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '');
+    params.delete('project');
+    const qs = params.toString();
+    router.replace(qs ? `/dashboard?${qs}` : '/dashboard', { scroll: false });
+  };
+
+  const handleSaveProjectExtra = async (projectId: string, extras: Partial<ProjectExtraMeta>) => {
+    setProjectExtrasMap((prev) => ({
+      ...prev,
+      [projectId]: { ...(prev[projectId] || {}), ...extras },
+    }));
+    await fetch('/api/project-details', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        projectId,
+        details: extras,
+        updatedBy: user?.full_name || user?.email || 'CEO',
+      }),
+    }).catch(() => {});
+    studioToast.success('Saved', 'Project next step updated.');
+  };
+
+  const handleBulkUpdateProjects = async (ids: string[], updates: Record<string, string>) => {
+    await Promise.all(ids.map((id) => handleInlineUpdateFields(id, updates)));
+    setSelectedIds([]);
+  };
+
+  const handleBulkDeleteProjects = async (ids: string[]) => {
+    if (!confirm(`Delete ${ids.length} selected project(s) from the master pipeline?`)) return;
+    for (const id of ids) {
+      await supabase.from('ceo_pipeline_projects').delete().eq('id', id);
+      fetch('/api/projects/sync-from-ceo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deleteId: id }),
+      }).catch(() => {});
+    }
+    setPipelineData((prev) => prev.filter((p) => !ids.includes(p.id)));
+    setSelectedIds([]);
+    studioToast.success('Deleted', `Removed ${ids.length} project(s).`);
+  };
+
+  const handleQuickAddInGroup = (groupKey: string) => {
+    if (groupBy === 'status' && groupKey !== 'Uncategorized') {
+      setNewProjectForm((prev) => ({ ...prev, status: groupKey as PipelineProject['status'] }));
+    } else if (groupBy === 'priority' && groupKey !== 'Unset') {
+      setNewProjectForm((prev) => ({ ...prev, priority: groupKey as PipelineProject['priority'] }));
+    } else if (groupBy === 'project_owner' && groupKey !== 'Unassigned') {
+      setNewProjectForm((prev) => ({ ...prev, project_owner: groupKey }));
+    }
+    setIsAddModalOpen(true);
+  };
+
   return (
-    <div className="min-h-screen bg-[#FAF8F5] text-[#1E293B] p-4 md:p-6 space-y-4 font-sans selection:bg-[#10b981] selection:text-white select-none rounded-2xl">
+    <div className="h-full flex flex-col min-h-0 overflow-hidden bg-transparent text-[var(--text)] font-sans gap-2.5">
+      <Suspense fallback={null}>
+        <ProjectUrlQuerySync onQueryProjectId={setDetailProjectId} />
+      </Suspense>
 
-      {/* Top Banner with Dynamic Left-Hand "Archemist Studio OS" Dropdown Trigger */}
-      <div className="bg-white border border-[#A78D78]/25 shadow-xs rounded-2xl p-4 md:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 relative">
+      {/* 1. ViewTabs Bar (Table | Board | Calendar | Gantt + Saved Views) */}
+      <ViewTabs
+        activeViewMode={viewMode}
+        onChangeViewMode={setViewMode}
+        savedViews={savedViews}
+        activeSavedViewId={activeViewId}
+        onSelectSavedView={(sv) => handleApplySavedView(sv as SavedMatrixView)}
+        onResetSavedView={handleResetToStudioDefault}
+        onOpenSaveViewModal={() => setIsSaveViewModalOpen(true)}
+        onDeleteSavedView={handleDeleteSavedView}
+      />
 
-        {/* Dynamic Left Brand Menu */}
-        <div className="flex items-center gap-3.5" ref={studioMenuRef}>
+      {/* 2. Single-Row Action Toolbar (Group by, Filter, Sort, Search, CSV, + Add Project) */}
+      <div className="shrink-0 px-4 md:px-5 py-2 glass flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {/* Group By Dropdown */}
           <div className="relative">
             <button
               type="button"
-              onClick={() => setIsStudioMenuOpen(!isStudioMenuOpen)}
-              className="p-2.5 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-xl shadow-md transition-all flex items-center gap-2 cursor-pointer border border-[#A78D78]/30 group"
-              title="Click to open Studio Operations Menu"
-            >
-              <div className="w-6 h-6 rounded-lg bg-[#72B0AB] flex items-center justify-center text-[#053229] font-black text-[10px] shadow-xs">
-                IT
-              </div>
-              <div className="text-left hidden sm:block">
-                <span className="font-extrabold text-xs tracking-wider uppercase block text-[#E1D4C2] leading-none">
-                  Internal Tool
-                </span>
-                <span className="text-[8px] font-mono tracking-widest uppercase text-[#BCDDDC]">
-                  Workspace
-                </span>
-              </div>
-              <ChevronDown className={`w-3.5 h-3.5 text-[#72B0AB] transition-transform duration-200 ${isStudioMenuOpen ? 'rotate-180' : ''}`} />
-            </button>
-
-            {/* Dynamic Dropdown Drawer Menu */}
-            {isStudioMenuOpen && (
-              <div className="absolute left-0 top-full mt-2 w-72 bg-[#053229] border border-[#A78D78]/40 rounded-2xl shadow-2xl z-[80] p-3 text-[#E1D4C2] space-y-2 animate-in fade-in slide-in-from-top-2 duration-150">
-                <div className="px-3 py-2 border-b border-[#A78D78]/20 flex items-center justify-between">
-                  <div>
-                    <div className="text-xs font-extrabold text-[#E1D4C2]">{user?.full_name || 'Chief Executive'}</div>
-                    <div className="text-[10px] font-mono uppercase text-[#BCDDDC]">
-                      {canManageCRUD ? 'Executive Cockpit' : `${user?.department?.replace('_', ' ') || 'Team'} Workspace`}
-                    </div>
-                  </div>
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                </div>
-
-                <div className="space-y-1">
-                  <span className="text-[9px] uppercase font-mono tracking-wider text-[#BCDDDC] px-2 block pt-1">
-                    Department Hubs
-                  </span>
-
-                  <Link
-                    href="/dashboard"
-                    onClick={() => setIsStudioMenuOpen(false)}
-                    className="w-full px-3 py-2 rounded-xl text-xs font-bold bg-[#355E58] text-[#E1D4C2] border border-[#A78D78]/30 flex items-center gap-2.5 transition-all"
-                  >
-                    <LayoutDashboard className="w-4 h-4 text-[#72B0AB]" />
-                    <span>Executive Cockpit</span>
-                  </Link>
-                  {canAccessItCommandDashboard(user) && (
-                    <Link
-                      href="/it"
-                      onClick={() => setIsStudioMenuOpen(false)}
-                      className="w-full px-3 py-2 rounded-xl text-xs font-semibold hover:bg-[#355E58]/60 text-[#E1D4C2] flex items-center gap-2.5 transition-all"
-                    >
-                      <Terminal className="w-4 h-4 text-cyan-300" />
-                      <span>IT Command Matrix</span>
-                    </Link>
-                  )}
-
-                  <Link
-                    href="/architecture"
-                    onClick={() => setIsStudioMenuOpen(false)}
-                    className="w-full px-3 py-2 rounded-xl text-xs font-semibold hover:bg-[#355E58]/50 text-[#E1D4C2]/80 hover:text-[#E1D4C2] flex items-center gap-2.5 transition-all"
-                  >
-                    <Compass className="w-4 h-4 text-[#A78D78]" />
-                    <span>Architecture Hub</span>
-                  </Link>
-
-                  <Link
-                    href="/site"
-                    onClick={() => setIsStudioMenuOpen(false)}
-                    className="w-full px-3 py-2 rounded-xl text-xs font-semibold hover:bg-[#355E58]/50 text-[#E1D4C2]/80 hover:text-[#E1D4C2] flex items-center gap-2.5 transition-all"
-                  >
-                    <HardHat className="w-4 h-4 text-[#B89D47]" />
-                    <span>Civil & Site Operations</span>
-                  </Link>
-
-                  <Link
-                    href="/procurement"
-                    onClick={() => setIsStudioMenuOpen(false)}
-                    className="w-full px-3 py-2 rounded-xl text-xs font-semibold hover:bg-[#355E58]/50 text-[#E1D4C2]/80 hover:text-[#E1D4C2] flex items-center gap-2.5 transition-all"
-                  >
-                    <Truck className="w-4 h-4 text-[#72B0AB]" />
-                    <span>Procurement & Trades</span>
-                  </Link>
-
-                  <Link
-                    href="/hr"
-                    onClick={() => setIsStudioMenuOpen(false)}
-                    className="w-full px-3 py-2 rounded-xl text-xs font-semibold hover:bg-[#355E58]/50 text-[#E1D4C2]/80 hover:text-[#E1D4C2] flex items-center gap-2.5 transition-all"
-                  >
-                    <Users2 className="w-4 h-4 text-[#FE9179]" />
-                    <span>People & HR Governance</span>
-                  </Link>
-
-                  <Link
-                    href="/admin"
-                    onClick={() => setIsStudioMenuOpen(false)}
-                    className="w-full px-3 py-2 rounded-xl text-xs font-semibold hover:bg-[#355E58]/50 text-[#E1D4C2]/80 hover:text-[#E1D4C2] flex items-center gap-2.5 transition-all"
-                  >
-                    <Wallet className="w-4 h-4 text-[#72B0AB]" />
-                    <span>Office Admin &amp; Petty Cash</span>
-                  </Link>
-
-                  <Link
-                    href="/finance"
-                    onClick={() => setIsStudioMenuOpen(false)}
-                    className="w-full px-3 py-2 rounded-xl text-xs font-semibold hover:bg-[#355E58]/50 text-[#E1D4C2]/80 hover:text-[#E1D4C2] flex items-center gap-2.5 transition-all"
-                  >
-                    <Landmark className="w-4 h-4 text-[#BCDDDC]" />
-                    <span>Finance &amp; Treasury</span>
-                  </Link>
-                </div>
-
-                <div className="pt-2 border-t border-[#A78D78]/20 flex items-center justify-between px-1">
-                  <span className="text-[10px] font-mono text-[#A78D78]">v2.4 Studio OS</span>
-                  <button
-                    type="button"
-                    onClick={() => signOut()}
-                    className="px-3 py-1 rounded-xl text-xs font-bold text-[#FE9179] hover:bg-[#355E58]/50 flex items-center gap-1.5 transition-colors cursor-pointer"
-                  >
-                    <LogOut className="w-3.5 h-3.5" /> Sign Out
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-[10px] font-mono font-bold uppercase tracking-wider bg-[#053229] text-[#E1D4C2] px-2 py-0.5 rounded">
-                CEO Central
-              </span>
-              <span className="text-xs text-[#355E58] font-mono">Internal Tool</span>
-            </div>
-            <h1 className="text-lg md:text-xl font-black tracking-tight text-[#053229] mt-0.5">
-              Master Project Pipeline & Calculation Canvas
-            </h1>
-          </div>
-        </div>
-
-        {/* Global Action Controls */}
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Live Inter-Departmental Project Chat Room Trigger */}
-          <button
-            type="button"
-            onClick={() => {
-              if (!dashboardChatProjectId && sortedPipeline.length > 0) {
-                setDashboardChatProjectId(sortedPipeline[0].id);
-              }
-              setIsDashboardChatOpen(true);
-            }}
-            className="px-3.5 py-1.5 rounded-xl border border-sky-400/40 bg-gradient-to-r from-[#0f172a] via-[#1e3a8a] to-[#0d9488] hover:brightness-110 text-white text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-sm"
-            title="Open live Project Chat Room & Theme Color Studio"
-          >
-            <MessageSquare className="w-3.5 h-3.5 text-[#38bdf8]" />
-            <span>💬 Chat Room</span>
-          </button>
-
-          {/* Daily Tasks Button */}
-          <button
-            type="button"
-            onClick={() => setIsDailyTasksOpen(true)}
-            className="px-3.5 py-1.5 rounded-xl border border-[#A78D78]/30 bg-white hover:bg-[#FAF8F5] text-[#053229] text-xs font-bold transition-all flex items-center gap-2 cursor-pointer shadow-2xs"
-            title="Daily tasks and execution checklist"
-          >
-            <ListTodo className="w-3.5 h-3.5 text-[#72B0AB]" />
-            <span>Daily Tasks</span>
-          </button>
-
-          {/* CEO Project Updates Bell & Drawer */}
-          <CeoNotificationDrawer
-            theme="light"
-            onSelectProjectId={(projectId) => {
-              const found = pipelineData.find((p) => p.id === projectId);
-              if (found) {
-                handleOpenProjectDetails(found);
-              } else {
-                router.push(`/projects/${projectId}`);
-              }
-            }}
-          />
-
-          {/* Executive Notifications Bell & Popover Center */}
-          <div className="relative">
-            <button
-              id="executive-notifications-bell"
-              data-notification-bell="true"
-              type="button"
-              onClick={() => setIsNotificationsOpen((prev) => !prev)}
-              className={`relative px-3.5 py-1.5 rounded-xl border text-xs font-bold transition-all flex items-center gap-2 cursor-pointer shadow-2xs ${
-                isNotificationsOpen
-                  ? 'bg-[#053229] text-[#E1D4C2] border-[#72B0AB]/50 shadow-md ring-2 ring-[#72B0AB]/30'
-                  : pendingLeaves.length + financeAlerts.length > 0
-                  ? 'bg-amber-50 text-[#053229] border-amber-300 hover:bg-amber-100'
-                  : 'bg-white text-[#053229] border-[#A78D78]/30 hover:bg-[#FAF8F5]'
-              }`}
-              title="Executive Leave Approval Requests & Finance Notifications"
-            >
-              <Bell className={`w-3.5 h-3.5 ${pendingLeaves.length + financeAlerts.length > 0 ? 'text-[#FE9179] animate-bounce' : 'text-[#355E58]'}`} />
-              <span>Alerts</span>
-              {pendingLeaves.length + financeAlerts.length > 0 ? (
-                <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-black bg-red-600 text-white animate-pulse">
-                  {pendingLeaves.length + financeAlerts.length}
-                </span>
-              ) : (
-                <span className="px-1.5 py-0.2 rounded-full text-[9px] font-mono text-[#355E58] bg-[#FAF8F5] border border-[#A78D78]/20">
-                  0
-                </span>
-              )}
-            </button>
-
-            <ExecutiveNotificationCenter
-              isOpen={isNotificationsOpen}
-              onClose={() => setIsNotificationsOpen(false)}
-              pendingLeaves={pendingLeaves}
-              financeAlerts={financeAlerts}
-              onMarkFinanceRead={handleMarkFinanceRead}
-              onQuickApprove={(leave: LeaveRequestRecord) =>
-                handleLeaveDecision(
-                  leave.id,
-                  'approved',
-                  leave.days_count,
-                  leave.user_id || leave.user?.id || ''
-                )
-              }
-              onQuickDeny={(leave: LeaveRequestRecord) =>
-                handleLeaveDecision(
-                  leave.id,
-                  'rejected',
-                  leave.days_count,
-                  leave.user_id || leave.user?.id || ''
-                )
-              }
-              onSelectLeave={(leave: LeaveRequestRecord) => {
-                setSelectedLeaveForModal(leave);
-                setIsLeaveDetailsModalOpen(true);
+              onClick={() => {
+                setIsGroupMenuOpen((p) => !p);
+                setIsFilterMenuOpen(false);
+                setIsSortMenuOpen(false);
               }}
-            />
-          </div>
-
-          {hasAnyFilterActive && (
-            <button
-              onClick={handleResetAllFilters}
-              className="px-3 py-1.5 bg-red-50 text-red-700 border border-red-200 rounded-xl text-xs font-bold hover:bg-red-100 transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs"
+              className="h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] hover:border-[var(--accent)]/60 text-[var(--text)] font-medium inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset All Filters</span>
+              <TableIcon className="w-3.5 h-3.5 text-[var(--accent)]" />
+              <span>
+                Group:{' '}
+                {groupBy === 'none'
+                  ? 'None'
+                  : groupBy === 'project_owner'
+                  ? 'Owner'
+                  : groupBy === 'color'
+                  ? 'Color Code'
+                  : groupBy.charAt(0).toUpperCase() + groupBy.slice(1)}
+              </span>
+              <ChevronDown className="w-3 h-3 text-[var(--muted)]" />
             </button>
-          )}
-
-          <button
-            onClick={() => setIsTicketSizeHidden(!isTicketSizeHidden)}
-            className="px-3 py-1.5 bg-white border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] hover:bg-[#FAF8F5] transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer"
-            title="Toggle ticket size confidentiality"
-          >
-            {isTicketSizeHidden ? (
-              <>
-                <Eye className="w-3.5 h-3.5 text-[#72B0AB]" />
-                <span>Show Ticket Size</span>
-              </>
-            ) : (
-              <>
-                <EyeOff className="w-3.5 h-3.5 text-[#A78D78]" />
-                <span>Hide Ticket Size</span>
-              </>
-            )}
-          </button>
-        </div>
-      </div>
-
-      {/* 
-        COMPACT RECTANGLE STRIP:
-        1st: Total Number of Projects
-        2nd: Lead Cashflow (This Month)
-        3rd: Monthly Project Revenue (WIP)
-      */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-
-        {/* 1st: Primary Bento Card — Total Number of Projects (Metallic Emerald-to-Teal Gradient) */}
-        <div
-          className="relative overflow-hidden rounded-2xl p-4 bg-gradient-to-br from-[#053229] via-[#0b4f41] to-[#115e59] text-[#E1D4C2] border border-[#10b981]/35 shadow-xl flex flex-col justify-between transition-transform duration-200 hover:-translate-y-0.5"
-          style={{
-            boxShadow:
-              'inset 0 1px 1px rgba(255,255,255,0.25), 0 14px 34px -10px rgba(5,50,41,0.5)',
-          }}
-        >
-          <div className="relative z-10">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-mono uppercase font-bold text-[#BCDDDC]">
-                Active Project Pipeline
-              </span>
-              <span className="px-2 py-0.2 rounded-full text-[9px] font-bold bg-emerald-400/20 text-emerald-200 border border-emerald-400/35 font-mono">
-                {liveProjectsCount} Live in WIP
-              </span>
-            </div>
-            <div className="text-xl md:text-2xl font-black text-white mt-1">
-              {filteredPipeline.length}{' '}
-              <span className="text-xs font-semibold text-[#BCDDDC]">Total Projects Tracked</span>
-            </div>
-          </div>
-          <div className="pt-1.5 border-t border-white/15 mt-2 flex items-center justify-between text-[10px] font-mono relative z-10">
-            <span className="text-[#BCDDDC] font-bold">Execution Status:</span>
-            <span className="font-extrabold text-white">
-              {liveProjectsCount} WIP &bull; {filteredPipeline.filter(p => p.status === 'Lead').length} Leads
-            </span>
-          </div>
-          <div className="absolute -right-8 -bottom-8 w-28 h-28 rounded-full bg-emerald-400/20 blur-2xl pointer-events-none" />
-        </div>
-
-        {/* 2nd: Lead Cashflow (This Month) */}
-        <div className="bg-white border border-[#A78D78]/25 shadow-xs rounded-2xl p-4 flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
-                Lead Cashflow
-              </span>
-              {isCashflowUnlocked ? (
-                <button
-                  onClick={() => setIsCashflowUnlocked(false)}
-                  className="inline-flex items-center gap-1 text-[9px] font-bold text-amber-700 bg-amber-50 px-1.5 py-0.2 rounded border border-amber-200 hover:bg-amber-100 cursor-pointer"
-                >
-                  <Unlock className="w-2.5 h-2.5" /> Lock
-                </button>
-              ) : (
-                <span className="inline-flex items-center gap-1 text-[9px] font-bold text-red-700 bg-red-50 px-1.5 py-0.2 rounded border border-red-200">
-                  <Lock className="w-2.5 h-2.5" />
-                </span>
-              )}
-            </div>
-
-            <div className="mt-1">
-              {isCashflowUnlocked ? (
-                <div className="text-xl md:text-2xl font-black text-emerald-800">
-                  {formatINR(filteredLeadCashflow)}
-                </div>
-              ) : (
-                <div className="flex items-center gap-2">
-                  <span className="text-xl font-mono text-[#A78D78] tracking-widest font-black">
-                    ••••••••••••
-                  </span>
+            {isGroupMenuOpen && (
+              <div className="absolute left-0 mt-1.5 w-52 rounded-[20px] glass-strong z-40 p-1.5">
+                {(
+                  ['status', 'priority', 'color', 'segregation', 'typology', 'project_owner', 'none'] as GroupByOption[]
+                ).map((opt) => (
                   <button
-                    onClick={() => setShowPinModal(true)}
-                    className="px-2.5 py-0.5 bg-[#053229] text-[#E1D4C2] rounded-lg text-[11px] font-bold hover:bg-[#355E58] transition-all cursor-pointer skeuo-btn"
-                  >
-                    Enter PIN
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-          <div className="pt-1.5 border-t border-[#A78D78]/15 mt-2 flex items-center justify-between text-[10px] font-mono">
-            <span className="text-[#355E58] font-bold">Gross Filtered Leads:</span>
-            <span className="font-extrabold text-[#053229]">
-              {isCashflowUnlocked ? formatINR(filteredLeadGross) : '••••••••'}
-            </span>
-          </div>
-        </div>
-
-        {/* 3rd: Monthly Project Revenue (WIP) */}
-        <div className="bg-white border border-[#A78D78]/25 shadow-xs rounded-2xl p-4 flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
-                Monthly Project Revenue
-              </span>
-              <span className="px-2 py-0.2 rounded-full text-[9px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 font-mono">
-
-              </span>
-            </div>
-            <div className="text-xl md:text-2xl font-black text-[#053229] mt-1">
-              {isTicketSizeHidden ? '••••••••' : formatINR(filteredWipRevenue)}
-            </div>
-          </div>
-          <div className="pt-1.5 border-t border-[#A78D78]/15 mt-2 flex items-center justify-between text-[10px] font-mono">
-            <span className="text-[#355E58] font-bold">Filtered Column Sum:</span>
-            <span className="font-extrabold text-[#053229]">
-              {isTicketSizeHidden ? '••••••••' : formatINR(filteredTotalTicketSize)}
-            </span>
-          </div>
-        </div>
-
-      </div>
-
-      {/* SPREADSHEET CANVAS */}
-      <div className="bg-white border border-[#A78D78]/25 rounded-2xl shadow-xs overflow-hidden relative">
-        {/* Matrix Canvas Toolbar Header */}
-        <div className="px-4 py-3 bg-[#FAF8F5]/90 border-b border-[#A78D78]/20 flex flex-wrap items-center justify-between gap-3 select-none">
-          <div className="flex items-center gap-2.5">
-            <div className="w-7 h-7 rounded-lg bg-[#053229] text-[#E1D4C2] flex items-center justify-center font-bold text-xs shadow-2xs">
-              <TableIcon className="w-3.5 h-3.5 text-[#72B0AB]" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="font-bold text-[#053229] text-xs md:text-sm tracking-tight">
-                  Master Commission Matrix
-                </h3>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#053229]/10 text-[#053229]">
-                  {sortedPipeline.length} Rows
-                </span>
-                {hasAnyFilterActive && (
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-amber-100 text-amber-800 border border-amber-200">
-                    Filtered
-                  </span>
-                )}
-                {/* Reset View Button */}
-                {(hasAnyFilterActive || sortRules.length > 0 || activeViewId) && (
-                  <button
+                    key={opt}
                     type="button"
-                    onClick={handleResetToStudioDefault}
-                    className="px-2 py-0.5 rounded-full text-[10px] font-bold text-red-600 hover:bg-red-50 transition-colors cursor-pointer border border-red-200 flex items-center gap-1"
-                    title="Reset all filters and restore default view"
-                  >
-                    <RotateCcw className="w-2.5 h-2.5" />
-                    <span>Reset View</span>
-                  </button>
-                )}
-
-                {/* Save View Button */}
-                <button
-                  type="button"
-                  onClick={() => setIsSaveViewModalOpen(true)}
-                  className="px-2.5 py-0.5 rounded-full text-[10px] font-bold text-[#053229] hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition-colors cursor-pointer border border-[#A78D78]/30 flex items-center gap-1 bg-white shadow-2xs"
-                  title="Save current filters, sorts, and matrix layout as a named view"
-                >
-                  <BookmarkPlus className="w-2.5 h-2.5 text-[#72B0AB]" />
-                  <span>Save View</span>
-                </button>
-
-                {/* Saved Views Dropdown Switcher */}
-                <div className="relative" ref={savedViewsDropdownRef}>
-                  <button
-                    type="button"
-                    onClick={() => setIsSavedViewsDropdownOpen(!isSavedViewsDropdownOpen)}
-                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold transition-all cursor-pointer border flex items-center gap-1.5 shadow-2xs ${
-                      activeView
-                        ? 'bg-[#053229] text-[#E1D4C2] border-[#053229]'
-                        : 'bg-white text-zinc-700 hover:bg-zinc-50 border-[#A78D78]/30'
+                    onClick={() => {
+                      setGroupBy(opt);
+                      setIsGroupMenuOpen(false);
+                    }}
+                    className={`w-full px-2.5 py-1.5 rounded-md text-left flex items-center justify-between cursor-pointer ${
+                      groupBy === opt
+                        ? 'bg-[var(--accent)] text-white'
+                        : 'hover:bg-[var(--row-divider)] text-[var(--ink)]'
                     }`}
-                    title="Open and switch between your saved matrix views"
                   >
-                    <Bookmark className={`w-2.5 h-2.5 ${activeView ? 'text-[#72B0AB] fill-[#72B0AB]' : 'text-[#A78D78]'}`} />
-                    <span>{activeView ? activeView.name : `Saved Views (${savedViews.length})`}</span>
-                    <ChevronDown className="w-2.5 h-2.5 opacity-60" />
+                    <span>
+                      {opt === 'none'
+                        ? 'No Grouping'
+                        : opt === 'project_owner'
+                        ? 'Project Owner'
+                        : opt === 'color'
+                        ? 'Color Code (Red → Blue)'
+                        : opt.charAt(0).toUpperCase() + opt.slice(1)}
+                    </span>
+                    {groupBy === opt && <Check className="w-3.5 h-3.5 text-white" />}
                   </button>
-
-                  {isSavedViewsDropdownOpen && (
-                    <div className="absolute left-0 mt-1.5 w-72 bg-white border border-[#A78D78]/30 rounded-2xl shadow-xl z-50 overflow-hidden animate-in fade-in duration-100 text-zinc-800">
-                      <div className="p-2.5 border-b border-[#A78D78]/20 bg-[#F2EDE4]/60 flex items-center justify-between">
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-[#355E58]">
-                          Saved Matrix Views
-                        </span>
-                        <span className="text-[10px] font-mono text-[#A78D78]">
-                          {savedViews.length} views
-                        </span>
-                      </div>
-
-                      <div className="max-h-60 overflow-y-auto p-1.5 space-y-1">
-                        {/* Option to restore standard default */}
-                        <div
-                          onClick={handleResetToStudioDefault}
-                          className={`p-2 rounded-xl flex items-center justify-between cursor-pointer transition-all ${
-                            !activeViewId
-                              ? 'bg-[#053229]/10 font-bold text-[#053229]'
-                              : 'hover:bg-zinc-100 text-zinc-600'
-                          }`}
-                        >
-                          <div className="flex items-center gap-1.5 text-xs">
-                            <RotateCcw className="w-3 h-3 text-[#A78D78]" />
-                            <span>Studio Standard (Default)</span>
-                          </div>
-                          {!activeViewId && <Check className="w-3 h-3 text-[#053229]" />}
-                        </div>
-
-                        {savedViews.length === 0 && (
-                          <div className="p-3 text-center text-zinc-400 text-[11px] italic">
-                            No custom views saved yet. Set up filters/sorts and click &quot;Save View&quot;.
-                          </div>
-                        )}
-
-                        {savedViews.map((sv) => {
-                          const isActive = activeViewId === sv.id;
-                          return (
-                            <div
-                              key={sv.id}
-                              onClick={() => handleApplySavedView(sv)}
-                              className={`p-2 rounded-xl flex items-center justify-between cursor-pointer transition-all ${
-                                isActive
-                                  ? 'bg-[#053229] text-[#E1D4C2]'
-                                  : 'hover:bg-zinc-100 text-zinc-800'
-                              }`}
-                            >
-                              <div className="truncate pr-2">
-                                <div className="text-xs font-bold truncate flex items-center gap-1.5">
-                                  {sv.isDefault && (
-                                    <Star className="w-3 h-3 text-amber-400 fill-amber-400 shrink-0" />
-                                  )}
-                                  <span className="truncate">{sv.name}</span>
-                                </div>
-                                <div className={`text-[10px] font-mono ${isActive ? 'text-[#BCDDDC]' : 'text-zinc-400'}`}>
-                                  {sv.sortRules?.length || 0} sorts • {Object.keys(sv.columnActiveFilters || {}).length} filters
-                                </div>
-                              </div>
-                              <div className="flex items-center gap-1 shrink-0">
-                                {isActive && <Check className="w-3.5 h-3.5 text-[#72B0AB] mr-1" />}
-                                <button
-                                  type="button"
-                                  onClick={(e) => handleDeleteSavedView(e, sv.id, sv.name)}
-                                  className={`p-1 rounded hover:bg-black/10 transition-colors ${
-                                    isActive ? 'text-red-300 hover:text-red-100' : 'text-zinc-400 hover:text-red-600'
-                                  }`}
-                                  title="Delete saved view"
-                                >
-                                  <Trash2 className="w-3 h-3" />
-                                </button>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-
-                      <div className="p-2 border-t border-[#A78D78]/20 bg-[#FAF8F5]">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIsSavedViewsDropdownOpen(false);
-                            setIsSaveViewModalOpen(true);
-                          }}
-                          className="w-full py-1.5 px-2 bg-[#053229] hover:bg-[#074337] text-[#E1D4C2] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors shadow-2xs"
-                        >
-                          <BookmarkPlus className="w-3 h-3 text-[#72B0AB]" />
-                          <span>+ Save Current View</span>
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
+                ))}
               </div>
-            </div>
+            )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Horizontal Freeze / Lock Project Toggle */}
+          {/* Multi-Column Filter Menu (All previous Excel filters & options restored) */}
+          <div className="relative">
             <button
               type="button"
-              onClick={toggleProjectLock}
-              className={`px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer border shadow-2xs ${isProjectLocked
-                  ? 'bg-[#053229] text-[#E1D4C2] border-[#053229] hover:bg-[#355E58]'
-                  : 'bg-white text-zinc-600 border-zinc-200 hover:bg-zinc-50'
-                }`}
-              title={
-                isProjectLocked
-                  ? 'Project & Company columns are locked/frozen horizontally on scroll'
-                  : 'Columns scroll freely without freezing'
-              }
+              onClick={() => {
+                setIsFilterMenuOpen((p) => !p);
+                setIsGroupMenuOpen(false);
+                setIsSortMenuOpen(false);
+                setIsColumnFilterOpen(false);
+              }}
+              className={`h-8 px-2.5 rounded-lg border font-medium inline-flex items-center gap-1.5 cursor-pointer ${
+                hasAnyFilterActive
+                  ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
+                  : 'border-[var(--border)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--accent)]/60'
+              }`}
             >
-              {isProjectLocked ? (
-                <>
-                  <Pin className="w-3.5 h-3.5 text-[#72B0AB] fill-[#72B0AB]" />
-                  <span>Project Locked</span>
-                </>
-              ) : (
-                <>
-                  <PinOff className="w-3.5 h-3.5 text-zinc-400" />
-                  <span>Project Free</span>
-                </>
+              <Filter
+                className={`w-3.5 h-3.5 ${
+                  hasAnyFilterActive ? 'text-white' : 'text-[var(--accent)]'
+                }`}
+              />
+              <span>Filters</span>
+              {Object.keys(columnActiveFilters).length > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-white/20 text-white">
+                  {Object.keys(columnActiveFilters).length}
+                </span>
               )}
             </button>
-
-            {/* Column Visibility Filter Popover */}
-            <div className="relative" ref={columnMenuRef}>
-              <button
-                type="button"
-                onClick={() => setIsColumnFilterOpen(!isColumnFilterOpen)}
-                className={`px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer border shadow-2xs ${isColumnFilterOpen
-                    ? 'bg-[#053229] text-[#E1D4C2] border-[#053229]'
-                    : 'bg-white hover:bg-zinc-50 text-[#053229] border-[#A78D78]/30'
-                  }`}
-                title="Filter which columns to show or hide, and add dynamic custom columns"
-              >
-                <Columns3 className="w-3.5 h-3.5 text-[#72B0AB]" />
-                <span>Columns ({visibleColumns.length}/{columns.length})</span>
-                <ChevronDown className={`w-3 h-3 text-[#A78D78] transition-transform ${isColumnFilterOpen ? 'rotate-180' : ''}`} />
-              </button>
-
-              {isColumnFilterOpen && (
-                <div
-                  onClick={(e) => e.stopPropagation()}
-                  className="absolute right-0 mt-2 w-80 max-w-[95vw] bg-white border border-[#A78D78]/30 rounded-2xl shadow-2xl z-[75] p-3.5 space-y-3 animate-in fade-in slide-in-from-top-2 duration-150"
-                >
-                  <div className="flex items-center justify-between pb-2 border-b border-[#A78D78]/15">
-                    <div>
-                      <span className="font-extrabold text-xs text-[#053229] block">
-                        Column Visibility & Fields
-                      </span>
-                      <span className="text-[10px] text-zinc-500 font-mono">
-                        {visibleColumnIds.length} of {columns.length} columns active
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1.5 text-[11px] font-bold">
-                      <button
-                        type="button"
-                        onClick={handleSelectAllColumns}
-                        className="text-[#053229] hover:underline cursor-pointer"
-                      >
-                        All
-                      </button>
-                      <span className="text-zinc-300">•</span>
-                      <button
-                        type="button"
-                        onClick={handleResetDefaultColumns}
-                        className="text-zinc-500 hover:underline cursor-pointer"
-                      >
-                        Reset
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+            {isFilterMenuOpen && (
+              <div className="absolute left-0 mt-1.5 w-80 max-w-[92vw] max-h-[75vh] overflow-y-auto rounded-[20px] glass-strong z-40 p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between pb-1.5 border-b border-[var(--border)]">
+                  <span className="font-semibold text-[var(--text)]">Pipeline Filters</span>
+                  <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--muted)] cursor-pointer">
                     <input
-                      type="text"
-                      placeholder="Filter column names..."
-                      value={columnSearchTerm}
-                      onChange={(e) => setColumnSearchTerm(e.target.value)}
-                      className="w-full pl-8 pr-3 py-1.5 bg-zinc-50 border border-zinc-200 rounded-xl text-xs text-zinc-800 focus:outline-none focus:ring-1 focus:ring-[#053229]"
+                      type="checkbox"
+                      checked={showInlineFilterRow}
+                      onChange={(e) => setShowInlineFilterRow(e.target.checked)}
+                      className="w-3.5 h-3.5 cursor-pointer"
                     />
-                  </div>
+                    <span>Inline Filter Row</span>
+                  </label>
+                </div>
 
-                  <div className="max-h-60 overflow-y-auto space-y-1 pr-1 overscroll-contain">
-                    {columns
-                      .filter((c) => c.label.toLowerCase().includes(columnSearchTerm.toLowerCase()))
-                      .map((col) => {
-                        const isVisible = visibleColumnIds.includes(col.id);
+                {(
+                  [
+                    { field: 'status', label: 'Status' },
+                    { field: 'segregation', label: 'Segregation' },
+                    { field: 'priority', label: 'Priority' },
+                    { field: 'probability', label: 'Probability' },
+                    { field: 'typology', label: 'Typology' },
+                    { field: 'project_owner', label: 'Project Owner' },
+                    { field: 'team_value', label: 'Team Member' },
+                  ] as const
+                ).map(({ field, label }) => {
+                  const { values, counts } = getUniqueValuesForColumn(field);
+                  const activeVal = columnActiveFilters[field]?.[0] || '__ALL__';
+                  return (
+                    <div key={field}>
+                      <label className="block text-[11px] font-semibold text-[var(--muted)] mb-1">
+                        {label}
+                      </label>
+                      <select
+                        value={activeVal}
+                        onChange={(e) => setColumnSingleFilter(field, e.target.value)}
+                        className="w-full h-8 px-2 rounded-md border border-[var(--border)] bg-[var(--bg)] text-[var(--text)]"
+                      >
+                        <option value="__ALL__">All {label}</option>
+                        {values.map((val) => (
+                          <option key={val} value={val}>
+                            {val} ({counts[val] ?? 0})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  );
+                })}
 
-                        return (
-                          <div
-                            key={col.id}
-                            className="flex items-center justify-between px-2.5 py-1.5 hover:bg-zinc-50 rounded-lg text-xs transition-colors group"
-                          >
-                            <label className="flex items-center gap-2 cursor-pointer select-none flex-1 truncate">
-                              <input
-                                type="checkbox"
-                                checked={isVisible}
-                                onChange={() => toggleColumnVisibility(col.id)}
-                                className="w-3.5 h-3.5 rounded text-[#053229] focus:ring-0 cursor-pointer"
-                              />
-                              <span className={`truncate font-medium ${isVisible ? 'text-zinc-900 font-semibold' : 'text-zinc-400'}`}>
-                                {col.label}
-                              </span>
-                            </label>
-
-                            <div className="flex items-center gap-1 shrink-0">
-                              {col.locked && isProjectLocked && (
-                                <span title="Locked Column">
-                                  <Pin className="w-3 h-3 text-[#72B0AB]" />
-                                </span>
-                              )}
-                              {col.isCustom && (
-                                <span className="text-[9px] px-1.5 py-0.2 bg-emerald-50 text-emerald-700 rounded font-mono font-bold">
-                                  Custom
-                                </span>
-                              )}
-                              {canManageCRUD && (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleOpenEditColumn(col)}
-                                    className="p-1 hover:bg-zinc-100 text-zinc-400 hover:text-[#053229] rounded transition-colors cursor-pointer"
-                                    title="Rename / edit column"
-                                  >
-                                    <Pencil className="w-3 h-3" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeleteColumn(col.id)}
-                                    className="p-1 hover:bg-red-50 text-zinc-400 hover:text-red-600 rounded transition-colors cursor-pointer"
-                                    title="Delete column from matrix"
-                                  >
-                                    <Trash2 className="w-3 h-3" />
-                                  </button>
-                                </>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                  </div>
-
-                  <div className="pt-2 border-t border-[#A78D78]/15">
+                <div className="pt-1.5 border-t border-[var(--border)] flex items-center justify-between gap-2">
+                  {hasAnyFilterActive ? (
                     <button
                       type="button"
                       onClick={() => {
-                        setIsColumnFilterOpen(false);
-                        setIsAddColumnModalOpen(true);
+                        handleResetAllFilters();
+                        setIsFilterMenuOpen(false);
                       }}
-                      className="w-full py-1.5 px-3 bg-[#053229]/5 hover:bg-[#053229]/10 text-[#053229] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer border border-dashed border-[#053229]/30"
+                      className="flex-1 h-7 rounded-md border border-rose-500/30 text-rose-600 hover:bg-rose-500/10 font-medium cursor-pointer"
                     >
-                      <Plus className="w-3.5 h-3.5 text-[#053229]" />
-                      <span>+ Add Dynamic Column</span>
+                      Reset All Filters
+                    </button>
+                  ) : (
+                    <span className="text-[11px] text-[var(--muted)]">Tip: Click any column header for multi-select</span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setIsFilterMenuOpen(false)}
+                    className="px-3 h-7 rounded-md bg-[var(--accent)] hover:bg-[var(--accent-strong)] text-white font-medium cursor-pointer"
+                  >
+                    Done
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Sort Dropdown */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setIsSortMenuOpen((p) => !p);
+                setIsFilterMenuOpen(false);
+                setIsGroupMenuOpen(false);
+                setIsColumnFilterOpen(false);
+              }}
+              className="h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] hover:border-[var(--accent)]/60 text-[var(--text)] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <ArrowDown className="w-3.5 h-3.5 text-[var(--muted)]" />
+              <span>
+                Sort:{' '}
+                {sortColumn === 'highlight_color'
+                  ? 'Color Code'
+                  : columns.find((c) => c.id === sortColumn)?.label ||
+                    sortColumn.replace(/_/g, ' ')}
+              </span>
+            </button>
+            {isSortMenuOpen && (
+              <div className="absolute left-0 mt-1.5 w-64 rounded-[20px] glass-strong z-40 p-1.5">
+                {[
+                  { id: 'highlight_color', label: 'Color Code (Red → Amber → Green → Blue)', dir: 'asc' as const },
+                  { id: 'company_name', label: 'Company Name (A -> Z)', dir: 'asc' as const },
+                  { id: 'project_name', label: 'Project Name (A -> Z)', dir: 'asc' as const },
+                  { id: 'priority', label: 'Priority (High -> Low)', dir: 'desc' as const },
+                  { id: 'probability', label: 'Probability (High -> Low)', dir: 'desc' as const },
+                  { id: 'status', label: 'Status', dir: 'desc' as const },
+                  { id: 'segregation', label: 'Segregation', dir: 'desc' as const },
+                  { id: 'typology', label: 'Typology', dir: 'desc' as const },
+                  { id: 'ticket_size', label: 'Value (High -> Low)', dir: 'desc' as const },
+                  { id: 'project_owner', label: 'Project Owner', dir: 'asc' as const },
+                  { id: 'created_at', label: 'Newest First', dir: 'desc' as const },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      handleSortCommand(opt.id, opt.dir);
+                      setIsSortMenuOpen(false);
+                    }}
+                    className={`w-full px-2.5 py-1.5 rounded-md text-left cursor-pointer ${
+                      sortColumn === opt.id
+                        ? 'bg-[var(--accent)] text-white'
+                        : 'hover:bg-[var(--row-divider)] text-[var(--ink)]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleResetSort();
+                    setIsSortMenuOpen(false);
+                  }}
+                  className="w-full mt-1 pt-1 border-t border-[var(--border)] px-2.5 py-1.5 rounded-md text-left text-[var(--muted)] hover:text-[var(--text)] cursor-pointer"
+                >
+                  Reset Default Sort
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Columns Manager Dropdown (All original column toggles & dynamic columns) */}
+          <div className="relative" ref={columnMenuRef}>
+            <button
+              type="button"
+              onClick={() => {
+                setIsColumnFilterOpen((p) => !p);
+                setIsFilterMenuOpen(false);
+                setIsGroupMenuOpen(false);
+                setIsSortMenuOpen(false);
+              }}
+              className="h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] hover:border-[var(--accent)]/60 text-[var(--text)] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Columns3 className="w-3.5 h-3.5 text-[var(--accent)]" />
+              <span>Columns ({visibleColumns.length}/{columns.length})</span>
+            </button>
+            {isColumnFilterOpen && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="absolute left-0 mt-1.5 w-72 rounded-[20px] glass-strong z-40 p-3.5 space-y-2.5"
+              >
+                <div className="flex items-center justify-between pb-1.5 border-b border-[var(--border)]">
+                  <span className="font-semibold text-[var(--text)]">Columns</span>
+                  <div className="flex items-center gap-2 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={handleSelectAllColumns}
+                      className="text-[var(--accent)] hover:underline cursor-pointer"
+                    >
+                      All
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleResetDefaultColumns}
+                      className="text-[var(--muted)] hover:underline cursor-pointer"
+                    >
+                      Reset
                     </button>
                   </div>
                 </div>
-              )}
-            </div>
-
-            <button
-              type="button"
-              onClick={handleQuickAddRow}
-              className="px-3 py-1.5 bg-white hover:bg-zinc-50 active:scale-95 text-[#053229] border border-[#A78D78]/30 rounded-full text-xs font-bold flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer"
-              title="Add a blank row directly to matrix"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-[#A78D78]" />
-              <span>Quick Row</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setIsCsvModalOpen(true)}
-              className="px-3.5 py-1.5 bg-white hover:bg-zinc-50 active:scale-95 text-[#053229] border border-[#A78D78]/30 rounded-full text-xs font-bold flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer"
-              title="Import CSV spreadsheet into Matrix"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5 text-[#053229]" />
-              <span>Import CSV</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setIsAddModalOpen(true)}
-              className="px-3.5 py-1.5 bg-[#053229] hover:bg-[#074337] active:scale-95 text-[#E1D4C2] rounded-full text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs cursor-pointer border border-[#A78D78]/30"
-              title="Add New Project to Master Matrix"
-            >
-              <Plus className="w-3.5 h-3.5 text-[#72B0AB]" />
-              <span>Add Project</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Active Filter Chips Ribbon */}
-        {hasAnyFilterActive && (
-          <div className="p-2.5 bg-white border border-[#A78D78]/25 rounded-2xl flex flex-wrap items-center gap-2 shadow-2xs animate-in fade-in duration-150">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-[#053229] mr-1">
-              <Filter className="w-3.5 h-3.5 text-[#72B0AB] fill-[#72B0AB]" />
-              <span>Active Filters:</span>
-            </div>
-            {Object.entries(columnActiveFilters).map(([colId, vals]) => {
-              const col = columns.find((c) => c.id === colId);
-              const label = col?.label || colId;
-              const displayVal = vals.filter((v) => v !== '__NONE__').join(', ');
-              if (!displayVal) return null;
-
-              return (
-                <span
-                  key={colId}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-[#053229] text-[#E1D4C2] shadow-2xs"
+                <input
+                  type="text"
+                  placeholder="Find column..."
+                  value={columnSearchTerm}
+                  onChange={(e) => setColumnSearchTerm(e.target.value)}
+                  className="w-full h-8 px-2.5 rounded-md border border-[var(--border)] bg-[var(--bg)] text-xs"
+                />
+                <div className="max-h-52 overflow-y-auto space-y-0.5">
+                  {columns
+                    .filter((c) => c.label.toLowerCase().includes(columnSearchTerm.toLowerCase()))
+                    .map((col) => (
+                      <div
+                        key={col.id}
+                        className="flex items-center justify-between px-2 py-1 rounded hover:bg-[var(--bg)]"
+                      >
+                        <label className="flex items-center gap-2 cursor-pointer flex-1 truncate">
+                          <input
+                            type="checkbox"
+                            checked={visibleColumnIds.includes(col.id)}
+                            onChange={() => toggleColumnVisibility(col.id)}
+                            className="w-3.5 h-3.5 cursor-pointer"
+                          />
+                          <span className="truncate">{col.label}</span>
+                        </label>
+                        {canManageCRUD && (
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIsColumnFilterOpen(false);
+                                handleOpenEditColumn(col);
+                              }}
+                              className="p-1 text-[var(--muted)] hover:text-[var(--text)] cursor-pointer"
+                              title="Edit column"
+                            >
+                              <Pencil className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteColumn(col.id)}
+                              className="p-1 text-[var(--muted)] hover:text-rose-500 cursor-pointer"
+                              title="Delete column"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsColumnFilterOpen(false);
+                    setIsAddColumnModalOpen(true);
+                  }}
+                  className="w-full h-8 rounded-md border border-dashed border-[var(--border)] hover:border-[var(--accent)] text-[var(--text)] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
                 >
-                  <span className="text-[#72B0AB] font-mono uppercase text-[9px]">{label}:</span>
-                  <span>{displayVal}</span>
-                  <button
-                    type="button"
-                    onClick={() => removeColumnFilter(colId)}
-                    className="hover:text-red-300 ml-0.5 cursor-pointer font-mono text-[10px]"
-                    title={`Remove ${label} filter`}
-                  >
-                    ✕
-                  </button>
-                </span>
-              );
-            })}
+                  <Plus className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  <span>Add Dynamic Column</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Color Coding Filter */}
+          <select
+            value={colorFilter}
+            onChange={(e) =>
+              setColorFilter(e.target.value as 'ALL' | 'HIGHLIGHTED' | ProjectHighlightThemeId)
+            }
+            className="h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-xs font-medium text-[var(--ink)] cursor-pointer"
+            title="Filter matrix rows by color coding"
+          >
+            <option value="ALL">All Colors</option>
+            <option value="HIGHLIGHTED">Any Highlighted</option>
+            {ORDERED_PROJECT_HIGHLIGHT_THEMES.map((t) => (
+              <option key={t.id} value={t.id}>
+                Color: {getHighlightDisplayName(t.id)}
+              </option>
+            ))}
+          </select>
+
+          {/* Toggle Inline Filter Row Shortcut */}
+          <button
+            type="button"
+            onClick={() => setShowInlineFilterRow((p) => !p)}
+            className={`h-8 px-2.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
+              showInlineFilterRow
+                ? 'bg-[color-mix(in_srgb,var(--accent)_12%,transparent)] border-[var(--accent)]/40 text-[var(--ink)]'
+                : 'border-[var(--border)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:text-[var(--ink)]'
+            }`}
+            title="Show or hide per-column inline filter bar"
+          >
+            FLT Row
+          </button>
+
+          {/* Active Filter Chips Inline */}
+          {Object.entries(columnActiveFilters).map(([colId, vals]) => {
+            const label = columns.find((c) => c.id === colId)?.label || colId;
+            const displayVal = vals.filter((v) => v !== '__NONE__').join(', ');
+            if (!displayVal) return null;
+            return (
+              <span
+                key={colId}
+                className="h-7 px-2 rounded-full bg-[var(--accent)] text-white inline-flex items-center gap-1.5 text-[11px] font-medium"
+              >
+                <span className="text-white/80">{label}:</span>
+                <span>{displayVal}</span>
+                <button
+                  type="button"
+                  onClick={() => removeColumnFilter(colId)}
+                  className="hover:text-white/80 cursor-pointer"
+                >
+                  ×
+                </button>
+              </span>
+            );
+          })}
+          {hasAnyFilterActive && (
             <button
               type="button"
               onClick={handleResetAllFilters}
-              className="ml-auto text-xs text-red-600 font-bold hover:underline cursor-pointer px-2 py-0.5"
+              className="h-7 px-2 rounded-md text-rose-500 hover:bg-rose-500/10 text-[11px] font-medium cursor-pointer"
             >
-              Reset All Filters
+              Reset all
             </button>
+          )}
+        </div>
+
+        {/* Right Toolbar Actions: Search, Hide ₹, Quick Row, CSV, + Add Project */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-[var(--muted)] absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              placeholder="Search projects..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="h-8 w-40 sm:w-52 pl-8 pr-3 rounded-lg border border-[var(--border)] bg-[var(--bg)] text-xs text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
+            />
+          </div>
+
+          {(() => {
+            const valuesHidden = !isCashflowUnlocked || isTicketSizeHidden;
+            return (
+              <button
+                type="button"
+                onClick={() => {
+                  if (valuesHidden) {
+                    if (!isCashflowUnlocked) {
+                      setShowPinModal(true);
+                    } else {
+                      setIsTicketSizeHidden(false);
+                    }
+                  } else {
+                    setIsTicketSizeHidden(true);
+                  }
+                }}
+                className="h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:border-[var(--accent)]/50 text-[var(--ink)] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors"
+                title={valuesHidden ? 'Show financial ₹ figures' : 'Hide financial ₹ figures'}
+              >
+                {valuesHidden ? (
+                  <Eye className="w-3.5 h-3.5 text-[var(--accent)]" />
+                ) : (
+                  <EyeOff className="w-3.5 h-3.5 text-[var(--accent)]" />
+                )}
+                <span className="hidden xl:inline">{valuesHidden ? 'Show ₹' : 'Hide ₹'}</span>
+              </button>
+            );
+          })()}
+
+          <button
+            type="button"
+            onClick={handleQuickAddRow}
+            className="h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:border-[var(--accent)]/50 text-[var(--ink)] font-medium inline-flex items-center gap-1 cursor-pointer"
+            title="Append blank row directly to pipeline"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-[var(--ink-secondary)]" />
+            <span className="hidden xl:inline">Quick Row</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsCsvModalOpen(true)}
+            className="h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:border-[var(--accent)]/50 text-[var(--ink)] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5 text-[var(--ink-secondary)]" />
+            <span className="hidden sm:inline">Import CSV</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsAddModalOpen(true)}
+            className="h-8 px-3 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-strong)] text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5 text-white" />
+            <span>Add Project</span>
+          </button>
+        </div>
+      </div>
+
+      {/* 3. Single 44px KpiStrip */}
+      <KpiStrip
+        wipCount={displayedRows.filter((p) => p.status === 'WIP').length}
+        leadsCount={displayedRows.filter((p) => p.status === 'Lead').length}
+        overdueCount={overdueProjectsCount}
+        totalCount={displayedRows.length}
+        isUnlocked={isCashflowUnlocked}
+        wipRevenue={filteredWipRevenue}
+        leadCashflow={filteredLeadCashflow}
+        totalTicketSize={filteredTotalTicketSize}
+        formatINR={formatINR}
+        onUnlockClick={() => setShowPinModal(true)}
+        onLockClick={() => setIsCashflowUnlocked(false)}
+      />
+
+      {/* 4. Active View Canvas */}
+      <div className="flex-1 min-h-0 flex flex-col">
+        {viewMode === 'table' && (
+          <GroupedTable
+            rows={displayedRows}
+            loading={loading}
+            groupBy={groupBy}
+            columns={visibleColumns}
+            sortRules={sortRules}
+            columnActiveFilters={columnActiveFilters}
+            getUniqueValuesForColumn={getUniqueValuesForColumn}
+            onSetSingleFilter={setColumnSingleFilter}
+            onRemoveFilter={removeColumnFilter}
+            onToggleColumnValue={toggleColumnValue}
+            onSelectAllColumn={handleSelectAllForColumn}
+            onClearAllColumn={handleClearAllForColumn}
+            onSelectMatchingColumn={handleSelectMatching}
+            onClearMatchingColumn={handleClearMatching}
+            onSortCommand={handleSortCommand}
+            onClearSort={handleClearSort}
+            onColumnReorder={(fromId, toId) => {
+              const fromIdx = visibleColumns.findIndex((c) => c.id === fromId);
+              const toIdx = visibleColumns.findIndex((c) => c.id === toId);
+              if (fromIdx === -1 || toIdx === -1) return;
+              const updated = [...columns];
+              const gFrom = updated.findIndex((c) => c.id === fromId);
+              const gTo = updated.findIndex((c) => c.id === toId);
+              if (gFrom !== -1 && gTo !== -1) {
+                const [moved] = updated.splice(gFrom, 1);
+                updated.splice(gTo, 0, moved);
+                setColumns(updated);
+              }
+            }}
+            onEditColumn={(col) => handleOpenEditColumn(col as ColumnDef)}
+            onDeleteColumn={handleDeleteColumn}
+            showInlineFilterRow={showInlineFilterRow}
+            segregationOptions={allSegregationOptions}
+            customFieldValues={customFieldValues}
+            onCustomFieldUpdate={handleCustomFieldUpdate}
+            isValueUnlocked={isCashflowUnlocked}
+            isValueHidden={isTicketSizeHidden}
+            canManageCRUD={canManageCRUD}
+            selectedIds={selectedIds}
+            onToggleSelectId={(id) =>
+              setSelectedIds((prev) =>
+                prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+              )
+            }
+            onToggleSelectAll={(ids) =>
+              setSelectedIds((prev) => (prev.length === ids.length ? [] : ids))
+            }
+            onClearSelection={() => setSelectedIds([])}
+            onBulkUpdate={handleBulkUpdateProjects}
+            onBulkDelete={handleBulkDeleteProjects}
+            onInlineUpdate={(id, field, val) =>
+              handleInlineUpdate(id, field as keyof PipelineProject, val)
+            }
+            onOpenDetail={handleOpenDetailDrawer}
+            onQuickAddInGroup={handleQuickAddInGroup}
+            onOpenTeamPopover={(rowId, anchorEl) => {
+              const rect = anchorEl.getBoundingClientRect();
+              setTeamPopoverAnchorRect({
+                top: rect.top,
+                bottom: rect.bottom,
+                left: rect.left,
+                width: rect.width,
+              });
+              setActiveTeamPopoverRowId(rowId);
+              setTeamSearchTerm('');
+            }}
+            onDeleteRow={handleDeleteRow}
+            projectExtrasMap={projectExtrasMap}
+            projectHighlights={projectHighlights}
+            formatINR={formatINR}
+          />
+        )}
+
+        {viewMode === 'board' && (
+          <div className="flex-1 min-h-0 overflow-x-auto flex gap-3 pb-2">
+            {(['WIP', 'Lead', 'ENQ', 'REF', 'Completed', 'Shelfed'] as const).map((statusCol) => {
+              const cards = displayedRows.filter((p) => (p.status || 'ENQ') === statusCol);
+              const statusMeta = getStatusMeta(statusCol);
+              const isDropActive = boardDropTargetStatus === statusCol;
+              return (
+                <div
+                  key={statusCol}
+                  onDragOver={(e) => {
+                    if (!canManageCRUD) return;
+                    e.preventDefault();
+                    if (boardDropTargetStatus !== statusCol) {
+                      setBoardDropTargetStatus(statusCol);
+                    }
+                  }}
+                  onDragLeave={() => {
+                    if (boardDropTargetStatus === statusCol) {
+                      setBoardDropTargetStatus(null);
+                    }
+                  }}
+                  onDrop={async (e) => {
+                    e.preventDefault();
+                    setBoardDropTargetStatus(null);
+                    if (!canManageCRUD) return;
+                    const droppedId =
+                      draggedBoardCardId || e.dataTransfer.getData('text/plain');
+                    setDraggedBoardCardId(null);
+                    if (!droppedId) return;
+                    const srcCard = pipelineData.find((p) => p.id === droppedId);
+                    if (!srcCard || (srcCard.status || 'ENQ') === statusCol) return;
+                    await handleInlineUpdate(droppedId, 'status', statusCol);
+                  }}
+                  className={`w-[296px] shrink-0 flex flex-col rounded-2xl border bg-[var(--surface)] overflow-hidden transition-all ${
+                    isDropActive
+                      ? 'border-[var(--accent)] ring-2 ring-[var(--accent)]/40'
+                      : 'border-[var(--border)]'
+                  }`}
+                >
+                  <div
+                    style={
+                      statusMeta
+                        ? {
+                            backgroundColor: `color-mix(in srgb, ${statusMeta.colorVar} 9%, var(--surface))`,
+                            borderLeft: `3px solid ${statusMeta.colorVar}`,
+                          }
+                        : undefined
+                    }
+                    className="px-3 py-2 border-b border-[var(--row-divider)] flex items-center justify-between text-xs font-semibold"
+                  >
+                    <StatusPill status={statusCol} />
+                    <span className="font-mono text-[11px] text-[var(--ink-secondary)]">
+                      {cards.length}
+                    </span>
+                  </div>
+                  <div className="flex-1 overflow-y-auto p-2 space-y-2">
+                    {cards.map((card) => {
+                      const titleClean = (card.project_name || '').trim();
+                      const companyClean = (card.company_name || '').trim();
+                      const showCompany =
+                        Boolean(companyClean) &&
+                        companyClean.toLowerCase() !== titleClean.toLowerCase();
+                      const isCritical =
+                        String(card.priority || '').trim().toLowerCase() === 'critical';
+                      const members = parseTeamMembers(card.team);
+                      const cardHighlight = getHighlightTheme(projectHighlights[card.id]);
+
+                      return (
+                        <button
+                          key={card.id}
+                          type="button"
+                          draggable={canManageCRUD}
+                          onDragStart={
+                            canManageCRUD
+                              ? (e) => {
+                                  setDraggedBoardCardId(card.id);
+                                  e.dataTransfer.setData('text/plain', card.id);
+                                  e.dataTransfer.effectAllowed = 'move';
+                                }
+                              : undefined
+                          }
+                          onDragEnd={() => {
+                            setDraggedBoardCardId(null);
+                            setBoardDropTargetStatus(null);
+                          }}
+                          onClick={() => handleOpenDetailDrawer(card)}
+                          style={{
+                            backgroundColor: cardHighlight
+                              ? `color-mix(in srgb, ${cardHighlight.swatchHex} 14%, transparent)`
+                              : undefined,
+                            borderLeft: cardHighlight
+                              ? `3px solid ${cardHighlight.swatchHex}`
+                              : isCritical
+                              ? '2px solid var(--priority-critical)'
+                              : undefined,
+                          }}
+                          className={`w-full text-left p-2.5 rounded-xl border border-[var(--row-divider)] bg-transparent hover:bg-[color-mix(in_srgb,var(--accent)_7%,transparent)] hover:border-[var(--accent)]/40 transition-colors space-y-2 cursor-pointer ${
+                            draggedBoardCardId === card.id ? 'opacity-45' : ''
+                          }`}
+                        >
+                          <div>
+                            <div className="text-[13px] font-medium text-[var(--ink)] line-clamp-2">
+                              {titleClean || 'Untitled Project'}
+                            </div>
+                            {showCompany && (
+                              <div className="text-[12px] text-[var(--ink-secondary)] truncate mt-0.5">
+                                {companyClean}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2">
+                            <PriorityFlag priority={card.priority} />
+                            <ProbabilityMeter probability={card.probability} />
+                          </div>
+
+                          <div className="flex items-center justify-between text-[11px] font-mono pt-1 border-t border-[var(--row-divider)]">
+                            <AvatarStack
+                              members={members}
+                              maxVisible={3}
+                              emptySlot={
+                                <span className="text-[11px] font-sans text-[var(--ink-secondary)]">
+                                  {card.project_owner || 'Unassigned'}
+                                </span>
+                              }
+                            />
+                            <span className="text-[var(--ink)] font-medium">
+                              {isCashflowUnlocked && !isTicketSizeHidden
+                                ? formatINR(Number(card.ticket_size) || 0)
+                                : '₹ •••••'}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
 
-        {loading ? (
-          <div className="py-24 flex items-center justify-center text-xs font-mono font-bold text-[#355E58]">
-            <Loader2 className="w-5 h-5 animate-spin mr-2 text-[#72B0AB]" />
-            Synchronizing Master Commission Sheet...
-          </div>
-        ) : (
-          <div className="overflow-x-auto min-h-[580px] max-h-[75vh] pb-44">
-            <table className="w-full text-left text-xs border-collapse">
-              {/* Sticky Locked Header Block */}
-              <thead className="sticky top-0 z-30 shadow-xs">
-                {/* Primary Column Header Row */}
-                <tr className="bg-[#FFF8D6] border-b-2 border-[#EAD267] text-[#053229] font-mono uppercase text-[11px] tracking-wider select-none">
-                  {/* Sticky Row Number Index Column (Desktop / Tablet Landscape) */}
-                  <th
-                    style={{ width: '48px', minWidth: '48px', maxWidth: '48px' }}
-                    className="py-2.5 px-3 text-center w-12 border-r border-[#EAD267] text-zinc-500 font-mono md:sticky md:left-0 bg-[#FFF8D6] z-40"
+        {viewMode === 'calendar' && (
+          <div className="flex-1 min-h-0 overflow-y-auto rounded-[20px] glass-strong p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-[var(--ink)]">
+                Upcoming Next Action &amp; Pipeline Dates
+              </h3>
+              <span className="text-xs font-mono text-[var(--ink-secondary)]">
+                {displayedRows.length} projects
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {displayedRows.map((row) => {
+                const due =
+                  projectExtrasMap[row.id]?.next_action_due ||
+                  projectExtrasMap[row.id]?.due_date ||
+                  row.created_at?.slice(0, 10);
+                const nextAction = projectExtrasMap[row.id]?.next_action;
+                const titleClean = (row.project_name || '').trim();
+                const companyClean = (row.company_name || '').trim();
+                const showCompany =
+                  Boolean(companyClean) &&
+                  companyClean.toLowerCase() !== titleClean.toLowerCase();
+                const subtitle = nextAction || (showCompany ? companyClean : '');
+                const isCritical =
+                  String(row.priority || '').trim().toLowerCase() === 'critical';
+                const dueDateObj = due ? new Date(due) : null;
+                const todayMidnight = new Date();
+                todayMidnight.setHours(0, 0, 0, 0);
+                const isOverdue = Boolean(
+                  dueDateObj &&
+                    !Number.isNaN(dueDateObj.getTime()) &&
+                    dueDateObj.getTime() < todayMidnight.getTime()
+                );
+                const members = parseTeamMembers(row.team);
+
+                return (
+                  <button
+                    key={row.id}
+                    type="button"
+                    onClick={() => handleOpenDetailDrawer(row)}
+                    style={{
+                      borderLeft: isCritical
+                        ? '2px solid var(--priority-critical)'
+                        : undefined,
+                    }}
+                    className="p-3 rounded-xl border border-[var(--row-divider)] bg-[var(--surface)] hover:bg-[color-mix(in_srgb,var(--accent)_7%,var(--surface))] hover:border-[var(--accent)]/40 text-left flex flex-col justify-between gap-2.5 cursor-pointer transition-colors"
                   >
-                    #
-                  </th>
-
-                  {/* Drag-and-Drop Reorderable Columns with Sticky Support */}
-                  {visibleColumns.map((colDef, cIdx) => {
-                    const stickyStyle = getColumnStickyStyle(colDef.id);
-
-                    return (
-                      <th
-                        key={colDef.id}
-                        style={{
-                          minWidth: colDef.minWidth,
-                          ...(stickyStyle.isSticky
-                            ? {
-                              left: `${stickyStyle.left}px`,
-                              width:
-                                colDef.id === 'company_name'
-                                  ? '170px'
-                                  : colDef.id === 'project_name'
-                                    ? '260px'
-                                    : colDef.minWidth,
-                            }
-                            : {}),
-                        }}
-                        className={`py-2 px-2 whitespace-nowrap ${stickyStyle.isSticky ? 'md:sticky md:z-35 bg-[#FFF8D6]' : 'relative z-10'
-                          } ${stickyStyle.isBorder
-                            ? 'border-r-2 border-[#A78D78]/40 shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)]'
-                            : ''
-                          } ${colDef.align === 'center'
-                            ? 'text-center'
-                            : colDef.align === 'right'
-                              ? 'text-right'
-                              : 'text-left'
-                          }`}
-                      >
-                        {renderHeaderFilter(colDef, cIdx)}
-                      </th>
-                    );
-                  })}
-
-                  <th className="py-2.5 px-2 text-right text-zinc-500 whitespace-nowrap min-w-[40px]"></th>
-                </tr>
-
-                {/* Secondary Sticky Interactive Row-Level Filter Row */}
-                <tr className="bg-[#FAF8F5] border-b border-[#A78D78]/30 select-none">
-                  {/* Row Index Column: Filter Indicator / Reset */}
-                  <th
-                    style={{ width: '48px', minWidth: '48px', maxWidth: '48px' }}
-                    className="py-1.5 px-1 text-center w-12 border-r border-[#A78D78]/20 md:sticky md:left-0 bg-[#FAF8F5] z-40"
-                  >
-                    {hasAnyFilterActive ? (
-                      <button
-                        type="button"
-                        onClick={handleResetAllFilters}
-                        className="w-5 h-5 mx-auto rounded-full bg-red-100 hover:bg-red-200 text-red-700 flex items-center justify-center font-bold text-[10px] transition-colors cursor-pointer"
-                        title="Reset all filters"
-                      >
-                        ✕
-                      </button>
-                    ) : (
-                      <Filter className="w-3.5 h-3.5 text-zinc-400 mx-auto" />
-                    )}
-                  </th>
-
-                  {/* Row-Level Filter Inputs for Every Column */}
-                  {visibleColumns.map((colDef) => {
-                    const stickyStyle = getColumnStickyStyle(colDef.id);
-
-                    return (
-                      <th
-                        key={`filter-row-${colDef.id}`}
-                        style={{
-                          minWidth: colDef.minWidth,
-                          ...(stickyStyle.isSticky
-                            ? {
-                              left: `${stickyStyle.left}px`,
-                              width:
-                                colDef.id === 'company_name'
-                                  ? '170px'
-                                  : colDef.id === 'project_name'
-                                    ? '260px'
-                                    : colDef.minWidth,
-                            }
-                            : {}),
-                        }}
-                        className={`py-1.5 px-2 whitespace-nowrap ${
-                          stickyStyle.isSticky ? 'md:sticky md:z-35 bg-[#FAF8F5]' : 'relative z-10 bg-[#FAF8F5]'
-                        } ${
-                          stickyStyle.isBorder
-                            ? 'border-r-2 border-[#A78D78]/40 shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)]'
-                            : 'border-r border-[#A78D78]/15'
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-[13px] font-medium text-[var(--ink)] truncate">
+                          {titleClean || 'Untitled Project'}
+                        </div>
+                        {subtitle && (
+                          <div className="text-[12px] text-[var(--ink-secondary)] truncate mt-0.5">
+                            {subtitle}
+                          </div>
+                        )}
+                      </div>
+                      <span
+                        className={`font-mono text-[11px] shrink-0 ${
+                          isOverdue
+                            ? 'text-[var(--priority-critical)] font-semibold'
+                            : 'text-[var(--ink-secondary)]'
                         }`}
                       >
-                        {renderColumnQuickFilter(colDef)}
-                      </th>
-                    );
-                  })}
+                        {due || '—'}
+                      </span>
+                    </div>
 
-                  <th className="py-1.5 px-2 whitespace-nowrap min-w-[40px] bg-[#FAF8F5]"></th>
-                </tr>
-              </thead>
-
-              <tbody className="divide-y divide-[#A78D78]/20 bg-white">
-                {sortedPipeline.length === 0 ? (
-                  <tr>
-                    <td colSpan={visibleColumns.length + 2} className="py-16 text-center text-xs text-[#355E58]">
-                      <div className="flex flex-col items-center justify-center gap-3">
-                        <p className="text-zinc-500 font-medium">
-                          No commissions match your active filter criteria.
-                        </p>
-                        <div className="flex items-center gap-2">
-                          {hasAnyFilterActive && (
-                            <button
-                              type="button"
-                              onClick={handleResetAllFilters}
-                              className="px-3.5 py-1.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 rounded-xl font-bold cursor-pointer transition-all"
-                            >
-                              Reset All Filters
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => setIsAddModalOpen(true)}
-                            className="px-4 py-1.5 bg-[#053229] hover:bg-[#355E58] active:scale-95 text-[#E1D4C2] rounded-full font-bold flex items-center gap-1.5 cursor-pointer shadow-xs transition-all"
-                          >
-                            <Plus className="w-3.5 h-3.5 text-[#72B0AB]" />
-                            <span>Add New Commission</span>
-                          </button>
-                        </div>
+                    <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[var(--row-divider)]">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <StatusPill status={row.status} />
+                        <PriorityFlag priority={row.priority} />
                       </div>
-                    </td>
-                  </tr>
-                ) : (
-                  <>
-                    {sortedPipeline.map((row, rIdx) => {
-                      const isPopoverRow = activeTeamPopoverRowId === row.id;
-                      const rowReady = hasRowMinIdentity(row);
-                      const rowHighlightId = projectHighlights[String(row.id)] || 'none';
-                      const rowTheme = getHighlightTheme(rowHighlightId);
-                      const isHighlighted = rowReady && rowHighlightId !== 'none';
+                      <AvatarStack members={members} maxVisible={3} />
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
-                      return (
-                        <tr
-                          id={`matrix-row-${row.id}`}
-                          key={row.id}
-                          data-highlighted={isHighlighted ? 'true' : undefined}
-                          style={
-                            isHighlighted
-                              ? { backgroundColor: rowTheme.rowBgHex }
-                              : undefined
-                          }
-                          className={`transition-all duration-150 group text-zinc-800 ${
-                            isHighlighted ? '' : 'hover:bg-[#FAF8F5]'
-                          } ${isPopoverRow ? 'relative z-40' : ''}`}
-                        >
-                          {/* Numbered Row Index */}
-                          <td
-                            style={{
-                              width: '48px',
-                              minWidth: '48px',
-                              maxWidth: '48px',
-                              ...(isHighlighted
-                                ? {
-                                    backgroundColor: rowTheme.stickyIndexBgHex,
-                                    color: rowTheme.badgeTextHex,
-                                    borderLeft: `3px solid ${rowTheme.accentHex}`,
-                                  }
-                                : {}),
-                            }}
-                            className={`py-2 px-2 text-center border-r border-[#A78D78]/15 font-mono text-[11px] font-bold select-none md:sticky md:left-0 z-20 ${
-                              isHighlighted
-                                ? ''
-                                : !rowReady
-                                  ? 'bg-amber-50 text-amber-800'
-                                  : 'bg-[#FAF8F5] text-[#355E58] group-hover:bg-[#E1D4C2]/50'
-                            }`}
-                            title={
-                              !rowReady
-                                ? 'Enter Company Name & Project Name to activate this row'
-                                : isHighlighted
-                                  ? `${rowTheme.label} highlight applied`
-                                  : `Row ${rIdx + 1}`
-                            }
-                          >
-                            {rIdx + 1}
-                          </td>
+        {viewMode === 'gantt' && (
+          <div className="flex-1 min-h-0 overflow-y-auto rounded-[20px] glass-strong p-4 space-y-2">
+            <h3 className="text-sm font-semibold text-[var(--ink)] mb-3">
+              Pipeline Stage &amp; Probability Timeline
+            </h3>
+            {displayedRows.map((row) => {
+              const probPct =
+                row.probability === 'High'
+                  ? 85
+                  : row.probability === 'Medium'
+                  ? 55
+                  : row.probability === 'Low'
+                  ? 25
+                  : 40;
+              const statusMeta = getStatusMeta(row.status);
+              const barColor = statusMeta?.colorVar || 'var(--status-enq)';
+              const isCritical =
+                String(row.priority || '').trim().toLowerCase() === 'critical';
 
-                          {/* Dynamic Rendered Columns with Sticky Support & Pastel Row Highlights */}
-                          {visibleColumns.map((colDef) => {
-                            const stickyStyle = getColumnStickyStyle(colDef.id);
-                            const isPopoverCell = colDef.id === 'team_value' && isPopoverRow;
-                            const isIdentityCol =
-                              colDef.id === 'company_name' || colDef.id === 'project_name';
-                            const isCellLocked =
-                              !rowReady && !isIdentityCol && colDef.id !== 'team_value';
-
-                            // Opaque backgrounds so horizontally scrolled columns don't show underneath
-                            const cellBg = isHighlighted
-                              ? ''
-                              : 'bg-white group-hover:bg-[#FAF8F5]';
-
-                            return (
-                              <td
-                                key={colDef.id}
-                                title={
-                                  isCellLocked
-                                    ? 'Fill Company Name & Project Name first'
-                                    : undefined
-                                }
-                                onDoubleClick={(e) => {
-                                  if (!rowReady) return;
-                                  if (colDef.id === 'company_name') {
-                                    e.stopPropagation();
-                                    handleOpenCompanyProjects(row.company_name);
-                                  } else if (colDef.id === 'project_name') {
-                                    e.stopPropagation();
-                                    handleOpenProjectDetails(row);
-                                  }
-                                }}
-                                style={{
-                                  minWidth: colDef.minWidth,
-                                  ...(isHighlighted
-                                    ? { backgroundColor: rowTheme.rowBgHex }
-                                    : {}),
-                                  ...(stickyStyle.isSticky
-                                    ? {
-                                      left: `${stickyStyle.left}px`,
-                                      width:
-                                        colDef.id === 'company_name'
-                                          ? '170px'
-                                          : colDef.id === 'project_name'
-                                            ? '260px'
-                                            : colDef.minWidth,
-                                    }
-                                    : {}),
-                                }}
-                                className={`py-2 px-3 transition-all ${cellBg} ${
-                                  isPopoverCell
-                                    ? 'relative z-50'
-                                    : stickyStyle.isSticky
-                                      ? 'md:sticky md:z-15'
-                                      : 'relative z-1'
-                                } ${stickyStyle.isBorder
-                                  ? 'border-r-2 border-[#A78D78]/40 shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)]'
-                                  : ''
-                                } ${colDef.align === 'center'
-                                  ? 'text-center'
-                                  : colDef.align === 'right'
-                                    ? 'text-right'
-                                    : 'text-left'
-                                }`}
-                              >
-                                <div
-                                  className={
-                                    isCellLocked
-                                      ? 'pointer-events-none opacity-40 select-none'
-                                      : ''
-                                  }
-                                >
-                                  {renderCellContent(row, colDef.id, rIdx)}
-                                </div>
-                              </td>
-                            );
-                          })}
-
-                          {/* Delete Row Action (CEO & HR Only) */}
-                          <td className="py-2 px-2 text-right">
-                            {canManageCRUD && (
-                              <button
-                                onClick={() => handleDeleteRow(row.id, row.project_name)}
-                                className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-red-50 text-red-600 transition-all cursor-pointer"
-                                title="Delete Commission (CEO / HR Only)"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-
-                    {/* Interactive Row Addition directly at bottom of table */}
-                    <tr className="bg-[#FAF8F5]/60 hover:bg-[#FAF8F5] transition-colors border-t border-dashed border-[#A78D78]/40 group/addrow">
-                      <td
-                        style={{ width: '48px', minWidth: '48px', maxWidth: '48px' }}
-                        className="py-2.5 px-2 text-center border-r border-[#A78D78]/15 font-mono text-xs text-[#355E58] md:sticky md:left-0 bg-[#FAF8F5] z-20"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => setIsAddModalOpen(true)}
-                          className="w-5 h-5 mx-auto rounded-full bg-[#053229]/10 group-hover/addrow:bg-[#053229] group-hover/addrow:text-[#E1D4C2] text-[#053229] flex items-center justify-center transition-all cursor-pointer shadow-2xs"
-                          title="Add Row to Matrix"
-                        >
-                          <Plus className="w-3 h-3" />
-                        </button>
-                      </td>
-                      <td colSpan={visibleColumns.length + 1} className="py-2.5 px-3">
-                        <div className="flex flex-wrap items-center gap-2.5">
-                          <button
-                            type="button"
-                            onClick={() => setIsAddModalOpen(true)}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-[#053229] hover:bg-[#074337] active:scale-95 text-[#E1D4C2] rounded-full text-xs font-bold transition-all shadow-2xs cursor-pointer border border-[#A78D78]/30"
-                          >
-                            <Plus className="w-3.5 h-3.5 text-[#72B0AB]" />
-                            <span>Add Project</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={handleQuickAddRow}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-zinc-50 active:scale-95 text-[#053229] border border-[#A78D78]/30 rounded-full text-xs font-semibold transition-all cursor-pointer shadow-2xs"
-                          >
-                            <Sparkles className="w-3.5 h-3.5 text-[#A78D78]" />
-                            <span>+ Quick Blank Row</span>
-                          </button>
-
-                          <span className="text-[11px] text-[#355E58] font-mono hidden sm:inline">
-                            • Append new project row to the master matrix
-                          </span>
-                        </div>
-                      </td>
-                    </tr>
-                  </>
-                )}
-              </tbody>
-
-              {/* Summary Pinned Footer Row */}
-              {sortedPipeline.length > 0 && (
-                <tfoot>
-                  <tr className="bg-[#FAF8F5] border-t-2 border-[#A78D78]/30 font-mono text-xs font-black text-[#053229]">
-                    <td
-                      style={{ width: '48px', minWidth: '48px', maxWidth: '48px' }}
-                      className="py-3 px-2 text-center text-zinc-400 border-r border-[#A78D78]/20 sticky left-0 bg-[#FAF8F5] z-20"
-                    >
-                      ∑
-                    </td>
-                    <td colSpan={Math.max(1, visibleColumns.length - 1)} className="py-3 px-3 uppercase text-[11px] text-[#355E58]">
-                      Total Filtered Summary ({sortedPipeline.length} Projects Tracked)
-                    </td>
-                    <td className="py-3 px-3 text-right">
-                      {isTicketSizeHidden ? '••••••••' : formatINR(filteredTotalTicketSize)}
-                    </td>
-                    <td></td>
-                  </tr>
-                </tfoot>
-              )}
-            </table>
+              return (
+                <div
+                  key={row.id}
+                  onClick={() => handleOpenDetailDrawer(row)}
+                  style={{
+                    borderLeft: isCritical
+                      ? '2px solid var(--priority-critical)'
+                      : undefined,
+                  }}
+                  className="grid grid-cols-12 items-center gap-3 p-2.5 rounded-xl border border-transparent hover:border-[var(--row-divider)] hover:bg-[color-mix(in_srgb,var(--accent)_7%,transparent)] cursor-pointer text-xs transition-colors"
+                >
+                  <div className="col-span-4 truncate font-medium text-[var(--ink)]">
+                    {row.project_name || 'Untitled Project'}
+                  </div>
+                  <div className="col-span-2 flex items-center">
+                    <StatusPill status={row.status || 'ENQ'} />
+                  </div>
+                  <div className="col-span-2 hidden sm:flex items-center">
+                    <PriorityFlag priority={row.priority} />
+                  </div>
+                  <div className="col-span-6 sm:col-span-4 flex items-center gap-2.5">
+                    <div className="flex-1 h-2 rounded-full bg-[var(--prob-empty)] overflow-hidden">
+                      <div
+                        className="h-full rounded-full"
+                        style={{
+                          width: `${probPct}%`,
+                          backgroundColor: barColor,
+                        }}
+                      />
+                    </div>
+                    <ProbabilityMeter probability={row.probability} className="hidden lg:inline-flex" />
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>
-
-      {/* Subtle Scroll to Top Button */}
-      {showScrollTop && (
-        <button
-          onClick={scrollToTop}
-          className="fixed bottom-6 right-6 z-50 p-2.5 bg-[#053229]/80 hover:bg-[#053229] text-[#E1D4C2] rounded-full shadow-lg backdrop-blur-xs transition-all hover:scale-105 cursor-pointer border border-[#A78D78]/30"
-          title="Scroll to top"
-        >
-          <ArrowUpCircle className="w-6 h-6 text-[#72B0AB]" />
-        </button>
-      )}
 
       {/* Add Project Modal */}
       {isAddModalOpen && (
         <div
           onClick={() => setIsAddModalOpen(false)}
-          className="fixed inset-0 z-50 bg-[#053229]/70 backdrop-blur-xs flex items-center justify-center p-3 md:p-6 animate-in fade-in duration-150"
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-3 md:p-6 animate-in fade-in duration-150"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white border border-[#A78D78]/30 rounded-3xl w-full max-w-2xl p-6 md:p-7 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto animate-in zoom-in-95 duration-150 text-zinc-900"
+            className="bg-[var(--surface)] border border-[var(--border)] rounded-3xl w-full max-w-2xl p-6 md:p-7 shadow-2xl space-y-4 max-h-[92dvh] overflow-y-auto animate-in zoom-in-95 duration-150 text-[var(--ink)]"
           >
-            <div className="flex items-center justify-between border-b border-[#A78D78]/20 pb-3">
+            <div className="flex items-center justify-between border-b border-[var(--row-divider)] pb-3">
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-[#053229] text-[#E1D4C2] flex items-center justify-center font-bold shadow-xs">
-                  <TableIcon className="w-4 h-4 text-[#72B0AB]" />
+                <div className="w-8 h-8 rounded-xl bg-[var(--accent)] text-white flex items-center justify-center font-bold shadow-xs">
+                  <TableIcon className="w-4 h-4 text-white" />
                 </div>
                 <div>
-                  <span className="text-[10px] font-mono font-bold uppercase text-[#355E58]">
+                  <span className="text-[10px] font-mono font-bold uppercase text-[var(--ink-secondary)]">
                     Project Registrar • Internal Tool
                   </span>
-                  <h3 className="font-bold text-[#053229] text-base">
+                  <h3 className="font-bold text-[var(--ink)] text-base">
                     Add New Project to Master Matrix
                   </h3>
                 </div>
@@ -4569,7 +4477,7 @@ export default function CEODashboardMaster() {
               <button
                 type="button"
                 onClick={() => setIsAddModalOpen(false)}
-                className="p-1.5 rounded-lg text-[#355E58] hover:text-[#053229] hover:bg-zinc-100 transition-colors cursor-pointer"
+                className="p-1.5 rounded-lg text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:bg-[var(--row-divider)] transition-colors cursor-pointer"
                 title="Close (Esc)"
               >
                 <X className="w-5 h-5" />
@@ -4578,14 +4486,14 @@ export default function CEODashboardMaster() {
 
             <form onSubmit={(e) => handleAddProject(e, false)} className="space-y-4">
               {/* Section 1: Client & Project Identity */}
-              <div className="space-y-3 bg-[#FAF8F5]/60 p-3.5 rounded-2xl border border-[#A78D78]/20">
-                <span className="text-[10px] font-mono uppercase font-bold text-[#355E58] tracking-wider block">
+              <div className="space-y-3 bg-[var(--canvas)]/60 p-3.5 rounded-2xl border border-[var(--border)]">
+                <span className="text-[10px] font-mono uppercase font-bold text-[var(--ink-secondary)] tracking-wider block">
                   1. Client & Scope Identification
                 </span>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <div>
-                    <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                    <label className="text-[10px] font-mono uppercase font-bold text-[var(--ink-secondary)]">
                       Company Name *
                     </label>
                     <CompanyAutocompleteInput
@@ -4596,18 +4504,18 @@ export default function CEODashboardMaster() {
                       onChange={(nextVal) =>
                         setNewProjectForm({ ...newProjectForm, company_name: nextVal })
                       }
-                      className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 bg-white rounded-xl text-xs font-semibold text-[#053229] focus:outline-none focus:ring-1 focus:ring-[#053229]"
+                      className="w-full mt-1 px-3 py-2 border border-[var(--border)] bg-[var(--surface)] rounded-xl text-xs font-semibold text-[var(--ink)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/30"
                     />
                     <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
-                      <span className="text-[10px] text-[#355E58] font-mono">Quick:</span>
+                      <span className="text-[10px] text-[var(--ink-secondary)] font-mono">Quick:</span>
                       {['Croda', 'MAN Group', 'Direct Enterprise'].map((cName) => (
                         <button
                           key={cName}
                           type="button"
                           onClick={() => setNewProjectForm({ ...newProjectForm, company_name: cName })}
                           className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition-all cursor-pointer ${newProjectForm.company_name === cName
-                              ? 'bg-[#053229] text-[#E1D4C2] border-[#053229]'
-                              : 'bg-white hover:bg-zinc-100 text-zinc-700 border-zinc-200'
+                              ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
+                              : 'bg-[var(--surface)] hover:bg-[var(--row-divider)] text-[var(--ink)] border-[var(--border)]'
                             }`}
                         >
                           {cName}
@@ -4617,7 +4525,7 @@ export default function CEODashboardMaster() {
                   </div>
 
                   <div>
-                    <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                    <label className="text-[10px] font-mono uppercase font-bold text-[var(--ink-secondary)]">
                       Project Name / Scope *
                     </label>
                     <input
@@ -4628,15 +4536,15 @@ export default function CEODashboardMaster() {
                       onChange={(e) =>
                         setNewProjectForm({ ...newProjectForm, project_name: e.target.value })
                       }
-                      className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 bg-white rounded-xl text-xs font-semibold text-[#053229] focus:outline-none focus:ring-1 focus:ring-[#053229]"
+                      className="w-full mt-1 px-3 py-2 border border-[var(--border)] bg-[var(--surface)] rounded-xl text-xs font-semibold text-[var(--ink)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/30"
                     />
-                    <p className="text-[10px] text-zinc-400 mt-1">Specific scope or cabin description</p>
+                    <p className="text-[10px] text-[var(--ink-secondary)] mt-1">Specific scope or cabin description</p>
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
                   <div>
-                    <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                    <label className="text-[10px] font-mono uppercase font-bold text-[var(--ink-secondary)]">
                       Referred By
                     </label>
                     <input
@@ -4646,12 +4554,12 @@ export default function CEODashboardMaster() {
                       onChange={(e) =>
                         setNewProjectForm({ ...newProjectForm, referred_by: e.target.value })
                       }
-                      className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 bg-white rounded-xl text-xs font-semibold text-[#053229] focus:outline-none focus:ring-1 focus:ring-[#053229]"
+                      className="w-full mt-1 px-3 py-2 border border-[var(--border)] bg-[var(--surface)] rounded-xl text-xs font-semibold text-[var(--ink)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/30"
                     />
                   </div>
 
                   <div>
-                    <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                    <label className="text-[10px] font-mono uppercase font-bold text-[var(--ink-secondary)]">
                       Reference Sr. No.
                     </label>
                     <input
@@ -4661,21 +4569,21 @@ export default function CEODashboardMaster() {
                       onChange={(e) =>
                         setNewProjectForm({ ...newProjectForm, sr_no: e.target.value })
                       }
-                      className="w-full mt-1 px-3 py-2 font-mono border border-[#A78D78]/30 bg-white rounded-xl text-xs font-semibold text-[#053229] focus:outline-none focus:ring-1 focus:ring-[#053229]"
+                      className="w-full mt-1 px-3 py-2 font-mono border border-[var(--border)] bg-[var(--surface)] rounded-xl text-xs font-semibold text-[var(--ink)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/30"
                     />
                   </div>
                 </div>
               </div>
 
               {/* Section 2: Commercials & Typology */}
-              <div className="space-y-3 bg-[#FAF8F5]/60 p-3.5 rounded-2xl border border-[#A78D78]/20">
-                <span className="text-[10px] font-mono uppercase font-bold text-[#355E58] tracking-wider block">
+              <div className="space-y-3 bg-[var(--canvas)]/60 p-3.5 rounded-2xl border border-[var(--border)]">
+                <span className="text-[10px] font-mono uppercase font-bold text-[var(--ink-secondary)] tracking-wider block">
                   2. Commercial Valuation & Typology
                 </span>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <div>
-                    <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                    <label className="text-[10px] font-mono uppercase font-bold text-[var(--ink-secondary)]">
                       Typology
                     </label>
                     <select
@@ -4686,7 +4594,7 @@ export default function CEODashboardMaster() {
                           typology: e.target.value as any,
                         })
                       }
-                      className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none"
+                      className="w-full mt-1 px-3 py-2 border border-[var(--border)] rounded-xl text-xs font-bold text-[var(--ink)] bg-[var(--surface)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/30"
                     >
                       <option value="">Select Typology...</option>
                       <option value="Turnkey">Turnkey</option>
@@ -4699,10 +4607,10 @@ export default function CEODashboardMaster() {
 
                   <div>
                     <div className="flex items-center justify-between">
-                      <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                      <label className="text-[10px] font-mono uppercase font-bold text-[var(--ink-secondary)]">
                         Ticket Size (₹)
                       </label>
-                      <span className="text-xs font-mono font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                      <span className="text-xs font-mono font-bold text-[var(--status-wip)] bg-[color-mix(in_srgb,var(--status-wip)_14%,var(--surface))] px-2 py-0.5 rounded border border-[var(--status-wip)]/25">
                         {formatINR(Number(newProjectForm.ticket_size) || 0)}
                       </span>
                     </div>
@@ -4717,21 +4625,21 @@ export default function CEODashboardMaster() {
                           ticket_size: Number(e.target.value),
                         })
                       }
-                      className="w-full mt-1 px-3 py-2 font-mono border border-[#A78D78]/30 bg-white rounded-xl text-xs font-bold text-[#053229] focus:outline-none focus:ring-1 focus:ring-[#053229]"
+                      className="w-full mt-1 px-3 py-2 font-mono border border-[var(--border)] bg-[var(--surface)] rounded-xl text-xs font-bold text-[var(--ink)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/30"
                     />
                   </div>
                 </div>
               </div>
 
               {/* Section 3: Priority, Probability & Status */}
-              <div className="space-y-3 bg-[#FAF8F5]/60 p-3.5 rounded-2xl border border-[#A78D78]/20">
-                <span className="text-[10px] font-mono uppercase font-bold text-[#355E58] tracking-wider block">
+              <div className="space-y-3 bg-[var(--canvas)]/60 p-3.5 rounded-2xl border border-[var(--border)]">
+                <span className="text-[10px] font-mono uppercase font-bold text-[var(--ink-secondary)] tracking-wider block">
                   3. Pipeline Prioritization
                 </span>
 
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                   <div>
-                    <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                    <label className="text-[10px] font-mono uppercase font-bold text-[var(--ink-secondary)]">
                       Probability
                     </label>
                     <select
@@ -4742,7 +4650,7 @@ export default function CEODashboardMaster() {
                           probability: e.target.value as any,
                         })
                       }
-                      className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none"
+                      className="w-full mt-1 px-3 py-2 border border-[var(--border)] rounded-xl text-xs font-bold text-[var(--ink)] bg-[var(--surface)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/30"
                     >
                       <option value="">Select Probability...</option>
                       <option value="High">High (80%)</option>
@@ -4752,7 +4660,7 @@ export default function CEODashboardMaster() {
                   </div>
 
                   <div>
-                    <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                    <label className="text-[10px] font-mono uppercase font-bold text-[var(--ink-secondary)]">
                       Priority
                     </label>
                     <select
@@ -4763,7 +4671,7 @@ export default function CEODashboardMaster() {
                           priority: e.target.value as any,
                         })
                       }
-                      className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none"
+                      className="w-full mt-1 px-3 py-2 border border-[var(--border)] rounded-xl text-xs font-bold text-[var(--ink)] bg-[var(--surface)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/30"
                     >
                       <option value="">Select Priority...</option>
                       <option value="Critical">Critical</option>
@@ -4774,7 +4682,7 @@ export default function CEODashboardMaster() {
                   </div>
 
                   <div>
-                    <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                    <label className="text-[10px] font-mono uppercase font-bold text-[var(--ink-secondary)]">
                       Status
                     </label>
                     <select
@@ -4802,7 +4710,7 @@ export default function CEODashboardMaster() {
                           };
                         });
                       }}
-                      className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none"
+                      className="w-full mt-1 px-3 py-2 border border-[var(--border)] rounded-xl text-xs font-bold text-[var(--ink)] bg-[var(--surface)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/30"
                     >
                       <option value="">Select Status...</option>
                       <option value="Lead">LEAD</option>
@@ -4810,12 +4718,12 @@ export default function CEODashboardMaster() {
                       <option value="ENQ">ENQ</option>
                       <option value="REF">REF</option>
                       <option value="Completed">Completed</option>
-                      <option value="Shelfed">Shelfed</option>
+                      <option value="Shelfed">Shelved</option>
                     </select>
                   </div>
 
                   <div>
-                    <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                    <label className="text-[10px] font-mono uppercase font-bold text-[var(--ink-secondary)]">
                       Segregation
                     </label>
                     {isAddModalSegregationCustom ? (
@@ -4831,12 +4739,12 @@ export default function CEODashboardMaster() {
                             })
                           }
                           placeholder="Custom tag..."
-                          className="w-full px-2.5 py-2 border border-[#053229]/40 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none"
+                          className="w-full px-2.5 py-2 border border-[var(--accent)]/40 rounded-xl text-xs font-bold text-[var(--ink)] bg-[var(--surface)] focus:outline-none"
                         />
                         <button
                           type="button"
                           onClick={() => setIsAddModalSegregationCustom(false)}
-                          className="p-2 rounded-xl border border-[#A78D78]/30 bg-white text-zinc-500 hover:bg-zinc-100 cursor-pointer"
+                          className="p-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:bg-[var(--row-divider)] cursor-pointer"
                           title="Back to list"
                         >
                           <X className="w-3.5 h-3.5" />
@@ -4857,7 +4765,7 @@ export default function CEODashboardMaster() {
                             segregation: val as any,
                           });
                         }}
-                        className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none"
+                        className="w-full mt-1 px-3 py-2 border border-[var(--border)] rounded-xl text-xs font-bold text-[var(--ink)] bg-[var(--surface)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/30"
                       >
                         <option value="">
                           {(newProjectForm.status || '').toLowerCase() === 'lead'
@@ -4882,14 +4790,14 @@ export default function CEODashboardMaster() {
               </div>
 
               {/* Section 4: Project Owner & Team */}
-              <div className="space-y-3 bg-[#FAF8F5]/60 p-3.5 rounded-2xl border border-[#A78D78]/20">
-                <span className="text-[10px] font-mono uppercase font-bold text-[#355E58] tracking-wider block">
+              <div className="space-y-3 bg-[var(--canvas)]/60 p-3.5 rounded-2xl border border-[var(--border)]">
+                <span className="text-[10px] font-mono uppercase font-bold text-[var(--ink-secondary)] tracking-wider block">
                   4. Execution & Team Allocation
                 </span>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                    <label className="text-[10px] font-mono uppercase font-bold text-[var(--ink-secondary)]">
                       Project Owner
                     </label>
                     <select
@@ -4900,7 +4808,7 @@ export default function CEODashboardMaster() {
                           project_owner: e.target.value,
                         })
                       }
-                      className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] bg-white focus:outline-none"
+                      className="w-full mt-1 px-3 py-2 border border-[var(--border)] rounded-xl text-xs font-bold text-[var(--ink)] bg-[var(--surface)] focus:outline-none"
                     >
                       <option value="">Select Owner...</option>
                       <option value="Sarang">Sarang</option>
@@ -4917,7 +4825,7 @@ export default function CEODashboardMaster() {
                   </div>
 
                   <div>
-                    <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                    <label className="text-[10px] font-mono uppercase font-bold text-[var(--ink-secondary)]">
                       Team Headcount
                     </label>
                     <input
@@ -4931,12 +4839,12 @@ export default function CEODashboardMaster() {
                           team_value: Number(e.target.value),
                         })
                       }
-                      className="w-full mt-1 px-3 py-2 font-mono border border-[#A78D78]/30 bg-white rounded-xl text-xs font-bold text-[#053229] focus:outline-none"
+                      className="w-full mt-1 px-3 py-2 font-mono border border-[var(--border)] bg-[var(--surface)] rounded-xl text-xs font-bold text-[var(--ink)] focus:outline-none"
                     />
                   </div>
 
                   <div>
-                    <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                    <label className="text-[10px] font-mono uppercase font-bold text-[var(--ink-secondary)]">
                       + Add Studio Staff
                     </label>
                     <select
@@ -4954,7 +4862,7 @@ export default function CEODashboardMaster() {
                           });
                         }
                       }}
-                      className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 bg-white rounded-xl text-xs font-semibold text-[#053229] focus:outline-none"
+                      className="w-full mt-1 px-3 py-2 border border-[var(--border)] bg-[var(--surface)] rounded-xl text-xs font-semibold text-[var(--ink)] focus:outline-none"
                     >
                       <option value="">+ Select Employee...</option>
                       {employees
@@ -4974,9 +4882,9 @@ export default function CEODashboardMaster() {
                     {parseTeamMembers(newProjectForm.team).map((member) => (
                       <span
                         key={member}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white text-[#053229] border border-[#A78D78]/30 text-xs font-bold shadow-2xs"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--surface)] text-[var(--ink)] border border-[var(--border)] text-xs font-bold shadow-2xs"
                       >
-                        <User className="w-3 h-3 text-[#72B0AB]" />
+                        <User className="w-3 h-3 text-[var(--accent)]" />
                         <span>{member}</span>
                         <button
                           type="button"
@@ -4999,7 +4907,7 @@ export default function CEODashboardMaster() {
                 )}
 
                 <div>
-                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58]">
+                  <label className="text-[10px] font-mono uppercase font-bold text-[var(--ink-secondary)]">
                     Team Composition (Raw / Comma-separated)
                   </label>
                   <input
@@ -5015,17 +4923,17 @@ export default function CEODashboardMaster() {
                         team_value: count || newProjectForm.team_value,
                       });
                     }}
-                    className="w-full mt-1 px-3 py-2 border border-[#A78D78]/30 bg-white rounded-xl text-xs text-[#053229] focus:outline-none"
+                    className="w-full mt-1 px-3 py-2 border border-[var(--border)] bg-[var(--surface)] rounded-xl text-xs text-[var(--ink)] focus:outline-none"
                   />
                 </div>
               </div>
 
               {/* Form Action Controls */}
-              <div className="pt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#A78D78]/20">
+              <div className="pt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--row-divider)]">
                 <button
                   type="button"
                   onClick={() => setIsAddModalOpen(false)}
-                  className="px-4 py-2 border border-[#A78D78]/30 rounded-full text-xs font-bold text-[#355E58] hover:bg-[#FAF8F5] cursor-pointer"
+                  className="px-4 py-2 border border-[var(--border)] rounded-full text-xs font-bold text-[var(--ink-secondary)] hover:bg-[var(--row-divider)] cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -5035,7 +4943,7 @@ export default function CEODashboardMaster() {
                     type="button"
                     disabled={addingProject}
                     onClick={(e) => handleAddProject(e, true)}
-                    className="px-4 py-2 border border-[#053229] text-[#053229] hover:bg-emerald-50 rounded-full text-xs font-bold transition-all cursor-pointer disabled:opacity-50"
+                    className="px-4 py-2 border border-[var(--accent)] text-[var(--accent)] hover:bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] rounded-full text-xs font-bold transition-all cursor-pointer disabled:opacity-50"
                     title="Save current commission and keep form open for next row"
                   >
                     Save & Add Another
@@ -5044,12 +4952,12 @@ export default function CEODashboardMaster() {
                   <button
                     type="submit"
                     disabled={addingProject}
-                    className="px-5 py-2 bg-[#053229] hover:bg-[#074337] active:scale-95 text-[#E1D4C2] rounded-full text-xs font-bold flex items-center gap-2 transition-all shadow-md cursor-pointer disabled:opacity-50"
+                    className="px-5 py-2 bg-[var(--accent)] hover:bg-[var(--accent-strong)] active:scale-95 text-white rounded-full text-xs font-bold flex items-center gap-2 transition-all shadow-md cursor-pointer disabled:opacity-50"
                   >
                     {addingProject ? (
-                      <Loader2 className="w-4 h-4 animate-spin text-[#72B0AB]" />
+                      <Loader2 className="w-4 h-4 animate-spin text-white" />
                     ) : (
-                      <Plus className="w-4 h-4 text-[#72B0AB]" />
+                      <Plus className="w-4 h-4 text-white" />
                     )}
                     <span>Commit to Matrix</span>
                   </button>
@@ -5062,21 +4970,21 @@ export default function CEODashboardMaster() {
 
       {/* DYNAMIC COLUMN CREATION MODAL */}
       {isAddColumnModalOpen && (
-        <div className="fixed inset-0 z-50 bg-[#053229]/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-[#A78D78]/30 rounded-3xl w-full max-w-md p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-[#A78D78]/20 pb-3">
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-[var(--surface)] border border-[var(--border)] rounded-3xl w-full max-w-md p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-[var(--row-divider)] pb-3">
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-[#053229] text-[#E1D4C2] flex items-center justify-center shadow-xs">
-                  <Columns3 className="w-4 h-4 text-[#72B0AB]" />
+                <div className="w-8 h-8 rounded-xl bg-[var(--accent)] text-white flex items-center justify-center shadow-xs">
+                  <Columns3 className="w-4 h-4 text-white" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-[#053229] text-sm">Add Dynamic Matrix Column</h3>
-                  <p className="text-[10px] text-zinc-500 font-mono">Custom operational attributes for studio projects</p>
+                  <h3 className="font-bold text-[var(--ink)] text-sm">Add Dynamic Matrix Column</h3>
+                  <p className="text-[10px] text-[var(--ink-secondary)] font-mono">Custom operational attributes for studio projects</p>
                 </div>
               </div>
               <button
                 onClick={() => setIsAddColumnModalOpen(false)}
-                className="text-[#355E58] hover:text-[#053229] p-1.5 rounded-lg hover:bg-zinc-100 transition-colors cursor-pointer"
+                className="text-[var(--ink-secondary)] hover:text-[var(--ink)] p-1.5 rounded-lg hover:bg-[var(--row-divider)] transition-colors cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -5084,7 +4992,7 @@ export default function CEODashboardMaster() {
 
             <form onSubmit={handleAddDynamicColumn} className="space-y-4">
               <div>
-                <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
+                <label className="text-[10px] font-mono uppercase font-bold text-[var(--ink-secondary)] block mb-1">
                   Column Header Name *
                 </label>
                 <input
@@ -5094,12 +5002,12 @@ export default function CEODashboardMaster() {
                   placeholder="e.g. Site Supervisor, Handover Target, Soil Report"
                   value={newColumnName}
                   onChange={(e) => setNewColumnName(e.target.value)}
-                  className="w-full px-3.5 py-2.5 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none focus:ring-2 focus:ring-[#053229]/20"
+                  className="w-full px-3.5 py-2.5 border border-[var(--border)] bg-[var(--surface)] rounded-xl text-xs font-semibold text-[var(--ink)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/30"
                 />
               </div>
 
               <div>
-                <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
+                <label className="text-[10px] font-mono uppercase font-bold text-[var(--ink-secondary)] block mb-1">
                   Data Type
                 </label>
                 <div className="grid grid-cols-3 gap-2">
@@ -5109,8 +5017,8 @@ export default function CEODashboardMaster() {
                       type="button"
                       onClick={() => setNewColumnType(type)}
                       className={`py-2 px-3 rounded-xl border text-xs font-bold capitalize transition-all cursor-pointer ${newColumnType === type
-                          ? 'bg-[#053229] text-[#E1D4C2] border-[#053229] shadow-xs'
-                          : 'bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100'
+                          ? 'bg-[var(--accent)] text-white border-[var(--accent)] shadow-xs'
+                          : 'bg-[var(--canvas)]/60 text-[var(--ink)] border-[var(--border)] hover:bg-[var(--row-divider)]'
                         }`}
                     >
                       {type === 'text' ? '📝 Text' : type === 'number' ? '🔢 Number' : '📅 Date'}
@@ -5119,26 +5027,26 @@ export default function CEODashboardMaster() {
                 </div>
               </div>
 
-              <div className="bg-[#FAF8F5] p-3 rounded-xl border border-[#A78D78]/20 text-[11px] text-[#355E58]">
-                <span className="font-bold text-[#053229]">Live Spreadsheet Behavior:</span>
-                <p className="mt-0.5 text-zinc-600">
+              <div className="bg-[var(--canvas)]/60 p-3 rounded-xl border border-[var(--border)] text-[11px] text-[var(--ink-secondary)]">
+                <span className="font-bold text-[var(--ink)]">Live Spreadsheet Behavior:</span>
+                <p className="mt-0.5">
                   This column will be added instantly to the master matrix. You can enter values per project row, filter & sort, and hide or show it anytime.
                 </p>
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#A78D78]/15">
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--row-divider)]">
                 <button
                   type="button"
                   onClick={() => setIsAddColumnModalOpen(false)}
-                  className="px-4 py-2 border border-[#A78D78]/30 rounded-full text-xs font-bold text-[#355E58] hover:bg-[#FAF8F5] cursor-pointer"
+                  className="px-4 py-2 border border-[var(--border)] rounded-full text-xs font-bold text-[var(--ink-secondary)] hover:bg-[var(--row-divider)] cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-full text-xs font-bold flex items-center gap-1.5 shadow-md cursor-pointer"
+                  className="px-5 py-2 bg-[var(--accent)] hover:bg-[var(--accent-strong)] text-white rounded-full text-xs font-bold flex items-center gap-1.5 shadow-md cursor-pointer"
                 >
-                  <Plus className="w-3.5 h-3.5 text-[#72B0AB]" />
+                  <Plus className="w-3.5 h-3.5 text-white" />
                   <span>Create Column</span>
                 </button>
               </div>
@@ -5149,16 +5057,16 @@ export default function CEODashboardMaster() {
 
       {/* EDIT / UPDATE COLUMN MODAL */}
       {isEditColumnModalOpen && editingColumn && (
-        <div className="fixed inset-0 z-50 bg-[#053229]/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-[#A78D78]/30 rounded-3xl w-full max-w-md p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-[#A78D78]/20 pb-3">
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-[var(--surface)] border border-[var(--border)] rounded-3xl w-full max-w-md p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-[var(--row-divider)] pb-3">
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-[#053229] text-[#E1D4C2] flex items-center justify-center shadow-xs">
-                  <Pencil className="w-4 h-4 text-[#72B0AB]" />
+                <div className="w-8 h-8 rounded-xl bg-[var(--accent)] text-white flex items-center justify-center shadow-xs">
+                  <Pencil className="w-4 h-4 text-white" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-[#053229] text-sm">Update Matrix Column</h3>
-                  <p className="text-[10px] text-zinc-500 font-mono">Rename, realign, or remove column</p>
+                  <h3 className="font-bold text-[var(--ink)] text-sm">Update Matrix Column</h3>
+                  <p className="text-[10px] text-[var(--ink-secondary)] font-mono">Rename, realign, or remove column</p>
                 </div>
               </div>
               <button
@@ -5167,7 +5075,7 @@ export default function CEODashboardMaster() {
                   setIsEditColumnModalOpen(false);
                   setEditingColumn(null);
                 }}
-                className="text-[#355E58] hover:text-[#053229] p-1.5 rounded-lg hover:bg-zinc-100 transition-colors cursor-pointer"
+                className="text-[var(--ink-secondary)] hover:text-[var(--ink)] p-1.5 rounded-lg hover:bg-[var(--row-divider)] transition-colors cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -5175,7 +5083,7 @@ export default function CEODashboardMaster() {
 
             <form onSubmit={handleSaveColumnUpdate} className="space-y-4">
               <div>
-                <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
+                <label className="text-[10px] font-mono uppercase font-bold text-[var(--ink-secondary)] block mb-1">
                   Column Header Name *
                 </label>
                 <input
@@ -5186,12 +5094,12 @@ export default function CEODashboardMaster() {
                   onChange={(e) =>
                     setEditingColumn({ ...editingColumn, label: e.target.value })
                   }
-                  className="w-full px-3.5 py-2.5 border border-[#A78D78]/30 rounded-xl text-xs font-semibold text-[#053229] focus:outline-none focus:ring-2 focus:ring-[#053229]/20"
+                  className="w-full px-3.5 py-2.5 border border-[var(--border)] bg-[var(--surface)] rounded-xl text-xs font-semibold text-[var(--ink)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/30"
                 />
               </div>
 
               <div>
-                <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
+                <label className="text-[10px] font-mono uppercase font-bold text-[var(--ink-secondary)] block mb-1">
                   Alignment
                 </label>
                 <div className="grid grid-cols-3 gap-2">
@@ -5202,8 +5110,8 @@ export default function CEODashboardMaster() {
                       onClick={() => setEditingColumn({ ...editingColumn, align: alignOpt })}
                       className={`py-2 px-3 rounded-xl border text-xs font-bold capitalize transition-all cursor-pointer ${
                         editingColumn.align === alignOpt
-                          ? 'bg-[#053229] text-[#E1D4C2] border-[#053229] shadow-xs'
-                          : 'bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100'
+                          ? 'bg-[var(--accent)] text-white border-[var(--accent)] shadow-xs'
+                          : 'bg-[var(--canvas)]/60 text-[var(--ink)] border-[var(--border)] hover:bg-[var(--row-divider)]'
                       }`}
                     >
                       {alignOpt}
@@ -5214,7 +5122,7 @@ export default function CEODashboardMaster() {
 
               {editingColumn.isCustom && (
                 <div>
-                  <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
+                  <label className="text-[10px] font-mono uppercase font-bold text-[var(--ink-secondary)] block mb-1">
                     Data Type
                   </label>
                   <div className="grid grid-cols-3 gap-2">
@@ -5225,8 +5133,8 @@ export default function CEODashboardMaster() {
                         onClick={() => setEditingColumn({ ...editingColumn, type })}
                         className={`py-2 px-3 rounded-xl border text-xs font-bold capitalize transition-all cursor-pointer ${
                           editingColumn.type === type
-                            ? 'bg-[#053229] text-[#E1D4C2] border-[#053229] shadow-xs'
-                            : 'bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100'
+                            ? 'bg-[var(--accent)] text-white border-[var(--accent)] shadow-xs'
+                            : 'bg-[var(--canvas)]/60 text-[var(--ink)] border-[var(--border)] hover:bg-[var(--row-divider)]'
                         }`}
                       >
                         {type === 'text' ? '📝 Text' : type === 'number' ? '🔢 Number' : '📅 Date'}
@@ -5236,7 +5144,7 @@ export default function CEODashboardMaster() {
                 </div>
               )}
 
-              <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#A78D78]/15">
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--row-divider)]">
                 <button
                   type="button"
                   onClick={() => {
@@ -5245,7 +5153,7 @@ export default function CEODashboardMaster() {
                     setEditingColumn(null);
                     handleDeleteColumn(targetId);
                   }}
-                  className="px-3.5 py-2 bg-red-50 hover:bg-red-100 border border-red-200 text-red-700 rounded-full text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  className="px-3.5 py-2 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-[var(--priority-critical)] rounded-full text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>Delete Column</span>
@@ -5257,15 +5165,15 @@ export default function CEODashboardMaster() {
                       setIsEditColumnModalOpen(false);
                       setEditingColumn(null);
                     }}
-                    className="px-4 py-2 border border-[#A78D78]/30 rounded-full text-xs font-bold text-[#355E58] hover:bg-[#FAF8F5] cursor-pointer"
+                    className="px-4 py-2 border border-[var(--border)] rounded-full text-xs font-bold text-[var(--ink-secondary)] hover:bg-[var(--row-divider)] cursor-pointer"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
-                    className="px-5 py-2 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-full text-xs font-bold flex items-center gap-1.5 shadow-md cursor-pointer"
+                    className="px-5 py-2 bg-[var(--accent)] hover:bg-[var(--accent-strong)] text-white rounded-full text-xs font-bold flex items-center gap-1.5 shadow-md cursor-pointer"
                   >
-                    <Check className="w-3.5 h-3.5 text-[#72B0AB]" />
+                    <Check className="w-3.5 h-3.5 text-white" />
                     <span>Save Column</span>
                   </button>
                 </div>
@@ -5277,19 +5185,19 @@ export default function CEODashboardMaster() {
 
       {/* CEO PIN UNLOCK MODAL */}
       {showPinModal && (
-        <div className="fixed inset-0 z-50 bg-[#053229]/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-[#A78D78]/30 rounded-3xl w-full max-w-sm p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-[#A78D78]/20 pb-3">
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-[var(--surface)] border border-[var(--border)] rounded-3xl w-full max-w-sm p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-[var(--border)] pb-3">
               <div className="flex items-center gap-2">
-                <Lock className="w-4 h-4 text-[#053229]" />
-                <h3 className="font-bold text-[#053229] text-sm">Executive Security Check</h3>
+                <Lock className="w-4 h-4 text-[var(--accent)]" />
+                <h3 className="font-bold text-[var(--ink)] text-sm">Executive Security Check</h3>
               </div>
-              <button onClick={() => setShowPinModal(false)} className="text-[#355E58] hover:text-[#053229]">
+              <button onClick={() => setShowPinModal(false)} className="text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <p className="text-xs text-[#355E58]">
+            <p className="text-xs text-[var(--ink-secondary)]">
               Enter CEO Security PIN (`2026`) or master password to reveal monthly lead cashflow:
             </p>
 
@@ -5303,9 +5211,9 @@ export default function CEODashboardMaster() {
                   setEnteredPin(e.target.value);
                   setPinError(false);
                 }}
-                className={`w-full px-3 py-2 font-mono text-center tracking-widest text-base border rounded-xl focus:outline-none ${pinError
+                className={`w-full px-3 py-2 font-mono text-center tracking-widest text-base border rounded-xl focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/30 ${pinError
                     ? 'border-red-500 bg-red-50 text-red-900'
-                    : 'border-[#A78D78]/30 text-[#053229]'
+                    : 'border-[var(--border)] text-[var(--ink)] bg-[var(--surface)]'
                   }`}
               />
 
@@ -5319,13 +5227,13 @@ export default function CEODashboardMaster() {
                 <button
                   type="button"
                   onClick={() => setShowPinModal(false)}
-                  className="px-3 py-1.5 border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#355E58]"
+                  className="px-3 py-1.5 border border-[var(--border)] rounded-xl text-xs font-bold text-[var(--ink-secondary)] cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-1.5 bg-[#053229] hover:bg-[#355E58] text-[#E1D4C2] rounded-xl text-xs font-bold cursor-pointer"
+                  className="px-4 py-1.5 bg-[var(--accent)] hover:bg-[var(--accent-strong)] text-white rounded-xl text-xs font-bold cursor-pointer"
                 >
                   Authenticate
                 </button>
@@ -5334,6 +5242,108 @@ export default function CEODashboardMaster() {
           </div>
         </div>
       )}
+
+      {/* ClickUp-Style Right Detail Drawer synced with ?project=<id> */}
+      <DetailDrawer
+        project={activeDetailProject}
+        extras={activeDetailProject ? projectExtrasMap[activeDetailProject.id] : undefined}
+        isValueUnlocked={isCashflowUnlocked}
+        isValueHidden={isTicketSizeHidden}
+        onUnlockClick={() => setShowPinModal(true)}
+        onClose={handleCloseDetailDrawer}
+        onSaveField={(id, field, val) =>
+          handleInlineUpdate(id, field as keyof PipelineProject, val)
+        }
+        onSaveExtra={handleSaveProjectExtra}
+        formatINR={formatINR}
+      />
+
+      {/* Team Assignment Popover Portal for GroupedTable */}
+      {activeTeamPopoverRowId &&
+        canManageCRUD &&
+        typeof document !== 'undefined' &&
+        teamPopoverAnchorRect &&
+        (() => {
+          const popRow = pipelineData.find((p) => p.id === activeTeamPopoverRowId);
+          if (!popRow) return null;
+          const members = parseTeamMembers(popRow.team);
+          const filteredEmps = employees.filter((e) =>
+            e.full_name.toLowerCase().includes(teamSearchTerm.toLowerCase())
+          );
+          const openAbove = teamPopoverAnchorRect.bottom + 340 > window.innerHeight;
+          const toggleTeamMember = (memberName: string) => {
+            const clean = memberName.trim();
+            if (!clean) return;
+            const exists = members.some((m) => m.toLowerCase() === clean.toLowerCase());
+            const updated = exists
+              ? members.filter((m) => m.toLowerCase() !== clean.toLowerCase())
+              : [...members, clean];
+            void handleInlineUpdateFields(popRow.id, {
+              team: updated.join(', '),
+              team_value: updated.length,
+            });
+          };
+          return createPortal(
+            <div
+              ref={teamPopoverRef}
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                position: 'fixed',
+                left: Math.max(12, Math.min(teamPopoverAnchorRect.left, window.innerWidth - 288)),
+                ...(openAbove
+                  ? { bottom: Math.max(12, window.innerHeight - teamPopoverAnchorRect.top + 6) }
+                  : { top: Math.min(window.innerHeight - 340, teamPopoverAnchorRect.bottom + 6) }),
+                width: '272px',
+              }}
+              className="rounded-[20px] glass-strong z-[9999] p-3.5 text-xs text-[var(--text)]"
+            >
+              <div className="flex items-center justify-between pb-2 border-b border-[var(--border)]">
+                <span className="font-semibold">Assign Team ({members.length})</span>
+                {members.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleInlineUpdateFields(popRow.id, { team: '', team_value: 0 })
+                    }
+                    className="text-rose-500 hover:underline cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+              <input
+                type="text"
+                placeholder="Search studio staff..."
+                value={teamSearchTerm}
+                onChange={(e) => setTeamSearchTerm(e.target.value)}
+                autoFocus
+                className="w-full h-8 px-2.5 my-2 rounded-md border border-[var(--border)] bg-[var(--bg)] text-xs"
+              />
+              <div className="max-h-48 overflow-y-auto space-y-1">
+                {filteredEmps.map((emp) => {
+                  const clean = emp.full_name.trim();
+                  const selected = members.some((m) => m.toLowerCase() === clean.toLowerCase());
+                  return (
+                    <button
+                      key={emp.id}
+                      type="button"
+                      onClick={() => toggleTeamMember(clean)}
+                      className={`w-full px-2 py-1.5 rounded-md text-left flex items-center justify-between cursor-pointer ${
+                        selected
+                          ? 'bg-[var(--accent)] text-white'
+                          : 'hover:bg-[var(--row-divider)] text-[var(--ink)]'
+                      }`}
+                    >
+                      <span className="truncate">{clean}</span>
+                      {selected && <Check className="w-3.5 h-3.5 text-white shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>,
+            document.body
+          );
+        })()}
 
       {/* Project Details Modal (Triggered by Double-Click on Project Name) */}
       <ProjectDetailsModal
@@ -5426,18 +5436,18 @@ export default function CEODashboardMaster() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-2xl bg-white dark:bg-[#0c1815] h-full shadow-2xl flex flex-col border-l border-white/20 p-4 sm:p-5 space-y-3 animate-in slide-in-from-right duration-200"
+            className="w-full max-w-2xl bg-white dark:bg-[#0c1815] h-[100dvh] max-h-[100dvh] pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl flex flex-col border-l border-white/20 px-4 sm:p-5 space-y-3 animate-in slide-in-from-right duration-200"
           >
-            <div className="flex items-center justify-between gap-3 pb-3 border-b border-[#053229]/10 dark:border-white/10">
+            <div className="flex items-center justify-between gap-3 pb-3 border-b border-[#3B82C4]/10 dark:border-white/10">
               <div className="flex items-center gap-2 min-w-0 flex-1">
                 <MessageSquare className="w-4 h-4 text-[#38bdf8] shrink-0" />
-                <span className="text-xs font-mono font-bold uppercase tracking-wider text-[#053229] dark:text-white shrink-0">
+                <span className="text-xs font-mono font-bold uppercase tracking-wider text-[#1E4E79] dark:text-white shrink-0">
                   Project Chat Room:
                 </span>
                 <select
                   value={dashboardChatProjectId || sortedPipeline[0]?.id || ''}
                   onChange={(e) => setDashboardChatProjectId(e.target.value)}
-                  className="flex-1 min-w-0 rounded-xl px-3 py-1.5 text-xs font-bold bg-[#FAF8F5] dark:bg-slate-900 border border-[#A78D78]/30 dark:border-sky-400/30 text-[#053229] dark:text-white focus:outline-none"
+                  className="flex-1 min-w-0 rounded-xl px-3 py-1.5 text-xs font-bold bg-[#FAF8F5] dark:bg-slate-900 border border-[#A78D78]/30 dark:border-sky-400/30 text-[#1E4E79] dark:text-white focus:outline-none"
                 >
                   {sortedPipeline
                     .filter((p) => (p.project_name || '').trim() || (p.company_name || '').trim())

@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabaseClient';
 import { useAuth, getDepartmentHome } from '@/context/AuthContext';
 import { isExecutiveRole } from '@/lib/projectAccess';
+import { FEATURE_FLAGS } from '@/lib/featureFlags';
 import {
   CeoNotificationRecord,
   formatRelativeTime,
@@ -18,6 +19,8 @@ import StudioExecutionFunnel, {
   resolveProjectStageTier,
 } from '@/components/StudioExecutionFunnel';
 import ProjectChatBox from '@/components/ProjectChatBox';
+import StatusPill from '@/components/StatusPill';
+import PriorityFlag from '@/components/PriorityFlag';
 import type { ProjectChatMessage } from '@/app/api/project-chat/route';
 import { formatISTTime } from '@/lib/shiftGovernance';
 import {
@@ -94,12 +97,19 @@ export default function ExecutiveDashboardPage() {
   const [funnelStageFilter, setFunnelStageFilter] = useState<FunnelStageKey>('ALL');
 
   useEffect(() => {
+    if (!FEATURE_FLAGS.ENABLE_EXECUTIVE_DASHBOARD) {
+      if (!authLoading) {
+        router.replace(user ? getDepartmentHome(user.department) : '/login');
+      }
+      return;
+    }
     if (!authLoading && user && !isExec) {
       router.replace(getDepartmentHome(user.department));
     }
   }, [authLoading, user, isExec, router]);
 
   const fetchCockpitData = useCallback(async (withSpinner: boolean = true) => {
+    if (!FEATURE_FLAGS.ENABLE_EXECUTIVE_DASHBOARD) return;
     if (withSpinner) setLoading(true);
     try {
       const [projRes, pipeRes, notifRes, leavesRes, chatRes] = await Promise.all([
@@ -182,6 +192,7 @@ export default function ExecutiveDashboardPage() {
   }, [supabase]);
 
   useEffect(() => {
+    if (!FEATURE_FLAGS.ENABLE_EXECUTIVE_DASHBOARD) return;
     void Promise.resolve().then(() => fetchCockpitData(false));
 
     const channel = supabase
@@ -279,6 +290,10 @@ export default function ExecutiveDashboardPage() {
       return true;
     });
   }, [projects, filterPriority, funnelStageFilter]);
+
+  if (!FEATURE_FLAGS.ENABLE_EXECUTIVE_DASHBOARD) {
+    return null;
+  }
 
   return (
     <div className="w-full p-4 sm:p-6 lg:p-8 space-y-6">
@@ -512,26 +527,14 @@ export default function ExecutiveDashboardPage() {
                   >
                     <div className="min-w-0 space-y-1">
                       <div className="flex items-center gap-2 flex-wrap">
-                        {isCritical && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-rose-600 text-white shadow-xs">
-                            <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping" />
-                            CRITICAL
-                          </span>
-                        )}
-                        {isUrgent && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-gradient-to-r from-rose-500 to-amber-500 text-white shadow-xs">
-                            <AlertTriangle className="w-2.5 h-2.5" />
-                            URGENT
-                          </span>
-                        )}
+                        {isCritical && <PriorityFlag priority="Critical" />}
+                        {isUrgent && <PriorityFlag priority="Urgent" />}
                         {proj.has_unread_ceo_update && (
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#10b981]/20 text-emerald-800 dark:text-emerald-300 border border-[#10b981]/35">
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[color-mix(in_srgb,var(--status-wip)_14%,var(--surface))] text-[var(--status-wip)] border border-[var(--status-wip)]/30">
                             NEW UPDATE
                           </span>
                         )}
-                        <span className="text-[10px] font-mono text-[#355E58] dark:text-[#BCDDDC]/70 uppercase">
-                          {proj.status || 'Active'}
-                        </span>
+                        <StatusPill status={proj.status === 'Active' ? 'WIP' : (proj.status || 'WIP')} />
                       </div>
 
                       <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">

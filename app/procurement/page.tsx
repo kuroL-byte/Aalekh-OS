@@ -555,7 +555,7 @@ export default function ProcurementMaster() {
   const activeSelectedProject = projects.find((p) => p.id === selectedProjectId);
 
   return (
-    <div className="min-h-screen bg-[#FAF8F5] text-[#053229] p-4 md:p-6 space-y-6 font-sans selection:bg-[#A78D78] selection:text-white">
+    <div className="min-h-[100dvh] overflow-x-hidden bg-[#FAF8F5] text-[#053229] p-4 md:p-6 space-y-6 font-sans selection:bg-[#A78D78] selection:text-white">
       {/* Header Banner */}
       <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-6 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center gap-4">
@@ -1030,7 +1030,7 @@ export default function ProcurementMaster() {
       {/* FLASH CARD MODAL: ONBOARD / ASSIGN VENDOR TO CERTAIN PROJECTS */}
       {isAddVendorModalOpen && (
         <div className="fixed inset-0 z-50 bg-[#053229]/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
-          <div className="bg-white border border-[#A78D78]/30 rounded-3xl w-full max-w-2xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden transition-all animate-in fade-in zoom-in-95 duration-200">
+          <div className="bg-white border border-[#A78D78]/30 rounded-3xl w-full max-w-2xl max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden transition-all animate-in fade-in zoom-in-95 duration-200">
             {/* Header */}
             <div className="bg-[#053229] text-white p-5 flex items-center justify-between shrink-0">
               <div className="flex items-center gap-3">

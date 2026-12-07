@@ -6,7 +6,6 @@ import { usePathname } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import {
   Compass,
-  Palette,
   HardHat,
   GitPullRequest,
   LayoutDashboard,
@@ -25,7 +24,6 @@ export default function NavigationHeader() {
   const allNavLinks = [
     { label: 'CEO Cockpit', href: '/dashboard', icon: LayoutDashboard, roles: ['ceo'] },
     { label: 'Architecture', href: '/architecture', icon: Compass, roles: ['ceo', 'architecture'] },
-    { label: 'Design Studio', href: '/design', icon: Palette, roles: ['ceo', 'design', 'architecture'] },
     { label: 'Site Operations', href: '/site', icon: HardHat, roles: ['ceo', 'site_engineering'] },
     { label: 'HR Administration', href: '/hr', icon: Users, roles: ['ceo', 'hr'] },
   ];

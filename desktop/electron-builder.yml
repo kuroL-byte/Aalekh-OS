@@ -1,0 +1,39 @@
+appId: com.archemist.studioos
+productName: Archemist Studio OS
+copyright: Copyright © 2026 Archemist Studio
+directories:
+  output: dist
+  buildResources: resources
+asar: true
+files:
+  - src/**/*
+  - package.json
+  - "!**/*.map"
+extraMetadata:
+  main: src/main.cjs
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: msi
+      arch:
+        - x64
+  verifyUpdateCodeSignature: false
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+mac:
+  category: public.app-category.productivity
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+    - target: zip
+      arch:
+        - arm64
+        - x64

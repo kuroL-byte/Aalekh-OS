@@ -1,0 +1,2343 @@
+{
+  "projects": [
+    {
+      "id": "846cda52-0538-470e-877f-026559ef8204",
+      "linkedProjectId": "846cda52-0538-470e-877f-026559ef8204",
+      "code": "W5",
+      "name": "W5 • Yugantak",
+      "client": "Yugantak",
+      "location": "Active Site Commission",
+      "drawingRef": "Drg No. BOQ-01",
+      "revisions": [
+        {
+          "id": "rev-main-846cda52-0538-470e-877f-026559ef8204",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "04 Dec 2026",
+          "preparedBy": "Anagh Kulkarni",
+          "notes": "Linked baseline BOQ for W5 • Yugantak",
+          "scopeOfWork": "",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "itm-1796379602875-r9r",
+              "srNo": "1",
+              "majorId": "maj-1796379602866-1ue",
+              "majorCategory": "",
+              "subId": "sub-1796379602866-s4r",
+              "subSection": "",
+              "itemName": "",
+              "specification": "",
+              "brand": "",
+              "qty": "",
+              "unit": "",
+              "rate": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "55c3b209-0477-43fc-800f-6155ede30fd6",
+      "linkedProjectId": "55c3b209-0477-43fc-800f-6155ede30fd6",
+      "code": "2",
+      "name": "2 • Worli Jetty",
+      "client": "Worli Jetty",
+      "location": "Active Site Commission",
+      "drawingRef": "Drg No. BOQ-01",
+      "revisions": [
+        {
+          "id": "rev-main-55c3b209-0477-43fc-800f-6155ede30fd6",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "04 Dec 2026",
+          "preparedBy": "Anagh Kulkarni",
+          "notes": "Linked baseline BOQ for 2 • Worli Jetty",
+          "scopeOfWork": "",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "itm-init-55c3b209-0477-43fc-800f-6155ede30fd6",
+              "srNo": "1",
+              "majorId": "maj-init-55c3b209-0477-43fc-800f-6155ede30fd6",
+              "majorCategory": "A. CIVIL & SITE EXECUTION WORKS",
+              "subId": "sub-init-55c3b209-0477-43fc-800f-6155ede30fd6",
+              "subSection": "1. GENERAL SCHEDULE OF QUANTITIES",
+              "itemName": "",
+              "specification": "",
+              "brand": "",
+              "qty": "",
+              "unit": "",
+              "rate": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "483771c0-7997-48b0-9dfb-184ddcdcd931",
+      "linkedProjectId": "483771c0-7997-48b0-9dfb-184ddcdcd931",
+      "code": "R4",
+      "name": "R4 • Vishal",
+      "client": "Dmart",
+      "location": "Active Site Commission",
+      "drawingRef": "Drg No. BOQ-01",
+      "revisions": [
+        {
+          "id": "rev-main-483771c0-7997-48b0-9dfb-184ddcdcd931",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "04 Dec 2026",
+          "preparedBy": "Anagh Kulkarni",
+          "notes": "Linked baseline BOQ for R4 • Vishal",
+          "scopeOfWork": "",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "itm-init-483771c0-7997-48b0-9dfb-184ddcdcd931",
+              "srNo": "1",
+              "majorId": "maj-init-483771c0-7997-48b0-9dfb-184ddcdcd931",
+              "majorCategory": "A. CIVIL & SITE EXECUTION WORKS",
+              "subId": "sub-init-483771c0-7997-48b0-9dfb-184ddcdcd931",
+              "subSection": "1. GENERAL SCHEDULE OF QUANTITIES",
+              "itemName": "",
+              "specification": "",
+              "brand": "",
+              "qty": "",
+              "unit": "",
+              "rate": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "292e39d3-8335-4c8c-aac5-793c38c9a0cf",
+      "linkedProjectId": "39b5d3f5-9a03-4d6a-8582-39cf267ce66a",
+      "code": "W6",
+      "name": "W6 • Shirdhon",
+      "client": "Shirdhon",
+      "location": "Active Site Commission",
+      "drawingRef": "Drg No. BOQ-01",
+      "revisions": [
+        {
+          "id": "rev-main-292e39d3-8335-4c8c-aac5-793c38c9a0cf",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "04 Dec 2026",
+          "preparedBy": "Anagh Kulkarni",
+          "notes": "Linked baseline BOQ for W6 • Shirdhon",
+          "scopeOfWork": "",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "itm-init-292e39d3-8335-4c8c-aac5-793c38c9a0cf",
+              "srNo": "1",
+              "majorId": "maj-init-292e39d3-8335-4c8c-aac5-793c38c9a0cf",
+              "majorCategory": "A. CIVIL & SITE EXECUTION WORKS",
+              "subId": "sub-init-292e39d3-8335-4c8c-aac5-793c38c9a0cf",
+              "subSection": "1. GENERAL SCHEDULE OF QUANTITIES",
+              "itemName": "",
+              "specification": "",
+              "brand": "",
+              "qty": "",
+              "unit": "",
+              "rate": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "6624150d-3145-47a0-ae63-6c5e508baa8c",
+      "linkedProjectId": "6624150d-3145-47a0-ae63-6c5e508baa8c",
+      "code": "D",
+      "name": "Sandeep Mahajan",
+      "client": "Sandeep Mahajan",
+      "location": "Active Site Commission",
+      "drawingRef": "Drg No. BOQ-01",
+      "revisions": [
+        {
+          "id": "rev-main-6624150d-3145-47a0-ae63-6c5e508baa8c",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "04 Dec 2026",
+          "preparedBy": "Anagh Kulkarni",
+          "notes": "Linked baseline BOQ for Sandeep Mahajan",
+          "scopeOfWork": "",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "itm-init-6624150d-3145-47a0-ae63-6c5e508baa8c",
+              "srNo": "1",
+              "majorId": "maj-init-6624150d-3145-47a0-ae63-6c5e508baa8c",
+              "majorCategory": "A. CIVIL & SITE EXECUTION WORKS",
+              "subId": "sub-init-6624150d-3145-47a0-ae63-6c5e508baa8c",
+              "subSection": "1. GENERAL SCHEDULE OF QUANTITIES",
+              "itemName": "",
+              "specification": "",
+              "brand": "",
+              "qty": "",
+              "unit": "",
+              "rate": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dc7b750c-9076-4a42-a49e-8e90a62b915b",
+      "linkedProjectId": "dc7b750c-9076-4a42-a49e-8e90a62b915b",
+      "code": "B",
+      "name": "B • RK Home",
+      "client": "RK Home",
+      "location": "Active Site Commission",
+      "drawingRef": "Drg No. BOQ-01",
+      "revisions": [
+        {
+          "id": "rev-main-dc7b750c-9076-4a42-a49e-8e90a62b915b",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "04 Dec 2026",
+          "preparedBy": "Anagh Kulkarni",
+          "notes": "Linked baseline BOQ for B • RK Home",
+          "scopeOfWork": "",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "itm-init-dc7b750c-9076-4a42-a49e-8e90a62b915b",
+              "srNo": "1",
+              "majorId": "maj-init-dc7b750c-9076-4a42-a49e-8e90a62b915b",
+              "majorCategory": "A. CIVIL & SITE EXECUTION WORKS",
+              "subId": "sub-init-dc7b750c-9076-4a42-a49e-8e90a62b915b",
+              "subSection": "1. GENERAL SCHEDULE OF QUANTITIES",
+              "itemName": "",
+              "specification": "",
+              "brand": "",
+              "qty": "",
+              "unit": "",
+              "rate": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "47035204-0ca3-4323-ac06-83f784403f13",
+      "linkedProjectId": "47035204-0ca3-4323-ac06-83f784403f13",
+      "code": "L3",
+      "name": "L3 • Ritika Int",
+      "client": "Ritika Int",
+      "location": "Active Site Commission",
+      "drawingRef": "Drg No. BOQ-01",
+      "revisions": [
+        {
+          "id": "rev-main-47035204-0ca3-4323-ac06-83f784403f13",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "04 Dec 2026",
+          "preparedBy": "Anagh Kulkarni",
+          "notes": "Linked baseline BOQ for L3 • Ritika Int",
+          "scopeOfWork": "",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "itm-init-47035204-0ca3-4323-ac06-83f784403f13",
+              "srNo": "1",
+              "majorId": "maj-init-47035204-0ca3-4323-ac06-83f784403f13",
+              "majorCategory": "A. CIVIL & SITE EXECUTION WORKS",
+              "subId": "sub-init-47035204-0ca3-4323-ac06-83f784403f13",
+              "subSection": "1. GENERAL SCHEDULE OF QUANTITIES",
+              "itemName": "",
+              "specification": "",
+              "brand": "",
+              "qty": "",
+              "unit": "",
+              "rate": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "135dedfe-dbdf-4199-bfbe-037c8a034514",
+      "linkedProjectId": "135dedfe-dbdf-4199-bfbe-037c8a034514",
+      "code": "E2",
+      "name": "E2 • PI ENG",
+      "client": "PI ENG",
+      "location": "Active Site Commission",
+      "drawingRef": "Drg No. BOQ-01",
+      "revisions": [
+        {
+          "id": "rev-main-135dedfe-dbdf-4199-bfbe-037c8a034514",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "04 Dec 2026",
+          "preparedBy": "Anagh Kulkarni",
+          "notes": "Linked baseline BOQ for E2 • PI ENG",
+          "scopeOfWork": "",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "itm-init-135dedfe-dbdf-4199-bfbe-037c8a034514",
+              "srNo": "1",
+              "majorId": "maj-init-135dedfe-dbdf-4199-bfbe-037c8a034514",
+              "majorCategory": "A. CIVIL & SITE EXECUTION WORKS",
+              "subId": "sub-init-135dedfe-dbdf-4199-bfbe-037c8a034514",
+              "subSection": "1. GENERAL SCHEDULE OF QUANTITIES",
+              "itemName": "",
+              "specification": "",
+              "brand": "",
+              "qty": "",
+              "unit": "",
+              "rate": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d8ea3d2e-437f-485b-af5f-8b1a5c30bc1a",
+      "linkedProjectId": "d8ea3d2e-437f-485b-af5f-8b1a5c30bc1a",
+      "code": "L5",
+      "name": "L5 • Phase 2",
+      "client": "Goodrich",
+      "location": "Active Site Commission",
+      "drawingRef": "Drg No. BOQ-01",
+      "revisions": [
+        {
+          "id": "rev-main-d8ea3d2e-437f-485b-af5f-8b1a5c30bc1a",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "04 Dec 2026",
+          "preparedBy": "Anagh Kulkarni",
+          "notes": "Linked baseline BOQ for L5 • Phase 2",
+          "scopeOfWork": "",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "itm-init-d8ea3d2e-437f-485b-af5f-8b1a5c30bc1a",
+              "srNo": "1",
+              "majorId": "maj-init-d8ea3d2e-437f-485b-af5f-8b1a5c30bc1a",
+              "majorCategory": "A. CIVIL & SITE EXECUTION WORKS",
+              "subId": "sub-init-d8ea3d2e-437f-485b-af5f-8b1a5c30bc1a",
+              "subSection": "1. GENERAL SCHEDULE OF QUANTITIES",
+              "itemName": "",
+              "specification": "",
+              "brand": "",
+              "qty": "",
+              "unit": "",
+              "rate": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "e0d5733a-59b6-4e23-a968-c59aa381393d",
+      "linkedProjectId": "e0d5733a-59b6-4e23-a968-c59aa381393d",
+      "code": "E1",
+      "name": "E1 • Patil MNC Int",
+      "client": "Patil MNC Int",
+      "location": "Active Site Commission",
+      "drawingRef": "Drg No. BOQ-01",
+      "revisions": [
+        {
+          "id": "rev-main-e0d5733a-59b6-4e23-a968-c59aa381393d",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "04 Dec 2026",
+          "preparedBy": "Anagh Kulkarni",
+          "notes": "Linked baseline BOQ for E1 • Patil MNC Int",
+          "scopeOfWork": "",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "itm-init-e0d5733a-59b6-4e23-a968-c59aa381393d",
+              "srNo": "1",
+              "majorId": "maj-init-e0d5733a-59b6-4e23-a968-c59aa381393d",
+              "majorCategory": "A. CIVIL & SITE EXECUTION WORKS",
+              "subId": "sub-init-e0d5733a-59b6-4e23-a968-c59aa381393d",
+              "subSection": "1. GENERAL SCHEDULE OF QUANTITIES",
+              "itemName": "",
+              "specification": "",
+              "brand": "",
+              "qty": "",
+              "unit": "",
+              "rate": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "acfdfba2-3ad3-4484-8be5-4b9eba55010b",
+      "linkedProjectId": "acfdfba2-3ad3-4484-8be5-4b9eba55010b",
+      "code": "W2A",
+      "name": "W2A • OHC",
+      "client": "Croda",
+      "location": "Active Site Commission",
+      "drawingRef": "Drg No. BOQ-01",
+      "revisions": [
+        {
+          "id": "rev-main-acfdfba2-3ad3-4484-8be5-4b9eba55010b",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "04 Dec 2026",
+          "preparedBy": "Anagh Kulkarni",
+          "notes": "Linked baseline BOQ for W2A • OHC",
+          "scopeOfWork": "",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "itm-init-acfdfba2-3ad3-4484-8be5-4b9eba55010b",
+              "srNo": "1",
+              "majorId": "maj-init-acfdfba2-3ad3-4484-8be5-4b9eba55010b",
+              "majorCategory": "A. CIVIL & SITE EXECUTION WORKS",
+              "subId": "sub-init-acfdfba2-3ad3-4484-8be5-4b9eba55010b",
+              "subSection": "1. GENERAL SCHEDULE OF QUANTITIES",
+              "itemName": "",
+              "specification": "",
+              "brand": "",
+              "qty": "",
+              "unit": "",
+              "rate": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "822076fb-1983-426b-96c7-0234226c974b",
+      "linkedProjectId": "822076fb-1983-426b-96c7-0234226c974b",
+      "code": "PRJ",
+      "name": "PRJ • Office IT",
+      "client": "Sarvatva",
+      "location": "Active Site Commission",
+      "drawingRef": "Drg No. BOQ-01",
+      "revisions": [
+        {
+          "id": "rev-main-822076fb-1983-426b-96c7-0234226c974b",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "04 Dec 2026",
+          "preparedBy": "Anagh Kulkarni",
+          "notes": "Linked baseline BOQ for PRJ • Office IT",
+          "scopeOfWork": "",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "itm-init-822076fb-1983-426b-96c7-0234226c974b",
+              "srNo": "1",
+              "majorId": "maj-init-822076fb-1983-426b-96c7-0234226c974b",
+              "majorCategory": "A. CIVIL & SITE EXECUTION WORKS",
+              "subId": "sub-init-822076fb-1983-426b-96c7-0234226c974b",
+              "subSection": "1. GENERAL SCHEDULE OF QUANTITIES",
+              "itemName": "",
+              "specification": "",
+              "brand": "",
+              "qty": "",
+              "unit": "",
+              "rate": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "5c7d0805-30ac-40ae-bb34-02328fdc8c88",
+      "linkedProjectId": "5c7d0805-30ac-40ae-bb34-02328fdc8c88",
+      "code": "R2",
+      "name": "R2 • NISM",
+      "client": "NISM",
+      "location": "Active Site Commission",
+      "drawingRef": "Drg No. BOQ-01",
+      "revisions": [
+        {
+          "id": "rev-main-5c7d0805-30ac-40ae-bb34-02328fdc8c88",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "04 Dec 2026",
+          "preparedBy": "Anagh Kulkarni",
+          "notes": "Linked baseline BOQ for R2 • NISM",
+          "scopeOfWork": "",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "itm-init-5c7d0805-30ac-40ae-bb34-02328fdc8c88",
+              "srNo": "1",
+              "majorId": "maj-init-5c7d0805-30ac-40ae-bb34-02328fdc8c88",
+              "majorCategory": "A. CIVIL & SITE EXECUTION WORKS",
+              "subId": "sub-init-5c7d0805-30ac-40ae-bb34-02328fdc8c88",
+              "subSection": "1. GENERAL SCHEDULE OF QUANTITIES",
+              "itemName": "",
+              "specification": "",
+              "brand": "",
+              "qty": "",
+              "unit": "",
+              "rate": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "0a7b3b6c-7ae7-4031-847a-28b4693282c6",
+      "linkedProjectId": "0a7b3b6c-7ae7-4031-847a-28b4693282c6",
+      "code": "R1",
+      "name": "R1 • NDR Logistics",
+      "client": "NDR Logistics",
+      "location": "Active Site Commission",
+      "drawingRef": "Drg No. BOQ-01",
+      "revisions": [
+        {
+          "id": "rev-main-0a7b3b6c-7ae7-4031-847a-28b4693282c6",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "04 Dec 2026",
+          "preparedBy": "Anagh Kulkarni",
+          "notes": "Linked baseline BOQ for R1 • NDR Logistics",
+          "scopeOfWork": "",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "itm-init-0a7b3b6c-7ae7-4031-847a-28b4693282c6",
+              "srNo": "1",
+              "majorId": "maj-init-0a7b3b6c-7ae7-4031-847a-28b4693282c6",
+              "majorCategory": "A. CIVIL & SITE EXECUTION WORKS",
+              "subId": "sub-init-0a7b3b6c-7ae7-4031-847a-28b4693282c6",
+              "subSection": "1. GENERAL SCHEDULE OF QUANTITIES",
+              "itemName": "",
+              "specification": "",
+              "brand": "",
+              "qty": "",
+              "unit": "",
+              "rate": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "b0e04b7f-b38e-41b3-af90-4fb3d2145735",
+      "linkedProjectId": "b0e04b7f-b38e-41b3-af90-4fb3d2145735",
+      "code": "L6",
+      "name": "L6 • MAN Rnd Expansion",
+      "client": "MAN Group",
+      "location": "Active Site Commission",
+      "drawingRef": "Drg No. BOQ-01",
+      "revisions": [
+        {
+          "id": "rev-main-b0e04b7f-b38e-41b3-af90-4fb3d2145735",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "04 Dec 2026",
+          "preparedBy": "Anagh Kulkarni",
+          "notes": "Linked baseline BOQ for L6 • MAN Rnd Expansion",
+          "scopeOfWork": "",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "itm-init-b0e04b7f-b38e-41b3-af90-4fb3d2145735",
+              "srNo": "1",
+              "majorId": "maj-init-b0e04b7f-b38e-41b3-af90-4fb3d2145735",
+              "majorCategory": "A. CIVIL & SITE EXECUTION WORKS",
+              "subId": "sub-init-b0e04b7f-b38e-41b3-af90-4fb3d2145735",
+              "subSection": "1. GENERAL SCHEDULE OF QUANTITIES",
+              "itemName": "",
+              "specification": "",
+              "brand": "",
+              "qty": "",
+              "unit": "",
+              "rate": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "241718bb-3a6b-4d4b-9065-fa884b44e37e",
+      "linkedProjectId": "241718bb-3a6b-4d4b-9065-fa884b44e37e",
+      "code": "91c",
+      "name": "91c • Kongaon E9",
+      "client": "Asmita Textiles",
+      "location": "Active Site Commission",
+      "drawingRef": "Drg No. BOQ-01",
+      "revisions": [
+        {
+          "id": "rev-main-241718bb-3a6b-4d4b-9065-fa884b44e37e",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "04 Dec 2026",
+          "preparedBy": "Anagh Kulkarni",
+          "notes": "Linked baseline BOQ for 91c • Kongaon E9",
+          "scopeOfWork": "",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "itm-init-241718bb-3a6b-4d4b-9065-fa884b44e37e",
+              "srNo": "1",
+              "majorId": "maj-init-241718bb-3a6b-4d4b-9065-fa884b44e37e",
+              "majorCategory": "A. CIVIL & SITE EXECUTION WORKS",
+              "subId": "sub-init-241718bb-3a6b-4d4b-9065-fa884b44e37e",
+              "subSection": "1. GENERAL SCHEDULE OF QUANTITIES",
+              "itemName": "",
+              "specification": "",
+              "brand": "",
+              "qty": "",
+              "unit": "",
+              "rate": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "c5d1b711-ebe5-49d8-bfd2-0dca480cf81a",
+      "linkedProjectId": "c5d1b711-ebe5-49d8-bfd2-0dca480cf81a",
+      "code": "W1",
+      "name": "W1 • Khedekar Factory",
+      "client": "Khedekar Factory",
+      "location": "Active Site Commission",
+      "drawingRef": "Drg No. BOQ-01",
+      "revisions": [
+        {
+          "id": "rev-main-c5d1b711-ebe5-49d8-bfd2-0dca480cf81a",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "04 Dec 2026",
+          "preparedBy": "Anagh Kulkarni",
+          "notes": "Linked baseline BOQ for W1 • Khedekar Factory",
+          "scopeOfWork": "",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "itm-init-c5d1b711-ebe5-49d8-bfd2-0dca480cf81a",
+              "srNo": "1",
+              "majorId": "maj-init-c5d1b711-ebe5-49d8-bfd2-0dca480cf81a",
+              "majorCategory": "A. CIVIL & SITE EXECUTION WORKS",
+              "subId": "sub-init-c5d1b711-ebe5-49d8-bfd2-0dca480cf81a",
+              "subSection": "1. GENERAL SCHEDULE OF QUANTITIES",
+              "itemName": "",
+              "specification": "",
+              "brand": "",
+              "qty": "",
+              "unit": "",
+              "rate": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "b79cb1df-7371-4ae6-b716-09fd21de898b",
+      "linkedProjectId": "b79cb1df-7371-4ae6-b716-09fd21de898b",
+      "code": "W4",
+      "name": "W4 • Karanpal Office",
+      "client": "Karanpal Office",
+      "location": "Active Site Commission",
+      "drawingRef": "Drg No. BOQ-01",
+      "revisions": [
+        {
+          "id": "rev-main-b79cb1df-7371-4ae6-b716-09fd21de898b",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "04 Dec 2026",
+          "preparedBy": "Anagh Kulkarni",
+          "notes": "Linked baseline BOQ for W4 • Karanpal Office",
+          "scopeOfWork": "",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "itm-init-b79cb1df-7371-4ae6-b716-09fd21de898b",
+              "srNo": "1",
+              "majorId": "maj-init-b79cb1df-7371-4ae6-b716-09fd21de898b",
+              "majorCategory": "A. CIVIL & SITE EXECUTION WORKS",
+              "subId": "sub-init-b79cb1df-7371-4ae6-b716-09fd21de898b",
+              "subSection": "1. GENERAL SCHEDULE OF QUANTITIES",
+              "itemName": "",
+              "specification": "",
+              "brand": "",
+              "qty": "",
+              "unit": "",
+              "rate": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "9894d876-6b4d-4e6b-8638-047aa13a30b6",
+      "linkedProjectId": "9894d876-6b4d-4e6b-8638-047aa13a30b6",
+      "code": "R3",
+      "name": "R3 • JSW",
+      "client": "JSW",
+      "location": "Active Site Commission",
+      "drawingRef": "Drg No. BOQ-01",
+      "revisions": [
+        {
+          "id": "rev-main-9894d876-6b4d-4e6b-8638-047aa13a30b6",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "04 Dec 2026",
+          "preparedBy": "Anagh Kulkarni",
+          "notes": "Linked baseline BOQ for R3 • JSW",
+          "scopeOfWork": "",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "itm-init-9894d876-6b4d-4e6b-8638-047aa13a30b6",
+              "srNo": "1",
+              "majorId": "maj-init-9894d876-6b4d-4e6b-8638-047aa13a30b6",
+              "majorCategory": "A. CIVIL & SITE EXECUTION WORKS",
+              "subId": "sub-init-9894d876-6b4d-4e6b-8638-047aa13a30b6",
+              "subSection": "1. GENERAL SCHEDULE OF QUANTITIES",
+              "itemName": "",
+              "specification": "",
+              "brand": "",
+              "qty": "",
+              "unit": "",
+              "rate": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "c55bb54a-6a27-4ce0-b6f2-030e75e3daf4",
+      "linkedProjectId": "c55bb54a-6a27-4ce0-b6f2-030e75e3daf4",
+      "code": "PRJ-c55b",
+      "name": "PRJ-c55b • JD",
+      "client": "Arenja Complex",
+      "location": "Active Site Commission",
+      "drawingRef": "Drg No. BOQ-01",
+      "revisions": [
+        {
+          "id": "rev-main-c55bb54a-6a27-4ce0-b6f2-030e75e3daf4",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "04 Dec 2026",
+          "preparedBy": "Anagh Kulkarni",
+          "notes": "Linked baseline BOQ for PRJ-c55b • JD",
+          "scopeOfWork": "",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "itm-init-c55bb54a-6a27-4ce0-b6f2-030e75e3daf4",
+              "srNo": "1",
+              "majorId": "maj-init-c55bb54a-6a27-4ce0-b6f2-030e75e3daf4",
+              "majorCategory": "A. CIVIL & SITE EXECUTION WORKS",
+              "subId": "sub-init-c55bb54a-6a27-4ce0-b6f2-030e75e3daf4",
+              "subSection": "1. GENERAL SCHEDULE OF QUANTITIES",
+              "itemName": "",
+              "specification": "",
+              "brand": "",
+              "qty": "",
+              "unit": "",
+              "rate": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "7b119947-447b-454c-8632-5f0d24544c30",
+      "linkedProjectId": "7b119947-447b-454c-8632-5f0d24544c30",
+      "code": "W3",
+      "name": "W3 • Goodrich",
+      "client": "Goodrich",
+      "location": "Active Site Commission",
+      "drawingRef": "Drg No. BOQ-01",
+      "revisions": [
+        {
+          "id": "rev-main-7b119947-447b-454c-8632-5f0d24544c30",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "04 Dec 2026",
+          "preparedBy": "Anagh Kulkarni",
+          "notes": "Linked baseline BOQ for W3 • Goodrich",
+          "scopeOfWork": "",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "itm-init-7b119947-447b-454c-8632-5f0d24544c30",
+              "srNo": "1",
+              "majorId": "maj-init-7b119947-447b-454c-8632-5f0d24544c30",
+              "majorCategory": "A. CIVIL & SITE EXECUTION WORKS",
+              "subId": "sub-init-7b119947-447b-454c-8632-5f0d24544c30",
+              "subSection": "1. GENERAL SCHEDULE OF QUANTITIES",
+              "itemName": "",
+              "specification": "",
+              "brand": "",
+              "qty": "",
+              "unit": "",
+              "rate": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "1b768860-5b87-42f2-a98b-9bd19b8a5832",
+      "linkedProjectId": "1b768860-5b87-42f2-a98b-9bd19b8a5832",
+      "code": "L4",
+      "name": "L4 • Farm House",
+      "client": "Shelly Sharma",
+      "location": "Active Site Commission",
+      "drawingRef": "Drg No. BOQ-01",
+      "revisions": [
+        {
+          "id": "rev-main-1b768860-5b87-42f2-a98b-9bd19b8a5832",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "04 Dec 2026",
+          "preparedBy": "Anagh Kulkarni",
+          "notes": "Linked baseline BOQ for L4 • Farm House",
+          "scopeOfWork": "",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "itm-init-1b768860-5b87-42f2-a98b-9bd19b8a5832",
+              "srNo": "1",
+              "majorId": "maj-init-1b768860-5b87-42f2-a98b-9bd19b8a5832",
+              "majorCategory": "A. CIVIL & SITE EXECUTION WORKS",
+              "subId": "sub-init-1b768860-5b87-42f2-a98b-9bd19b8a5832",
+              "subSection": "1. GENERAL SCHEDULE OF QUANTITIES",
+              "itemName": "",
+              "specification": "",
+              "brand": "",
+              "qty": "",
+              "unit": "",
+              "rate": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "de5eda81-e674-4545-a0a0-63e291908f02",
+      "linkedProjectId": "923f20fe-8e27-42df-b34a-32234a3cc7fb",
+      "code": "1c",
+      "name": "1c • EWB TABLES 1st floor 6 cubiles and 9 w.s.",
+      "client": "Croda",
+      "location": "Active Site Commission",
+      "drawingRef": "Drg No. BOQ-01",
+      "revisions": [
+        {
+          "id": "rev-main-de5eda81-e674-4545-a0a0-63e291908f02",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "04 Dec 2026",
+          "preparedBy": "Anagh Kulkarni",
+          "notes": "Linked baseline BOQ for 1c • EWB TABLES 1st floor 6 cubiles and 9 w.s.",
+          "scopeOfWork": "",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "itm-init-de5eda81-e674-4545-a0a0-63e291908f02",
+              "srNo": "1",
+              "majorId": "maj-init-de5eda81-e674-4545-a0a0-63e291908f02",
+              "majorCategory": "A. CIVIL & SITE EXECUTION WORKS",
+              "subId": "sub-init-de5eda81-e674-4545-a0a0-63e291908f02",
+              "subSection": "1. GENERAL SCHEDULE OF QUANTITIES",
+              "itemName": "",
+              "specification": "",
+              "brand": "",
+              "qty": "",
+              "unit": "",
+              "rate": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "47e996f0-c248-4a56-95b2-c67802e9cee5",
+      "linkedProjectId": "47e996f0-c248-4a56-95b2-c67802e9cee5",
+      "code": "W2B",
+      "name": "W2B • EWB",
+      "client": "Croda",
+      "location": "Active Site Commission",
+      "drawingRef": "Drg No. BOQ-01",
+      "revisions": [
+        {
+          "id": "rev-main-47e996f0-c248-4a56-95b2-c67802e9cee5",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "04 Dec 2026",
+          "preparedBy": "Anagh Kulkarni",
+          "notes": "Linked baseline BOQ for W2B • EWB",
+          "scopeOfWork": "",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "itm-init-47e996f0-c248-4a56-95b2-c67802e9cee5",
+              "srNo": "1",
+              "majorId": "maj-init-47e996f0-c248-4a56-95b2-c67802e9cee5",
+              "majorCategory": "A. CIVIL & SITE EXECUTION WORKS",
+              "subId": "sub-init-47e996f0-c248-4a56-95b2-c67802e9cee5",
+              "subSection": "1. GENERAL SCHEDULE OF QUANTITIES",
+              "itemName": "",
+              "specification": "",
+              "brand": "",
+              "qty": "",
+              "unit": "",
+              "rate": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "c3f036fd-d5f5-4189-be3c-f6624eaa0652",
+      "linkedProjectId": "2cf084bd-fee9-4241-aa3b-88cfffcd0981",
+      "code": "95c",
+      "name": "95c • E3 - Kongaon",
+      "client": "Asmita Textiles",
+      "location": "Active Site Commission",
+      "drawingRef": "Drg No. BOQ-01",
+      "revisions": [
+        {
+          "id": "rev-main-c3f036fd-d5f5-4189-be3c-f6624eaa0652",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "04 Dec 2026",
+          "preparedBy": "Anagh Kulkarni",
+          "notes": "Linked baseline BOQ for 95c • E3 - Kongaon",
+          "scopeOfWork": "",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "itm-init-c3f036fd-d5f5-4189-be3c-f6624eaa0652",
+              "srNo": "1",
+              "majorId": "maj-init-c3f036fd-d5f5-4189-be3c-f6624eaa0652",
+              "majorCategory": "A. CIVIL & SITE EXECUTION WORKS",
+              "subId": "sub-init-c3f036fd-d5f5-4189-be3c-f6624eaa0652",
+              "subSection": "1. GENERAL SCHEDULE OF QUANTITIES",
+              "itemName": "",
+              "specification": "",
+              "brand": "",
+              "qty": "",
+              "unit": "",
+              "rate": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d0d74745-c3ef-4362-83e7-293e0bbc9783",
+      "linkedProjectId": "d0d74745-c3ef-4362-83e7-293e0bbc9783",
+      "code": "L1",
+      "name": "L1 • Croda ARC",
+      "client": "Croda",
+      "location": "Active Site Commission",
+      "drawingRef": "Drg No. BOQ-01",
+      "revisions": [
+        {
+          "id": "rev-main-d0d74745-c3ef-4362-83e7-293e0bbc9783",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "04 Dec 2026",
+          "preparedBy": "Anagh Kulkarni",
+          "notes": "Linked baseline BOQ for L1 • Croda ARC",
+          "scopeOfWork": "",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "itm-init-d0d74745-c3ef-4362-83e7-293e0bbc9783",
+              "srNo": "1",
+              "majorId": "maj-init-d0d74745-c3ef-4362-83e7-293e0bbc9783",
+              "majorCategory": "A. CIVIL & SITE EXECUTION WORKS",
+              "subId": "sub-init-d0d74745-c3ef-4362-83e7-293e0bbc9783",
+              "subSection": "1. GENERAL SCHEDULE OF QUANTITIES",
+              "itemName": "",
+              "specification": "",
+              "brand": "",
+              "qty": "",
+              "unit": "",
+              "rate": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "25ac3e8a-3ac8-4e46-9239-4fd9bbdf23c6",
+      "linkedProjectId": "25ac3e8a-3ac8-4e46-9239-4fd9bbdf23c6",
+      "code": "94c",
+      "name": "94c • Court Design RFP",
+      "client": "Mumbai Court",
+      "location": "Active Site Commission",
+      "drawingRef": "Drg No. BOQ-01",
+      "revisions": [
+        {
+          "id": "rev-main-25ac3e8a-3ac8-4e46-9239-4fd9bbdf23c6",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "04 Dec 2026",
+          "preparedBy": "Anagh Kulkarni",
+          "notes": "Linked baseline BOQ for 94c • Court Design RFP",
+          "scopeOfWork": "",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "itm-init-25ac3e8a-3ac8-4e46-9239-4fd9bbdf23c6",
+              "srNo": "1",
+              "majorId": "maj-init-25ac3e8a-3ac8-4e46-9239-4fd9bbdf23c6",
+              "majorCategory": "A. CIVIL & SITE EXECUTION WORKS",
+              "subId": "sub-init-25ac3e8a-3ac8-4e46-9239-4fd9bbdf23c6",
+              "subSection": "1. GENERAL SCHEDULE OF QUANTITIES",
+              "itemName": "",
+              "specification": "",
+              "brand": "",
+              "qty": "",
+              "unit": "",
+              "rate": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2096f395-a9a7-4443-b0ef-cced8e9efab5",
+      "linkedProjectId": "847f022c-87c3-4c42-a1a7-33c7ef88002d",
+      "code": "Self-Re-Development",
+      "name": "Self-Re-Development • City Heaven",
+      "client": "City Heaven",
+      "location": "Active Site Commission",
+      "drawingRef": "Drg No. BOQ-01",
+      "revisions": [
+        {
+          "id": "rev-main-2096f395-a9a7-4443-b0ef-cced8e9efab5",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "04 Dec 2026",
+          "preparedBy": "Anagh Kulkarni",
+          "notes": "Linked baseline BOQ for Self-Re-Development • City Heaven",
+          "scopeOfWork": "",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "itm-init-2096f395-a9a7-4443-b0ef-cced8e9efab5",
+              "srNo": "1",
+              "majorId": "maj-init-2096f395-a9a7-4443-b0ef-cced8e9efab5",
+              "majorCategory": "A. CIVIL & SITE EXECUTION WORKS",
+              "subId": "sub-init-2096f395-a9a7-4443-b0ef-cced8e9efab5",
+              "subSection": "1. GENERAL SCHEDULE OF QUANTITIES",
+              "itemName": "",
+              "specification": "",
+              "brand": "",
+              "qty": "",
+              "unit": "",
+              "rate": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "4f1294ab-5baa-4c8f-822c-14a14bf1bc0d",
+      "linkedProjectId": "802cbc2a-c68e-4b1c-ad92-ce218ec77f7c",
+      "code": "EPC",
+      "name": "EPC • Ayyaar",
+      "client": "Karjat",
+      "location": "Active Site Commission",
+      "drawingRef": "Drg No. BOQ-01",
+      "revisions": [
+        {
+          "id": "rev-main-4f1294ab-5baa-4c8f-822c-14a14bf1bc0d",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "04 Dec 2026",
+          "preparedBy": "Anagh Kulkarni",
+          "notes": "Linked baseline BOQ for EPC • Ayyaar",
+          "scopeOfWork": "",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "itm-init-4f1294ab-5baa-4c8f-822c-14a14bf1bc0d",
+              "srNo": "1",
+              "majorId": "maj-init-4f1294ab-5baa-4c8f-822c-14a14bf1bc0d",
+              "majorCategory": "A. CIVIL & SITE EXECUTION WORKS",
+              "subId": "sub-init-4f1294ab-5baa-4c8f-822c-14a14bf1bc0d",
+              "subSection": "1. GENERAL SCHEDULE OF QUANTITIES",
+              "itemName": "",
+              "specification": "",
+              "brand": "",
+              "qty": "",
+              "unit": "",
+              "rate": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "f5aaaa84-4535-4dc6-89dc-f6917da6fc71",
+      "linkedProjectId": "3d81a272-7519-485d-8679-a8606d2f8376",
+      "code": "Architectural",
+      "name": "Architectural • Ankleshwar",
+      "client": "Ankleshwar",
+      "location": "Active Site Commission",
+      "drawingRef": "Drg No. BOQ-01",
+      "revisions": [
+        {
+          "id": "rev-main-f5aaaa84-4535-4dc6-89dc-f6917da6fc71",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "04 Dec 2026",
+          "preparedBy": "Anagh Kulkarni",
+          "notes": "Linked baseline BOQ for Architectural • Ankleshwar",
+          "scopeOfWork": "",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "itm-init-f5aaaa84-4535-4dc6-89dc-f6917da6fc71",
+              "srNo": "1",
+              "majorId": "maj-init-f5aaaa84-4535-4dc6-89dc-f6917da6fc71",
+              "majorCategory": "A. CIVIL & SITE EXECUTION WORKS",
+              "subId": "sub-init-f5aaaa84-4535-4dc6-89dc-f6917da6fc71",
+              "subSection": "1. GENERAL SCHEDULE OF QUANTITIES",
+              "itemName": "",
+              "specification": "",
+              "brand": "",
+              "qty": "",
+              "unit": "",
+              "rate": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a155a8fd-1b56-4bc7-badf-cca7bff54718",
+      "linkedProjectId": "a155a8fd-1b56-4bc7-badf-cca7bff54718",
+      "code": "WIP 1",
+      "name": "WIP 1 • Alibag 502",
+      "client": "Waterfront",
+      "location": "Active Site Commission",
+      "drawingRef": "Drg No. BOQ-01",
+      "revisions": [
+        {
+          "id": "rev-main-a155a8fd-1b56-4bc7-badf-cca7bff54718",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "04 Dec 2026",
+          "preparedBy": "Anagh Kulkarni",
+          "notes": "Linked baseline BOQ for WIP 1 • Alibag 502",
+          "scopeOfWork": "",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "itm-init-a155a8fd-1b56-4bc7-badf-cca7bff54718",
+              "srNo": "1",
+              "majorId": "maj-init-a155a8fd-1b56-4bc7-badf-cca7bff54718",
+              "majorCategory": "A. CIVIL & SITE EXECUTION WORKS",
+              "subId": "sub-init-a155a8fd-1b56-4bc7-badf-cca7bff54718",
+              "subSection": "1. GENERAL SCHEDULE OF QUANTITIES",
+              "itemName": "",
+              "specification": "",
+              "brand": "",
+              "qty": "",
+              "unit": "",
+              "rate": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d942e172-9aa9-4d8e-8371-bc4ad5fa9393",
+      "linkedProjectId": "d942e172-9aa9-4d8e-8371-bc4ad5fa9393",
+      "code": "C1",
+      "name": "C1 • Alibag 501",
+      "client": "Waterfront",
+      "location": "Active Site Commission",
+      "drawingRef": "Drg No. BOQ-01",
+      "revisions": [
+        {
+          "id": "rev-main-d942e172-9aa9-4d8e-8371-bc4ad5fa9393",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "04 Dec 2026",
+          "preparedBy": "Anagh Kulkarni",
+          "notes": "Linked baseline BOQ for C1 • Alibag 501",
+          "scopeOfWork": "",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "itm-init-d942e172-9aa9-4d8e-8371-bc4ad5fa9393",
+              "srNo": "1",
+              "majorId": "maj-init-d942e172-9aa9-4d8e-8371-bc4ad5fa9393",
+              "majorCategory": "A. CIVIL & SITE EXECUTION WORKS",
+              "subId": "sub-init-d942e172-9aa9-4d8e-8371-bc4ad5fa9393",
+              "subSection": "1. GENERAL SCHEDULE OF QUANTITIES",
+              "itemName": "",
+              "specification": "",
+              "brand": "",
+              "qty": "",
+              "unit": "",
+              "rate": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "1c70c1c1-5e63-4fe6-a596-19c916b21517",
+      "linkedProjectId": "a714a5d1-ddcd-42b5-b9ab-0c4e2ad550aa",
+      "code": "L2",
+      "name": "L2 • ADMIN 3RD FLOOR",
+      "client": "Croda",
+      "location": "Active Site Commission",
+      "drawingRef": "Drg No. BOQ-01",
+      "revisions": [
+        {
+          "id": "rev-main-1c70c1c1-5e63-4fe6-a596-19c916b21517",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "04 Dec 2026",
+          "preparedBy": "Anagh Kulkarni",
+          "notes": "Linked baseline BOQ for L2 • ADMIN 3RD FLOOR",
+          "scopeOfWork": "",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "itm-init-1c70c1c1-5e63-4fe6-a596-19c916b21517",
+              "srNo": "1",
+              "majorId": "maj-init-1c70c1c1-5e63-4fe6-a596-19c916b21517",
+              "majorCategory": "A. CIVIL & SITE EXECUTION WORKS",
+              "subId": "sub-init-1c70c1c1-5e63-4fe6-a596-19c916b21517",
+              "subSection": "1. GENERAL SCHEDULE OF QUANTITIES",
+              "itemName": "",
+              "specification": "",
+              "brand": "",
+              "qty": "",
+              "unit": "",
+              "rate": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "f048c7db-cd8a-4298-8cf4-aab521abcf59",
+      "linkedProjectId": "e5dfcbbe-f47f-45b8-8d61-cf9269fe7416",
+      "code": "Turnkey",
+      "name": "Turnkey • ACP",
+      "client": "Croda",
+      "location": "Active Site Commission",
+      "drawingRef": "Drg No. BOQ-01",
+      "revisions": [
+        {
+          "id": "rev-main-f048c7db-cd8a-4298-8cf4-aab521abcf59",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "04 Dec 2026",
+          "preparedBy": "Anagh Kulkarni",
+          "notes": "Linked baseline BOQ for Turnkey • ACP",
+          "scopeOfWork": "",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "itm-init-f048c7db-cd8a-4298-8cf4-aab521abcf59",
+              "srNo": "1",
+              "majorId": "maj-init-f048c7db-cd8a-4298-8cf4-aab521abcf59",
+              "majorCategory": "A. CIVIL & SITE EXECUTION WORKS",
+              "subId": "sub-init-f048c7db-cd8a-4298-8cf4-aab521abcf59",
+              "subSection": "1. GENERAL SCHEDULE OF QUANTITIES",
+              "itemName": "",
+              "specification": "",
+              "brand": "",
+              "qty": "",
+              "unit": "",
+              "rate": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "15f7282b-9160-46c7-ad68-398f96fcadb6",
+      "linkedProjectId": "15f7282b-9160-46c7-ad68-398f96fcadb6",
+      "code": "92c",
+      "name": "92c • 170 Acres",
+      "client": "Karjat",
+      "location": "Active Site Commission",
+      "drawingRef": "Drg No. BOQ-01",
+      "revisions": [
+        {
+          "id": "rev-main-15f7282b-9160-46c7-ad68-398f96fcadb6",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "04 Dec 2026",
+          "preparedBy": "Anagh Kulkarni",
+          "notes": "Linked baseline BOQ for 92c • 170 Acres",
+          "scopeOfWork": "",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "itm-init-15f7282b-9160-46c7-ad68-398f96fcadb6",
+              "srNo": "1",
+              "majorId": "maj-init-15f7282b-9160-46c7-ad68-398f96fcadb6",
+              "majorCategory": "A. CIVIL & SITE EXECUTION WORKS",
+              "subId": "sub-init-15f7282b-9160-46c7-ad68-398f96fcadb6",
+              "subSection": "1. GENERAL SCHEDULE OF QUANTITIES",
+              "itemName": "",
+              "specification": "",
+              "brand": "",
+              "qty": "",
+              "unit": "",
+              "rate": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "PRJ-CRODA-01",
+      "code": "PRJ-104",
+      "name": "Croda Chemicals — Production Office Staircase MS Structure",
+      "client": "Croda Chemicals (India) Pvt. Ltd.",
+      "location": "Kopar Khairane, Navi Mumbai",
+      "drawingRef": "Drg No. MS STR-01 to 07",
+      "revisions": [
+        {
+          "id": "rev-croda-main",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "29 Sep 2026",
+          "preparedBy": "R. Deshmukh (Structural)",
+          "notes": "Original Tender Issue Baseline BOQ (Drg No. MS STR-01 to 07)",
+          "scopeOfWork": "Fabrication, supply, surface preparation, anti-corrosive primer, and site erection of Structural MS Staircase & Landing Framing at Production Office, Croda Chemicals (Kopar Khairane) strictly as per Drg No. MS STR-01 to 07.",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "cr-101",
+              "srNo": "1.01",
+              "majorCategory": "A. STRUCTURAL MS STEEL WORK",
+              "subSection": "1. COLUMNS (SHS 100x100x6mm)",
+              "itemName": "Column C1 (SHS 100x100x6mm)",
+              "specification": "SHS 100x100x6mm - 1 No. (As per Drg No. MS STR-01 to 07)",
+              "brand": "Tata Structura / SAIL (IS 4923)",
+              "qty": 5.37,
+              "unit": "RMT",
+              "rate": 2150
+            },
+            {
+              "id": "cr-102",
+              "srNo": "1.02",
+              "majorCategory": "A. STRUCTURAL MS STEEL WORK",
+              "subSection": "1. COLUMNS (SHS 100x100x6mm)",
+              "itemName": "Column C2 (SHS 100x100x6mm)",
+              "specification": "SHS 100x100x6mm - 1 No. full height landing column",
+              "brand": "Tata Structura / SAIL (IS 4923)",
+              "qty": 6.315,
+              "unit": "RMT",
+              "rate": 2150
+            },
+            {
+              "id": "cr-103",
+              "srNo": "1.03",
+              "majorCategory": "A. STRUCTURAL MS STEEL WORK",
+              "subSection": "1. COLUMNS (SHS 100x100x6mm)",
+              "itemName": "Column C3 (SHS 100x100x6mm)",
+              "specification": "SHS 100x100x6mm - 1 No. intermediate flight column",
+              "brand": "Tata Structura / SAIL (IS 4923)",
+              "qty": 6.114,
+              "unit": "RMT",
+              "rate": 2150
+            },
+            {
+              "id": "cr-201",
+              "srNo": "2.01",
+              "majorCategory": "A. STRUCTURAL MS STEEL WORK",
+              "subSection": "2. PLINTH / TIE BEAMS",
+              "itemName": "Beam PB1.1 (ISMC 150)",
+              "specification": "ISMC 150 - 2 Nos. Plinth / Tie Beams",
+              "brand": "SAIL / Jindal (IS 2062 E250)",
+              "qty": 5.8,
+              "unit": "RMT",
+              "rate": 1850
+            },
+            {
+              "id": "cr-202",
+              "srNo": "2.02",
+              "majorCategory": "A. STRUCTURAL MS STEEL WORK",
+              "subSection": "2. PLINTH / TIE BEAMS",
+              "itemName": "Beam PB1.2 (ISMC 150)",
+              "specification": "ISMC 150 - 3 Nos. Landing & Tie Beams",
+              "brand": "SAIL / Jindal (IS 2062 E250)",
+              "qty": 8.7,
+              "unit": "RMT",
+              "rate": 1850
+            },
+            {
+              "id": "cr-301",
+              "srNo": "3.01",
+              "majorCategory": "A. STRUCTURAL MS STEEL WORK",
+              "subSection": "3. CROSS / RUNG BEAMS",
+              "itemName": "Beam CB1.1 (ISMC 100)",
+              "specification": "ISMC 100 - 3 Nos. Cross / Rung Beams",
+              "brand": "SAIL / Jindal (IS 2062 E250)",
+              "qty": 8.7,
+              "unit": "RMT",
+              "rate": 1320
+            },
+            {
+              "id": "cr-501",
+              "srNo": "5.01",
+              "majorCategory": "A. STRUCTURAL MS STEEL WORK",
+              "subSection": "5. STAIR STRINGER BEAMS",
+              "itemName": "Stringer SB1 (ISMC 200)",
+              "specification": "ISMC 200 - 1 No. Inclined Stair Stringer Beam",
+              "brand": "SAIL / Jindal (IS 2062 E250)",
+              "qty": 2.199,
+              "unit": "RMT",
+              "rate": 2680
+            },
+            {
+              "id": "cr-601",
+              "srNo": "6.01",
+              "majorCategory": "A. STRUCTURAL MS STEEL WORK",
+              "subSection": "6. TREAD SUPPORT CLEATS",
+              "itemName": "Tread Cleat M1.1 (ISA 50x50x6mm)",
+              "specification": "ISA 50x50x6mm - 10 Nos. Tread Support Cleats",
+              "brand": "SAIL / Jindal (IS 2062 E250)",
+              "qty": 11,
+              "unit": "RMT",
+              "rate": 640
+            },
+            {
+              "id": "cr-602",
+              "srNo": "6.02",
+              "majorCategory": "A. STRUCTURAL MS STEEL WORK",
+              "subSection": "6. TREAD SUPPORT CLEATS",
+              "itemName": "Tread Cleat M1.2 (ISA 50x50x6mm)",
+              "specification": "ISA 50x50x6mm - 56 Nos. Main Flight Tread Support Cleats",
+              "brand": "SAIL / Jindal (IS 2062 E250)",
+              "qty": 61.6,
+              "unit": "RMT",
+              "rate": 640
+            },
+            {
+              "id": "cr-b101",
+              "srNo": "1.01",
+              "majorCategory": "B. MS CHEQUERED PLATE, HANDRAIL & FINISHES",
+              "subSection": "1. TREADS, LANDINGS & HANDRAILS",
+              "itemName": "Chequered Plate - Treads & Landings (6mm)",
+              "specification": "6mm thick MS Chequered Plate bent to tread profile & landing deck",
+              "brand": "SAIL / JSW Steel (IS 3502)",
+              "qty": 14.5,
+              "unit": "Sq.m",
+              "rate": 4450
+            },
+            {
+              "id": "cr-b102",
+              "srNo": "1.02",
+              "majorCategory": "B. MS CHEQUERED PLATE, HANDRAIL & FINISHES",
+              "subSection": "1. TREADS, LANDINGS & HANDRAILS",
+              "itemName": "MS Handrail & Balusters (40mm NB)",
+              "specification": "40mm NB ERW MS Pipe handrail with 25mm NB vertical balusters",
+              "brand": "Tata Pipes / Jindal (IS 1239)",
+              "qty": 18,
+              "unit": "RMT",
+              "rate": 1480
+            }
+          ]
+        },
+        {
+          "id": "rev-croda-r1",
+          "name": "BOQ R1",
+          "isMain": false,
+          "createdAt": "06 Oct 2026",
+          "preparedBy": "R. Deshmukh (Structural)",
+          "notes": "Site measurement update: Landing width extended & handrail length adjusted",
+          "scopeOfWork": "Revised site measurement BOQ R1 incorporating extended mid-landing platform (+2.5 Sq.m) and adjusted column C2 height (+0.685 RMT) at Croda Chemicals.",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "cr-101",
+              "srNo": "1.01",
+              "majorCategory": "A. STRUCTURAL MS STEEL WORK",
+              "subSection": "1. COLUMNS (SHS 100x100x6mm)",
+              "itemName": "Column C1 (SHS 100x100x6mm)",
+              "specification": "SHS 100x100x6mm - 1 No. (As per Drg No. MS STR-01 to 07)",
+              "brand": "Tata Structura / SAIL (IS 4923)",
+              "qty": 5.37,
+              "unit": "RMT",
+              "rate": 2150
+            },
+            {
+              "id": "cr-102",
+              "srNo": "1.02",
+              "majorCategory": "A. STRUCTURAL MS STEEL WORK",
+              "subSection": "1. COLUMNS (SHS 100x100x6mm)",
+              "itemName": "Column C2 (SHS 100x100x6mm)",
+              "specification": "SHS 100x100x6mm - 1 No. full height landing column (+0.685m height)",
+              "brand": "Tata Structura / SAIL (IS 4923)",
+              "qty": 7,
+              "unit": "RMT",
+              "rate": 2150
+            },
+            {
+              "id": "cr-103",
+              "srNo": "1.03",
+              "majorCategory": "A. STRUCTURAL MS STEEL WORK",
+              "subSection": "1. COLUMNS (SHS 100x100x6mm)",
+              "itemName": "Column C3 (SHS 100x100x6mm)",
+              "specification": "SHS 100x100x6mm - 1 No. intermediate flight column",
+              "brand": "Tata Structura / SAIL (IS 4923)",
+              "qty": 6.114,
+              "unit": "RMT",
+              "rate": 2150
+            },
+            {
+              "id": "cr-201",
+              "srNo": "2.01",
+              "majorCategory": "A. STRUCTURAL MS STEEL WORK",
+              "subSection": "2. PLINTH / TIE BEAMS",
+              "itemName": "Beam PB1.1 (ISMC 150)",
+              "specification": "ISMC 150 - 2 Nos. Plinth / Tie Beams",
+              "brand": "SAIL / Jindal (IS 2062 E250)",
+              "qty": 5.8,
+              "unit": "RMT",
+              "rate": 1850
+            },
+            {
+              "id": "cr-202",
+              "srNo": "2.02",
+              "majorCategory": "A. STRUCTURAL MS STEEL WORK",
+              "subSection": "2. PLINTH / TIE BEAMS",
+              "itemName": "Beam PB1.2 (ISMC 150)",
+              "specification": "ISMC 150 - 3 Nos. Landing & Tie Beams (Reduced span at north bay)",
+              "brand": "SAIL / Jindal (IS 2062 E250)",
+              "qty": 7.5,
+              "unit": "RMT",
+              "rate": 1850
+            },
+            {
+              "id": "cr-301",
+              "srNo": "3.01",
+              "majorCategory": "A. STRUCTURAL MS STEEL WORK",
+              "subSection": "3. CROSS / RUNG BEAMS",
+              "itemName": "Beam CB1.1 (ISMC 100)",
+              "specification": "ISMC 100 - 3 Nos. Cross / Rung Beams",
+              "brand": "SAIL / Jindal (IS 2062 E250)",
+              "qty": 8.7,
+              "unit": "RMT",
+              "rate": 1320
+            },
+            {
+              "id": "cr-501",
+              "srNo": "5.01",
+              "majorCategory": "A. STRUCTURAL MS STEEL WORK",
+              "subSection": "5. STAIR STRINGER BEAMS",
+              "itemName": "Stringer SB1 (ISMC 200)",
+              "specification": "ISMC 200 - 1 No. Inclined Stair Stringer Beam",
+              "brand": "SAIL / Jindal (IS 2062 E250)",
+              "qty": 2.199,
+              "unit": "RMT",
+              "rate": 2680
+            },
+            {
+              "id": "cr-601",
+              "srNo": "6.01",
+              "majorCategory": "A. STRUCTURAL MS STEEL WORK",
+              "subSection": "6. TREAD SUPPORT CLEATS",
+              "itemName": "Tread Cleat M1.1 (ISA 50x50x6mm)",
+              "specification": "ISA 50x50x6mm - 10 Nos. Tread Support Cleats",
+              "brand": "SAIL / Jindal (IS 2062 E250)",
+              "qty": 11,
+              "unit": "RMT",
+              "rate": 640
+            },
+            {
+              "id": "cr-602",
+              "srNo": "6.02",
+              "majorCategory": "A. STRUCTURAL MS STEEL WORK",
+              "subSection": "6. TREAD SUPPORT CLEATS",
+              "itemName": "Tread Cleat M1.2 (ISA 50x50x6mm)",
+              "specification": "ISA 50x50x6mm - 56 Nos. Main Flight Tread Support Cleats",
+              "brand": "SAIL / Jindal (IS 2062 E250)",
+              "qty": 61.6,
+              "unit": "RMT",
+              "rate": 640
+            },
+            {
+              "id": "cr-b101",
+              "srNo": "1.01",
+              "majorCategory": "B. MS CHEQUERED PLATE, HANDRAIL & FINISHES",
+              "subSection": "1. TREADS, LANDINGS & HANDRAILS",
+              "itemName": "Chequered Plate - Treads & Landings (6mm)",
+              "specification": "6mm thick MS Chequered Plate bent to tread profile & landing deck (+2.5 Sq.m)",
+              "brand": "SAIL / JSW Steel (IS 3502)",
+              "qty": 17,
+              "unit": "Sq.m",
+              "rate": 4450
+            },
+            {
+              "id": "cr-b102",
+              "srNo": "1.02",
+              "majorCategory": "B. MS CHEQUERED PLATE, HANDRAIL & FINISHES",
+              "subSection": "1. TREADS, LANDINGS & HANDRAILS",
+              "itemName": "MS Handrail & Balusters (40mm NB)",
+              "specification": "40mm NB ERW MS Pipe handrail with 25mm NB vertical balusters",
+              "brand": "Tata Pipes / Jindal (IS 1239)",
+              "qty": 18,
+              "unit": "RMT",
+              "rate": 1480
+            }
+          ]
+        },
+        {
+          "id": "rev-croda-r2",
+          "name": "BOQ R2",
+          "isMain": false,
+          "createdAt": "14 Oct 2026",
+          "preparedBy": "A. Kulkarni (QS Lead)",
+          "notes": "Good-For-Construction (GFC) Revision: +5 RMT handrail extension, Hilti base plates & Epoxy PU paint added",
+          "scopeOfWork": "Good-For-Construction (GFC) Revision R2 including gallery handrail extension (+5 RMT), Hilti M20 chemical anchor base plates, and 2-coat Zinc Phosphate Epoxy + PU industrial finish.",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "cr-101",
+              "srNo": "1.01",
+              "majorCategory": "A. STRUCTURAL MS STEEL WORK",
+              "subSection": "1. COLUMNS (SHS 100x100x6mm)",
+              "itemName": "Column C1 (SHS 100x100x6mm)",
+              "specification": "SHS 100x100x6mm - 1 No. (As per Drg No. MS STR-01 to 07)",
+              "brand": "Tata Structura / SAIL (IS 4923)",
+              "qty": 5.37,
+              "unit": "RMT",
+              "rate": 2150
+            },
+            {
+              "id": "cr-102",
+              "srNo": "1.02",
+              "majorCategory": "A. STRUCTURAL MS STEEL WORK",
+              "subSection": "1. COLUMNS (SHS 100x100x6mm)",
+              "itemName": "Column C2 (SHS 100x100x6mm)",
+              "specification": "SHS 100x100x6mm - 1 No. full height landing column (+0.685m height)",
+              "brand": "Tata Structura / SAIL (IS 4923)",
+              "qty": 7,
+              "unit": "RMT",
+              "rate": 2150
+            },
+            {
+              "id": "cr-103",
+              "srNo": "1.03",
+              "majorCategory": "A. STRUCTURAL MS STEEL WORK",
+              "subSection": "1. COLUMNS (SHS 100x100x6mm)",
+              "itemName": "Column C3 (SHS 100x100x6mm)",
+              "specification": "SHS 100x100x6mm - 1 No. intermediate flight column",
+              "brand": "Tata Structura / SAIL (IS 4923)",
+              "qty": 6.114,
+              "unit": "RMT",
+              "rate": 2150
+            },
+            {
+              "id": "cr-104",
+              "srNo": "1.04",
+              "majorCategory": "A. STRUCTURAL MS STEEL WORK",
+              "subSection": "1. COLUMNS (SHS 100x100x6mm)",
+              "itemName": "Base Plate BP1 (250x250x16mm)",
+              "specification": "250x250x16mm MS Base Plate with 4 Nos. M20 Hilti chemical anchor bolts & non-shrink grout",
+              "brand": "Jindal / Hilti HAS-U",
+              "qty": 6,
+              "unit": "Nos",
+              "rate": 1950
+            },
+            {
+              "id": "cr-201",
+              "srNo": "2.01",
+              "majorCategory": "A. STRUCTURAL MS STEEL WORK",
+              "subSection": "2. PLINTH / TIE BEAMS",
+              "itemName": "Beam PB1.1 (ISMC 150)",
+              "specification": "ISMC 150 - 2 Nos. Plinth / Tie Beams",
+              "brand": "SAIL / Jindal (IS 2062 E250)",
+              "qty": 5.8,
+              "unit": "RMT",
+              "rate": 1850
+            },
+            {
+              "id": "cr-202",
+              "srNo": "2.02",
+              "majorCategory": "A. STRUCTURAL MS STEEL WORK",
+              "subSection": "2. PLINTH / TIE BEAMS",
+              "itemName": "Beam PB1.2 (ISMC 150)",
+              "specification": "ISMC 150 - 3 Nos. Landing & Tie Beams (Reduced span at north bay)",
+              "brand": "SAIL / Jindal (IS 2062 E250)",
+              "qty": 7.5,
+              "unit": "RMT",
+              "rate": 1850
+            },
+            {
+              "id": "cr-301",
+              "srNo": "3.01",
+              "majorCategory": "A. STRUCTURAL MS STEEL WORK",
+              "subSection": "3. CROSS / RUNG BEAMS",
+              "itemName": "Beam CB1.1 (ISMC 100)",
+              "specification": "ISMC 100 - 3 Nos. Cross / Rung Beams",
+              "brand": "SAIL / Jindal (IS 2062 E250)",
+              "qty": 8.7,
+              "unit": "RMT",
+              "rate": 1320
+            },
+            {
+              "id": "cr-501",
+              "srNo": "5.01",
+              "majorCategory": "A. STRUCTURAL MS STEEL WORK",
+              "subSection": "5. STAIR STRINGER BEAMS",
+              "itemName": "Stringer SB1 (ISMC 200)",
+              "specification": "ISMC 200 - 1 No. Inclined Stair Stringer Beam (Revised steel rate)",
+              "brand": "SAIL / Jindal (IS 2062 E250)",
+              "qty": 2.199,
+              "unit": "RMT",
+              "rate": 2800
+            },
+            {
+              "id": "cr-601",
+              "srNo": "6.01",
+              "majorCategory": "A. STRUCTURAL MS STEEL WORK",
+              "subSection": "6. TREAD SUPPORT CLEATS",
+              "itemName": "Tread Cleat M1.1 (ISA 50x50x6mm)",
+              "specification": "ISA 50x50x6mm - 10 Nos. Tread Support Cleats",
+              "brand": "SAIL / Jindal (IS 2062 E250)",
+              "qty": 11,
+              "unit": "RMT",
+              "rate": 640
+            },
+            {
+              "id": "cr-602",
+              "srNo": "6.02",
+              "majorCategory": "A. STRUCTURAL MS STEEL WORK",
+              "subSection": "6. TREAD SUPPORT CLEATS",
+              "itemName": "Tread Cleat M1.2 (ISA 50x50x6mm)",
+              "specification": "ISA 50x50x6mm - 56 Nos. Main Flight Tread Support Cleats (+4.4 RMT)",
+              "brand": "SAIL / Jindal (IS 2062 E250)",
+              "qty": 66,
+              "unit": "RMT",
+              "rate": 640
+            },
+            {
+              "id": "cr-b101",
+              "srNo": "1.01",
+              "majorCategory": "B. MS CHEQUERED PLATE, HANDRAIL & FINISHES",
+              "subSection": "1. TREADS, LANDINGS & HANDRAILS",
+              "itemName": "Chequered Plate - Treads & Landings (6mm)",
+              "specification": "6mm thick MS Chequered Plate bent to tread profile & landing deck (+2.5 Sq.m)",
+              "brand": "SAIL / JSW Steel (IS 3502)",
+              "qty": 17,
+              "unit": "Sq.m",
+              "rate": 4600
+            },
+            {
+              "id": "cr-b102",
+              "srNo": "1.02",
+              "majorCategory": "B. MS CHEQUERED PLATE, HANDRAIL & FINISHES",
+              "subSection": "1. TREADS, LANDINGS & HANDRAILS",
+              "itemName": "MS Handrail & Balusters (40mm NB)",
+              "specification": "40mm NB ERW MS Pipe handrail with 25mm NB vertical balusters (+5 RMT gallery rail)",
+              "brand": "Tata Pipes / Jindal (IS 1239)",
+              "qty": 23,
+              "unit": "RMT",
+              "rate": 1480
+            },
+            {
+              "id": "cr-b201",
+              "srNo": "2.01",
+              "majorCategory": "B. MS CHEQUERED PLATE, HANDRAIL & FINISHES",
+              "subSection": "2. PROTECTIVE COATING & PAINTING",
+              "itemName": "Anti-Corrosive Epoxy Primer & PU Topcoat",
+              "specification": "Surface preparation, 2 coats Zinc Phosphate Epoxy Primer + 2 coats PU Industrial Enamel",
+              "brand": "Asian Paints / Berger Protective",
+              "qty": 48,
+              "unit": "Sq.m",
+              "rate": 380
+            }
+          ]
+        }
+      ],
+      "linkedProjectId": "2e247d24-f8a9-45ae-8541-d5adc9648a99"
+    },
+    {
+      "id": "PRJ-080b",
+      "code": "PRJ-080b",
+      "name": "PRJ-080b • Abhay Villa Civil & RCC Works",
+      "client": "Mr. Abhay Kulkarni",
+      "location": "Alibaug, Maharashtra",
+      "drawingRef": "Drg No. ARCH-CIV-04",
+      "revisions": [
+        {
+          "id": "rev-abhay-main",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "12 Oct 2026",
+          "preparedBy": "S. Patil (Civil)",
+          "notes": "Initial Civil & Substructure Estimate",
+          "scopeOfWork": "Substructure & RCC superstructure works including OPC 53 Grade Cement, M30 Ready Mix Concrete, and Fe-550D TMT reinforcement steel for Abhay Villa.",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "ab-101",
+              "srNo": "1.01",
+              "majorCategory": "A. CIVIL & RCC STRUCTURAL WORKS",
+              "subSection": "1. CEMENT, CONCRETE & REINFORCEMENT",
+              "itemName": "OPC 53 Grade Cement",
+              "specification": "Supply of Ordinary Portland Cement (OPC 53 Grade) in 50kg HDPE bags conforming to IS 12269",
+              "brand": "UltraTech Cement",
+              "qty": 250,
+              "unit": "Bags",
+              "rate": 410
+            },
+            {
+              "id": "ab-102",
+              "srNo": "1.02",
+              "majorCategory": "A. CIVIL & RCC STRUCTURAL WORKS",
+              "subSection": "1. CEMENT, CONCRETE & REINFORCEMENT",
+              "itemName": "M30 Ready Mix Concrete (RMC)",
+              "specification": "M30 Grade Ready Mix Concrete including shuttering and reinforcement placement",
+              "brand": "UltraTech Concrete",
+              "qty": 100,
+              "unit": "cum",
+              "rate": 6500
+            },
+            {
+              "id": "ab-103",
+              "srNo": "1.03",
+              "majorCategory": "A. CIVIL & RCC STRUCTURAL WORKS",
+              "subSection": "1. CEMENT, CONCRETE & REINFORCEMENT",
+              "itemName": "Fe-550D TMT Steel Reinforcement Bars",
+              "specification": "Supply, cutting, bending & binding of Fe-550D thermo-mechanically treated ribbed steel bars",
+              "brand": "Tata Tiscon",
+              "qty": 8500,
+              "unit": "kg",
+              "rate": 74
+            }
+          ]
+        },
+        {
+          "id": "rev-abhay-r1",
+          "name": "BOQ R1",
+          "isMain": false,
+          "createdAt": "24 Oct 2026",
+          "preparedBy": "S. Patil (Civil)",
+          "notes": "Plinth & Retaining Wall Addition (+50 bags cement, +18 cum M30 RMC)",
+          "scopeOfWork": "Revised Civil & RCC BOQ R1 with additional retaining wall concrete (+18 cum M30 RMC) and +50 bags OPC 53 Grade Cement.",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "ab-101",
+              "srNo": "1.01",
+              "majorCategory": "A. CIVIL & RCC STRUCTURAL WORKS",
+              "subSection": "1. CEMENT, CONCRETE & REINFORCEMENT",
+              "itemName": "OPC 53 Grade Cement",
+              "specification": "Supply of Ordinary Portland Cement (OPC 53 Grade) in 50kg HDPE bags conforming to IS 12269",
+              "brand": "UltraTech Cement",
+              "qty": 300,
+              "unit": "Bags",
+              "rate": 410
+            },
+            {
+              "id": "ab-102",
+              "srNo": "1.02",
+              "majorCategory": "A. CIVIL & RCC STRUCTURAL WORKS",
+              "subSection": "1. CEMENT, CONCRETE & REINFORCEMENT",
+              "itemName": "M30 Ready Mix Concrete (RMC)",
+              "specification": "M30 Grade Ready Mix Concrete including shuttering and reinforcement placement",
+              "brand": "UltraTech Concrete",
+              "qty": 118,
+              "unit": "cum",
+              "rate": 6500
+            },
+            {
+              "id": "ab-103",
+              "srNo": "1.03",
+              "majorCategory": "A. CIVIL & RCC STRUCTURAL WORKS",
+              "subSection": "1. CEMENT, CONCRETE & REINFORCEMENT",
+              "itemName": "Fe-550D TMT Steel Reinforcement Bars",
+              "specification": "Supply, cutting, bending & binding of Fe-550D thermo-mechanically treated ribbed steel bars",
+              "brand": "Tata Tiscon",
+              "qty": 8500,
+              "unit": "kg",
+              "rate": 76
+            }
+          ]
+        }
+      ],
+      "linkedProjectId": "080b7e8f-b6b0-4be2-966a-ab53c19e7454"
+    },
+    {
+      "id": "PRJ-092",
+      "code": "PRJ-092",
+      "name": "PRJ-092 • Archemist Studio Interior Fit-Out",
+      "client": "Archemist Design Studio",
+      "location": "Vashi, Navi Mumbai",
+      "drawingRef": "Drg No. INT-ID-09",
+      "revisions": [
+        {
+          "id": "rev-arch-main",
+          "name": "BOQ Main",
+          "isMain": true,
+          "createdAt": "02 Nov 2026",
+          "preparedBy": "N. Joshi (Interiors)",
+          "notes": "Baseline Studio Interior Fit-Out BOQ",
+          "scopeOfWork": "Turnkey interior fit-out works including Saint-Gobain Gyproc false ceiling, 12mm toughened glass partitions, and Kajaria double-charge vitrified flooring.",
+          "sectionTitle": "i. Execution Cost",
+          "columnHeaders": {
+            "srNo": "Sr. No.",
+            "itemDescription": "Item Description",
+            "specifications": "Specifications",
+            "brand": "Manufacturer/ Brand",
+            "qty": "Qty.",
+            "unit": "Unit",
+            "unitPrice": "Unit Price (₹)",
+            "totalPrice": "Total Price (₹)"
+          },
+          "items": [
+            {
+              "id": "ar-101",
+              "srNo": "1.01",
+              "majorCategory": "A. INTERIOR PARTITIONS & CEILINGS",
+              "subSection": "1. FALSE CEILING & ACOUSTICS",
+              "itemName": "Gypsum False Ceiling (12.5mm)",
+              "specification": "12.5mm tapered-edge gypsum plasterboard fixed to GI perimeter & intermediate channel framework",
+              "brand": "Saint-Gobain Gyproc",
+              "qty": 145,
+              "unit": "Sq.m",
+              "rate": 920
+            },
+            {
+              "id": "ar-102",
+              "srNo": "1.02",
+              "majorCategory": "A. INTERIOR PARTITIONS & CEILINGS",
+              "subSection": "2. GLAZING & DOORS",
+              "itemName": "12mm Toughened Glass Partition",
+              "specification": "12mm clear toughened float glass partition fixed in slim anodized aluminum U-channels",
+              "brand": "Saint-Gobain / Dorma",
+              "qty": 42,
+              "unit": "Sq.m",
+              "rate": 3250
+            },
+            {
+              "id": "ar-201",
+              "srNo": "2.01",
+              "majorCategory": "C. FLOORING & FINISHING",
+              "subSection": "1. TILING & WALL CLADDING",
+              "itemName": "Double Charge Vitrified Tiles (600x600mm)",
+              "specification": "Full-body double charge vitrified floor tiles laid over 20mm CM bed with polymer adhesive",
+              "brand": "Kajaria Eternity",
+              "qty": 160,
+              "unit": "Sq.m",
+              "rate": 1350
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "updatedAt": "2026-12-04T10:19:51.228Z",
+  "updatedBy": "Anagh Kulkarni"
+}

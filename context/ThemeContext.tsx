@@ -5,7 +5,15 @@ import { createClient } from '@/lib/supabaseClient';
 import { useAuth } from '@/context/AuthContext';
 
 export type ThemeMode = 'midnight-glass' | 'frosted-light';
-export type ColorTheme = 'classic' | 'emerald' | 'bronze' | 'slate';
+export type ColorTheme = 'emerald' | 'classic' | 'lavender' | 'slate';
+
+export function normalizeColorTheme(input?: string | null): ColorTheme {
+  if (input === 'classic' || input === 'lavender' || input === 'slate' || input === 'emerald') {
+    return input;
+  }
+  // Default (and former 'bronze' / Warm Sand) resolves to Emerald Studio ('emerald')
+  return 'emerald';
+}
 
 interface ThemeContextType {
   themeMode: ThemeMode;
@@ -18,9 +26,6 @@ interface ThemeContextType {
   isSettingsModalOpen: boolean;
   openSettings: () => void;
   closeSettings: () => void;
-  isAboutModalOpen: boolean;
-  openAbout: () => void;
-  closeAbout: () => void;
 }
 
 function normalizeThemeMode(input?: string | null): ThemeMode {
@@ -31,7 +36,7 @@ function normalizeThemeMode(input?: string | null): ThemeMode {
 const ThemeContext = createContext<ThemeContextType>({
   themeMode: 'frosted-light',
   isDarkMode: false,
-  colorTheme: 'classic',
+  colorTheme: 'emerald',
   setThemeMode: async () => {},
   toggleThemeMode: async () => {},
   setColorTheme: async () => {},
@@ -39,9 +44,6 @@ const ThemeContext = createContext<ThemeContextType>({
   isSettingsModalOpen: false,
   openSettings: () => {},
   closeSettings: () => {},
-  isAboutModalOpen: false,
-  openAbout: () => {},
-  closeAbout: () => {},
 });
 
 export const COLOR_THEMES_CONFIG: Record<
@@ -52,45 +54,55 @@ export const COLOR_THEMES_CONFIG: Record<
     primary: string;
     accent: string;
     light: string;
+    bgLight: string;
+    bgDark: string;
     border: string;
     badge: string;
   }
 > = {
-  classic: {
-    name: 'Midnight Cobalt & Cyan',
-    description: 'Deep obsidian midnight canvas with electric sky-blue and studio emerald accents.',
-    primary: '#0f172a',
-    accent: '#38bdf8',
-    light: '#e0f2fe',
-    border: 'rgba(56, 189, 248, 0.35)',
-    badge: 'bg-[#0f172a] text-[#38bdf8]',
-  },
   emerald: {
     name: 'Emerald Studio',
-    description: 'Botanical deep forest pine with glowing emerald accents.',
+    description: 'Signature emerald glass canvas (#E8F0ED) with deep forest pine sidebar & brass highlights.',
     primary: '#053229',
-    accent: '#10b981',
-    light: '#d1fae5',
-    border: 'rgba(16, 185, 129, 0.35)',
-    badge: 'bg-[#053229] text-[#d1fae5]',
+    accent: '#1FA37A',
+    light: '#D1FAE5',
+    bgLight: '#E8F0ED',
+    bgDark: '#07120F',
+    border: 'rgba(31, 163, 122, 0.35)',
+    badge: 'bg-[#053229] text-[#D1FAE5]',
   },
-  bronze: {
-    name: 'Warm Bronze',
-    description: 'Artisan rich bronze, atelier amber, and warm sandstone highlights.',
-    primary: '#451a03',
-    accent: '#d97706',
-    light: '#fef3c7',
-    border: 'rgba(217, 119, 6, 0.35)',
-    badge: 'bg-[#451a03] text-[#fef3c7]',
+  classic: {
+    name: 'Powder Blue',
+    description: 'Airy powder-blue glass background with crisp #3B82C4 azure accents.',
+    primary: '#3B82C4',
+    accent: '#2E6DA4',
+    light: '#DCEBF9',
+    bgLight: '#EBF3FB',
+    bgDark: '#07111C',
+    border: 'rgba(59, 130, 196, 0.35)',
+    badge: 'bg-[#3B82C4] text-white',
+  },
+  lavender: {
+    name: 'Soft Lavender',
+    description: 'Refined twilight lilac glass background with soft violet-iris accents.',
+    primary: '#6D48C5',
+    accent: '#8B5CF6',
+    light: '#EDE9FE',
+    bgLight: '#F1EEFA',
+    bgDark: '#0E0B1A',
+    border: 'rgba(139, 92, 246, 0.35)',
+    badge: 'bg-[#6D48C5] text-[#EDE9FE]',
   },
   slate: {
-    name: 'Charcoal Slate',
-    description: 'Modern carbon slate, steel zinc, and technical monochrome.',
-    primary: '#0f172a',
-    accent: '#64748b',
-    light: '#f1f5f9',
+    name: 'Mist Slate',
+    description: 'Modern cool silver-mist background with crisp architectural slate accents.',
+    primary: '#334155',
+    accent: '#64748B',
+    light: '#E2E8F0',
+    bgLight: '#EDF1F6',
+    bgDark: '#0A0E14',
     border: 'rgba(100, 116, 139, 0.35)',
-    badge: 'bg-[#0f172a] text-[#f1f5f9]',
+    badge: 'bg-[#334155] text-[#F1F5F9]',
   },
 };
 
@@ -98,11 +110,10 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
   const { user } = useAuth();
   const supabase = createClient();
 
-  // Default Light: Frosted Studio Pearl ('frosted-light')
+  // Default Light: Frosted Studio Pearl ('frosted-light') + Default Color: Emerald Studio ('emerald')
   const [themeMode, setThemeModeState] = useState<ThemeMode>('frosted-light');
-  const [colorTheme, setColorThemeState] = useState<ColorTheme>('classic');
+  const [colorTheme, setColorThemeState] = useState<ColorTheme>('emerald');
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
-  const [isAboutModalOpen, setIsAboutModalOpen] = useState(false);
 
   const applyThemeToDom = useCallback((rawMode: ThemeMode | 'light' | 'dark', color: ColorTheme) => {
     if (typeof document === 'undefined') return;
@@ -119,23 +130,39 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
     }
   }, []);
 
-  // 1. Initial Load from LocalStorage (defaults to 'frosted-light')
+  const themeModeRef = React.useRef<ThemeMode>(themeMode);
+  const colorThemeRef = React.useRef<ColorTheme>(colorTheme);
   useEffect(() => {
-    try {
-      const savedModeRaw = localStorage.getItem('archemist_theme_mode');
-      const savedColor = (localStorage.getItem('archemist_color_theme') as ColorTheme) || 'classic';
+    themeModeRef.current = themeMode;
+    colorThemeRef.current = colorTheme;
+  }, [themeMode, colorTheme]);
 
-      const validMode: ThemeMode = savedModeRaw ? normalizeThemeMode(savedModeRaw) : 'frosted-light';
-      const validColor: ColorTheme = ['classic', 'emerald', 'bronze', 'slate'].includes(savedColor)
-        ? savedColor
-        : 'classic';
+  // 1. Initial Load from LocalStorage (defaults to 'frosted-light' & 'classic' Powder Blue)
+  useEffect(() => {
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      try {
+        const savedModeRaw = localStorage.getItem('archemist_theme_mode');
+        const savedColorRaw = localStorage.getItem('archemist_color_theme');
 
-      setThemeModeState(validMode);
-      setColorThemeState(validColor);
-      applyThemeToDom(validMode, validColor);
-    } catch {
-      applyThemeToDom('frosted-light', 'classic');
-    }
+        const validMode: ThemeMode = savedModeRaw ? normalizeThemeMode(savedModeRaw) : 'frosted-light';
+        const validColor: ColorTheme = normalizeColorTheme(savedColorRaw);
+
+        if (savedColorRaw && savedColorRaw !== validColor) {
+          localStorage.setItem('archemist_color_theme', validColor);
+        }
+
+        setThemeModeState(validMode);
+        setColorThemeState(validColor);
+        applyThemeToDom(validMode, validColor);
+      } catch {
+        applyThemeToDom('frosted-light', 'emerald');
+      }
+    });
+    return () => {
+      active = false;
+    };
   }, [applyThemeToDom]);
 
   // 2. Load User Auth Metadata Preferences on Auth (user_profiles has no theme_mode column in production)
@@ -148,19 +175,26 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
         const { data } = await supabase.auth.getUser();
         const meta = (data?.user?.user_metadata || {}) as Record<string, unknown>;
         const remoteMode = typeof meta.theme_mode === 'string' ? normalizeThemeMode(meta.theme_mode) : null;
-        const remoteColor = (typeof meta.color_theme === 'string' ? meta.color_theme : null) as ColorTheme | null;
+        const remoteColorRaw = typeof meta.color_theme === 'string' ? meta.color_theme : null;
+        const remoteColor = remoteColorRaw ? normalizeColorTheme(remoteColorRaw) : null;
 
         if (remoteMode || remoteColor) {
-          const finalMode = remoteMode || themeMode;
-          const finalColor = remoteColor || colorTheme;
+          const finalMode = remoteMode || themeModeRef.current;
+          const finalColor = remoteColor || colorThemeRef.current;
 
-          if (remoteMode && remoteMode !== themeMode) {
+          if (remoteMode && remoteMode !== themeModeRef.current) {
             setThemeModeState(remoteMode);
             localStorage.setItem('archemist_theme_mode', remoteMode);
           }
-          if (remoteColor && remoteColor !== colorTheme) {
+          if (remoteColor && remoteColor !== colorThemeRef.current) {
             setColorThemeState(remoteColor);
             localStorage.setItem('archemist_color_theme', remoteColor);
+          }
+
+          if (remoteColorRaw === 'bronze') {
+            try {
+              await supabase.auth.updateUser({ data: { color_theme: 'emerald' } });
+            } catch {}
           }
 
           applyThemeToDom(finalMode, finalColor);
@@ -221,9 +255,6 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
   const openSettings = () => setIsSettingsModalOpen(true);
   const closeSettings = () => setIsSettingsModalOpen(false);
 
-  const openAbout = () => setIsAboutModalOpen(true);
-  const closeAbout = () => setIsAboutModalOpen(false);
-
   return (
     <ThemeContext.Provider
       value={{
@@ -237,9 +268,6 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
         isSettingsModalOpen,
         openSettings,
         closeSettings,
-        isAboutModalOpen,
-        openAbout,
-        closeAbout,
       }}
     >
       {children}

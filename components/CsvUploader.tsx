@@ -226,7 +226,7 @@ export default function CsvUploader({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="bg-[#FAF8F5] dark:bg-[#0E1E1B] w-full max-w-4xl rounded-2xl border border-[#A78D78]/30 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div className="bg-[#FAF8F5] dark:bg-[#0E1E1B] w-full max-w-4xl rounded-2xl border border-[#A78D78]/30 shadow-2xl overflow-hidden flex flex-col max-h-[90dvh]">
         {/* Modal Header */}
         <div className="px-6 py-4 border-b border-[#A78D78]/20 bg-[#F2EDE4]/60 dark:bg-[#071613] flex items-center justify-between">
           <div className="flex items-center gap-3">

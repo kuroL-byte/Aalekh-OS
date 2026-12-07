@@ -46,3 +46,14 @@ next-env.d.ts
 .vercel
 .env*
 /.swc
+
+
+# private signing keys & desktop builds
+.keys/
+*.key
+*.pfx
+*.p12
+*.cer
+/desktop/dist/
+/desktop/out/
+/desktop/node_modules/
