@@ -27,6 +27,7 @@ function loadTs(relPath, extraMocks = {}) {
 }
 
 const nativeNlp = loadTs('lib/chatbot/nativeNlp.ts');
+const emotionTone = loadTs('lib/chatbot/emotionTone.ts');
 const guardrails = loadTs('lib/chatbot/guardrails.ts');
 const knowledgeSources = loadTs('lib/chatbot/knowledgeSources.ts');
 const queryNormalizer = loadTs('lib/chatbot/queryNormalizer.ts');
@@ -311,8 +312,26 @@ const staffToolNames = agentTools
   .map((d) => d.name);
 assert.ok(staffToolNames.includes('search_hr_policies'));
 assert.ok(staffToolNames.includes('propose_create_daily_task'));
+assert.ok(staffToolNames.includes('propose_update_daily_task'));
+assert.ok(staffToolNames.includes('propose_send_project_chat'));
+assert.ok(staffToolNames.includes('propose_sync_calendar'));
 assert.ok(!staffToolNames.includes('get_executive_digest'));
 assert.ok(!staffToolNames.includes('get_team_attendance_overview'));
+assert.ok(!staffToolNames.includes('get_employee_attendance'));
+assert.ok(!staffToolNames.includes('lookup_procurement_and_boq'));
+
+const procurementToolNames = agentTools
+  .getAgentFunctionDeclarations({
+    id: 'u3',
+    full_name: 'Site Engineer',
+    email: 'site@archemist.com',
+    department: 'site_engineering',
+    designation: 'Site Engineer',
+    role_title: 'Site Engineer',
+  })
+  .map((d) => d.name);
+assert.ok(procurementToolNames.includes('lookup_procurement_and_boq'));
+assert.ok(!procurementToolNames.includes('get_executive_digest'));
 
 const hrToolNames = agentTools
   .getAgentFunctionDeclarations({
@@ -326,6 +345,75 @@ const hrToolNames = agentTools
   .map((d) => d.name);
 assert.ok(hrToolNames.includes('get_executive_digest'));
 assert.ok(hrToolNames.includes('get_team_attendance_overview'));
+assert.ok(hrToolNames.includes('get_employee_attendance'));
+
+(async () => {
+  const deniedAssign = await agentTools.executeAgentToolCall(
+    'propose_create_daily_task',
+    { title: 'Cross user test', assigneeQuery: 'HR Manager' },
+    {
+      employee: {
+        id: 'u1',
+        full_name: 'Junior Architect',
+        email: 'arch@archemist.com',
+        department: 'architecture',
+        designation: 'Architect',
+        role_title: 'Architect',
+      },
+      sessionId: 'sess-1',
+      collectedChunks: [],
+      createdProposals: [],
+      toolsUsed: [],
+    }
+  );
+  assert.equal(deniedAssign.ok, false);
+  assert.equal(deniedAssign.authorized, false);
+
+  const deniedBoq = await agentTools.executeAgentToolCall(
+    'lookup_procurement_and_boq',
+    { mode: 'boq' },
+    {
+      employee: {
+        id: 'u1',
+        full_name: 'Junior Architect',
+        email: 'arch@archemist.com',
+        department: 'architecture',
+        designation: 'Architect',
+        role_title: 'Architect',
+      },
+      sessionId: 'sess-1',
+      collectedChunks: [],
+      createdProposals: [],
+      toolsUsed: [],
+    }
+  );
+  assert.equal(deniedBoq.ok, false);
+  assert.equal(deniedBoq.authorized, false);
+
+  const syncProposal = await agentTools.executeAgentToolCall(
+    'propose_sync_calendar',
+    {},
+    {
+      employee: {
+        id: 'u1',
+        full_name: 'Junior Architect',
+        email: 'arch@archemist.com',
+        department: 'architecture',
+        designation: 'Architect',
+        role_title: 'Architect',
+      },
+      sessionId: 'sess-1',
+      collectedChunks: [],
+      createdProposals: [],
+      toolsUsed: [],
+    }
+  );
+  assert.equal(syncProposal.ok, true);
+  assert.equal(syncProposal.requiresConfirmation, true);
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
 
 assert.equal(
   intentClassifier.classifyIntent('show my pending daily tasks for today').intent,
@@ -342,4 +430,79 @@ assert.equal(
 
 console.log(
   '5. Option B Agent Tools & Security Guards: PASS (single-use proposal validation, RBAC tool filtering, expanded DB_LOOKUP classification verified)'
+);
+
+// 6. Emotional Intelligence, Humor Safety & Anger Agreement Directives
+const angryRes = emotionTone.detectUserEmotion(
+  'ugh WHY did the system mark me late when I logged in at 9:31?! This is ridiculous!'
+);
+assert.equal(angryRes.emotion, 'angry_frustrated');
+assert.equal(angryRes.shouldValidateAndAgree, true);
+assert.equal(angryRes.allowHumor, false);
+assert.equal(angryRes.sensitiveTopic, false);
+assert.ok(
+  emotionTone
+    .buildEmotionDirective(angryRes)
+    .includes('AGREE & VALIDATE FIRST')
+);
+assert.equal(emotionTone.getTemperatureForEmotion(angryRes, 'policy'), 0.35);
+
+const playfulRes = emotionTone.detectUserEmotion(
+  'haha rohit tell me a witty joke about surviving Monday!'
+);
+assert.equal(playfulRes.emotion, 'playful_humorous');
+assert.equal(playfulRes.allowHumor, true);
+assert.equal(
+  emotionTone.getTemperatureForEmotion(playfulRes, 'conversational'),
+  0.8
+);
+assert.ok(
+  emotionTone
+    .buildEmotionDirective(playfulRes)
+    .includes('NOT boring geeky/technical/coding puns')
+);
+
+const vaibhaviGreeting = emotionTone.getPersonalizedGreetingReply({
+  full_name: 'Vaibhavi Matale',
+  email: 'vaibhavi@archemist.com',
+});
+assert.ok(
+  vaibhaviGreeting.includes('Vaibhavi') &&
+    vaibhaviGreeting.includes('working today') &&
+    vaibhaviGreeting.toLowerCase().includes('shocked')
+);
+
+const sensitiveAngryRes = emotionTone.detectUserEmotion(
+  'I am furious, someone is harassing me and I need to file a POSH complaint with SHCC!'
+);
+assert.equal(sensitiveAngryRes.sensitiveTopic, true);
+assert.equal(sensitiveAngryRes.allowHumor, false);
+assert.equal(
+  emotionTone.getTemperatureForEmotion(sensitiveAngryRes, 'policy'),
+  0.15
+);
+assert.ok(
+  emotionTone
+    .buildEmotionDirective(sensitiveAngryRes)
+    .includes('SENSITIVE HR/SAFETY TOPIC')
+);
+
+const stressedRes = emotionTone.detectUserEmotion(
+  'I am completely exhausted and overwhelmed with deadlines today'
+);
+assert.equal(stressedRes.emotion, 'stressed_overwhelmed');
+assert.equal(stressedRes.shouldValidateAndAgree, true);
+assert.equal(stressedRes.allowHumor, false);
+
+const confusedRes = emotionTone.detectUserEmotion(
+  "I'm confused, I don't get how the leave delegation works"
+);
+assert.equal(confusedRes.emotion, 'confused_stuck');
+
+const neutralRes = emotionTone.detectUserEmotion('official office timing?');
+assert.equal(neutralRes.emotion, 'neutral');
+assert.equal(emotionTone.getTemperatureForEmotion(neutralRes, 'policy'), 0.2);
+
+console.log(
+  '6. Emotion & Tone Engine: PASS (anger agreement, playful humor, stress/confusion mirroring, and POSH sensitive-topic humor lock verified)'
 );

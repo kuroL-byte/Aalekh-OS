@@ -92,6 +92,50 @@ export function isHrOrExecutive(employee: ChatbotEmployeeProfile): boolean {
   );
 }
 
+export function isProcurementOrSiteOrExec(
+  employee: ChatbotEmployeeProfile
+): boolean {
+  const dept = (employee.department || '').toLowerCase().trim();
+  const role = (employee.role_title || '').toLowerCase().trim();
+  const des = (employee.designation || '').toLowerCase().trim();
+  const allowedDepts = [
+    'procurement',
+    'site_engineering',
+    'site',
+    'finance',
+    'admin',
+    'office_admin',
+  ];
+  if (allowedDepts.includes(dept)) {
+    return true;
+  }
+  if (
+    role.includes('procurement') ||
+    role.includes('site engineer') ||
+    role.includes('site_engineering') ||
+    role.includes('boq') ||
+    des.includes('procurement') ||
+    des.includes('site engineer') ||
+    des.includes('site_engineering') ||
+    des.includes('boq')
+  ) {
+    return true;
+  }
+  return isExecutiveRole(
+    employee.department,
+    employee.role_title,
+    employee.designation,
+    employee.email,
+    employee.full_name
+  );
+}
+
+export function canAssignCrossUserTasks(
+  employee: ChatbotEmployeeProfile
+): boolean {
+  return isHrOrExecutive(employee);
+}
+
 function normalizeYmd(raw: unknown, fallback: string): string {
   const s = typeof raw === 'string' ? raw.trim() : '';
   return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : fallback;
@@ -200,7 +244,7 @@ export function getAgentFunctionDeclarations(
     {
       name: 'get_my_leave_balance_and_requests',
       description:
-        'Fetch the logged-in employee’s annual leave quota (allocated, taken, remaining), their leave request statuses, any leave handovers delegated to them, and any leaves awaiting their approval as Designated Approver.',
+        'Fetch the logged-in employee’s annual leave quota (allocated, taken, remaining), leave request statuses, handovers delegated to them, pending approvals assigned to them as Designated Approver (plus HR/CEO approval queues for HR/Executive roles), and active duty delegates for an optional checkDate.',
       parameters: {
         type: Type.OBJECT,
         properties: {
@@ -211,6 +255,10 @@ export function getAgentFunctionDeclarations(
           includeApprovalQueue: {
             type: Type.BOOLEAN,
             description: 'Include pending approvals assigned to this employee (default true).',
+          },
+          checkDate: {
+            type: Type.STRING,
+            description: 'Optional YYYY-MM-DD date to check who is on leave and who is covering duties.',
           },
         },
       },
@@ -262,7 +310,7 @@ export function getAgentFunctionDeclarations(
     {
       name: 'lookup_project_status',
       description:
-        'Look up projects & CEO pipeline entries that the logged-in employee has permission to view (status, stage, owner, team, priority, milestones).',
+        'Look up projects & CEO pipeline entries that the logged-in employee has permission to view (status, stage, owner, team, priority, deadlines, milestones, and active scrum sprint/blockers).',
       parameters: {
         type: Type.OBJECT,
         properties: {
@@ -280,7 +328,7 @@ export function getAgentFunctionDeclarations(
     {
       name: 'get_my_notifications',
       description:
-        'Fetch recent @mention alerts, delegation requests, and notifications for the logged-in employee.',
+        'Fetch recent @mention alerts, delegation requests, and notifications for the logged-in employee (plus CEO notification alerts for HR/Executive roles).',
       parameters: {
         type: Type.OBJECT,
         properties: {
@@ -298,7 +346,7 @@ export function getAgentFunctionDeclarations(
     {
       name: 'propose_create_daily_task',
       description:
-        'Prepare a confirmation card (does NOT immediately mutate DB) to add a new daily task for the logged-in employee.',
+        'Prepare a confirmation card (does NOT immediately mutate DB) to add a new daily task. Self-scoped by default; HR/Executive roles may specify assigneeQuery for cross-user task assignment.',
       parameters: {
         type: Type.OBJECT,
         properties: {
@@ -309,6 +357,10 @@ export function getAgentFunctionDeclarations(
           taskDate: {
             type: Type.STRING,
             description: 'Target YYYY-MM-DD date (defaults to today IST).',
+          },
+          dueDate: {
+            type: Type.STRING,
+            description: 'Optional due date YYYY-MM-DD.',
           },
           priority: {
             type: Type.STRING,
@@ -322,12 +374,74 @@ export function getAgentFunctionDeclarations(
             type: Type.STRING,
             description: 'Optional end time.',
           },
+          reminderMinutes: {
+            type: Type.INTEGER,
+            description: 'Optional reminder offset in minutes before start time.',
+          },
           projectName: {
             type: Type.STRING,
             description: 'Optional project name to link.',
           },
+          assigneeQuery: {
+            type: Type.STRING,
+            description: 'HR/Executive only: optional colleague name or email to assign the task to.',
+          },
         },
         required: ['title'],
+      },
+    },
+    {
+      name: 'propose_update_daily_task',
+      description:
+        'Prepare a confirmation card to edit an existing daily task (title, taskDate, dueDate, priority, startTime, endTime, reminderMinutes, or status pending/wip/completed).',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          taskId: {
+            type: Type.STRING,
+            description: 'Exact daily task UUID if already known.',
+          },
+          taskTitleQuery: {
+            type: Type.STRING,
+            description: 'Keywords to match against the task title.',
+          },
+          newTitle: {
+            type: Type.STRING,
+            description: 'Updated task title.',
+          },
+          taskDate: {
+            type: Type.STRING,
+            description: 'Updated task YYYY-MM-DD date.',
+          },
+          dueDate: {
+            type: Type.STRING,
+            description: 'Updated due YYYY-MM-DD date.',
+          },
+          priority: {
+            type: Type.STRING,
+            description: "Updated priority: 'Normal', 'High', 'Urgent', or 'Critical'.",
+          },
+          startTime: {
+            type: Type.STRING,
+            description: 'Updated start time.',
+          },
+          endTime: {
+            type: Type.STRING,
+            description: 'Updated end time.',
+          },
+          reminderMinutes: {
+            type: Type.INTEGER,
+            description: 'Updated reminder offset in minutes.',
+          },
+          nextStatus: {
+            type: Type.STRING,
+            description: "Optional new status: 'pending', 'wip', or 'completed'.",
+          },
+          assigneeQuery: {
+            type: Type.STRING,
+            description: 'HR/Executive only: reassign or target a colleague’s task.',
+          },
+        },
       },
     },
     {
@@ -502,10 +616,103 @@ export function getAgentFunctionDeclarations(
         required: ['recipientQuery', 'messageText'],
       },
     },
+    {
+      name: 'propose_send_project_chat',
+      description:
+        'Prepare a confirmation card to post an update message in a project chat room (also triggers @mention and project team notifications upon confirmation).',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          projectName: {
+            type: Type.STRING,
+            description: 'Project name or project code to post into.',
+          },
+          messageText: {
+            type: Type.STRING,
+            description: 'Chat message content (may include @colleague mentions).',
+          },
+          messageType: {
+            type: Type.STRING,
+            description: "Optional message type: 'note' (default) or 'ceo_directive' (Executive only).",
+          },
+        },
+        required: ['projectName', 'messageText'],
+      },
+    },
+    {
+      name: 'propose_sync_calendar',
+      description:
+        'Prepare a confirmation card to sync the logged-in employee’s personal daily tasks, leaves, and accessible project milestones/meetings to their Calendar sync mapping and generate their personal ICS feed/download link.',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          includeTasks: {
+            type: Type.BOOLEAN,
+            description: 'Include personal daily tasks (default true).',
+          },
+          includeLeaves: {
+            type: Type.BOOLEAN,
+            description: 'Include approved/active leaves (default true).',
+          },
+          includeProjectEvents: {
+            type: Type.BOOLEAN,
+            description: 'Include accessible project deadlines, milestones, and meetings (default true).',
+          },
+        },
+      },
+    },
   ];
+
+  if (isProcurementOrSiteOrExec(employee)) {
+    declarations.push({
+      name: 'lookup_procurement_and_boq',
+      description:
+        'Procurement / Site Engineering / Executive only: Look up project vendors and inspect site Bill of Quantities (BOQ) revisions and items.',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          mode: {
+            type: Type.STRING,
+            description: "Scope: 'all' (default), 'vendors', or 'boq'.",
+          },
+          projectName: {
+            type: Type.STRING,
+            description: 'Optional project name or code filter.',
+          },
+          query: {
+            type: Type.STRING,
+            description: 'Optional vendor name, category, work scope, or BOQ item keyword.',
+          },
+        },
+      },
+    });
+  }
 
   if (isHrOrExecutive(employee)) {
     declarations.push(
+      {
+        name: 'get_employee_attendance',
+        description:
+          'HR / Executive only: Fetch historical attendance records, late marks, check-in/out times, and overtime count for any specific named employee.',
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            employeeQuery: {
+              type: Type.STRING,
+              description: 'Employee full name, first name, or email.',
+            },
+            month: {
+              type: Type.STRING,
+              description: 'Optional YYYY-MM month filter (defaults to current month).',
+            },
+            date: {
+              type: Type.STRING,
+              description: 'Optional exact YYYY-MM-DD date filter.',
+            },
+          },
+          required: ['employeeQuery'],
+        },
+      },
       {
         name: 'get_team_attendance_overview',
         description:
@@ -523,10 +730,15 @@ export function getAgentFunctionDeclarations(
       {
         name: 'get_executive_digest',
         description:
-          'Executive / HR only: Fetch live Studio OS KPIs (active projects, critical alerts, pending leaves count, unread CEO alerts).',
+          'Executive / HR only: Fetch live Studio OS KPIs (active projects, critical alerts, pending leaves count, unread CEO alerts) and optionally trigger the durable Executive Daily Digest workflow.',
         parameters: {
           type: Type.OBJECT,
-          properties: {},
+          properties: {
+            publishToCeoFeed: {
+              type: Type.BOOLEAN,
+              description: 'Set true to also publish a briefing card via handleExecutiveDigestWorkflow (default false).',
+            },
+          },
         },
       }
     );
@@ -572,27 +784,18 @@ async function execSearchHrPolicies(
   };
 }
 
-async function execGetMyAttendanceSummary(
-  args: Record<string, unknown>,
-  employee: ChatbotEmployeeProfile
+async function buildAttendanceSummaryForUser(
+  targetUserId: string,
+  targetDate: string | null,
+  targetMonth: string
 ) {
   const istNow = getISTNow();
-  const targetDate = typeof args.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.date.trim())
-    ? args.date.trim()
-    : null;
-  const targetMonth =
-    typeof args.month === 'string' && /^\d{4}-\d{2}$/.test(args.month.trim())
-      ? args.month.trim()
-      : targetDate
-      ? targetDate.slice(0, 7)
-      : istNow.dateStr.slice(0, 7);
-
   const supabase = getSupabaseAdmin();
   const bounds = getMonthDateBounds(targetMonth);
   let dbQuery = supabase
     .from('attendance_records')
     .select('*')
-    .eq('user_id', employee.id);
+    .eq('user_id', targetUserId);
 
   if (targetDate) {
     dbQuery = dbQuery.eq('work_date', targetDate);
@@ -609,7 +812,7 @@ async function execGetMyAttendanceSummary(
     supabase
       .from('user_login_history')
       .select('login_at, logout_at, work_date')
-      .eq('user_id', employee.id)
+      .eq('user_id', targetUserId)
       .order('login_at', { ascending: false })
       .limit(10),
   ]);
@@ -619,7 +822,7 @@ async function execGetMyAttendanceSummary(
     if (!rec || typeof rec !== 'object') continue;
     const recUser = String(rec.user_id || key.split('_').slice(0, -1).join('_'));
     const recDate = String(rec.date || key.split('_').pop() || '');
-    if (recUser !== employee.id || !recDate) continue;
+    if (recUser !== targetUserId || !recDate) continue;
     if (targetDate && recDate !== targetDate) continue;
     if (!targetDate && !recDate.startsWith(targetMonth)) continue;
     merged.set(recDate, { ...rec, user_id: recUser, date: recDate });
@@ -634,8 +837,8 @@ async function execGetMyAttendanceSummary(
       row.system_remarks as string | undefined
     );
     merged.set(workDate, {
-      id: `${employee.id}_${workDate}`,
-      user_id: employee.id,
+      id: `${targetUserId}_${workDate}`,
+      user_id: targetUserId,
       date: workDate,
       status: existing?.updated_by && existing.updated_by !== 'system'
         ? existing.status
@@ -675,7 +878,6 @@ async function execGetMyAttendanceSummary(
   };
 
   return {
-    ok: true,
     todayDateIST: istNow.dateStr,
     month: targetMonth,
     dateFilter: targetDate,
@@ -685,15 +887,101 @@ async function execGetMyAttendanceSummary(
   };
 }
 
+function parseAttendanceFilters(args: Record<string, unknown>) {
+  const istNow = getISTNow();
+  const targetDate =
+    typeof args.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.date.trim())
+      ? args.date.trim()
+      : null;
+  const targetMonth =
+    typeof args.month === 'string' && /^\d{4}-\d{2}$/.test(args.month.trim())
+      ? args.month.trim()
+      : targetDate
+      ? targetDate.slice(0, 7)
+      : istNow.dateStr.slice(0, 7);
+  return { targetDate, targetMonth };
+}
+
+async function execGetMyAttendanceSummary(
+  args: Record<string, unknown>,
+  employee: ChatbotEmployeeProfile
+) {
+  const { targetDate, targetMonth } = parseAttendanceFilters(args);
+  const data = await buildAttendanceSummaryForUser(
+    employee.id,
+    targetDate,
+    targetMonth
+  );
+  return { ok: true, ...data };
+}
+
+async function execGetEmployeeAttendance(
+  args: Record<string, unknown>,
+  employee: ChatbotEmployeeProfile
+) {
+  if (!isHrOrExecutive(employee)) {
+    return {
+      ok: false,
+      authorized: false,
+      error: 'Forbidden: Looking up another employee’s attendance is restricted to HR and Executive roles.',
+    };
+  }
+
+  const employeeQuery = String(args.employeeQuery || '').trim();
+  if (!employeeQuery) {
+    return { ok: false, error: 'employeeQuery (name or email) is required.' };
+  }
+
+  const supabase = getSupabaseAdmin();
+  const matches = await resolveStaffMatches(supabase, employeeQuery);
+  if (matches.length === 0) {
+    return {
+      ok: false,
+      error: `No active employee matched "${employeeQuery}".`,
+    };
+  }
+  if (matches.length > 1) {
+    return {
+      ok: false,
+      ambiguous: true,
+      error: `Multiple employees matched "${employeeQuery}". Ask for the full name.`,
+      candidates: matches.map((m) => m.full_name),
+    };
+  }
+
+  const target = matches[0];
+  const { targetDate, targetMonth } = parseAttendanceFilters(args);
+  const data = await buildAttendanceSummaryForUser(
+    target.id,
+    targetDate,
+    targetMonth
+  );
+  return {
+    ok: true,
+    employee: {
+      id: target.id,
+      full_name: target.full_name,
+      department: target.department,
+      designation: target.designation,
+    },
+    ...data,
+  };
+}
+
 async function execGetMyLeaveBalanceAndRequests(
   args: Record<string, unknown>,
   employee: ChatbotEmployeeProfile
 ) {
   const includeDelegations = args.includeDelegationsToMe !== false;
   const includeApprovalQueue = args.includeApprovalQueue !== false;
+  const checkDate =
+    typeof args.checkDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.checkDate.trim())
+      ? args.checkDate.trim()
+      : null;
+  const isElevated = isHrOrExecutive(employee);
   const supabase = getSupabaseAdmin();
 
-  const [profileRes, myLeavesRes, allLeavesRes] = await Promise.all([
+  const [profileRes, myLeavesRes, allLeavesRes, profilesMapRes] = await Promise.all([
     supabase
       .from('user_profiles')
       .select('id, full_name, allocated_leaves_per_year, leaves_taken')
@@ -705,14 +993,24 @@ async function execGetMyLeaveBalanceAndRequests(
       .eq('user_id', employee.id)
       .order('created_at', { ascending: false })
       .limit(20),
-    includeDelegations || includeApprovalQueue
+    includeDelegations || includeApprovalQueue || checkDate || isElevated
       ? supabase
           .from('leave_requests')
           .select('*')
           .order('created_at', { ascending: false })
-          .limit(100)
+          .limit(120)
       : Promise.resolve({ data: [] as Array<Record<string, unknown>> }),
+    isElevated || checkDate || includeDelegations || includeApprovalQueue
+      ? supabase.from('user_profiles').select('id, full_name')
+      : Promise.resolve({ data: [] as Array<{ id: string; full_name?: string }> }),
   ]);
+
+  const nameByUserId = new Map<string, string>();
+  for (const p of (profilesMapRes.data || []) as Array<{ id: string; full_name?: string }>) {
+    if (p?.id && p?.full_name) {
+      nameByUserId.set(String(p.id), String(p.full_name));
+    }
+  }
 
   const allocated = Number(profileRes.data?.allocated_leaves_per_year ?? 18);
   const taken = Number(profileRes.data?.leaves_taken ?? 0);
@@ -744,6 +1042,7 @@ async function execGetMyLeaveBalanceAndRequests(
           return {
             leaveId: String(row.id),
             applicantUserId: String(row.user_id),
+            applicantName: nameByUserId.get(String(row.user_id)) || null,
             leave_type: row.leave_type,
             start_date: row.start_date,
             end_date: row.end_date,
@@ -771,6 +1070,7 @@ async function execGetMyLeaveBalanceAndRequests(
         .map((row) => ({
           leaveId: String(row.id),
           applicantUserId: String(row.user_id),
+          applicantName: nameByUserId.get(String(row.user_id)) || null,
           leave_type: row.leave_type,
           start_date: row.start_date,
           end_date: row.end_date,
@@ -779,6 +1079,65 @@ async function execGetMyLeaveBalanceAndRequests(
           reason: getCleanReason(String(row.reason || '')),
         }))
     : [];
+
+  const hrCeoApprovalQueue =
+    isElevated && includeApprovalQueue
+      ? allRows
+          .filter((row) =>
+            ['PENDING_DESIGNATED', 'PENDING_HR', 'hr_verified', 'pending'].includes(
+              String(row.status || '')
+            )
+          )
+          .slice(0, 20)
+          .map((row) => {
+            const info = extractDelegationInfo(row);
+            return {
+              leaveId: String(row.id),
+              applicantName:
+                nameByUserId.get(String(row.user_id)) || String(row.user_id),
+              leave_type: row.leave_type,
+              start_date: row.start_date,
+              end_date: row.end_date,
+              days_count: row.days_count,
+              status: row.status,
+              designated_approver_name: info.designated_approver_name,
+              delegated_to_name: info.delegated_to_name,
+              delegation_status: info.delegation_status,
+            };
+          })
+      : undefined;
+
+  const delegatesForDate = checkDate
+    ? allRows
+        .filter((row) => {
+          const s = String(row.start_date || '').slice(0, 10);
+          const e = String(row.end_date || s).slice(0, 10);
+          const st = String(row.status || '');
+          const isActive =
+            ACTIVE_LEAVE_STATUSES.includes(st as (typeof ACTIVE_LEAVE_STATUSES)[number]) ||
+            isApprovedLeaveStatus(st);
+          if (!isActive || !s || checkDate < s || checkDate > e) return false;
+          if (isElevated) return true;
+          const info = extractDelegationInfo(row);
+          return (
+            String(row.user_id) === employee.id ||
+            info.delegated_to_id === employee.id
+          );
+        })
+        .slice(0, 20)
+        .map((row) => {
+          const info = extractDelegationInfo(row);
+          return {
+            leaveId: String(row.id),
+            applicantName:
+              nameByUserId.get(String(row.user_id)) || String(row.user_id),
+            leave_type: row.leave_type,
+            status: row.status,
+            delegated_to_name: info.delegated_to_name,
+            delegation_status: info.delegation_status,
+          };
+        })
+    : undefined;
 
   return {
     ok: true,
@@ -790,6 +1149,8 @@ async function execGetMyLeaveBalanceAndRequests(
     myRequests,
     delegatedToMe,
     awaitingMyApproval,
+    ...(hrCeoApprovalQueue !== undefined ? { hrCeoApprovalQueue } : {}),
+    ...(delegatesForDate !== undefined ? { checkDate, delegatesForDate } : {}),
   };
 }
 
@@ -851,6 +1212,11 @@ async function execGetMyDailyTasks(
         : meta.status === 'wip'
         ? 'wip'
         : 'pending';
+      const dueDate = meta.due_date || null;
+      const effectiveDeadline = dueDate || String(row.task_date || '');
+      const isOverdue =
+        !isCompleted &&
+        Boolean(effectiveDeadline && effectiveDeadline < istNow.dateStr);
       return {
         id,
         title: String(row.title || ''),
@@ -858,9 +1224,16 @@ async function execGetMyDailyTasks(
         priority: String(row.priority || 'Normal'),
         status,
         is_completed: isCompleted,
-        due_date: meta.due_date || null,
+        is_overdue: isOverdue,
+        due_date: dueDate,
         start_time: meta.start_time || null,
         end_time: meta.end_time || null,
+        reminder_minutes:
+          meta.reminder_minutes !== undefined
+            ? meta.reminder_minutes
+            : typeof row.reminder_minutes === 'number'
+            ? row.reminder_minutes
+            : null,
         project_name: meta.project_name || (row.project_name as string | null) || null,
       };
     })
@@ -868,10 +1241,12 @@ async function execGetMyDailyTasks(
 
   return {
     ok: true,
+    todayDateIST: istNow.dateStr,
     anchorDate: anchor,
     range,
     totalCount: hydrated.length,
     pendingCount: hydrated.filter((t) => !t.is_completed).length,
+    overdueCount: hydrated.filter((t) => t.is_overdue).length,
     tasks: hydrated,
   };
 }
@@ -914,14 +1289,48 @@ async function execSearchMyNotes(
     return { ok: false, error: error.message };
   }
 
-  const noteIds = (noteRows || []).map((n: { id: string }) => String(n.id));
-  const { data: actionItems } =
-    noteIds.length > 0
-      ? await supabase
+  const candidateIds = (noteRows || []).map((n: { id: string }) => String(n.id));
+  const [{ data: actionItems }, { data: noteLinks }, accessInfo] = await Promise.all([
+    candidateIds.length > 0
+      ? supabase
           .from('note_action_items')
           .select('id, note_id, text, assignee_id, due_date, status, task_id')
-          .in('note_id', noteIds)
-      : { data: [] };
+          .in('note_id', candidateIds)
+      : Promise.resolve({ data: [] as Array<Record<string, unknown>> }),
+    candidateIds.length > 0
+      ? supabase
+          .from('note_links')
+          .select('note_id, entity_type, entity_id, entity_label')
+          .in('note_id', candidateIds)
+      : Promise.resolve({ data: [] as Array<Record<string, unknown>> }),
+    getAccessibleProjectsForEmployee(employee),
+  ]);
+
+  const accessibleProjectIds = new Set(accessInfo.projects.map((p) => String(p.id)));
+  const linksByNote = new Map<string, Array<{ entity_type: string; entity_id: string; entity_label: string }>>();
+  for (const link of (noteLinks || []) as Array<Record<string, unknown>>) {
+    const nid = String(link.note_id);
+    if (!linksByNote.has(nid)) linksByNote.set(nid, []);
+    linksByNote.get(nid)!.push({
+      entity_type: String(link.entity_type || ''),
+      entity_id: String(link.entity_id || ''),
+      entity_label: String(link.entity_label || ''),
+    });
+  }
+
+  const accessibleNotes = (noteRows || []).filter((n: Record<string, unknown>) => {
+    if (String(n.owner_id) === employee.id) return true;
+    const vis = String(n.visibility || '');
+    if (vis === 'team') return true;
+    if (vis === 'project') {
+      if (isHrOrExecutive(employee)) return true;
+      const projectLinks = (linksByNote.get(String(n.id)) || []).filter(
+        (l) => l.entity_type === 'project' && l.entity_id
+      );
+      return projectLinks.some((l) => accessibleProjectIds.has(l.entity_id));
+    }
+    return false;
+  });
 
   const itemsByNote = new Map<string, Array<Record<string, unknown>>>();
   for (const item of (actionItems || []) as Array<Record<string, unknown>>) {
@@ -938,7 +1347,7 @@ async function execSearchMyNotes(
 
   return {
     ok: true,
-    notes: (noteRows || []).map((n: Record<string, unknown>) => ({
+    notes: accessibleNotes.map((n: Record<string, unknown>) => ({
       noteId: String(n.id),
       title: String(n.title || 'Untitled Note'),
       type: String(n.type || 'Design'),
@@ -946,6 +1355,7 @@ async function execSearchMyNotes(
       owner_name: String(n.owner_name || ''),
       updated_at: n.updated_at,
       excerpt: String(n.content_text || '').slice(0, 350),
+      links: linksByNote.get(String(n.id)) || [],
       actionItems: itemsByNote.get(String(n.id)) || [],
     })),
   };
@@ -958,7 +1368,10 @@ async function execLookupProjectStatus(
   const q = String(args.query || '').trim().toLowerCase();
   const onlyCritical = Boolean(args.onlyCritical);
 
-  const { projects, extDetailsMap } = await getAccessibleProjectsForEmployee(employee);
+  const [{ projects, extDetailsMap }, scrumMap] = await Promise.all([
+    getAccessibleProjectsForEmployee(employee),
+    readCloudJson<Record<string, Record<string, unknown>>>('project_scrum_data.json', {}),
+  ]);
   let filtered = projects;
 
   if (q) {
@@ -991,17 +1404,59 @@ async function execLookupProjectStatus(
     accessibleCount: filtered.length,
     projects: filtered.slice(0, 12).map((p) => {
       const ext = extDetailsMap[p.id];
+      const rawProj = p as Record<string, unknown>;
+      const milestones = Array.isArray(ext?.milestones) ? ext.milestones : [];
+      const upcomingMilestones = milestones
+        .filter((m) => !m?.is_completed)
+        .slice(0, 4)
+        .map((m) => ({
+          title: m.title,
+          review_date: m.review_date || null,
+        }));
+      const scrum = scrumMap?.[p.id] as Record<string, unknown> | undefined;
+      const scrumTasks = Array.isArray(scrum?.tasks)
+        ? (scrum.tasks as Array<Record<string, unknown>>)
+        : [];
+      const scrumBlockers = Array.isArray(scrum?.blockers)
+        ? (scrum.blockers as Array<Record<string, unknown>>).filter(
+            (b) => String(b.status || '').toLowerCase() !== 'resolved'
+          )
+        : [];
+      const sprint =
+        scrum?.sprint && typeof scrum.sprint === 'object'
+          ? (scrum.sprint as Record<string, unknown>)
+          : null;
+
       return {
         id: p.id,
         project_code: p.project_code,
         project_name: p.project_name,
         client_name: p.client_name,
         status: p.status,
+        priority: rawProj.last_update_priority || rawProj.priority || null,
         current_stage: p.current_stage,
+        start_date: rawProj.start_date || null,
+        due_date: rawProj.due_date || rawProj.deadline || null,
         project_owner: p.project_owner,
         team: p.team,
         principal_architect: ext?.principal_architect || null,
-        milestonesCount: Array.isArray(ext?.milestones) ? ext.milestones.length : 0,
+        milestonesCount: milestones.length,
+        upcomingMilestones,
+        scrumSummary: scrum
+          ? {
+              sprintName: sprint?.sprintName || null,
+              sprintStatus: sprint?.status || null,
+              sprintEndDate: sprint?.endDate || null,
+              totalTasks: scrumTasks.length,
+              inProgressTasks: scrumTasks.filter((t) => t.status === 'in_progress').length,
+              blockedTasks: scrumTasks.filter((t) => t.status === 'blocked').length,
+              doneTasks: scrumTasks.filter((t) => t.status === 'done').length,
+              activeBlockers: scrumBlockers.slice(0, 4).map((b) => ({
+                title: b.title,
+                severity: b.severity,
+              })),
+            }
+          : null,
       };
     }),
   };
@@ -1030,7 +1485,22 @@ async function execGetMyNotifications(
     query = query.eq('is_read', false);
   }
 
-  const { data, error } = await query;
+  let ceoQuery = isHrOrExecutive(employee)
+    ? supabase
+        .from('ceo_notifications')
+        .select('id, project_id, source_module, title, message, priority, is_read, created_at')
+        .order('created_at', { ascending: false })
+        .limit(limit)
+    : null;
+  if (ceoQuery && unreadOnly) {
+    ceoQuery = ceoQuery.eq('is_read', false);
+  }
+
+  const [{ data, error }, ceoRes] = await Promise.all([
+    query,
+    ceoQuery || Promise.resolve({ data: null, error: null }),
+  ]);
+
   if (error) {
     return { ok: false, error: error.message };
   }
@@ -1048,6 +1518,169 @@ async function execGetMyNotifications(
       link_url: n.link_url,
       created_at: n.created_at,
     })),
+    ...(isHrOrExecutive(employee)
+      ? {
+          ceoAlerts: ((ceoRes?.data as Array<Record<string, unknown>>) || []).map(
+            (c) => ({
+              id: c.id,
+              source_module: c.source_module,
+              title: c.title,
+              message: c.message,
+              priority: c.priority,
+              is_read: Boolean(c.is_read),
+              created_at: c.created_at,
+            })
+          ),
+        }
+      : {}),
+  };
+}
+
+async function execLookupProcurementAndBoq(
+  args: Record<string, unknown>,
+  employee: ChatbotEmployeeProfile
+) {
+  if (!isProcurementOrSiteOrExec(employee)) {
+    return {
+      ok: false,
+      authorized: false,
+      error:
+        'Forbidden: Procurement vendors and Site BOQ lookup are restricted to Procurement, Site Engineering, Finance, Admin, and Executive roles.',
+    };
+  }
+
+  const mode = String(args.mode || 'all').toLowerCase().trim();
+  const projectFilter = String(args.projectName || '').trim().toLowerCase();
+  const queryText = String(args.query || '').trim().toLowerCase();
+  const includeVendors = mode === 'all' || mode === 'vendors';
+  const includeBoq = mode === 'all' || mode === 'boq';
+
+  const supabase = getSupabaseAdmin();
+  const { projects: accessibleProjects } = await getAccessibleProjectsForEmployee(employee);
+  const accessibleIds = new Set(accessibleProjects.map((p) => String(p.id)));
+  const dept = String(employee.department || '').toLowerCase().trim();
+  const hasStudioScope =
+    isExecutiveRole(
+      employee.department,
+      employee.role_title,
+      employee.designation,
+      employee.email,
+      employee.full_name
+    ) || ['procurement', 'site_engineering', 'site', 'finance', 'admin', 'office_admin'].includes(dept);
+
+  let vendorsOut: Array<Record<string, unknown>> = [];
+  if (includeVendors) {
+    const [storedVendors, sbVendorsRes] = await Promise.all([
+      readCloudJson<Array<Record<string, unknown>>>('procurement_vendors.json', []),
+      supabase.from('project_vendors').select('*').then(
+        (r) => r,
+        () => ({ data: [] as Array<Record<string, unknown>> })
+      ),
+    ]);
+
+    const byId = new Map<string, Record<string, unknown>>();
+    for (const v of [...(storedVendors || []), ...((sbVendorsRes.data as Array<Record<string, unknown>>) || [])]) {
+      if (!v?.id || byId.has(String(v.id))) continue;
+      byId.set(String(v.id), v);
+    }
+
+    vendorsOut = Array.from(byId.values())
+      .filter((v) => hasStudioScope || !v.project_id || accessibleIds.has(String(v.project_id)))
+      .filter((v) => {
+        if (projectFilter) {
+          const pHay = `${v.project_name || ''} ${v.project_code || ''}`.toLowerCase();
+          if (!pHay.includes(projectFilter)) return false;
+        }
+        if (queryText) {
+          const hay = `${v.name || ''} ${v.category || ''} ${v.work || ''} ${v.project_name || ''}`.toLowerCase();
+          if (!hay.includes(queryText)) return false;
+        }
+        return true;
+      })
+      .slice(0, 20)
+      .map((v) => ({
+        id: v.id,
+        name: v.name,
+        category: v.category || 'Vendor',
+        work: v.work || '',
+        contact: v.contact || '',
+        email: v.email || null,
+        project_id: v.project_id || null,
+        project_name: v.project_name || null,
+        project_code: v.project_code || null,
+      }));
+  }
+
+  let boqProjectsOut: Array<Record<string, unknown>> = [];
+  if (includeBoq) {
+    const store = await readCloudJson<{ projects?: Array<Record<string, unknown>> }>(
+      'site_boq_revisions.json',
+      { projects: [] }
+    );
+    const rawProjects = Array.isArray(store?.projects) ? store.projects : [];
+
+    boqProjectsOut = rawProjects
+      .filter((bp) => {
+        const pid = String(bp.linkedProjectId || bp.id || '');
+        return hasStudioScope || !pid || accessibleIds.has(pid);
+      })
+      .filter((bp) => {
+        if (!projectFilter) return true;
+        const pHay = `${bp.name || ''} ${bp.code || ''} ${bp.client || ''}`.toLowerCase();
+        return pHay.includes(projectFilter);
+      })
+      .map((bp) => {
+        const revisions = Array.isArray(bp.revisions)
+          ? (bp.revisions as Array<Record<string, unknown>>)
+          : [];
+        const latestRev = revisions[revisions.length - 1] || null;
+        const rawItems = Array.isArray(latestRev?.items)
+          ? (latestRev.items as Array<Record<string, unknown>>)
+          : [];
+
+        const matchingItems = queryText
+          ? rawItems.filter((it) => {
+              const hay = `${it.itemName || ''} ${it.itemCode || ''} ${it.majorCategory || ''} ${it.subSection || ''} ${it.brand || ''} ${it.specification || ''}`.toLowerCase();
+              return hay.includes(queryText);
+            })
+          : rawItems;
+
+        const totalEstimatedValue = rawItems.reduce(
+          (sum, it) => sum + Number(it.qty || 0) * Number(it.rate || 0),
+          0
+        );
+
+        return {
+          id: bp.id,
+          code: bp.code || null,
+          name: bp.name || 'BOQ Project',
+          client: bp.client || null,
+          revisionsCount: revisions.length,
+          latestRevisionName: latestRev?.name || null,
+          totalItemsCount: rawItems.length,
+          totalEstimatedValue: Math.round(totalEstimatedValue),
+          matchedItemsCount: matchingItems.length,
+          items: matchingItems.slice(0, 12).map((it) => ({
+            srNo: it.srNo || null,
+            itemCode: it.itemCode || null,
+            itemName: it.itemName || '',
+            majorCategory: it.majorCategory || null,
+            subSection: it.subSection || null,
+            brand: it.brand || null,
+            qty: Number(it.qty || 0),
+            unit: it.unit || '',
+            rate: Number(it.rate || 0),
+          })),
+        };
+      })
+      .filter((bp) => !queryText || bp.matchedItemsCount > 0 || String(bp.name).toLowerCase().includes(queryText))
+      .slice(0, 8);
+  }
+
+  return {
+    ok: true,
+    ...(includeVendors ? { vendorsCount: vendorsOut.length, vendors: vendorsOut } : {}),
+    ...(includeBoq ? { boqProjectsCount: boqProjectsOut.length, boqProjects: boqProjectsOut } : {}),
   };
 }
 
@@ -1156,7 +1789,10 @@ async function execGetTeamAttendanceOverview(
   };
 }
 
-async function execGetExecutiveDigest(employee: ChatbotEmployeeProfile) {
+async function execGetExecutiveDigest(
+  args: Record<string, unknown>,
+  employee: ChatbotEmployeeProfile
+) {
   if (!isHrOrExecutive(employee)) {
     return {
       ok: false,
@@ -1187,12 +1823,29 @@ async function execGetExecutiveDigest(employee: ChatbotEmployeeProfile) {
       'critical'
   ).length;
 
+  let publishedRunId: string | null = null;
+  if (Boolean(args.publishToCeoFeed)) {
+    try {
+      const [{ start }, { handleExecutiveDigestWorkflow }] = await Promise.all([
+        import('workflow/api'),
+        import('@/workflows/executiveBriefing'),
+      ]);
+      const run = await start(handleExecutiveDigestWorkflow, [
+        `Chatbot (${employee.full_name})`,
+      ]);
+      publishedRunId = run?.runId || null;
+    } catch {
+      // Non-blocking fallback if workflow runtime is unavailable in local unit checks
+    }
+  }
+
   return {
     ok: true,
     activeProjects: projects.length,
     criticalProjects,
     pendingLeaves: leavesRes.count || 0,
     unreadCeoAlerts: alertsRes.count || 0,
+    ...(publishedRunId ? { publishedRunId } : {}),
   };
 }
 
@@ -1207,9 +1860,53 @@ async function execProposeCreateDailyTask(
 
   const istNow = getISTNow();
   const taskDate = normalizeYmd(args.taskDate, istNow.dateStr);
+  const dueDate =
+    typeof args.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.dueDate.trim())
+      ? args.dueDate.trim()
+      : null;
   const priority = normalizePriority(args.priority);
   const startTime = typeof args.startTime === 'string' ? args.startTime.trim() || null : null;
   const endTime = typeof args.endTime === 'string' ? args.endTime.trim() || null : null;
+  const reminderMinutes =
+    args.reminderMinutes !== undefined &&
+    args.reminderMinutes !== null &&
+    Number.isFinite(Number(args.reminderMinutes))
+      ? Math.max(0, Math.round(Number(args.reminderMinutes)))
+      : null;
+
+  const supabase = getSupabaseAdmin();
+  let targetUserId = ctx.employee.id;
+  let targetUserName = ctx.employee.full_name;
+  const assigneeQuery =
+    typeof args.assigneeQuery === 'string' ? args.assigneeQuery.trim() : '';
+
+  if (assigneeQuery) {
+    if (!canAssignCrossUserTasks(ctx.employee)) {
+      return {
+        ok: false,
+        authorized: false,
+        error:
+          'Forbidden: Assigning daily tasks to other employees requires HR or Executive authorization.',
+      };
+    }
+    const matches = await resolveStaffMatches(supabase, assigneeQuery);
+    if (matches.length === 0) {
+      return {
+        ok: false,
+        error: `No active colleague matched "${assigneeQuery}".`,
+      };
+    }
+    if (matches.length > 1) {
+      return {
+        ok: false,
+        ambiguous: true,
+        error: `Multiple colleagues matched "${assigneeQuery}". Ask for the full name.`,
+        candidates: matches.map((m) => m.full_name),
+      };
+    }
+    targetUserId = matches[0].id;
+    targetUserName = matches[0].full_name;
+  }
 
   let projectId: string | null = null;
   let projectName: string | null = null;
@@ -1229,16 +1926,23 @@ async function execProposeCreateDailyTask(
 
   const fields = [
     { label: 'Task', value: title },
+    ...(targetUserId !== ctx.employee.id
+      ? [{ label: 'Assignee', value: targetUserName }]
+      : []),
     { label: 'Date', value: taskDate },
+    ...(dueDate ? [{ label: 'Due Date', value: dueDate }] : []),
     { label: 'Priority', value: priority },
     ...(startTime ? [{ label: 'Time', value: endTime ? `${startTime} - ${endTime}` : startTime }] : []),
+    ...(reminderMinutes !== null
+      ? [{ label: 'Reminder', value: `${reminderMinutes} min before` }]
+      : []),
     ...(projectName ? [{ label: 'Project', value: projectName }] : []),
   ];
 
   const proposal = await createActionProposal({
     actionType: 'create_daily_task',
     title: 'Create Daily Task',
-    description: `Add task to ${ctx.employee.full_name}'s daily board`,
+    description: `Add task to ${targetUserName}'s daily board`,
     userId: ctx.employee.id,
     userName: ctx.employee.full_name,
     sessionId: ctx.sessionId,
@@ -1246,11 +1950,15 @@ async function execProposeCreateDailyTask(
     payload: {
       title,
       taskDate,
+      dueDate,
       priority,
       startTime,
       endTime,
+      reminderMinutes,
       projectId,
       projectName,
+      targetUserId,
+      targetUserName,
     },
   });
 
@@ -1262,6 +1970,197 @@ async function execProposeCreateDailyTask(
     preview: proposal.fields,
     noteForModel:
       'A confirmation card has been generated for the employee. Summarize the details briefly and ask them to click Confirm on the card.',
+  };
+}
+
+async function execProposeUpdateDailyTask(
+  args: Record<string, unknown>,
+  ctx: AgentToolExecutionContext
+) {
+  const supabase = getSupabaseAdmin();
+  let targetUserId = ctx.employee.id;
+  let targetUserName = ctx.employee.full_name;
+  const assigneeQuery =
+    typeof args.assigneeQuery === 'string' ? args.assigneeQuery.trim() : '';
+
+  if (assigneeQuery) {
+    if (!canAssignCrossUserTasks(ctx.employee)) {
+      return {
+        ok: false,
+        authorized: false,
+        error:
+          'Forbidden: Updating another employee’s daily task requires HR or Executive authorization.',
+      };
+    }
+    const matches = await resolveStaffMatches(supabase, assigneeQuery);
+    if (matches.length === 0) {
+      return {
+        ok: false,
+        error: `No active colleague matched "${assigneeQuery}".`,
+      };
+    }
+    if (matches.length > 1) {
+      return {
+        ok: false,
+        ambiguous: true,
+        error: `Multiple colleagues matched "${assigneeQuery}". Ask for the full name.`,
+        candidates: matches.map((m) => m.full_name),
+      };
+    }
+    targetUserId = matches[0].id;
+    targetUserName = matches[0].full_name;
+  }
+
+  const taskId = typeof args.taskId === 'string' ? args.taskId.trim() : '';
+  const taskTitleQuery =
+    typeof args.taskTitleQuery === 'string' ? args.taskTitleQuery.trim() : '';
+
+  let existingTask: Record<string, unknown> | null = null;
+  if (taskId) {
+    let q = supabase.from('daily_tasks').select('*').eq('id', taskId);
+    if (!canAssignCrossUserTasks(ctx.employee)) {
+      q = q.eq('user_id', ctx.employee.id);
+    }
+    const { data } = await q.maybeSingle();
+    if (!data) {
+      return { ok: false, error: 'Task not found in accessible daily tasks.' };
+    }
+    existingTask = data as Record<string, unknown>;
+  } else if (taskTitleQuery) {
+    const { data: candidateTasks } = await supabase
+      .from('daily_tasks')
+      .select('*')
+      .eq('user_id', targetUserId)
+      .order('task_date', { ascending: false })
+      .limit(50);
+
+    const q = taskTitleQuery.toLowerCase();
+    const matches = (candidateTasks || []).filter((t: { title?: string }) =>
+      String(t.title || '').toLowerCase().includes(q)
+    );
+    if (matches.length === 0) {
+      return { ok: false, error: `No task matched "${taskTitleQuery}".` };
+    }
+    if (matches.length > 1) {
+      return {
+        ok: false,
+        ambiguous: true,
+        error: 'Multiple tasks matched. Ask the employee which specific task to update.',
+        candidates: matches.slice(0, 5).map((m: Record<string, unknown>) => ({
+          id: m.id,
+          title: m.title,
+          task_date: m.task_date,
+        })),
+      };
+    }
+    existingTask = matches[0] as Record<string, unknown>;
+  } else {
+    return {
+      ok: false,
+      error: 'Provide either taskId or taskTitleQuery to identify the task to update.',
+    };
+  }
+
+  const newTitle =
+    typeof args.newTitle === 'string' && args.newTitle.trim()
+      ? args.newTitle.trim()
+      : undefined;
+  const taskDate =
+    typeof args.taskDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.taskDate.trim())
+      ? args.taskDate.trim()
+      : undefined;
+  const dueDate =
+    typeof args.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.dueDate.trim())
+      ? args.dueDate.trim()
+      : undefined;
+  const priority =
+    typeof args.priority === 'string' && args.priority.trim()
+      ? normalizePriority(args.priority)
+      : undefined;
+  const startTime =
+    typeof args.startTime === 'string' && args.startTime.trim()
+      ? args.startTime.trim()
+      : undefined;
+  const endTime =
+    typeof args.endTime === 'string' && args.endTime.trim()
+      ? args.endTime.trim()
+      : undefined;
+  const reminderMinutes =
+    args.reminderMinutes !== undefined &&
+    args.reminderMinutes !== null &&
+    Number.isFinite(Number(args.reminderMinutes))
+      ? Math.max(0, Math.round(Number(args.reminderMinutes)))
+      : undefined;
+  const rawNextStatus = String(args.nextStatus || '').toLowerCase().trim();
+  const nextStatus = ['pending', 'wip', 'completed'].includes(rawNextStatus)
+    ? (rawNextStatus as 'pending' | 'wip' | 'completed')
+    : undefined;
+
+  if (
+    !newTitle &&
+    !taskDate &&
+    !dueDate &&
+    !priority &&
+    !startTime &&
+    !endTime &&
+    reminderMinutes === undefined &&
+    !nextStatus
+  ) {
+    return {
+      ok: false,
+      error:
+        'Specify at least one field to update (newTitle, taskDate, dueDate, priority, startTime, endTime, reminderMinutes, or nextStatus).',
+    };
+  }
+
+  const currentTitle = String(existingTask.title || 'Daily Task');
+  const fields = [
+    { label: 'Task', value: currentTitle },
+    ...(String(existingTask.user_id) !== ctx.employee.id
+      ? [{ label: 'Assignee', value: targetUserName }]
+      : []),
+    ...(newTitle ? [{ label: 'New Title', value: newTitle }] : []),
+    ...(taskDate ? [{ label: 'New Date', value: taskDate }] : []),
+    ...(dueDate ? [{ label: 'New Due Date', value: dueDate }] : []),
+    ...(priority ? [{ label: 'New Priority', value: priority }] : []),
+    ...(startTime || endTime
+      ? [{ label: 'New Time', value: [startTime, endTime].filter(Boolean).join(' - ') }]
+      : []),
+    ...(reminderMinutes !== undefined
+      ? [{ label: 'Reminder', value: `${reminderMinutes} min before` }]
+      : []),
+    ...(nextStatus ? [{ label: 'New Status', value: nextStatus.toUpperCase() }] : []),
+  ];
+
+  const proposal = await createActionProposal({
+    actionType: 'update_daily_task',
+    title: 'Update Daily Task',
+    description: `Modify "${currentTitle}"`,
+    userId: ctx.employee.id,
+    userName: ctx.employee.full_name,
+    sessionId: ctx.sessionId,
+    fields,
+    payload: {
+      taskId: String(existingTask.id),
+      taskOwnerId: String(existingTask.user_id),
+      currentTitle,
+      newTitle,
+      taskDate,
+      dueDate,
+      priority,
+      startTime,
+      endTime,
+      reminderMinutes,
+      nextStatus,
+    },
+  });
+
+  ctx.createdProposals.push(proposal);
+  return {
+    ok: true,
+    requiresConfirmation: true,
+    proposalId: proposal.id,
+    preview: proposal.fields,
   };
 }
 
@@ -1716,7 +2615,7 @@ async function execProposeCreateTaskFromNoteActionItem(
   }
 
   const supabase = getSupabaseAdmin();
-  const [{ data: note }, { data: item }] = await Promise.all([
+  const [{ data: note }, { data: item }, { data: projLink }] = await Promise.all([
     supabase
       .from('notes')
       .select('id, owner_id, visibility, title')
@@ -1728,15 +2627,27 @@ async function execProposeCreateTaskFromNoteActionItem(
       .eq('id', actionItemId)
       .eq('note_id', noteId)
       .maybeSingle(),
+    supabase
+      .from('note_links')
+      .select('entity_id, entity_label')
+      .eq('note_id', noteId)
+      .eq('entity_type', 'project')
+      .maybeSingle(),
   ]);
 
   if (!note || !item) {
     return { ok: false, error: 'Note or action item was not found.' };
   }
 
-  const canAccess =
+  const vis = String(note.visibility || '');
+  let canAccess =
     String(note.owner_id) === ctx.employee.id ||
-    ['team', 'project'].includes(String(note.visibility || ''));
+    vis === 'team' ||
+    (vis === 'project' && isHrOrExecutive(ctx.employee));
+  if (!canAccess && vis === 'project' && projLink?.entity_id) {
+    const { projects } = await getAccessibleProjectsForEmployee(ctx.employee);
+    canAccess = projects.some((p) => String(p.id) === String(projLink.entity_id));
+  }
   if (!canAccess) {
     return { ok: false, error: 'Unauthorized: you do not have access to this note.' };
   }
@@ -1864,6 +2775,131 @@ async function execProposeSendMention(
   };
 }
 
+async function execProposeSendProjectChat(
+  args: Record<string, unknown>,
+  ctx: AgentToolExecutionContext
+) {
+  const projectQuery = String(args.projectName || '').trim();
+  const messageText = String(args.messageText || '').trim();
+  if (!projectQuery || !messageText) {
+    return { ok: false, error: 'projectName and messageText are required.' };
+  }
+
+  const { projects } = await getAccessibleProjectsForEmployee(ctx.employee);
+  const q = projectQuery.toLowerCase();
+  const matches = projects.filter((p) => {
+    const hay = `${p.id} ${p.project_code || ''} ${p.project_name || ''} ${p.client_name || ''}`.toLowerCase();
+    return hay.includes(q);
+  });
+
+  if (matches.length === 0) {
+    return {
+      ok: false,
+      error: `No accessible project matched "${projectQuery}".`,
+    };
+  }
+  if (matches.length > 1) {
+    const exact = matches.find(
+      (p) =>
+        String(p.project_name || '').toLowerCase() === q ||
+        String(p.project_code || '').toLowerCase() === q
+    );
+    if (!exact) {
+      return {
+        ok: false,
+        ambiguous: true,
+        error: `Multiple projects matched "${projectQuery}". Ask which project to post in.`,
+        candidates: matches.slice(0, 5).map((p) => p.project_name || p.project_code || p.id),
+      };
+    }
+    matches.splice(0, matches.length, exact);
+  }
+
+  const project = matches[0];
+  const requestedType = String(args.messageType || 'note').toLowerCase().trim();
+  const messageType =
+    requestedType === 'ceo_directive' && isHrOrExecutive(ctx.employee)
+      ? 'ceo_directive'
+      : 'note';
+
+  const proposal = await createActionProposal({
+    actionType: 'send_project_chat',
+    title: 'Post Project Chat Update',
+    description: `Send message in ${project.project_name || project.project_code} chat room`,
+    userId: ctx.employee.id,
+    userName: ctx.employee.full_name,
+    sessionId: ctx.sessionId,
+    fields: [
+      { label: 'Project', value: String(project.project_name || project.project_code || project.id) },
+      { label: 'Message Type', value: messageType === 'ceo_directive' ? 'CEO Directive' : 'Project Note' },
+      { label: 'Message', value: messageText },
+    ],
+    payload: {
+      projectId: String(project.id),
+      projectName: String(project.project_name || project.project_code || 'Project'),
+      messageText,
+      messageType,
+    },
+  });
+
+  ctx.createdProposals.push(proposal);
+  return {
+    ok: true,
+    requiresConfirmation: true,
+    proposalId: proposal.id,
+    preview: proposal.fields,
+  };
+}
+
+async function execProposeSyncCalendar(
+  args: Record<string, unknown>,
+  ctx: AgentToolExecutionContext
+) {
+  const includeTasks = args.includeTasks !== false;
+  const includeLeaves = args.includeLeaves !== false;
+  const includeProjectEvents = args.includeProjectEvents !== false;
+
+  const scopeParts = [
+    includeTasks ? 'Daily Tasks' : null,
+    includeLeaves ? 'Leaves' : null,
+    includeProjectEvents ? 'Project Milestones & Deadlines' : null,
+  ].filter(Boolean);
+
+  if (scopeParts.length === 0) {
+    return {
+      ok: false,
+      error: 'Select at least one calendar source to sync (tasks, leaves, or project events).',
+    };
+  }
+
+  const proposal = await createActionProposal({
+    actionType: 'sync_calendar',
+    title: 'Sync Personal Calendar & ICS Feed',
+    description: `Sync ${ctx.employee.full_name}'s schedule and refresh ICS feed`,
+    userId: ctx.employee.id,
+    userName: ctx.employee.full_name,
+    sessionId: ctx.sessionId,
+    fields: [
+      { label: 'Employee', value: ctx.employee.full_name },
+      { label: 'Included Sources', value: scopeParts.join(', ') },
+      { label: 'ICS Feed', value: `/api/calendar/ics?userId=${ctx.employee.id}` },
+    ],
+    payload: {
+      includeTasks,
+      includeLeaves,
+      includeProjectEvents,
+    },
+  });
+
+  ctx.createdProposals.push(proposal);
+  return {
+    ok: true,
+    requiresConfirmation: true,
+    proposalId: proposal.id,
+    preview: proposal.fields,
+  };
+}
+
 export async function executeAgentToolCall(
   name: string,
   args: Record<string, unknown>,
@@ -1879,6 +2915,8 @@ export async function executeAgentToolCall(
         return await execSearchHrPolicies(args, ctx);
       case 'get_my_attendance_summary':
         return await execGetMyAttendanceSummary(args, ctx.employee);
+      case 'get_employee_attendance':
+        return await execGetEmployeeAttendance(args, ctx.employee);
       case 'get_my_leave_balance_and_requests':
         return await execGetMyLeaveBalanceAndRequests(args, ctx.employee);
       case 'get_my_daily_tasks':
@@ -1889,12 +2927,16 @@ export async function executeAgentToolCall(
         return await execLookupProjectStatus(args, ctx.employee);
       case 'get_my_notifications':
         return await execGetMyNotifications(args, ctx.employee);
+      case 'lookup_procurement_and_boq':
+        return await execLookupProcurementAndBoq(args, ctx.employee);
       case 'get_team_attendance_overview':
         return await execGetTeamAttendanceOverview(args, ctx.employee);
       case 'get_executive_digest':
-        return await execGetExecutiveDigest(ctx.employee);
+        return await execGetExecutiveDigest(args, ctx.employee);
       case 'propose_create_daily_task':
         return await execProposeCreateDailyTask(args, ctx);
+      case 'propose_update_daily_task':
+        return await execProposeUpdateDailyTask(args, ctx);
       case 'propose_complete_daily_task':
         return await execProposeCompleteDailyTask(args, ctx);
       case 'propose_apply_leave':
@@ -1907,6 +2949,10 @@ export async function executeAgentToolCall(
         return await execProposeCreateTaskFromNoteActionItem(args, ctx);
       case 'propose_send_mention':
         return await execProposeSendMention(args, ctx);
+      case 'propose_send_project_chat':
+        return await execProposeSendProjectChat(args, ctx);
+      case 'propose_sync_calendar':
+        return await execProposeSyncCalendar(args, ctx);
       default:
         return { ok: false, error: `Unknown tool: ${name}` };
     }

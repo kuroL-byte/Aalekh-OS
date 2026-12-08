@@ -1,11 +1,14 @@
 export type ChatbotActionType =
   | 'create_daily_task'
+  | 'update_daily_task'
   | 'complete_daily_task'
   | 'apply_leave'
   | 'respond_delegation'
   | 'create_note'
   | 'create_task_from_note_action_item'
-  | 'send_mention';
+  | 'send_mention'
+  | 'send_project_chat'
+  | 'sync_calendar';
 
 export type ChatbotActionStatus =
   | 'pending'
