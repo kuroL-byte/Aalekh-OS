@@ -1,5 +1,9 @@
-import natural from 'natural';
 import nlp from 'compromise';
+import {
+  jaroWinklerSimilarity,
+  porterStem,
+  tokenizeWords,
+} from '@/lib/chatbot/nativeNlp';
 import {
   classifyIntent as classifyIntent4Class,
   type IntentLabel,
@@ -81,9 +85,6 @@ const PRONOUN_NOUN_FILTER = new Set([
   'those',
 ]);
 
-const wordTokenizer = new natural.WordTokenizer();
-const porterStemmer = natural.PorterStemmer;
-
 function normalizeEntityList(items: string[]): string[] {
   const seen = new Set<string>();
   const result: string[] = [];
@@ -155,7 +156,7 @@ export function extractEntities(message: string): ExtractedEntities {
 export function extractStems(text: string): string[] {
   if (!text) return [];
 
-  const rawTokens = wordTokenizer.tokenize(text.toLowerCase()) ?? [];
+  const rawTokens = tokenizeWords(text.toLowerCase());
   const seen = new Set<string>();
   const stems: string[] = [];
 
@@ -165,7 +166,7 @@ export function extractStems(text: string): string[] {
 
     for (const part of subTokens) {
       if (part.length < 2 || STOPWORDS.has(part)) continue;
-      const stem = porterStemmer.stem(part);
+      const stem = porterStem(part);
       if (!stem || seen.has(stem)) continue;
       seen.add(stem);
       stems.push(stem);
@@ -199,7 +200,7 @@ export function computeNlpKeywordBonus(
 
     if (qStem.length >= 4 && longChunkStems.length > 0) {
       const hasFuzzyMatch = longChunkStems.some(
-        (cStem) => natural.JaroWinklerDistance(qStem, cStem) >= 0.9
+        (cStem) => jaroWinklerSimilarity(qStem, cStem) >= 0.9
       );
       if (hasFuzzyMatch) {
         matchedCount += 1;

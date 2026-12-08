@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import natural from 'natural';
+import { NaiveBayesClassifier } from '@/lib/chatbot/nativeNlp';
 import { extractIntentFeatures } from '@/lib/chatbot/intentFeatures';
 
 export type IntentLabel =
@@ -66,7 +66,7 @@ let cachedClassifier: RawClassifier | null = null;
 
 function buildFallbackClassifier(): RawClassifier {
   const classifier =
-    new natural.BayesClassifier() as unknown as RawClassifier;
+    new NaiveBayesClassifier() as unknown as RawClassifier;
   for (const sample of FALLBACK_SAMPLES) {
     const features = extractIntentFeatures(sample.text);
     if (features.length > 0) {
@@ -86,7 +86,7 @@ function getIntentClassifier(): RawClassifier {
     try {
       const raw = fs.readFileSync(INTENT_MODEL_PATH, 'utf-8');
       const parsed = JSON.parse(raw);
-      const restored = natural.BayesClassifier.restore(
+      const restored = NaiveBayesClassifier.restore(
         parsed
       ) as unknown as RawClassifier;
       if (restored && typeof restored.getClassifications === 'function') {

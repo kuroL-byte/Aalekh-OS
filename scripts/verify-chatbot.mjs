@@ -26,19 +26,24 @@ function loadTs(relPath, extraMocks = {}) {
   return mod.exports;
 }
 
+const nativeNlp = loadTs('lib/chatbot/nativeNlp.ts');
 const guardrails = loadTs('lib/chatbot/guardrails.ts');
 const knowledgeSources = loadTs('lib/chatbot/knowledgeSources.ts');
 const queryNormalizer = loadTs('lib/chatbot/queryNormalizer.ts');
 const intentFeatures = loadTs('lib/chatbot/intentFeatures.ts', {
+  '@/lib/chatbot/nativeNlp': nativeNlp,
   '@/lib/chatbot/queryNormalizer': queryNormalizer,
 });
 const intentClassifier = loadTs('lib/chatbot/intentClassifier.ts', {
+  '@/lib/chatbot/nativeNlp': nativeNlp,
   '@/lib/chatbot/intentFeatures': intentFeatures,
 });
 const nlpPipeline = loadTs('lib/chatbot/nlpPipeline.ts', {
+  '@/lib/chatbot/nativeNlp': nativeNlp,
   '@/lib/chatbot/intentClassifier': intentClassifier,
 });
 const ragEngine = loadTs('lib/chatbot/ragEngine.ts', {
+  '@/lib/chatbot/nativeNlp': nativeNlp,
   '@/lib/chatbot/nlpPipeline': nlpPipeline,
   '@/lib/chatbot/queryNormalizer': queryNormalizer,
   '@/lib/chatbot/knowledgeSources': knowledgeSources,

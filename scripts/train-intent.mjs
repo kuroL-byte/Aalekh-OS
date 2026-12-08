@@ -1,6 +1,27 @@
 import fs from 'fs';
+import Module from 'node:module';
 import path from 'path';
-import natural from 'natural';
+import ts from 'typescript';
+
+function loadNativeNlp() {
+  const fullPath = path.resolve(process.cwd(), 'lib/chatbot/nativeNlp.ts');
+  const src = fs.readFileSync(fullPath, 'utf8');
+  const transpiled = ts.transpileModule(src, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2020,
+      esModuleInterop: true,
+    },
+  }).outputText;
+
+  const mod = new Module(fullPath);
+  mod.filename = fullPath;
+  mod.paths = Module._nodeModulePaths(path.dirname(fullPath));
+  mod._compile(transpiled, fullPath);
+  return mod.exports;
+}
+
+const { tokenizeAndStem, NaiveBayesClassifier } = loadNativeNlp();
 
 const DATASET_PATH = path.join(process.cwd(), 'data', 'intent-dataset.json');
 const ABBREVIATIONS_PATH = path.join(
@@ -79,7 +100,7 @@ function normalizeQueryText(rawText, dict) {
 function extractIntentFeatures(rawText, dict) {
   const normalized = normalizeQueryText(rawText, dict);
   if (!normalized) return [];
-  const unigrams = natural.PorterStemmer.tokenizeAndStem(normalized, true);
+  const unigrams = tokenizeAndStem(normalized, true);
   if (!Array.isArray(unigrams) || unigrams.length === 0) return [];
   const features = [...unigrams];
   for (let i = 0; i < unigrams.length - 1; i += 1) {
@@ -97,7 +118,7 @@ function main() {
   const dataset = JSON.parse(fs.readFileSync(DATASET_PATH, 'utf-8'));
   const samples = Array.isArray(dataset.samples) ? dataset.samples : [];
 
-  const classifier = new natural.BayesClassifier();
+  const classifier = new NaiveBayesClassifier();
   const vocab = new Set();
   const classFeatureCounts = {};
 

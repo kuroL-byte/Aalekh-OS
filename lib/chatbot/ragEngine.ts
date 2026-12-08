@@ -1,8 +1,8 @@
 import fs from 'fs';
 import path from 'path';
-import natural from 'natural';
 import { GoogleGenAI } from '@google/genai';
 import { computeNlpKeywordBonus, extractStems } from '@/lib/chatbot/nlpPipeline';
+import { porterStem } from '@/lib/chatbot/nativeNlp';
 import { normalizeUserQuery } from '@/lib/chatbot/queryNormalizer';
 import { resolveSourceDocumentForChunk } from '@/lib/chatbot/knowledgeSources';
 
@@ -305,9 +305,7 @@ const COMPILED_CATEGORY_PATTERNS: Record<
       return {
         raw: clean,
         regex,
-        singleWordStem: isPlainSingleWord
-          ? natural.PorterStemmer.stem(clean)
-          : null,
+        singleWordStem: isPlainSingleWord ? porterStem(clean) : null,
       };
     });
     return acc;

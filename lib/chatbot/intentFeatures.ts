@@ -1,4 +1,4 @@
-import natural from 'natural';
+import { tokenizeAndStem } from '@/lib/chatbot/nativeNlp';
 import { normalizeUserQuery } from '@/lib/chatbot/queryNormalizer';
 
 /**
@@ -22,7 +22,7 @@ export function extractIntentFeatures(rawText: string): string[] {
   const normalized = normalizeIntentText(rawText);
   if (!normalized) return [];
 
-  const unigrams = natural.PorterStemmer.tokenizeAndStem(normalized, true);
+  const unigrams = tokenizeAndStem(normalized, true);
   if (!Array.isArray(unigrams) || unigrams.length === 0) {
     return [];
   }
