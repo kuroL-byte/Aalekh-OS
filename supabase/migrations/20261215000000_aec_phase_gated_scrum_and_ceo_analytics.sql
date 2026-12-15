@@ -27,6 +27,27 @@ CREATE TABLE IF NOT EXISTS public.project_phase_gates (
   CONSTRAINT project_phase_gates_project_phase_unique UNIQUE (project_id, phase_key)
 );
 
+-- Ensure columns exist if project_phase_gates was pre-created by an earlier schema
+ALTER TABLE public.project_phase_gates
+  ADD COLUMN IF NOT EXISTS phase_label TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS phase_order SMALLINT NOT NULL DEFAULT 1,
+  ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'not_started',
+  ADD COLUMN IF NOT EXISTS completion_pct SMALLINT NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS target_date DATE,
+  ADD COLUMN IF NOT EXISTS completed_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
+
+UPDATE public.project_phase_gates
+SET phase_order = CASE phase_key
+  WHEN 'concept' THEN 1
+  WHEN 'design' THEN 2
+  WHEN 'gfc' THEN 3
+  WHEN 'execution' THEN 4
+  WHEN 'handover' THEN 5
+  ELSE phase_order
+END
+WHERE phase_key IN ('concept', 'design', 'gfc', 'execution', 'handover');
+
 CREATE INDEX IF NOT EXISTS idx_project_phase_gates_project_order
   ON public.project_phase_gates (project_id, phase_order ASC);
 
@@ -56,6 +77,24 @@ CREATE TABLE IF NOT EXISTS public.scrum_tasks (
   CONSTRAINT scrum_tasks_no_self_dependency
     CHECK (depends_on_task_id IS NULL OR depends_on_task_id <> id)
 );
+
+-- Ensure columns exist if scrum_tasks was pre-created by an earlier schema
+ALTER TABLE public.scrum_tasks
+  ADD COLUMN IF NOT EXISTS phase_gate_id UUID REFERENCES public.project_phase_gates(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS phase_key TEXT NOT NULL DEFAULT 'concept',
+  ADD COLUMN IF NOT EXISTS description TEXT,
+  ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'todo',
+  ADD COLUMN IF NOT EXISTS priority TEXT NOT NULL DEFAULT 'medium',
+  ADD COLUMN IF NOT EXISTS assignee_id UUID REFERENCES public.user_profiles(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS assignee_name TEXT,
+  ADD COLUMN IF NOT EXISTS depends_on_task_id UUID REFERENCES public.scrum_tasks(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS blocker_reason TEXT,
+  ADD COLUMN IF NOT EXISTS due_date DATE,
+  ADD COLUMN IF NOT EXISTS position INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS completed_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS created_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
 
 CREATE INDEX IF NOT EXISTS idx_scrum_tasks_project_phase_status
   ON public.scrum_tasks (project_id, phase_key, status, position ASC);
