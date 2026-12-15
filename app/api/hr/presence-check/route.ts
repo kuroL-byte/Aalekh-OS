@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { verifyDelegatePresence } from '@/lib/presenceVerification';
+import { getAuthenticatedActor } from '@/lib/serverSessionAuth';
 
 async function handleCheck(params: {
   delegatedPersonId?: string | null;
@@ -38,6 +39,10 @@ async function handleCheck(params: {
 // GET /api/hr/presence-check?delegatedPersonId=...&startDate=...&endDate=...
 export async function GET(req: NextRequest) {
   try {
+    const actor = await getAuthenticatedActor(req);
+    if (!actor) {
+      return NextResponse.json({ success: false, valid: false, delegation_verified: false, error: 'Authentication required' }, { status: 401 });
+    }
     const { searchParams } = new URL(req.url);
     return await handleCheck({
       delegatedPersonId: searchParams.get('delegatedPersonId'),
@@ -57,6 +62,10 @@ export async function GET(req: NextRequest) {
 // POST /api/hr/presence-check
 export async function POST(req: NextRequest) {
   try {
+    const actor = await getAuthenticatedActor(req);
+    if (!actor) {
+      return NextResponse.json({ success: false, valid: false, delegation_verified: false, error: 'Authentication required' }, { status: 401 });
+    }
     const body = await req.json();
     return await handleCheck({
       delegatedPersonId: body.delegatedPersonId,

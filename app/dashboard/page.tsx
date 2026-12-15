@@ -48,6 +48,8 @@ import {
   Pin,
   PinOff,
   Columns3,
+  Award,
+  Crown,
   Link2,
   ArrowUpDown,
   Bell,
@@ -65,6 +67,9 @@ import {
   Palette,
   MessageSquare,
 } from 'lucide-react';
+import GrantCompOffModal from '@/components/GrantCompOffModal';
+import { isCompOffLeaveType, isUnpaidLeaveType } from '@/lib/leaveBalance';
+import { canManageCeoTokens } from '@/lib/ceoTokens';
 import DailyTasksModal from '@/components/DailyTasksModal';
 import ProjectChatBox from '@/components/ProjectChatBox';
 import ProjectDetailsModal, { PipelineProjectData } from '@/components/ProjectDetailsModal';
@@ -462,6 +467,7 @@ export default function CEODashboardMaster() {
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [selectedLeaveForModal, setSelectedLeaveForModal] = useState<LeaveRequestRecord | null>(null);
   const [isLeaveDetailsModalOpen, setIsLeaveDetailsModalOpen] = useState(false);
+  const [isCompOffModalOpen, setIsCompOffModalOpen] = useState(false);
 
   // Role Permissions: CEO / Executive Leadership (incl. Rohit, Anagh, Jayesh, Super Admin) & HR have full CRUD editing permissions; assigned users can view & browse
   const userDept = (user?.department || '').toLowerCase().trim();
@@ -915,47 +921,79 @@ export default function CEODashboardMaster() {
     userId: string
   ) => {
     try {
-      // 1. Update leave request in Supabase
-      const { error: reqError } = await supabase
-        .from('leave_requests')
-        .update({
-          status: decision,
-          reviewed_by: user?.id || null,
-        })
-        .eq('id', leaveId);
-
-      if (reqError) throw reqError;
-
-      // 2. If approved, deduct days from user_profiles.leaves_taken
-      if (decision === 'approved' && userId) {
-        const { data: userProf } = await supabase
-          .from('user_profiles')
-          .select('leaves_taken, full_name')
-          .eq('id', userId)
-          .maybeSingle();
-
-        const currentTaken = userProf?.leaves_taken || 0;
-        const newTaken = currentTaken + Number(daysCount);
-
-        let { error: profError } = await supabase
-          .from('user_profiles')
-          .update({ leaves_taken: newTaken })
-          .eq('id', userId);
-
-        if (profError && (profError as any).code === '22P02') {
-          const roundedTaken = Math.ceil(newTaken);
-          const fallbackRes = await supabase
-            .from('user_profiles')
-            .update({ leaves_taken: roundedTaken })
-            .eq('id', userId);
-          profError = fallbackRes.error;
+      const targetLeave = pendingLeaves.find((l) => l.id === leaveId);
+      const targetLeaveType = targetLeave?.leave_type || '';
+      let apiHandled = false;
+      try {
+        const res = await fetch('/api/hr/leave', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            leaveId,
+            action: decision === 'approved' ? 'ceo_approve' : 'reject',
+            actorId: user?.id,
+          }),
+        });
+        const apiJson = await res.json();
+        if (res.ok && apiJson?.success) {
+          apiHandled = true;
         }
+      } catch {
+        // Fallback to direct client update
+      }
 
-        if (profError) throw profError;
+      if (!apiHandled) {
+        const { error: reqError } = await supabase
+          .from('leave_requests')
+          .update({
+            status: decision,
+            reviewed_by: user?.id || null,
+          })
+          .eq('id', leaveId);
 
+        if (reqError) throw reqError;
+
+        if (
+          decision === 'approved' &&
+          userId &&
+          !isCompOffLeaveType(targetLeaveType) &&
+          !isUnpaidLeaveType(targetLeaveType)
+        ) {
+          const { data: userProf } = await supabase
+            .from('user_profiles')
+            .select('leaves_taken, full_name')
+            .eq('id', userId)
+            .maybeSingle();
+
+          const currentTaken = userProf?.leaves_taken || 0;
+          const newTaken = currentTaken + Number(daysCount);
+
+          let { error: profError } = await supabase
+            .from('user_profiles')
+            .update({ leaves_taken: newTaken })
+            .eq('id', userId);
+
+          if (profError && (profError as { code?: string }).code === '22P02') {
+            const roundedTaken = Math.ceil(newTaken);
+            const fallbackRes = await supabase
+              .from('user_profiles')
+              .update({ leaves_taken: roundedTaken })
+              .eq('id', userId);
+            profError = fallbackRes.error;
+          }
+
+          if (profError) throw profError;
+        }
+      }
+
+      if (decision === 'approved') {
         studioToast.success(
-          'Leave Approved & Quota Deducted',
-          `Approved ${Number(daysCount) === 0.5 ? '0.5 day (Half Day)' : `${daysCount} ${daysCount === 1 ? 'day' : 'days'}`} for ${userProf?.full_name || 'Staff'}. Quota recorded.`
+          'Leave Approved & Quota Updated',
+          isCompOffLeaveType(targetLeaveType)
+            ? `Approved ${daysCount}d Comp-Off (Earned Leave).`
+            : isUnpaidLeaveType(targetLeaveType)
+              ? `Approved ${daysCount}d Unpaid Leave.`
+              : `Approved ${Number(daysCount) === 0.5 ? '0.5 day (Half Day)' : `${daysCount} ${daysCount === 1 ? 'day' : 'days'}`}. Quota recorded.`
         );
       } else {
         studioToast.info('Leave Application Denied', 'The leave request was denied. No quota deducted.');
@@ -4055,6 +4093,34 @@ export default function CEODashboardMaster() {
             <span className="hidden xl:inline">Quick Row</span>
           </button>
 
+          {canManageCeoTokens(user) && (
+            <button
+              type="button"
+              onClick={() => {
+                window.dispatchEvent(
+                  new CustomEvent('archemist-open-ceo-tokens', { detail: { tab: 'queue' } })
+                );
+              }}
+              className="h-8 px-2.5 rounded-lg border border-amber-400/60 bg-amber-500/15 hover:bg-amber-500/25 text-amber-900 dark:text-amber-200 font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              title="Manage Jayesh Sir (CEO) Meeting Token Queue & Slots"
+            >
+              <Crown className="w-3.5 h-3.5 text-amber-600 dark:text-amber-300" />
+              <span className="hidden xl:inline">CEO Token Queue</span>
+            </button>
+          )}
+
+          {canManageCRUD && (
+            <button
+              type="button"
+              onClick={() => setIsCompOffModalOpen(true)}
+              className="h-8 px-2.5 rounded-lg border border-amber-300/60 bg-amber-500/10 hover:bg-amber-500/20 text-amber-800 dark:text-amber-300 font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              title="Grant or encash employee Comp-Off (Earned Leave)"
+            >
+              <Award className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+              <span className="hidden xl:inline">Comp-Off Desk</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setIsCsvModalOpen(true)}
@@ -5402,6 +5468,17 @@ export default function CEODashboardMaster() {
         department={user?.department || 'executive'}
         userId={user?.id || ''}
       />
+
+      {canManageCRUD && (
+        <GrantCompOffModal
+          isOpen={isCompOffModalOpen}
+          onClose={() => setIsCompOffModalOpen(false)}
+          employees={employees}
+          onUpdated={() => {
+            void fetchPendingLeaves();
+          }}
+        />
+      )}
 
       {/* Save Matrix View Modal */}
       <SaveViewModal

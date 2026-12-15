@@ -26,11 +26,13 @@ import {
   Trash2,
   StickyNote,
   ListTodo,
-  CalendarDays
+  CalendarDays,
+  Calculator
 } from 'lucide-react';
 import ProjectNotesModal from '@/components/ProjectNotesModal';
 import DailyTasksModal from '@/components/DailyTasksModal';
 import EmployeePersonalCalendar from '@/components/EmployeePersonalCalendar';
+import BoqRevisionWorkspace from '@/components/site/BoqRevisionWorkspace';
 import { dispatchCeoUpdate } from '@/lib/ceoNotifications';
 import {
   crossReferenceWithCeoMatrix,
@@ -100,7 +102,18 @@ export default function ProcurementMaster() {
   const { user, loading: authLoading } = useAuth();
   const supabase = createClient();
 
-  const [activeTab, setActiveTab] = useState<'deliveries' | 'contractors' | 'specs' | 'vendors' | 'attendance'>('deliveries');
+  const [activeTab, setActiveTab] = useState<'deliveries' | 'contractors' | 'specs' | 'vendors' | 'attendance' | 'boq'>(() => {
+    if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('tab') === 'boq') {
+      return 'boq';
+    }
+    return 'deliveries';
+  });
+
+  useEffect(() => {
+    const handleOpenBoq = () => setActiveTab('boq');
+    window.addEventListener('archemist_open_procurement_boq', handleOpenBoq);
+    return () => window.removeEventListener('archemist_open_procurement_boq', handleOpenBoq);
+  }, []);
   const [projects, setProjects] = useState<Project[]>([]);
   const [contractors, setContractors] = useState<Contractor[]>([]);
   const [deliveries, setDeliveries] = useState<Delivery[]>([]);
@@ -687,12 +700,28 @@ export default function ProcurementMaster() {
           <CalendarDays className="w-3.5 h-3.5" />
           <span>My Attendance &amp; Duty Calendar</span>
         </button>
+        <button
+          onClick={() => setActiveTab('boq')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${activeTab === 'boq'
+            ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
+            : 'bg-white border border-[#A78D78]/30 text-[#355E58] hover:bg-[#FAF8F5]'
+            }`}
+        >
+          <Calculator className="w-3.5 h-3.5" />
+          <span>BOQ &amp; ARC Rates</span>
+        </button>
       </div>
 
       {loading ? (
         <div className="flex items-center justify-center py-24 text-xs font-mono font-bold text-[#355E58]">
           <Clock className="w-5 h-5 animate-spin mr-2 text-[#72B0AB]" /> Synchronizing Procurement Registers...
         </div>
+      ) : activeTab === 'boq' ? (
+        <BoqRevisionWorkspace
+          studioProjects={projects}
+          activeStudioProjectId={selectedProjectId !== 'all' ? selectedProjectId : undefined}
+          preparedByName={user?.full_name || 'Procurement Lead'}
+        />
       ) : activeTab === 'attendance' ? (
         <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-6 shadow-xs">
           <div className="mb-4 pb-3 border-b border-[#A78D78]/20 flex items-center justify-between">

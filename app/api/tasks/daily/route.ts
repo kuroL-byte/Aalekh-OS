@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import fs from 'fs';
 import path from 'path';
 import { dispatchMentionNotifications } from '@/lib/mentionNotifications';
+import { getAuthenticatedActor } from '@/lib/serverSessionAuth';
 
 export const dynamic = 'force-dynamic';
 
@@ -274,6 +275,11 @@ export function getDefaultDailyTasks(): DailyTask[] {
 
 export async function GET(req: NextRequest) {
   try {
+    const actor = await getAuthenticatedActor(req);
+    if (!actor) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
+
     const { searchParams } = new URL(req.url);
     const userId = searchParams.get('userId')?.trim() || '';
     const projectId = searchParams.get('projectId')?.trim() || '';
@@ -416,6 +422,11 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    const actor = await getAuthenticatedActor(req);
+    if (!actor) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
+
     const body = await req.json();
     const supabase = getSupabaseAdmin();
 
@@ -643,6 +654,11 @@ export async function POST(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
+    const actor = await getAuthenticatedActor(req);
+    if (!actor) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
+
     const body = await req.json();
     const {
       taskId,
@@ -878,6 +894,11 @@ export async function PATCH(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
+    const actor = await getAuthenticatedActor(req);
+    if (!actor) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
+
     const { searchParams } = new URL(req.url);
     const taskId = searchParams.get('taskId');
 
@@ -886,6 +907,20 @@ export async function DELETE(req: NextRequest) {
     }
 
     const supabase = getSupabaseAdmin();
+    const { data: targetRow } = await supabase
+      .from('daily_tasks')
+      .select('id, user_id')
+      .eq('id', taskId)
+      .maybeSingle();
+    const actorDept = (actor.profile.department || '').toLowerCase().trim();
+    const canDeleteOthers = actor.isExecutive || actorDept === 'hr' || actorDept === 'admin';
+    if (targetRow && targetRow.user_id && targetRow.user_id !== actor.user.id && !canDeleteOthers) {
+      return NextResponse.json(
+        { success: false, error: 'Forbidden: cannot delete another employee’s daily task' },
+        { status: 403 }
+      );
+    }
+
     const { error } = await supabase.from('daily_tasks').delete().eq('id', taskId);
 
     if (error) {

@@ -7,6 +7,11 @@ import { useAuth, getDepartmentHome } from '@/context/AuthContext';
 import { createClient } from '@/lib/supabaseClient';
 import { studioToast } from '@/lib/toast';
 import { isExecutiveRole, canAccessItCommandDashboard } from '@/lib/projectAccess';
+import {
+  isApprovedLeaveStatus,
+  isHRVerifiedStatus,
+  isRejectedLeaveStatus,
+} from '@/lib/leaveWorkflow';
 import ApplyLeaveModal from '@/components/ApplyLeaveModal';
 import DailyTasksModal from '@/components/DailyTasksModal';
 import ThemeSettingsModal from '@/components/ThemeSettingsModal';
@@ -169,7 +174,7 @@ export default function StudioNav() {
 
         const mapped: EmployeeLeaveNotification[] = data.map((item) => {
           // If pending, it's not an unread decision yet; if approved/rejected, it's unread unless in readIds
-          const isDecided = item.status === 'approved' || item.status === 'rejected';
+          const isDecided = isApprovedLeaveStatus(item.status) || isRejectedLeaveStatus(item.status);
           const isRead = isDecided ? readIds.includes(item.id) : true;
           return {
             ...item,
@@ -209,21 +214,22 @@ export default function StudioNav() {
             const newRecord = payload.new as Record<string, unknown>;
             const leaveType = String(newRecord.leave_type || 'Leave');
             const daysCount = Number(newRecord.days_count || 0);
-            if (newRecord.status === 'approved') {
+            const newStatus = String(newRecord.status || '');
+            if (isApprovedLeaveStatus(newStatus)) {
               studioToast.success(
                 'Leave Approved by CEO!',
                 `Your ${leaveType} for ${daysCount} ${
                   daysCount === 1 ? 'day' : 'days'
                 } was approved by the CEO. Quota recorded in your ledger.`
               );
-            } else if (newRecord.status === 'hr_verified') {
+            } else if (isHRVerifiedStatus(newStatus)) {
               studioToast.info(
                 'Leave Verified by HR',
                 `Your ${leaveType} for ${daysCount} ${
                   daysCount === 1 ? 'day' : 'days'
                 } has been verified by HR and escalated to the CEO for final approval.`
               );
-            } else if (newRecord.status === 'rejected') {
+            } else if (isRejectedLeaveStatus(newStatus)) {
               studioToast.error(
                 'Leave Denied',
                 `Your ${leaveType} request for ${daysCount} ${

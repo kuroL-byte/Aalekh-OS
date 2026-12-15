@@ -65,11 +65,18 @@ export function ProjectFinancialBarChart({ projects = [] }) {
   const mounted = useHydrated();
 
   const chartData = useMemo(() => {
-    return (projects || []).slice(0, 8).map((p) => {
+    const ranked = [...(projects || [])].sort((a, b) => {
+      const aActivity = (Number(a.income) || 0) + (Number(a.expense) || 0);
+      const bActivity = (Number(b.income) || 0) + (Number(b.expense) || 0);
+      if (bActivity !== aActivity) return bActivity - aActivity;
+      return (Number(b.total_sanctioned_budget) || 0) - (Number(a.total_sanctioned_budget) || 0);
+    });
+    return ranked.slice(0, 8).map((p) => {
       const mat = Number(p.material) || 0;
       const lab = Number(p.labour) || 0;
+      const other = Number(p.otherExpense) || 0;
       const inc = Number(p.income) || 0;
-      const exp = mat + lab;
+      const exp = mat + lab + other || Number(p.expense) || 0;
       const shortName =
         (p.name || p.code || 'Project').length > 14
           ? `${(p.name || p.code || 'Project').slice(0, 12)}…`
@@ -188,9 +195,18 @@ export function PortfolioCashflowAreaChart({ projectsList = [] }) {
   const mounted = useHydrated();
 
   const splineData = useMemo(() => {
-    return (projectsList || []).slice(0, 7).map((p, idx) => {
+    const ranked = [...(projectsList || [])].sort((a, b) => {
+      const aActivity = (Number(a.income) || 0) + (Number(a.expense) || 0);
+      const bActivity = (Number(b.income) || 0) + (Number(b.expense) || 0);
+      if (bActivity !== aActivity) return bActivity - aActivity;
+      return (Number(b.total_sanctioned_budget) || 0) - (Number(a.total_sanctioned_budget) || 0);
+    });
+    return ranked.slice(0, 7).map((p, idx) => {
       const inc = Number(p.income) || 0;
-      const exp = (Number(p.material) || 0) + (Number(p.labour) || 0) || Number(p.expense) || 0;
+      const exp =
+        (Number(p.material) || 0) + (Number(p.labour) || 0) + (Number(p.otherExpense) || 0) ||
+        Number(p.expense) ||
+        0;
       return {
         label: p.code || `P-${idx + 1}`,
         Income: inc,
@@ -718,7 +734,7 @@ export default function ProjectBlockCard({ project }) {
               {isIncomePending ? (
                 <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400 font-medium">
                   <AlertCircle className="w-3 h-3" />
-                  No client income or invoices recorded yet
+                  No client income recorded yet
                 </span>
               ) : (
                 'Income vs. Expense and Material / Labour / Overhead breakdown'
@@ -731,7 +747,7 @@ export default function ProjectBlockCard({ project }) {
           {incomeAmount > 0 && (
             <div className="px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-400/35 text-right">
               <div className="text-[10px] uppercase font-bold text-emerald-700 dark:text-emerald-300">
-                Total Income / Billed
+                Total Income
               </div>
               <div className="text-sm font-extrabold font-mono text-emerald-800 dark:text-emerald-200">
                 {formatCurrency(incomeAmount)}
@@ -756,7 +772,7 @@ export default function ProjectBlockCard({ project }) {
           badgeText="Income vs Expense"
           badgeClass="bg-emerald-500/15 text-emerald-800 dark:text-emerald-300"
           slices={incomeExpenseSlices}
-          helperText={isIncomePending ? 'Income sheet or invoice pending' : undefined}
+          helperText={isIncomePending ? 'Income sheet or entry pending' : undefined}
         />
 
         <SinglePieChart

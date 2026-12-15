@@ -98,7 +98,7 @@ export interface ProjectMeetingItem {
   end_at?: string | null; // ISO-8601 timestamp
   meeting_mode?: MeetingMode | null;
   meeting_location?: string | null;
-  attendees?: string | null;
+  attendees?: string | string[] | null;
   attendee_ids?: string[];
   attendee_emails?: string[];
   notes?: string | null;
@@ -329,6 +329,41 @@ export function parseMeetingTimeRange(val?: string | null): {
     return { startTime, endTime };
   }
   return { startTime: normalizeMeetingTimeHHMM(raw), endTime: '' };
+}
+
+/**
+ * Safely extracts valid email addresses from meeting `attendees` (CSV string,
+ * array of strings/objects, or null/undefined) merged with `attendee_emails`.
+ */
+export function extractMeetingAttendeeEmails(
+  attendees?: unknown,
+  attendeeEmails?: unknown
+): string[] {
+  const fromAttendeeEmails = Array.isArray(attendeeEmails)
+    ? attendeeEmails.filter((item): item is string => typeof item === 'string')
+    : [];
+
+  let fromAttendees: string[] = [];
+  if (typeof attendees === 'string') {
+    fromAttendees = attendees.split(',');
+  } else if (Array.isArray(attendees)) {
+    fromAttendees = attendees.flatMap((entry) => {
+      if (typeof entry === 'string') return [entry];
+      if (entry && typeof entry === 'object' && 'email' in entry) {
+        const email = (entry as { email?: unknown }).email;
+        return typeof email === 'string' ? [email] : [];
+      }
+      return [];
+    });
+  }
+
+  return Array.from(
+    new Set(
+      [...fromAttendeeEmails, ...fromAttendees]
+        .map((s) => s.trim())
+        .filter((s) => s.includes('@'))
+    )
+  );
 }
 
 /**

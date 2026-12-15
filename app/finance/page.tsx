@@ -166,6 +166,8 @@ function FinanceHubContent() {
   const [projectBudgetsMap, setProjectBudgetsMap] = useState<Record<string, any>>({});
   const [projectInvoices, setProjectInvoices] = useState<any[]>([]);
   const [projectExpenses, setProjectExpenses] = useState<any[]>([]);
+  const [committedWorkflowExpenses, setCommittedWorkflowExpenses] = useState<any[]>([]);
+  const [projectIncomeEntries, setProjectIncomeEntries] = useState<any[]>([]);
   const [payrollRecords, setPayrollRecords] = useState<any[]>([]);
   const [isLoadingExcel, setIsLoadingExcel] = useState(false);
   const projectExcelInputRef = useRef<HTMLInputElement | null>(null);
@@ -221,12 +223,21 @@ function FinanceHubContent() {
     [user?.full_name, user?.email]
   );
 
+  const getFinanceAuthHeaders = useCallback(async (extra: Record<string, string> = {}) => {
+    const { data } = await supabase.auth.getSession();
+    const token = data?.session?.access_token;
+    return token
+      ? { ...extra, Authorization: `Bearer ${token}` }
+      : { ...extra };
+  }, []);
+
   // Shared Finance State API caller (throws explicit errors on failure)
   const callFinanceApi = useCallback(
     async (action: string, payload: Record<string, unknown> = {}) => {
+      const headers = await getFinanceAuthHeaders({ 'Content-Type': 'application/json' });
       const res = await fetch('/api/finance/state', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           action,
           actorId: user?.id || '',
@@ -240,13 +251,14 @@ function FinanceHubContent() {
       }
       return json;
     },
-    [user?.id, user?.full_name, user?.email]
+    [getFinanceAuthHeaders, user?.id, user?.full_name, user?.email]
   );
 
-  // Fetch live Supabase Finance tables (`project_budgets`, `projects`, `ceo_pipeline_projects`, `finance_invoices`, `finance_expenses`, `payroll_records`)
+  // Fetch live Supabase Finance tables via authorized server API (`project_budgets`, `finance_invoices`, `finance_expenses`, `payroll_records`) + live project tables (`projects`, `ceo_pipeline_projects`)
   const fetchLiveSupabaseFinanceData = useCallback(async () => {
     try {
-      const [projRes, pipeRes, budgetsRes, invRes, expRes, payRes] = await Promise.all([
+      const headers = await getFinanceAuthHeaders();
+      const [projRes, pipeRes, ledgerRes] = await Promise.all([
         supabase
           .from('projects')
           .select('id, project_code, project_name, client_name, current_stage, total_budget, is_active, created_at, code, name, company_name, typology, status, project_owner, updated_at')
@@ -255,22 +267,12 @@ function FinanceHubContent() {
           .from('ceo_pipeline_projects')
           .select('id, project_name, referred_by, probability, priority, status, typology, ticket_size, project_owner, team, team_value, sr_no, created_at, updated_at, company_name')
           .order('created_at', { ascending: false }),
-        supabase
-          .from('project_budgets')
-          .select('id, project_id, project_name, client_name, status, total_sanctioned_budget, allocated_material_budget, allocated_labour_budget, total_spent, total_invoiced_to_client, total_received_from_client, excel_income_data, excel_expense_data, updated_at')
-          .order('updated_at', { ascending: false }),
-        supabase
-          .from('finance_invoices')
-          .select('id, project_id, project_name, invoice_number, client_name, amount, gst_amount, status, priority, invoice_date, notes, created_by, created_at')
-          .order('created_at', { ascending: false }),
-        supabase
-          .from('finance_expenses')
-          .select('id, project_id, project_name, particular, vendor_name, category, amount, gst_amount, tds_amount, status, priority, expense_date, remarks, created_by, created_at')
-          .order('created_at', { ascending: false }),
-        supabase
-          .from('payroll_records')
-          .select('id, payroll_month, payroll_year, month, email, user_id, full_name, base_salary, present_days, half_days, absent_days, paid_leaves, overtime_hours, ot_bonus_amount, deductions_amount, net_payable, status, created_at')
-          .order('created_at', { ascending: false }),
+        fetch('/api/finance/state?include=ledgers', {
+          headers,
+          cache: 'no-store',
+        })
+          .then(async (r) => (r.ok ? r.json() : null))
+          .catch(() => null),
       ]);
 
       const projRows = !projRes.error && Array.isArray(projRes.data) ? projRes.data : [];
@@ -278,55 +280,76 @@ function FinanceHubContent() {
       const normalizeKey = (v?: string | null) =>
         String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
-      // Cross-reference strictly against CEO Matrix source of truth
-      const crossReferenced = crossReferenceWithCeoMatrix(projRows, pipeRows);
-      const combinedDb = crossReferenced.map((cr) => {
-        const key = normalizeKey(cr.project_name);
-        const matchedPipe = pipeRows.find(
-          (cp: any) => cp.id === cr.id || normalizeKey(cp.project_name || cp.company_name) === key
-        );
-        const matchedProj = projRows.find(
-          (p: any) => p.id === cr.id || normalizeKey(p.project_name || p.name) === key
-        );
-        return {
-          id: cr.id,
-          supabase_project_id: matchedProj?.id || null,
-          pipeline_id: matchedPipe?.id || null,
-          code: cr.project_code,
-          name: cr.project_name,
-          company_name: cr.company_name || matchedPipe?.company_name || '',
-          client_name: cr.client_name || matchedPipe?.company_name || '',
-          ticket_size: Number(matchedPipe?.ticket_size || matchedProj?.total_budget || 0),
-          status: cr.status || 'Active',
-          source: 'supabase',
-        };
-      });
-
-      setDbProjects(combinedDb);
-
-      if (!budgetsRes.error && Array.isArray(budgetsRes.data)) {
-        const bMap: Record<string, any> = {};
-        budgetsRes.data.forEach((b: any) => {
-          if (b.project_id) bMap[b.project_id] = b;
+      // Cross-reference strictly against CEO Matrix source of truth (never wipe on transient query failure)
+      if (!projRes.error || !pipeRes.error) {
+        const crossReferenced = crossReferenceWithCeoMatrix(projRows, pipeRows);
+        const combinedDb = crossReferenced.map((cr) => {
+          const key = normalizeKey(cr.project_name);
+          const matchedPipe = pipeRows.find(
+            (cp: any) => cp.id === cr.id || normalizeKey(cp.project_name || cp.company_name) === key
+          );
+          const matchedProj = projRows.find(
+            (p: any) => p.id === cr.id || normalizeKey(p.project_name || p.name) === key
+          );
+          return {
+            id: cr.id,
+            supabase_project_id: matchedProj?.id || null,
+            pipeline_id: matchedPipe?.id || null,
+            code: cr.project_code,
+            name: cr.project_name,
+            company_name: cr.company_name || matchedPipe?.company_name || '',
+            client_name: cr.client_name || matchedPipe?.company_name || '',
+            ticket_size: Number(matchedPipe?.ticket_size || matchedProj?.total_budget || 0),
+            status: cr.status || 'Active',
+            source: 'supabase',
+          };
         });
-        setProjectBudgetsMap(bMap);
+
+        setDbProjects(combinedDb);
       }
 
-      if (!invRes.error && Array.isArray(invRes.data)) {
-        setProjectInvoices(invRes.data);
-      }
+      if (ledgerRes?.success && ledgerRes.ledgers) {
+        const {
+          projectBudgets,
+          projectInvoices: invRows,
+          projectExpenses: expRows,
+          payrollRecords: payRows,
+          committedExpenseItems: wfExpRows,
+          projectIncomeEntries: wfIncRows,
+        } = ledgerRes.ledgers;
 
-      if (!expRes.error && Array.isArray(expRes.data)) {
-        setProjectExpenses(expRes.data);
-      }
+        if (Array.isArray(projectBudgets)) {
+          const bMap: Record<string, any> = {};
+          projectBudgets.forEach((b: any) => {
+            if (b.project_id) bMap[b.project_id] = b;
+          });
+          setProjectBudgetsMap(bMap);
+        }
 
-      if (!payRes.error && Array.isArray(payRes.data)) {
-        setPayrollRecords(payRes.data);
+        if (Array.isArray(invRows)) {
+          setProjectInvoices(invRows);
+        }
+
+        if (Array.isArray(expRows)) {
+          setProjectExpenses(expRows);
+        }
+
+        if (Array.isArray(payRows)) {
+          setPayrollRecords(payRows);
+        }
+
+        if (Array.isArray(wfExpRows)) {
+          setCommittedWorkflowExpenses(wfExpRows);
+        }
+
+        if (Array.isArray(wfIncRows)) {
+          setProjectIncomeEntries(wfIncRows);
+        }
       }
     } catch (err) {
       console.warn('[Finance] Live Supabase finance fetch notice:', err);
     }
-  }, []);
+  }, [getFinanceAuthHeaders]);
 
   // Merge Live CEO Matrix projects + `project_budgets` + `finance_invoices` + `finance_expenses` + uploaded Excel sheets
   const projectsList = useMemo(() => {
@@ -341,10 +364,14 @@ function FinanceHubContent() {
           idSet.has(i.project_id) ||
           (i.project_name && normName && i.project_name.toLowerCase().trim() === normName)
       );
-      const invoicedSum = matchedInvoices.reduce((s, i) => s + (Number(i.amount) || 0), 0);
-      const receivedInvSum = matchedInvoices
-        .filter((i) => String(i.status || '').toLowerCase() === 'received')
-        .reduce((s, i) => s + (Number(i.amount) || 0), 0);
+      const matchedIncomeEntries = projectIncomeEntries.filter((r) => idSet.has(r.project_id));
+      const workflowIncomeSum = matchedIncomeEntries.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+
+      const invoicedSum = matchedInvoices.reduce((s, i) => s + (Number(i.total_amount ?? i.amount) || 0), 0);
+      const receivedInvSum =
+        matchedInvoices
+          .filter((i) => String(i.status || '').toLowerCase() === 'received')
+          .reduce((s, i) => s + (Number(i.total_amount ?? i.amount) || 0), 0) + workflowIncomeSum;
 
       let matSum = 0;
       let labSum = 0;
@@ -357,6 +384,16 @@ function FinanceHubContent() {
         )
         .forEach((e) => {
           const amt = Number(e.amount) || 0;
+          const cat = String(e.category || '').toLowerCase();
+          if (cat.includes('labour') || cat.includes('labor')) labSum += amt;
+          else if (cat.includes('material')) matSum += amt;
+          else otherSum += amt;
+        });
+
+      committedWorkflowExpenses
+        .filter((e) => idSet.has(e.project_id))
+        .forEach((e) => {
+          const amt = Number(e.paid_amount) || 0;
           const cat = String(e.category || '').toLowerCase();
           if (cat.includes('labour') || cat.includes('labor')) labSum += amt;
           else if (cat.includes('material')) matSum += amt;
@@ -447,6 +484,33 @@ function FinanceHubContent() {
       const finalOther = Number((baseOther + otherSum).toFixed(2));
       const finalExpense = Number((finalMat + finalLab + finalOther).toFixed(2));
 
+      const matchedIds = new Set([dp.id, dp.supabase_project_id, dp.pipeline_id].filter(Boolean));
+      const dpNorm = dp.name.toLowerCase().trim();
+      const latestTimestamps: number[] = [];
+      const pushTs = (v: unknown) => {
+        if (!v) return;
+        const ms = new Date(String(v)).getTime();
+        if (Number.isFinite(ms) && ms > 0) latestTimestamps.push(ms);
+      };
+      pushTs(budgetRow?.updated_at);
+      projectInvoices.forEach((i) => {
+        if (matchedIds.has(i.project_id) || (i.project_name && i.project_name.toLowerCase().trim() === dpNorm)) {
+          pushTs(i.paid_at || i.created_at || i.invoice_date);
+        }
+      });
+      projectExpenses.forEach((e) => {
+        if (matchedIds.has(e.project_id) || (e.project_name && e.project_name.toLowerCase().trim() === dpNorm)) {
+          pushTs(e.created_at || e.expense_date);
+        }
+      });
+      projectIncomeEntries.forEach((r) => {
+        if (matchedIds.has(r.project_id)) {
+          pushTs(r.created_at || r.entry_date);
+        }
+      });
+      const latestUpdatedAt =
+        latestTimestamps.length > 0 ? new Date(Math.max(...latestTimestamps)).toISOString() : null;
+
       mergedMap.set(dp.id, {
         ...dp,
         total_sanctioned_budget: Number(budgetRow?.total_sanctioned_budget ?? dp.ticket_size ?? 0),
@@ -464,11 +528,29 @@ function FinanceHubContent() {
         expense: finalExpense,
         vendorSheetSummary,
         hasIncomeData: finalIncome > 0 || finalReceived > 0,
+        latestUpdatedAt,
       });
     });
 
-    return Array.from(mergedMap.values());
-  }, [excelProjects, dbProjects, projectBudgetsMap, projectInvoices, projectExpenses]);
+    // Prioritize projects with live financial activity or uploaded sheets so ProjectsView & charts don't open on ₹0 leads
+    return Array.from(mergedMap.values()).sort((a, b) => {
+      const aActivity = (Number(a.income) || 0) + (Number(a.expense) || 0);
+      const bActivity = (Number(b.income) || 0) + (Number(b.expense) || 0);
+      const aHasRows = (a.excel_expense_data?.length || 0) + (a.excel_income_data?.length || 0);
+      const bHasRows = (b.excel_expense_data?.length || 0) + (b.excel_income_data?.length || 0);
+      if (bActivity !== aActivity) return bActivity - aActivity;
+      if (bHasRows !== aHasRows) return bHasRows - aHasRows;
+      return 0;
+    });
+  }, [
+    excelProjects,
+    dbProjects,
+    projectBudgetsMap,
+    projectInvoices,
+    projectExpenses,
+    committedWorkflowExpenses,
+    projectIncomeEntries,
+  ]);
 
   // Initial Cloud State Hydration & Realtime Subscriptions
   useEffect(() => {
@@ -478,11 +560,16 @@ function FinanceHubContent() {
     } catch {
       // ignore storage errors
     }
+  }, []);
+
+  useEffect(() => {
+    if (authLoading || !user?.id || !hasFinanceAccess) return;
 
     let isMounted = true;
     (async () => {
       try {
-        const res = await fetch('/api/finance/state');
+        const headers = await getFinanceAuthHeaders();
+        const res = await fetch('/api/finance/state', { headers, cache: 'no-store' });
         const json = await res.json();
         if (isMounted && res.ok && json.success && json.state) {
           if (Array.isArray(json.state.bankRecords)) {
@@ -497,13 +584,10 @@ function FinanceHubContent() {
           if (Array.isArray(json.state.budgetExpenses)) {
             setBudgetExpenses(json.state.budgetExpenses);
           }
+          hasHydratedCloudRef.current = true;
         }
       } catch (err) {
         console.warn('[Finance] Cloud state hydration warning:', err);
-      } finally {
-        if (isMounted) {
-          hasHydratedCloudRef.current = true;
-        }
       }
     })();
 
@@ -536,7 +620,7 @@ function FinanceHubContent() {
       isMounted = false;
       supabase.removeChannel(financeChannel);
     };
-  }, [fetchLiveSupabaseFinanceData]);
+  }, [authLoading, user?.id, hasFinanceAccess, fetchLiveSupabaseFinanceData, getFinanceAuthHeaders]);
 
   // Persist Bank & Budget updates automatically to shared Supabase Storage (/api/finance/state)
   useEffect(() => {
@@ -857,7 +941,6 @@ function FinanceHubContent() {
     }
   ) => {
     try {
-      const existing = projectBudgetsMap[project.id] || {};
       const upsertRow = {
         project_id: project.id,
         project_name: project.name,
@@ -866,18 +949,13 @@ function FinanceHubContent() {
         total_sanctioned_budget: budgetPayload.total_sanctioned_budget,
         allocated_material_budget: budgetPayload.allocated_material_budget,
         allocated_labour_budget: budgetPayload.allocated_labour_budget,
-        total_spent: Number(existing.total_spent ?? project.expense ?? 0),
-        total_invoiced_to_client: Number(existing.total_invoiced_to_client ?? project.invoicedAmount ?? 0),
-        total_received_from_client: Number(existing.total_received_from_client ?? project.receivedAmount ?? 0),
-        excel_income_data: Array.isArray(existing.excel_income_data) ? existing.excel_income_data : [],
-        excel_expense_data: Array.isArray(existing.excel_expense_data) ? existing.excel_expense_data : [],
       };
 
       const res = await callFinanceApi('upsert_project_budget', upsertRow);
 
       setProjectBudgetsMap((prev) => ({
         ...prev,
-        [project.id]: res.budget || upsertRow,
+        [project.id]: res.budget || { ...(prev[project.id] || {}), ...upsertRow },
       }));
 
       studioToast.success(
@@ -920,12 +998,8 @@ function FinanceHubContent() {
       }
 
       const existingBudget = projectBudgetsMap[project.id] || {};
-      const nextExpenseRows =
-        sheetKind === 'expense' ? rows : existingBudget.excel_expense_data || [];
-      const nextIncomeRows =
-        sheetKind === 'income' ? rows : existingBudget.excel_income_data || [];
 
-      const updatePayload = {
+      const updatePayload: Record<string, unknown> = {
         project_id: project.id,
         project_name: project.name,
         client_name: project.client_name || project.company_name || null,
@@ -933,27 +1007,26 @@ function FinanceHubContent() {
         total_sanctioned_budget: Number(existingBudget.total_sanctioned_budget ?? project.ticket_size ?? 0),
         allocated_material_budget: Number(existingBudget.allocated_material_budget ?? 0),
         allocated_labour_budget: Number(existingBudget.allocated_labour_budget ?? 0),
-        total_spent:
-          sheetKind === 'expense'
-            ? Number((summary.totalMaterial + summary.totalLabour + summary.totalOtherExpense).toFixed(2))
-            : Number(existingBudget.total_spent ?? project.expense ?? 0),
-        total_invoiced_to_client:
-          sheetKind === 'income'
-            ? Number((summary.totalPiBillAmt > 0 ? summary.totalPiBillAmt : summary.totalIncome).toFixed(2))
-            : Number(existingBudget.total_invoiced_to_client ?? project.invoicedAmount ?? 0),
-        total_received_from_client:
-          sheetKind === 'income'
-            ? Number(summary.totalIncome.toFixed(2))
-            : Number(existingBudget.total_received_from_client ?? project.receivedAmount ?? 0),
-        excel_income_data: nextIncomeRows,
-        excel_expense_data: nextExpenseRows,
       };
+
+      if (sheetKind === 'expense') {
+        updatePayload.total_spent = Number(
+          (summary.totalMaterial + summary.totalLabour + summary.totalOtherExpense).toFixed(2)
+        );
+        updatePayload.excel_expense_data = rows;
+      } else {
+        updatePayload.total_invoiced_to_client = Number(
+          (summary.totalPiBillAmt > 0 ? summary.totalPiBillAmt : summary.totalIncome).toFixed(2)
+        );
+        updatePayload.total_received_from_client = Number(summary.totalIncome.toFixed(2));
+        updatePayload.excel_income_data = rows;
+      }
 
       const res = await callFinanceApi('upsert_project_budget', updatePayload);
 
       setProjectBudgetsMap((prev) => ({
         ...prev,
-        [project.id]: res.budget || updatePayload,
+        [project.id]: res.budget || { ...(prev[project.id] || {}), ...updatePayload },
       }));
 
       const totalParsed =
@@ -1007,14 +1080,11 @@ function FinanceHubContent() {
       const hasIncome = incomeRows.length > 0;
       const hasExpense = expenseRows.length > 0;
 
-      const nextIncomeRows = hasIncome ? incomeRows : existingBudget.excel_income_data || [];
-      const nextExpenseRows = hasExpense ? expenseRows : existingBudget.excel_expense_data || [];
-
       const excelExpenseTotal = Number(
         (summary.totalMaterial + summary.totalLabour + summary.totalOtherExpense).toFixed(2)
       );
 
-      const updatePayload = {
+      const updatePayload: Record<string, unknown> = {
         project_id: targetBudgetProjId,
         project_name: project.name,
         client_name: project.client_name || project.company_name || null,
@@ -1022,24 +1092,25 @@ function FinanceHubContent() {
         total_sanctioned_budget: Number(existingBudget.total_sanctioned_budget ?? project.ticket_size ?? 0),
         allocated_material_budget: Number(existingBudget.allocated_material_budget ?? 0),
         allocated_labour_budget: Number(existingBudget.allocated_labour_budget ?? 0),
-        total_spent: hasExpense
-          ? excelExpenseTotal
-          : Number(existingBudget.total_spent ?? project.expense ?? 0),
-        total_invoiced_to_client: hasIncome
-          ? Number((summary.totalInvoiced > 0 ? summary.totalInvoiced : summary.totalIncome).toFixed(2))
-          : Number(existingBudget.total_invoiced_to_client ?? project.invoicedAmount ?? 0),
-        total_received_from_client: hasIncome
-          ? Number(summary.totalIncome.toFixed(2))
-          : Number(existingBudget.total_received_from_client ?? project.receivedAmount ?? 0),
-        excel_income_data: nextIncomeRows,
-        excel_expense_data: nextExpenseRows,
       };
+
+      if (hasExpense) {
+        updatePayload.total_spent = excelExpenseTotal;
+        updatePayload.excel_expense_data = expenseRows;
+      }
+      if (hasIncome) {
+        updatePayload.total_invoiced_to_client = Number(
+          (summary.totalInvoiced > 0 ? summary.totalInvoiced : summary.totalIncome).toFixed(2)
+        );
+        updatePayload.total_received_from_client = Number(summary.totalIncome.toFixed(2));
+        updatePayload.excel_income_data = incomeRows;
+      }
 
       const res = await callFinanceApi('upsert_project_budget', updatePayload);
 
       setProjectBudgetsMap((prev) => ({
         ...prev,
-        [targetBudgetProjId]: res.budget || updatePayload,
+        [targetBudgetProjId]: res.budget || { ...(prev[targetBudgetProjId] || {}), ...updatePayload },
       }));
 
       const parts: string[] = [];
@@ -1173,16 +1244,27 @@ function FinanceHubContent() {
     studioToast.success('Imported Sheets Cleared', 'Removed multi-project imported Excel workbook overrides.');
   };
 
-  // Log Invoice (`public.finance_invoices`)
+  // Add Income Entry (`public.finance_invoices`)
   const handleLogInvoice = async (project: any, invoicePayload: any) => {
     try {
+      const baseAmount = Math.max(0, Number(invoicePayload.base_amount ?? invoicePayload.amount) || 0);
+      const gstPercentage = Math.max(0, Number(invoicePayload.gst_percentage) || 0);
+      const gstAmount =
+        invoicePayload.gst_percentage !== undefined
+          ? Number(((baseAmount * gstPercentage) / 100).toFixed(2))
+          : Number(invoicePayload.gst_amount) || 0;
+      const totalAmount = Number((baseAmount + gstAmount).toFixed(2));
+
       const insertObj = {
         project_id: project.id,
         project_name: project.name,
         invoice_number: invoicePayload.invoice_number,
         client_name: invoicePayload.client_name || project.company_name || project.name,
-        amount: Number(invoicePayload.amount) || 0,
-        gst_amount: Number(invoicePayload.gst_amount) || 0,
+        base_amount: baseAmount,
+        amount: baseAmount,
+        gst_percentage: gstPercentage,
+        gst_amount: gstAmount,
+        total_amount: totalAmount,
         status: invoicePayload.status || 'Pending',
         priority: 'Important',
         invoice_date: invoicePayload.invoice_date || new Date().toISOString().slice(0, 10),
@@ -1193,21 +1275,22 @@ function FinanceHubContent() {
       const res = await callFinanceApi('create_invoice', insertObj);
       setProjectInvoices((prev) => [res.invoice, ...prev]);
 
+      const displayTotal = Number(res.invoice?.total_amount ?? totalAmount);
       studioToast.success(
-        'Invoice Logged',
-        `${insertObj.invoice_number} (${formatCurrency(insertObj.amount)}) linked to ${project.name}.`
+        'Income Added',
+        `${insertObj.invoice_number} (${formatCurrency(displayTotal)}) linked to ${project.name}.`
       );
 
       await pushActivityAndNotifyCeo(
-        `Invoice Logged: ${insertObj.invoice_number}`,
-        'Finance Invoices',
-        `${project.name}: ${formatCurrency(insertObj.amount)} (${insertObj.status})`,
+        `Income Added: ${insertObj.invoice_number}`,
+        'Project Income',
+        `${project.name}: ${formatCurrency(displayTotal)} (${insertObj.status})`,
         'INVOICE_LOGGED',
         project.id,
         project.name
       );
     } catch (err: unknown) {
-      studioToast.error('Invoice Error', err instanceof Error ? err.message : 'Could not log invoice.');
+      studioToast.error('Income Error', err instanceof Error ? err.message : 'Could not add income entry.');
     }
   };
 
@@ -1218,9 +1301,9 @@ function FinanceHubContent() {
     try {
       const res = await callFinanceApi('update_invoice_status', { id: inv.id, status: nextStatus });
       setProjectInvoices((prev) => prev.map((row) => (row.id === inv.id ? res.invoice || { ...row, status: nextStatus } : row)));
-      studioToast.success('Invoice Updated', `${inv.invoice_number} marked as ${nextStatus}.`);
+      studioToast.success('Income Updated', `${inv.invoice_number} marked as ${nextStatus}.`);
     } catch (err: unknown) {
-      studioToast.error('Update Failed', err instanceof Error ? err.message : 'Could not update invoice status.');
+      studioToast.error('Update Failed', err instanceof Error ? err.message : 'Could not update income status.');
     }
   };
 
@@ -1228,26 +1311,37 @@ function FinanceHubContent() {
     try {
       await callFinanceApi('delete_invoice', { id: inv.id });
       setProjectInvoices((prev) => prev.filter((row) => row.id !== inv.id));
-      studioToast.success('Invoice Deleted', `Removed ${inv.invoice_number} from ledger.`);
+      studioToast.success('Income Deleted', `Removed ${inv.invoice_number} from ledger.`);
     } catch (err: unknown) {
-      studioToast.error('Delete Failed', err instanceof Error ? err.message : 'Could not delete invoice.');
+      studioToast.error('Delete Failed', err instanceof Error ? err.message : 'Could not delete income entry.');
     }
   };
 
   // Log Expense (`public.finance_expenses`)
   const handleLogExpense = async (project: any, expensePayload: any) => {
     try {
+      const baseAmount = Math.max(0, Number(expensePayload.base_amount ?? expensePayload.amount) || 0);
+      const gstPercentage = Math.max(0, Number(expensePayload.gst_percentage) || 0);
+      const gstAmount =
+        expensePayload.gst_percentage !== undefined
+          ? Number(((baseAmount * gstPercentage) / 100).toFixed(2))
+          : Number(expensePayload.gst_amount) || 0;
+      const totalAmount = Number((baseAmount + gstAmount).toFixed(2));
+
       const insertObj = {
         project_id: project.id,
         project_name: project.name,
         particular: expensePayload.particular,
         vendor_name: expensePayload.vendor_name || '',
         category: expensePayload.category || 'Material',
-        amount: Number(expensePayload.amount) || 0,
-        gst_amount: Number(expensePayload.gst_amount) || 0,
+        base_amount: baseAmount,
+        gst_percentage: gstPercentage,
+        gst_amount: gstAmount,
+        total_amount: totalAmount,
+        amount: totalAmount,
         tds_amount: Number(expensePayload.tds_amount) || 0,
         status: expensePayload.status || 'Paid',
-        priority: 'Important',
+        priority: 'High',
         expense_date: expensePayload.expense_date || new Date().toISOString().slice(0, 10),
         remarks: expensePayload.remarks || '',
         created_by: user?.full_name || user?.email || 'Finance Ops',
@@ -1256,15 +1350,16 @@ function FinanceHubContent() {
       const res = await callFinanceApi('create_expense', insertObj);
       setProjectExpenses((prev) => [res.expense, ...prev]);
 
+      const displayTotal = Number(res.expense?.amount ?? totalAmount);
       studioToast.success(
         'Expense Recorded',
-        `${insertObj.particular} (${formatCurrency(insertObj.amount)}) linked to ${project.name}.`
+        `${insertObj.particular} (${formatCurrency(displayTotal)}) linked to ${project.name}.`
       );
 
       await pushActivityAndNotifyCeo(
         `Expense Recorded: ${project.name}`,
         'Finance Expenses',
-        `${insertObj.category} — ${insertObj.particular}: ${formatCurrency(insertObj.amount)}`,
+        `${insertObj.category} — ${insertObj.particular}: ${formatCurrency(displayTotal)}`,
         'EXPENSE_LOGGED',
         project.id,
         project.name
@@ -1331,8 +1426,11 @@ function FinanceHubContent() {
     try {
       setExcelProjects([]);
       localStorage.removeItem(STORAGE_KEYS.PROJECTS);
+      const headers = await getFinanceAuthHeaders();
       const [cloudRes] = await Promise.all([
-        fetch('/api/finance/state').then((r) => r.json()).catch(() => null),
+        fetch('/api/finance/state', { headers, cache: 'no-store' })
+          .then((r) => r.json())
+          .catch(() => null),
         fetchLiveSupabaseFinanceData(),
       ]);
       if (cloudRes?.success && cloudRes.state) {

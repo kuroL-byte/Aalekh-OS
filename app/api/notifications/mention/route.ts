@@ -1,20 +1,31 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { dispatchMentionNotifications } from '@/lib/mentionNotifications';
+import { getAuthenticatedActor } from '@/lib/serverSessionAuth';
 
 export const dynamic = 'force-dynamic';
 
 // GET /api/notifications/mention?userId=...&email=...
 export async function GET(req: NextRequest) {
   try {
-    const { searchParams } = new URL(req.url);
-    const userId = searchParams.get('userId')?.trim() || '';
-    const email = searchParams.get('email')?.trim() || '';
+    const actor = await getAuthenticatedActor(req);
+    if (!actor) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
 
-    if (!userId && !email) {
+    const { searchParams } = new URL(req.url);
+    const userId = searchParams.get('userId')?.trim() || actor.user.id;
+    const email = searchParams.get('email')?.trim() || '';
+    if (!actor.isExecutive && userId && userId !== actor.user.id) {
       return NextResponse.json(
-        { success: false, error: 'userId or email is required.' },
-        { status: 400 }
+        { success: false, error: 'Forbidden: cannot read another user’s mentions' },
+        { status: 403 }
+      );
+    }
+    if (!actor.isExecutive && email && email.toLowerCase() !== actor.profile.email.toLowerCase()) {
+      return NextResponse.json(
+        { success: false, error: 'Forbidden: cannot read another user’s mentions' },
+        { status: 403 }
       );
     }
 
@@ -57,6 +68,11 @@ export async function GET(req: NextRequest) {
 // POST /api/notifications/mention
 export async function POST(req: NextRequest) {
   try {
+    const actor = await getAuthenticatedActor(req);
+    if (!actor) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
+
     const body = await req.json();
     const {
       text = '',
@@ -111,8 +127,25 @@ export async function POST(req: NextRequest) {
 // PATCH /api/notifications/mention - Mark mention notification(s) read
 export async function PATCH(req: NextRequest) {
   try {
+    const actor = await getAuthenticatedActor(req);
+    if (!actor) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
+
     const body = await req.json();
     const { notificationId, userId, email, markAll } = body || {};
+    if (!actor.isExecutive && userId && String(userId).trim() !== actor.user.id) {
+      return NextResponse.json(
+        { success: false, error: 'Forbidden: cannot update another user’s notifications' },
+        { status: 403 }
+      );
+    }
+    if (!actor.isExecutive && email && String(email).trim().toLowerCase() !== actor.profile.email.toLowerCase()) {
+      return NextResponse.json(
+        { success: false, error: 'Forbidden: cannot update another user’s notifications' },
+        { status: 403 }
+      );
+    }
     const supabaseAdmin = getSupabaseAdmin();
 
     if (notificationId) {

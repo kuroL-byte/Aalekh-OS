@@ -6,6 +6,21 @@ import { useAuth } from '@/context/AuthContext';
 import { studioToast } from '@/lib/toast';
 import { extractDelegationInfo, getCleanReason } from '@/lib/delegationUtils';
 import {
+  ANNUAL_DEFAULT_LEAVE_QUOTA,
+  isCompOffLeaveType,
+  isHalfDayLeaveType,
+  isUnpaidLeaveType,
+  type ComputedLeaveBalances,
+} from '@/lib/leaveBalance';
+import {
+  isActivePendingLeaveStatus,
+  isApprovedLeaveStatus,
+  isHRVerifiedStatus,
+  isPendingDesignatedStatus,
+  isPendingHRStatus,
+  isRejectedLeaveStatus,
+} from '@/lib/leaveWorkflow';
+import {
   X,
   Calendar,
   Clock,
@@ -92,14 +107,18 @@ export default function LeaveDetailsModal({
   const [employeeProfile, setEmployeeProfile] = useState<{
     allocated_leaves_per_year: number;
     leaves_taken: number;
+    comp_off_allocated?: number;
+    comp_off_used?: number;
+    comp_off_encashed?: number;
     email?: string;
     phone?: string;
     emergency_contact?: string;
     work_location?: string;
   }>({
-    allocated_leaves_per_year: 18,
+    allocated_leaves_per_year: ANNUAL_DEFAULT_LEAVE_QUOTA,
     leaves_taken: 0,
   });
+  const [liveBalanceDetail, setLiveBalanceDetail] = useState<ComputedLeaveBalances | null>(null);
 
   // Dynamic delegation status state (in case user accepts/declines inside modal)
   const [delegationStatusState, setDelegationStatusState] = useState<string | null>(null);
@@ -133,15 +152,37 @@ export default function LeaveDetailsModal({
         .maybeSingle()
         .then(({ data }) => {
           if (data) {
-            setEmployeeProfile({
-              allocated_leaves_per_year: data.allocated_leaves_per_year ?? 18,
+            setEmployeeProfile((prev) => ({
+              ...prev,
+              allocated_leaves_per_year:
+                data.allocated_leaves_per_year ?? ANNUAL_DEFAULT_LEAVE_QUOTA,
               leaves_taken: data.leaves_taken ?? 0,
               email: data.email,
               phone: data.phone,
               emergency_contact: data.emergency_contact,
               work_location: data.work_location,
-            });
+            }));
           }
+        });
+
+      const monthQuery = leave.start_date ? `&month=${encodeURIComponent(leave.start_date)}` : '';
+      fetch(`/api/hr/comp-off?userId=${encodeURIComponent(targetUserId)}${monthQuery}`, {
+        cache: 'no-store',
+      })
+        .then((r) => r.json())
+        .then((res) => {
+          if (res?.success && res.balances) {
+            setLiveBalanceDetail(res.balances);
+            setEmployeeProfile((prev) => ({
+              ...prev,
+              comp_off_allocated: res.balances.compOffAllocated,
+              comp_off_used: res.balances.compOffUsed,
+              comp_off_encashed: res.balances.compOffEncashed,
+            }));
+          }
+        })
+        .catch(() => {
+          // Non-blocking fallback
         });
     }
     return () => window.clearTimeout(initTimer);
@@ -167,7 +208,20 @@ export default function LeaveDetailsModal({
   const staffPhone = employeeProfile.phone || leave.user?.phone || leave.staff?.phone || '—';
 
   const remainingQuota = employeeProfile.allocated_leaves_per_year - employeeProfile.leaves_taken;
-  const isExceeded = leave.status === 'pending' && leave.days_count > remainingQuota;
+  const compOffRem =
+    liveBalanceDetail?.compOffRemaining ??
+    Math.max(
+      0,
+      (employeeProfile.comp_off_allocated || 0) -
+        (employeeProfile.comp_off_used || 0) -
+        (employeeProfile.comp_off_encashed || 0)
+    );
+  const isExceeded =
+    (isPendingDesignatedStatus(leave.status) || isPendingHRStatus(leave.status)) &&
+    !isUnpaidLeaveType(leave.leave_type) &&
+    (isCompOffLeaveType(leave.leave_type)
+      ? leave.days_count > compOffRem
+      : leave.days_count > remainingQuota);
 
   const delegation = extractDelegationInfo(leave);
   const currentDelegationStatus = delegationStatusState || delegation.delegation_status;
@@ -301,35 +355,60 @@ export default function LeaveDetailsModal({
         updateData.reason = `${leave.reason} (CEO Approval Remarks: ${reviewNote.trim()})`;
       }
 
-      // 1. Update leave_requests status in Supabase
-      const { error: reqError } = await supabase
-        .from('leave_requests')
-        .update(updateData)
-        .eq('id', leave.id);
-
-      if (reqError) throw reqError;
-
-      // 2. Deduct leave days from employee quota in user_profiles
-      if (targetUserId) {
-        const newTaken = employeeProfile.leaves_taken + Number(leave.days_count);
-        let { error: profError } = await supabase
-          .from('user_profiles')
-          .update({ leaves_taken: newTaken })
-          .eq('id', targetUserId);
-
-        // Fallback if column is still integer
-        if (profError && (profError as { code?: string }).code === '22P02') {
-          const roundedTaken = Math.ceil(newTaken);
-          const fallbackProfRes = await supabase
-            .from('user_profiles')
-            .update({ leaves_taken: roundedTaken })
-            .eq('id', targetUserId);
-          profError = fallbackProfRes.error;
+      // 1. Update leave_requests & deduct matching quota bucket via /api/hr/leave first (handles Comp-Off vs Standard vs Unpaid)
+      let apiHandled = false;
+      try {
+        const res = await fetch('/api/hr/leave', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            leaveId: leave.id,
+            action: 'ceo_approve',
+            actorId: user?.id,
+            note: reviewNote.trim() || undefined,
+          }),
+        });
+        const apiJson = await res.json();
+        if (res.ok && apiJson?.success) {
+          apiHandled = true;
         }
+      } catch {
+        // Fallback cleanly to client update below
+      }
 
-        if (profError) throw profError;
+      if (!apiHandled) {
+        const { error: reqError } = await supabase
+          .from('leave_requests')
+          .update(updateData)
+          .eq('id', leave.id);
 
-        setEmployeeProfile((prev) => ({ ...prev, leaves_taken: newTaken }));
+        if (reqError) throw reqError;
+
+        // 2. Deduct leave days only for standard paid leaves (Comp-Off & Unpaid never consume leaves_taken)
+        if (
+          targetUserId &&
+          !isCompOffLeaveType(leave.leave_type) &&
+          !isUnpaidLeaveType(leave.leave_type)
+        ) {
+          const newTaken = employeeProfile.leaves_taken + Number(leave.days_count);
+          let { error: profError } = await supabase
+            .from('user_profiles')
+            .update({ leaves_taken: newTaken })
+            .eq('id', targetUserId);
+
+          if (profError && (profError as { code?: string }).code === '22P02') {
+            const roundedTaken = Math.ceil(newTaken);
+            const fallbackProfRes = await supabase
+              .from('user_profiles')
+              .update({ leaves_taken: roundedTaken })
+              .eq('id', targetUserId);
+            profError = fallbackProfRes.error;
+          }
+
+          if (profError) throw profError;
+
+          setEmployeeProfile((prev) => ({ ...prev, leaves_taken: newTaken }));
+        }
       }
 
       studioToast.success(
@@ -407,12 +486,12 @@ export default function LeaveDetailsModal({
     }
 
     let confirmMsg = 'Are you sure you want to delete this leave application?';
-    if (leave.status === 'approved') {
+    if (isApprovedLeaveStatus(leave.status)) {
       const daysText = Number(leave.days_count) === 0.5 ? '0.5 day (Half Day)' : `${leave.days_count} day(s)`;
       confirmMsg = `Are you sure you want to cancel and delete this APPROVED leave?\n\n• Schedule: ${leave.start_date} to ${leave.end_date}\n• Type: ${leave.leave_type}\n• Duration: ${daysText}\n\nAnnual quota will be restored by ${daysText}.`;
-    } else if (leave.status === 'hr_verified') {
+    } else if (isHRVerifiedStatus(leave.status)) {
       confirmMsg = `This leave request has been verified by HR.\nAre you sure you want to cancel and delete it?`;
-    } else if (leave.status === 'rejected') {
+    } else if (isRejectedLeaveStatus(leave.status)) {
       confirmMsg = `Are you sure you want to delete this denied leave record from your history?`;
     } else {
       confirmMsg = `Are you sure you want to withdraw and delete this leave application?`;
@@ -439,7 +518,12 @@ export default function LeaveDetailsModal({
 
       if (!success) {
         const targetUserId = leave.user_id || leave.user?.id;
-        if (leave.status === 'approved' && targetUserId) {
+        if (
+          isApprovedLeaveStatus(leave.status) &&
+          targetUserId &&
+          !isCompOffLeaveType(leave.leave_type) &&
+          !isUnpaidLeaveType(leave.leave_type)
+        ) {
           const newTaken = Math.max(0, employeeProfile.leaves_taken - Number(leave.days_count));
           await supabase.from('user_profiles').update({ leaves_taken: newTaken }).eq('id', targetUserId);
         }
@@ -448,8 +532,8 @@ export default function LeaveDetailsModal({
       }
 
       studioToast.success(
-        leave.status === 'approved' ? 'Leave Cancelled & Quota Restored' : 'Leave Record Deleted',
-        leave.status === 'approved'
+        isApprovedLeaveStatus(leave.status) ? 'Leave Cancelled & Quota Restored' : 'Leave Record Deleted',
+        isApprovedLeaveStatus(leave.status)
           ? `${Number(leave.days_count) === 0.5 ? '0.5 day' : `${leave.days_count} day(s)`} has been refunded to the annual leave quota.`
           : 'The leave application has been removed.'
       );
@@ -526,8 +610,12 @@ export default function LeaveDetailsModal({
 
       if (error) throw error;
 
-      // If already approved, reconcile quota
-      if (leave.status === 'approved') {
+      // If already approved, reconcile standard quota only for standard paid leaves
+      if (
+        isApprovedLeaveStatus(leave.status) &&
+        !isCompOffLeaveType(editLeaveType) &&
+        !isUnpaidLeaveType(editLeaveType)
+      ) {
         const targetUserId = leave.user_id || leave.user?.id;
         if (targetUserId) {
           const oldDays = Number(leave.days_count);
@@ -680,6 +768,7 @@ export default function LeaveDetailsModal({
                     <option value="Privilege Leave">Privilege Leave</option>
                     <option value="Bereavement Leave">Bereavement Leave</option>
                     <option value="Compensatory Off">Compensatory Off</option>
+                    <option value="Compensatory Off — Half Day (0.5d)">Compensatory Off — Half Day (0.5d)</option>
                     <option value="Unpaid Leave">Unpaid Leave</option>
                   </select>
                 </div>
@@ -692,11 +781,11 @@ export default function LeaveDetailsModal({
                     type="number"
                     min={0.5}
                     step={0.5}
-                    disabled={editLeaveType.startsWith('Half Day')}
+                    disabled={isHalfDayLeaveType(editLeaveType)}
                     value={editDaysCount}
                     onChange={(e) => setEditDaysCount(Number(e.target.value))}
                     className={`w-full px-3 py-2 font-mono bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none ${
-                      editLeaveType.startsWith('Half Day') ? 'bg-amber-50/70 cursor-not-allowed text-amber-950 font-bold' : ''
+                      isHalfDayLeaveType(editLeaveType) ? 'bg-amber-50/70 cursor-not-allowed text-amber-950 font-bold' : ''
                     }`}
                   />
                 </div>
@@ -792,29 +881,36 @@ export default function LeaveDetailsModal({
               <div className="text-right shrink-0">
                 <span
                   className={`px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider inline-flex items-center gap-1.5 border ${
-                    leave.status === 'approved'
+                    isApprovedLeaveStatus(leave.status)
                       ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                      : leave.status === 'rejected'
+                      : isRejectedLeaveStatus(leave.status)
                       ? 'bg-red-50 text-red-800 border-red-200'
-                      : leave.status === 'hr_verified'
+                      : isHRVerifiedStatus(leave.status)
                       ? 'bg-cyan-50 text-cyan-800 border-cyan-200'
+                      : isPendingDesignatedStatus(leave.status)
+                      ? 'bg-violet-50 text-violet-800 border-violet-200 animate-pulse'
                       : 'bg-amber-50 text-amber-800 border-amber-200 animate-pulse'
                   }`}
                 >
-                  {leave.status === 'approved' ? (
+                  {isApprovedLeaveStatus(leave.status) ? (
                     <>
                       <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
                       <span>Approved by CEO</span>
                     </>
-                  ) : leave.status === 'rejected' ? (
+                  ) : isRejectedLeaveStatus(leave.status) ? (
                     <>
                       <XCircle className="w-3.5 h-3.5 text-red-600" />
                       <span>Denied</span>
                     </>
-                  ) : leave.status === 'hr_verified' ? (
+                  ) : isHRVerifiedStatus(leave.status) ? (
                     <>
                       <Check className="w-3.5 h-3.5 text-cyan-600" />
                       <span>HR Verified &bull; Pending CEO</span>
+                    </>
+                  ) : isPendingDesignatedStatus(leave.status) ? (
+                    <>
+                      <Clock className="w-3.5 h-3.5 text-violet-600" />
+                      <span>Awaiting Designated Approver</span>
                     </>
                   ) : (
                     <>
@@ -882,19 +978,25 @@ export default function LeaveDetailsModal({
               </span>
             </div>
 
-            <div className="grid grid-cols-3 gap-2 text-center text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs">
               <div className="bg-[#FAF8F5] p-2 rounded-xl border border-[#A78D78]/20">
-                <span className="text-[10px] font-mono text-[#355E58] block">Allocated / Year</span>
-                <strong className="text-[#053229] font-bold">{employeeProfile.allocated_leaves_per_year}d</strong>
+                <span className="text-[10px] font-mono text-[#355E58] block">Monthly Left (2/mo)</span>
+                <strong className="text-[#053229] font-bold">
+                  {liveBalanceDetail ? `${liveBalanceDetail.monthlyRemaining} / 2d` : '—'}
+                </strong>
+              </div>
+              <div className="bg-amber-50/70 p-2 rounded-xl border border-amber-200/80">
+                <span className="text-[10px] font-mono text-amber-900 block">Comp-Off Left</span>
+                <strong className="text-amber-950 font-bold">{compOffRem}d</strong>
               </div>
               <div className="bg-[#FAF8F5] p-2 rounded-xl border border-[#A78D78]/20">
-                <span className="text-[10px] font-mono text-[#355E58] block">Utilized to Date</span>
+                <span className="text-[10px] font-mono text-[#355E58] block">Utilized / Year</span>
                 <strong className="text-[#053229] font-bold">{employeeProfile.leaves_taken}d</strong>
               </div>
               <div className="bg-[#FAF8F5] p-2 rounded-xl border border-[#A78D78]/20">
-                <span className="text-[10px] font-mono text-[#355E58] block">Balance</span>
+                <span className="text-[10px] font-mono text-[#355E58] block">Annual Balance</span>
                 <strong className={`font-bold ${remainingQuota < 3 ? 'text-red-700' : 'text-emerald-800'}`}>
-                  {remainingQuota}d
+                  {remainingQuota}d / {employeeProfile.allocated_leaves_per_year}d
                 </strong>
               </div>
             </div>
@@ -1023,7 +1125,7 @@ export default function LeaveDetailsModal({
           </div>
 
           {/* TIER 1: HR VERIFICATION ACTION BOX (For Pending Leaves when viewed by HR) */}
-          {isHR && leave.status === 'pending' && (
+          {isHR && (isPendingHRStatus(leave.status) || isPendingDesignatedStatus(leave.status)) && (
             <div className="bg-cyan-50/70 border border-cyan-200 rounded-2xl p-5 space-y-3">
               <div className="flex items-center gap-2">
                 <Shield className="w-4 h-4 text-cyan-800" />
@@ -1098,7 +1200,7 @@ export default function LeaveDetailsModal({
           )}
 
           {/* HR BANNER WHEN ALREADY VERIFIED */}
-          {isHR && leave.status === 'hr_verified' && (
+          {isHR && isHRVerifiedStatus(leave.status) && (
             <div className="p-4 bg-cyan-50/80 border border-cyan-200 rounded-2xl flex items-start justify-between gap-3 text-xs text-cyan-950">
               <div className="flex items-start gap-2.5">
                 <CheckCircle2 className="w-4 h-4 text-cyan-700 shrink-0 mt-0.5" />
@@ -1121,7 +1223,7 @@ export default function LeaveDetailsModal({
           )}
 
           {/* TIER 2: CEO EXECUTIVE DECISION BOX (For Pending or HR-Verified Leaves when viewed by CEO) */}
-          {isCEO && (leave.status === 'pending' || leave.status === 'hr_verified') && (
+          {isCEO && isActivePendingLeaveStatus(leave.status) && (
             <div className="bg-emerald-50/70 border border-emerald-300 rounded-2xl p-5 space-y-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
@@ -1130,7 +1232,7 @@ export default function LeaveDetailsModal({
                     CEO Executive Decision &amp; Quota Sign-off
                   </h4>
                 </div>
-                {leave.status === 'hr_verified' && (
+                {isHRVerifiedStatus(leave.status) && (
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-cyan-100 text-cyan-900 border border-cyan-300">
                     Pre-vetted &bull; HR Verified
                   </span>
@@ -1204,7 +1306,7 @@ export default function LeaveDetailsModal({
                 title="Delete this leave application"
               >
                 <Trash2 className="w-3.5 h-3.5 text-rose-600" />
-                <span>{leave.status === 'approved' ? 'Cancel & Restore Quota' : 'Delete Leave'}</span>
+                <span>{isApprovedLeaveStatus(leave.status) ? 'Cancel & Restore Quota' : 'Delete Leave'}</span>
               </button>
             )}
             <div className="text-[11px] font-mono text-[#355E58]">

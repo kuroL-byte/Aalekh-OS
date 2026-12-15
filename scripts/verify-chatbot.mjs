@@ -57,6 +57,11 @@ const actionProposals = loadTs('lib/chatbot/actionProposals.ts', {
   '@/lib/cloudStorage': cloudStorageMock,
 });
 const projectAccess = loadTs('lib/projectAccess.ts', {});
+const leaveWorkflow = loadTs('lib/leaveWorkflow.ts', {});
+const leaveBalance = loadTs('lib/leaveBalance.ts', {
+  '@/lib/leaveWorkflow': leaveWorkflow,
+});
+const ceoTokens = loadTs('lib/ceoTokens.ts', {});
 const agentTools = loadTs('lib/chatbot/agentTools.ts', {
   '@/lib/supabaseAdmin': { getSupabaseAdmin: () => ({}) },
   '@/lib/cloudStorage': cloudStorageMock,
@@ -67,7 +72,22 @@ const agentTools = loadTs('lib/chatbot/agentTools.ts', {
   '@/lib/projectAccess': projectAccess,
   '@/lib/delegationUtils': loadTs('lib/delegationUtils.ts', {}),
   '@/lib/presenceVerification': { verifyDelegatePresence: async () => ({ valid: true }) },
-  '@/lib/leaveWorkflow': loadTs('lib/leaveWorkflow.ts', {}),
+  '@/lib/leaveWorkflow': leaveWorkflow,
+  '@/lib/leaveBalance': leaveBalance,
+  '@/lib/leaveServer': {
+    resolveCompOffBalance: async () => ({
+      comp_off_allocated: 0,
+      comp_off_used: 0,
+      comp_off_encashed: 0,
+    }),
+    listCompOffLedgerEntries: async () => [],
+  },
+  '@/lib/ceoTokens': ceoTokens,
+  '@/lib/ceoTokensServer': {
+    listAllCeoTokens: async () => ({ tokens: [], lastTokenNumber: 0 }),
+    getJayeshBusySlots: async () => [],
+    getQueuePositionForToken: () => null,
+  },
 });
 
 // 1. Layer A Guardrails & Layer C Output Redaction

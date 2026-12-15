@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { createClient } from '@/lib/supabaseClient';
 import { useAuth } from '@/context/AuthContext';
+import { isApprovedLeaveStatus, isRejectedLeaveStatus } from '@/lib/leaveWorkflow';
 import {
   getWebNotificationPermission,
   requestWebNotificationPermission,
@@ -618,8 +619,8 @@ export default function EmployeeNotificationCenter({
               );
             }
 
-            const isApproved = notif.status === 'approved';
-            const isRejected = notif.status === 'rejected';
+            const isApproved = isApprovedLeaveStatus(notif.status);
+            const isRejected = isRejectedLeaveStatus(notif.status);
 
             return (
               <div

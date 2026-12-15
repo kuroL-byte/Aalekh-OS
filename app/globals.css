@@ -658,6 +658,58 @@ body {
   transition: all 0.25s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+@keyframes studio-skeleton-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.skeleton-shimmer {
+  background-color: rgba(5, 50, 41, 0.08);
+  background-image: linear-gradient(
+    90deg,
+    rgba(5, 50, 41, 0.06) 0%,
+    rgba(31, 163, 122, 0.14) 50%,
+    rgba(5, 50, 41, 0.06) 100%
+  );
+  background-size: 200% 100%;
+  animation: studio-skeleton-shimmer 1.6s ease-in-out infinite;
+}
+
+.skeleton-shimmer-sidebar {
+  background-color: rgba(255, 255, 255, 0.12);
+  background-image: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.1) 0%,
+    rgba(255, 255, 255, 0.24) 50%,
+    rgba(255, 255, 255, 0.1) 100%
+  );
+  background-size: 200% 100%;
+  animation: studio-skeleton-shimmer 1.6s ease-in-out infinite;
+}
+
+html[data-theme="midnight-glass"] .skeleton-shimmer,
+html[data-theme="dark"] .skeleton-shimmer,
+html.dark .skeleton-shimmer {
+  background-color: rgba(255, 255, 255, 0.07);
+  background-image: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.05) 0%,
+    rgba(255, 255, 255, 0.14) 50%,
+    rgba(255, 255, 255, 0.05) 100%
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-shimmer,
+  .skeleton-shimmer-sidebar {
+    animation: none;
+  }
+}
+
 .skeuo-btn {
   box-shadow: var(--skeuo-btn-shadow);
   transition:

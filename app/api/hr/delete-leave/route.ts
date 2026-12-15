@@ -1,8 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { isApprovedLeaveStatus } from '@/lib/leaveWorkflow';
+import { applyApprovedLeaveDeduction } from '@/lib/leaveServer';
+import { getAuthenticatedActor } from '@/lib/serverSessionAuth';
 
 export async function POST(req: NextRequest) {
   try {
+    const actor = await getAuthenticatedActor(req);
+    if (!actor) {
+      return NextResponse.json(
+        { success: false, error: 'Authentication required' },
+        { status: 401 }
+      );
+    }
+
     const supabaseAdmin = createClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL!,
       process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
@@ -12,7 +23,7 @@ export async function POST(req: NextRequest) {
     );
 
     const body = await req.json();
-    const { leaveId, userId } = body;
+    const { leaveId } = body;
 
     if (!leaveId) {
       return NextResponse.json(
@@ -43,34 +54,27 @@ export async function POST(req: NextRequest) {
     }
 
     const targetUserId = leave.user_id;
+    const dept = (actor.profile.department || '').toLowerCase().trim();
+    const isHrOrExec = actor.isExecutive || dept === 'hr' || dept === 'admin' || dept === 'office_admin';
+    if (targetUserId !== actor.user.id && !isHrOrExec) {
+      return NextResponse.json(
+        { success: false, error: 'Forbidden: you cannot delete another employee’s leave request' },
+        { status: 403 }
+      );
+    }
 
-    // 2. If the leave was approved, restore / refund the quota in user_profiles
+    // 2. If the leave was approved, restore / refund the matching quota bucket (Comp-Off vs Standard)
     let refundedDays = 0;
-    if (leave.status === 'approved' && targetUserId) {
+    if (isApprovedLeaveStatus(leave.status) && targetUserId) {
       const daysCount = Number(leave.days_count) || 0;
-      refundedDays = daysCount;
-
-      const { data: userProf } = await supabaseAdmin
-        .from('user_profiles')
-        .select('leaves_taken')
-        .eq('id', targetUserId)
-        .maybeSingle();
-
-      const currentTaken = userProf?.leaves_taken ?? 0;
-      const newTaken = Math.max(0, currentTaken - daysCount);
-
-      let { error: updateProfErr } = await supabaseAdmin
-        .from('user_profiles')
-        .update({ leaves_taken: newTaken })
-        .eq('id', targetUserId);
-
-      // Integer column fallback
-      if (updateProfErr && (updateProfErr as any).code === '22P02') {
-        const roundedTaken = Math.ceil(newTaken);
-        await supabaseAdmin
-          .from('user_profiles')
-          .update({ leaves_taken: roundedTaken })
-          .eq('id', targetUserId);
+      const refund = await applyApprovedLeaveDeduction(
+        supabaseAdmin,
+        targetUserId,
+        leave.leave_type,
+        -daysCount
+      );
+      if (refund.bucket !== 'unpaid') {
+        refundedDays = daysCount;
       }
     }
 

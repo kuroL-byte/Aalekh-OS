@@ -993,12 +993,18 @@ export default function ProjectMeetingsAndPlanPanel({
                           </div>
                         </div>
 
-                        {mtg.attendees && (
-                          <div className="text-[11px] text-slate-500 dark:text-slate-300 flex items-center gap-1.5">
-                            <Users className="w-3.5 h-3.5 shrink-0 text-sky-600" />
-                            <span>{mtg.attendees}</span>
-                          </div>
-                        )}
+                        {(() => {
+                          const attendeesText = Array.isArray(mtg.attendees)
+                            ? mtg.attendees.filter(Boolean).join(', ')
+                            : mtg.attendees || '';
+                          if (!attendeesText) return null;
+                          return (
+                            <div className="text-[11px] text-slate-500 dark:text-slate-300 flex items-center gap-1.5">
+                              <Users className="w-3.5 h-3.5 shrink-0 text-sky-600" />
+                              <span>{attendeesText}</span>
+                            </div>
+                          );
+                        })()}
                         {mtg.meeting_link && (
                           <a
                             href={mtg.meeting_link}

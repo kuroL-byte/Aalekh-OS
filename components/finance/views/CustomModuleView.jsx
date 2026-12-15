@@ -20,6 +20,7 @@ import {
   Search,
   Loader2,
   X,
+  Calculator,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabaseClient';
 import {
@@ -29,6 +30,7 @@ import {
   fetchCatalogItems,
 } from '@/lib/finance/financeData';
 import { notifyCeoFinanceEvent } from '@/lib/finance/finance';
+import { matchBoqRowToArcItem, searchBoqCatalogSmart } from '@/lib/site/arcRateCatalog';
 
 // ============================================================================
 // HELPER UTILITIES & DEFAULT QUOTATION DATA
@@ -40,6 +42,10 @@ function formatIndianNumber(value) {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
+}
+
+function createQuotationRowId() {
+  return `row-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
 }
 
 function formatFileSize(bytes) {
@@ -599,24 +605,22 @@ export function QuotationPage({ initialData = null, onSave = null, onPrint = nul
     return () => document.removeEventListener('mousedown', handleOutsideMouseDown);
   }, [activeItemPickerRowId]);
 
-  // Filtered `public."Items"` matching the active row's search query
+  // Filtered `public."Items"` + ARC schedule matching 2-letter prefixes, initials, item codes, and words
   const filteredCatalogItems = useMemo(() => {
-    const q = itemPickerQuery.trim().toLowerCase();
+    const q = itemPickerQuery.trim();
     if (!q) return catalogItems;
-    return catalogItems.filter((item) => {
-      const sr = String(item.sr_no ?? '').toLowerCase();
-      const desc = (item.item_description || '').toLowerCase();
-      const specs = (item.specifications || '').toLowerCase();
-      const brand = (item.manufacturer_brand || '').toLowerCase();
-      const unit = (item.unit || '').toLowerCase();
-      return (
-        sr.includes(q) ||
-        desc.includes(q) ||
-        specs.includes(q) ||
-        brand.includes(q) ||
-        unit.includes(q)
-      );
-    });
+    const searchable = catalogItems.map((item) => ({
+      id: item.key,
+      itemName: item.item_description || '',
+      itemCode: item.item_code || '',
+      specification: item.specifications || '',
+      brand: item.manufacturer_brand || '',
+      unit: item.unit || '',
+      arcRate: item.arc_rate,
+      isArcItem: item.isArcItem,
+      raw: item,
+    }));
+    return searchBoqCatalogSmart(searchable, q, 50).map((s) => s.raw);
   }, [catalogItems, itemPickerQuery]);
 
   // Track in-flight Supabase autosave per quotation ID to prevent duplicate inserts
@@ -1138,7 +1142,7 @@ export function QuotationPage({ initialData = null, onSave = null, onPrint = nul
 
   // Row item handlers under any Sub-Heading depth
   const addRowToSubHeading = (hdgId, subId) => {
-    const newRowId = `row-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+    const newRowId = createQuotationRowId();
     setActiveDoc((prev) => {
       const updated = prev.executionHeadings.map((hdg) => {
         if (hdg.id !== hdgId) return hdg;
@@ -1176,7 +1180,7 @@ export function QuotationPage({ initialData = null, onSave = null, onPrint = nul
     }
   };
 
-  // Auto-fill item_description, specifications, manufacturer_brand, and unit from `public."Items"` into a line item row
+  // Auto-fill item_description, specifications, manufacturer_brand, and unit from catalog into a line item row
   const selectCatalogItemForRow = (hdgId, subId, rowId, catalogItem) => {
     if (!catalogItem) return;
     setActiveDoc((prev) => ({
@@ -1191,6 +1195,8 @@ export function QuotationPage({ initialData = null, onSave = null, onPrint = nul
               row.id === rowId
                 ? {
                     ...row,
+                    itemCode: catalogItem.item_code || row.itemCode,
+                    arcRate: catalogItem.arc_rate ?? row.arcRate,
                     description: catalogItem.item_description ?? '',
                     specifications: catalogItem.specifications ?? '',
                     brand: catalogItem.manufacturer_brand ?? '',
@@ -1208,6 +1214,51 @@ export function QuotationPage({ initialData = null, onSave = null, onPrint = nul
     setTimeout(() => {
       syncAllTextareas();
     }, 0);
+  };
+
+  // Batch-apply matching Croda ARC rates onto all matched Quotation line items
+  const applyArcRatesToQuotation = () => {
+    if (!doc) return;
+    let updatedCount = 0;
+
+    const patchSubHeadingItems = (subs) =>
+      (subs || []).map((sub) => ({
+        ...sub,
+        items: (sub.items || []).map((row) => {
+          const match = matchBoqRowToArcItem({
+            itemCode: row.itemCode,
+            itemName: row.description,
+            specification: row.specifications,
+            unit: row.unit,
+          });
+          const targetRate = row.arcRate || match.arcItem?.arcRate;
+          if (!targetRate) return row;
+          const existingRate = Number(row.unitPrice) || 0;
+          if (existingRate > 0 && row.rateSource !== 'arc') return row;
+          updatedCount += 1;
+          return {
+            ...row,
+            itemCode: row.itemCode || match.arcItem?.itemCode,
+            arcRate: targetRate,
+            unitPrice: targetRate,
+            rateSource: 'arc',
+          };
+        }),
+        subHeadings: patchSubHeadingItems(sub.subHeadings),
+      }));
+
+    setActiveDoc((prev) => ({
+      ...prev,
+      executionHeadings: (prev.executionHeadings || []).map((hdg) => ({
+        ...hdg,
+        subHeadings: patchSubHeadingItems(hdg.subHeadings),
+      })),
+    }));
+
+    setSavedNotice(
+      updatedCount > 0 ? `Applied ARC rates (${updatedCount} row${updatedCount === 1 ? '' : 's'})` : 'No blank rows matched ARC schedule'
+    );
+    setTimeout(() => setSavedNotice(false), 2800);
   };
 
   const updateRowField = (hdgId, subId, rowId, field, value) => {
@@ -1419,6 +1470,14 @@ export function QuotationPage({ initialData = null, onSave = null, onPrint = nul
           backgroundColor: '#ffffff',
           windowWidth: 1220,
           onclone: (clonedDoc) => {
+            const safeStyle = clonedDoc.createElement('style');
+            safeStyle.textContent = `
+              #quotation-printable-sheet, #quotation-printable-sheet * {
+                outline-color: #cbd5e1 !important;
+                text-decoration-color: currentColor !important;
+              }
+            `;
+            clonedDoc.head?.appendChild(safeStyle);
             const clonedSheet = clonedDoc.getElementById('quotation-printable-sheet');
             if (!clonedSheet) return;
             clonedSheet.querySelectorAll('.no-print').forEach((el) => el.remove());
@@ -1820,7 +1879,7 @@ export function QuotationPage({ initialData = null, onSave = null, onPrint = nul
 
                 {/* Floating Items Search & Auto-Fill Dropdown */}
                 {isItemPickerOpen && (
-                  <div className="no-print absolute left-0 top-full mt-1 w-[460px] max-w-[88vw] bg-white text-[#1F2937] rounded-xl shadow-2xl border border-[#3D428B]/30 z-50 overflow-hidden">
+                  <div className="no-print absolute left-0 top-full mt-1 w-[520px] max-w-[90vw] bg-white text-[#1F2937] rounded-xl shadow-2xl border border-[#3D428B]/30 z-50 overflow-hidden">
                     {/* Search input header inside dropdown */}
                     <div className="p-2 bg-[#F8FAFC] border-b border-gray-200 flex items-center gap-1.5">
                       <div className="relative flex-1 flex items-center">
@@ -1891,7 +1950,7 @@ export function QuotationPage({ initialData = null, onSave = null, onPrint = nul
                     </div>
 
                     {/* Items list */}
-                    <div className="max-h-64 overflow-y-auto divide-y divide-gray-100">
+                    <div className="max-h-80 overflow-y-auto divide-y divide-gray-100">
                       {isLoadingCatalogItems && filteredCatalogItems.length === 0 ? (
                         <div className="px-4 py-6 text-center text-xs text-gray-500 flex items-center justify-center gap-2">
                           <Loader2 className="w-4 h-4 animate-spin text-[#3D428B]" />
@@ -1924,21 +1983,21 @@ export function QuotationPage({ initialData = null, onSave = null, onPrint = nul
                                   catItem
                                 );
                               }}
-                              className={`w-full text-left px-3 py-2 transition-colors cursor-pointer flex items-start justify-between gap-2.5 ${
+                              className={`w-full text-left px-3 py-2.5 transition-colors cursor-pointer flex items-start justify-between gap-2.5 ${
                                 isHighlighted ? 'bg-[#FFF8E6]' : 'hover:bg-gray-50'
                               }`}
                             >
-                              <div className="min-w-0 flex-1 space-y-0.5">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="px-1.5 py-0.2 rounded text-[10px] font-mono font-bold bg-[#3D428B]/10 text-[#3D428B] shrink-0">
-                                    #{catItem.sr_no}
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <div className="flex items-center flex-wrap gap-1.5">
+                                  <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-[#3D428B]/10 text-[#3D428B] shrink-0">
+                                    {catItem.item_code || `#${catItem.sr_no}`}
                                   </span>
-                                  <span className="text-[12px] font-bold text-[#111827] line-clamp-1">
+                                  <span className="text-[12px] font-bold text-[#111827]">
                                     {catItem.item_description || 'Untitled Item'}
                                   </span>
                                 </div>
                                 {catItem.specifications && (
-                                  <div className="text-[11px] text-[#4B5563] line-clamp-2 leading-snug">
+                                  <div className="text-[11px] text-[#4B5563] whitespace-normal break-words leading-relaxed">
                                     {catItem.specifications}
                                   </div>
                                 )}
@@ -1949,11 +2008,18 @@ export function QuotationPage({ initialData = null, onSave = null, onPrint = nul
                                 )}
                               </div>
 
-                              {catItem.unit && (
-                                <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-[#F2A900]/15 text-[#B47B00] border border-[#F2A900]/30 shrink-0">
-                                  {catItem.unit}
-                                </span>
-                              )}
+                              <div className="flex flex-col items-end gap-1 shrink-0">
+                                {catItem.unit && (
+                                  <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-[#F2A900]/15 text-[#B47B00] border border-[#F2A900]/30">
+                                    {catItem.unit}
+                                  </span>
+                                )}
+                                {catItem.arc_rate ? (
+                                  <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                    ARC ₹{catItem.arc_rate}
+                                  </span>
+                                ) : null}
+                              </div>
                             </button>
                           );
                         })
@@ -2571,7 +2637,8 @@ export function QuotationPage({ initialData = null, onSave = null, onPrint = nul
             )}
             {savedNotice && (
               <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-300 mr-2">
-                <CheckCircle2 className="w-3.5 h-3.5" /> Reset to default
+                <CheckCircle2 className="w-3.5 h-3.5" />{' '}
+                {typeof savedNotice === 'string' ? savedNotice : 'Reset to default'}
               </span>
             )}
 
@@ -2582,6 +2649,15 @@ export function QuotationPage({ initialData = null, onSave = null, onPrint = nul
             >
               <Trash2 className="w-3.5 h-3.5" />
               Del Quotation
+            </button>
+
+            <button
+              type="button"
+              onClick={applyArcRatesToQuotation}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white border border-emerald-400/40 transition-colors cursor-pointer"
+            >
+              <Calculator className="w-3.5 h-3.5" />
+              Apply ARC Rates
             </button>
 
             <button

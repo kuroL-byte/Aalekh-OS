@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { StudioNotificationItem } from '@/lib/projectMilestones';
+import { getAuthenticatedActor } from '@/lib/serverSessionAuth';
 
 export const dynamic = 'force-dynamic';
 
@@ -147,11 +148,18 @@ async function mergeUserReadState(
 // GET /api/notifications?userId=...
 export async function GET(req: NextRequest) {
   try {
-    const { searchParams } = new URL(req.url);
-    const userId = searchParams.get('userId')?.trim();
+    const actor = await getAuthenticatedActor(req);
+    if (!actor) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
 
-    if (!userId) {
-      return NextResponse.json({ success: false, error: 'userId is required' }, { status: 400 });
+    const { searchParams } = new URL(req.url);
+    const userId = (searchParams.get('userId') || actor.user.id).trim();
+    if (userId !== actor.user.id && !actor.isExecutive) {
+      return NextResponse.json(
+        { success: false, error: 'Forbidden: cannot read another user’s notifications' },
+        { status: 403 }
+      );
     }
 
     const [all, allReadStates] = await Promise.all([
@@ -184,6 +192,11 @@ export async function GET(req: NextRequest) {
 // POST /api/notifications - Create notifications for tagged colleagues & optionally sync daily_tasks
 export async function POST(req: NextRequest) {
   try {
+    const actor = await getAuthenticatedActor(req);
+    if (!actor) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
+
     const body = await req.json();
     const {
       userIds,
@@ -285,8 +298,20 @@ export async function POST(req: NextRequest) {
 // PATCH /api/notifications - Mark notifications as read and persist read/dismissed IDs per user
 export async function PATCH(req: NextRequest) {
   try {
+    const actor = await getAuthenticatedActor(req);
+    if (!actor) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
+
     const body = await req.json();
-    const { userId, notificationId, markAll, readKeys, dismissedPopupIds } = body || {};
+    const { userId: requestedUserId, notificationId, markAll, readKeys, dismissedPopupIds } = body || {};
+    const userId = requestedUserId ? String(requestedUserId).trim() : actor.user.id;
+    if (userId !== actor.user.id && !actor.isExecutive) {
+      return NextResponse.json(
+        { success: false, error: 'Forbidden: cannot modify another user’s notification state' },
+        { status: 403 }
+      );
+    }
 
     if (!userId && !notificationId) {
       return NextResponse.json(

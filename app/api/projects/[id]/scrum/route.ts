@@ -1,7 +1,24 @@
+import { cookies } from 'next/headers';
 import { NextRequest, NextResponse } from 'next/server';
-import { readCloudJson, writeCloudJson } from '@/lib/cloudStorage';
-import { createClient } from '@supabase/supabase-js';
+import { createServerClient } from '@supabase/ssr';
+import { createClient, type PostgrestError, type SupabaseClient, type User } from '@supabase/supabase-js';
+import {
+  AEC_PHASES,
+  UUID_PATTERN,
+  createScrumTaskSchema,
+  deleteScrumTaskQuerySchema,
+  updateScrumTaskSchema,
+  type DependencyConflictResponse,
+  type PhaseGate,
+  type PhaseKey,
+  type ScrumProjectSummary,
+  type ScrumTaskRecord,
+  type ScrumTaskStatus,
+} from '@/lib/scrumTypes';
 
+export const dynamic = 'force-dynamic';
+
+/** Type-only compatibility exports for legacy TaskDetailPopupModal consumer. */
 export interface ScrumSubtask {
   id: string;
   title: string;
@@ -19,7 +36,7 @@ export interface ScrumTask {
   category: 'architecture' | 'site' | 'procurement' | 'approvals' | 'commercials' | 'snag';
   status: 'backlog' | 'in_progress' | 'review' | 'blocked' | 'done';
   priority: 'Critical' | 'Urgent' | 'High' | 'Normal' | 'Low';
-  storyPoints: number; // 1, 2, 3, 5, 8
+  storyPoints: number;
   assigneeName: string;
   assigneeRole?: string;
   startDate?: string;
@@ -32,232 +49,179 @@ export interface ScrumTask {
   subtasks?: ScrumSubtask[];
 }
 
-export interface ScrumBlocker {
+interface RawScrumTaskRow {
   id: string;
-  projectId: string;
+  project_id: string;
+  phase_gate_id: string | null;
+  phase_key: PhaseKey;
   title: string;
-  description?: string;
-  severity: 'L1 Critical' | 'High' | 'Medium';
-  status: 'active' | 'resolved';
-  loggedBy: string;
-  loggedAt: string;
-  resolvedAt?: string;
-  resolutionNotes?: string;
+  description: string | null;
+  status: ScrumTaskStatus;
+  priority: ScrumTaskRecord['priority'];
+  assignee_id: string | null;
+  assignee_name: string | null;
+  depends_on_task_id: string | null;
+  blocker_reason: string | null;
+  due_date: string | null;
+  position: number;
+  completed_at: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
-export interface ProjectSprintInfo {
-  sprintNumber: number;
-  sprintName: string;
-  sprintGoal: string;
-  startDate: string;
-  endDate: string;
-  status: 'active' | 'completed' | 'planned';
-}
+async function getSessionSupabase(req: Request): Promise<{
+  supabase: SupabaseClient;
+  user: User | null;
+}> {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co';
+  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'placeholder-anon-key';
 
-export interface ProjectScrumPayload {
-  projectId: string;
-  sprint: ProjectSprintInfo;
-  tasks: ScrumTask[];
-  blockers: ScrumBlocker[];
-  updatedAt: string;
-}
-
-const FILE_NAME = 'project_scrum_data.json';
-
-const getSupabaseAdmin = () => {
-  return createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://mock.supabase.co',
-    process.env.SUPABASE_SERVICE_ROLE_KEY || 'mock-service-key',
-    {
-      auth: { autoRefreshToken: false, persistSession: false },
-    }
-  );
-};
-
-function generateDefaultScrumData(projectId: string, projectName: string = 'Project'): ProjectScrumPayload {
-  const now = new Date();
-  const startDate = new Date(now.getTime() - 6 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-  const endDate = new Date(now.getTime() + 8 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-
-  return {
-    projectId,
-    sprint: {
-      sprintNumber: 4,
-      sprintName: 'Sprint 4: GFC Drawing Release & Structural Execution',
-      sprintGoal: `Deliver 100% GFC structural drawings, resolve site MEP snags, and execute turnkey procurement approvals for ${projectName}.`,
-      startDate,
-      endDate,
-      status: 'active',
+  const cookieStore = await cookies();
+  const ssrClient = createServerClient(url, anonKey, {
+    cookies: {
+      getAll() {
+        return cookieStore.getAll();
+      },
+      setAll(cookiesToSet) {
+        try {
+          cookiesToSet.forEach(({ name, value, options }) => {
+            cookieStore.set(name, value, options);
+          });
+        } catch {
+          // Read-only cookie context
+        }
+      },
     },
-    tasks: [
-      {
-        id: `task_${projectId}_1`,
-        projectId,
-        title: 'Finalize Structural GFC Working Drawings (Floor 1-3)',
-        description: 'Coordinated structural details with MEP routing and civil engineering team.',
-        category: 'architecture',
-        status: 'in_progress',
-        priority: 'Critical',
-        storyPoints: 5,
-        assigneeName: 'Sarang Pramodrao Alandkar',
-        assigneeRole: 'Lead Architect',
-        dueDate: endDate,
-        createdAt: new Date(now.getTime() - 4 * 86400000).toISOString(),
-      },
-      {
-        id: `task_${projectId}_2`,
-        projectId,
-        title: 'Daily Site Soil Compaction & Reinforcement Audit',
-        description: 'Conduct on-site inspection for concrete slab pour readiness.',
-        category: 'site',
-        status: 'in_progress',
-        priority: 'High',
-        storyPoints: 3,
-        assigneeName: 'Pranil (Site Lead)',
-        assigneeRole: 'Site Engineer',
-        dueDate: endDate,
-        createdAt: new Date(now.getTime() - 3 * 86400000).toISOString(),
-      },
-      {
-        id: `task_${projectId}_3`,
-        projectId,
-        title: 'Municipal HVAC Ventilation NOC Clearance',
-        description: 'Awaiting revised fire safety endorsement from consultant.',
-        category: 'approvals',
-        status: 'blocked',
-        priority: 'Critical',
-        storyPoints: 5,
-        assigneeName: 'Jayesh (Operations)',
-        assigneeRole: 'MD / Operations',
-        dueDate: endDate,
-        blockerReason: 'Consultant review pending on fire-rated duct dampers',
-        createdAt: new Date(now.getTime() - 5 * 86400000).toISOString(),
-      },
-      {
-        id: `task_${projectId}_4`,
-        projectId,
-        title: 'VRF Air Conditioning Vendor Comparison & BOQ Signoff',
-        description: 'Evaluate vendor comparative bids for high-efficiency inverter units.',
-        category: 'procurement',
-        status: 'review',
-        priority: 'High',
-        storyPoints: 3,
-        assigneeName: 'Minit (Commercials)',
-        assigneeRole: 'Procurement Specialist',
-        dueDate: endDate,
-        createdAt: new Date(now.getTime() - 2 * 86400000).toISOString(),
-      },
-      {
-        id: `task_${projectId}_5`,
-        projectId,
-        title: 'Architectural Concept Renderings & Material Moodboard',
-        description: 'Complete 3D visual renders approved by client executive committee.',
-        category: 'architecture',
-        status: 'done',
-        priority: 'Normal',
-        storyPoints: 5,
-        assigneeName: 'Sarang Pramodrao Alandkar',
-        assigneeRole: 'Lead Architect',
-        dueDate: startDate,
-        completedAt: new Date(now.getTime() - 2 * 86400000).toISOString(),
-        createdAt: new Date(now.getTime() - 7 * 86400000).toISOString(),
-      },
-      {
-        id: `task_${projectId}_6`,
-        projectId,
-        title: 'Preliminary Site Survey & Topographical Mapping',
-        description: 'Verified site boundary lines, benchmark datum, and municipal setbacks.',
-        category: 'site',
-        status: 'done',
-        priority: 'Normal',
-        storyPoints: 3,
-        assigneeName: 'Pranil (Site Lead)',
-        assigneeRole: 'Site Engineer',
-        dueDate: startDate,
-        completedAt: new Date(now.getTime() - 3 * 86400000).toISOString(),
-        createdAt: new Date(now.getTime() - 8 * 86400000).toISOString(),
-      },
-      {
-        id: `task_${projectId}_7`,
-        projectId,
-        title: 'Custom Millwork & Carpentry Shop Drawings Review',
-        description: 'Detailed veneer and joinery drawings for boardroom and executive cabins.',
-        category: 'architecture',
-        status: 'backlog',
-        priority: 'Normal',
-        storyPoints: 3,
-        assigneeName: 'Sakshi / Akash',
-        assigneeRole: 'Junior Architect',
-        dueDate: endDate,
-        createdAt: new Date().toISOString(),
-      },
-      {
-        id: `task_${projectId}_8`,
-        projectId,
-        title: 'Lighting Automation & Electrical Single-Line Diagram',
-        description: 'Electrical engineer load calculations for DG backup and solar tie-in.',
-        category: 'procurement',
-        status: 'backlog',
-        priority: 'High',
-        storyPoints: 2,
-        assigneeName: 'Vinay (Engineering)',
-        assigneeRole: 'MEP Engineer',
-        dueDate: endDate,
-        createdAt: new Date().toISOString(),
-      },
-    ],
-    blockers: [
-      {
-        id: `blocker_${projectId}_1`,
-        projectId,
-        title: 'Municipal HVAC Ventilation Fire Safety Endorsement Delayed',
-        description: 'External consultant delayed fire damper compliance drawing signoff. Basements 1 & 2 ceiling works on temporary hold.',
-        severity: 'L1 Critical',
-        status: 'active',
-        loggedBy: 'Jayesh (MD/CEO)',
-        loggedAt: new Date(now.getTime() - 3 * 86400000).toISOString(),
-      },
-    ],
-    updatedAt: new Date().toISOString(),
-  };
+  });
+
+  const { data: cookieAuth } = await ssrClient.auth.getUser();
+  if (cookieAuth?.user) {
+    return { supabase: ssrClient, user: cookieAuth.user };
+  }
+
+  const authHeader = req.headers.get('authorization') || '';
+  const bearerToken = authHeader.toLowerCase().startsWith('bearer ')
+    ? authHeader.slice(7).trim()
+    : '';
+
+  if (bearerToken) {
+    const tokenClient = createClient(url, anonKey, {
+      global: { headers: { Authorization: `Bearer ${bearerToken}` } },
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
+    const { data: tokenAuth } = await tokenClient.auth.getUser(bearerToken);
+    if (tokenAuth?.user) {
+      return { supabase: tokenClient, user: tokenAuth.user };
+    }
+  }
+
+  return { supabase: ssrClient, user: null };
 }
 
-async function readAllScrumData(): Promise<Record<string, ProjectScrumPayload>> {
-  return readCloudJson<Record<string, ProjectScrumPayload>>(FILE_NAME, {});
+function isDependencyBlockedError(error: PostgrestError | null): boolean {
+  if (!error) return false;
+  const msg = `${error.message || ''} ${error.details || ''} ${error.hint || ''}`;
+  return (
+    error.code === 'P0001' ||
+    msg.includes('TASK_DEPENDENCY_BLOCKED') ||
+    msg.includes('enforce_task_dependency')
+  );
 }
 
-async function writeAllScrumData(data: Record<string, ProjectScrumPayload>): Promise<void> {
-  return writeCloudJson(FILE_NAME, data);
+async function buildDependencyConflictResponse(
+  supabase: SupabaseClient,
+  error: PostgrestError,
+  dependsOnTaskId: string | null | undefined
+): Promise<NextResponse<DependencyConflictResponse>> {
+  const match = (error.message || '').match(/TASK_DEPENDENCY_BLOCKED:\s*(.+)$/i);
+  let blockingTitle = match?.[1]?.trim() || 'Upstream prerequisite task';
+  const blockingTaskId = dependsOnTaskId || null;
+
+  if (blockingTaskId) {
+    const { data: upstream } = await supabase
+      .from('scrum_tasks')
+      .select('id, title')
+      .eq('id', blockingTaskId)
+      .maybeSingle();
+    if (upstream?.title) {
+      blockingTitle = String(upstream.title);
+    }
+  }
+
+  return NextResponse.json(
+    {
+      error: 'DEPENDENCY_BLOCKED',
+      message: `Cannot move task to Done until "${blockingTitle}" is completed.`,
+      blocking_task_id: blockingTaskId,
+      blocking_task_title: blockingTitle,
+    },
+    { status: 409 }
+  );
 }
 
-function computeScrumMetrics(projectData: ProjectScrumPayload) {
-  const totalPoints = projectData.tasks.reduce((sum, t) => sum + (t.storyPoints || 0), 0);
-  const completedPoints = projectData.tasks
-    .filter((t) => t.status === 'done')
-    .reduce((sum, t) => sum + (t.storyPoints || 0), 0);
-  const inProgressPoints = projectData.tasks
-    .filter((t) => t.status === 'in_progress' || t.status === 'review')
-    .reduce((sum, t) => sum + (t.storyPoints || 0), 0);
-  const blockedPoints = projectData.tasks
-    .filter((t) => t.status === 'blocked')
-    .reduce((sum, t) => sum + (t.storyPoints || 0), 0);
+async function ensureDefaultPhaseGates(
+  supabase: SupabaseClient,
+  projectId: string
+): Promise<PhaseGate[]> {
+  const { data: existing, error } = await supabase
+    .from('project_phase_gates')
+    .select('id, project_id, phase_key, phase_label, phase_order, status, completion_pct, target_date, completed_at, updated_at')
+    .eq('project_id', projectId)
+    .order('phase_order', { ascending: true });
 
-  const activeBlockersCount = projectData.blockers.filter((b) => b.status === 'active').length;
+  if (error) throw error;
 
-  return {
-    totalPoints,
-    completedPoints,
-    inProgressPoints,
-    blockedPoints,
-    completionPercent: totalPoints > 0 ? Math.round((completedPoints / totalPoints) * 100) : 0,
-    activeBlockersCount,
-    sprintHealth:
-      activeBlockersCount > 0 || blockedPoints > 0
-        ? 'At Risk'
-        : totalPoints > 0 && completedPoints / totalPoints >= 0.6
-        ? 'On Track'
-        : 'Needs Focus',
-  };
+  const existingKeys = new Set((existing || []).map((g) => g.phase_key));
+  const missing = AEC_PHASES.filter((p) => !existingKeys.has(p.key));
+
+  if (missing.length > 0) {
+    const { error: upsertErr } = await supabase
+      .from('project_phase_gates')
+      .upsert(
+        missing.map((p) => ({
+          project_id: projectId,
+          phase_key: p.key,
+          phase_label: p.label,
+          phase_order: p.order,
+          status: 'not_started' as const,
+          completion_pct: 0,
+        })),
+        { onConflict: 'project_id,phase_key', ignoreDuplicates: true }
+      );
+
+    if (upsertErr) throw upsertErr;
+
+    const { data: reloaded, error: reloadErr } = await supabase
+      .from('project_phase_gates')
+      .select('id, project_id, phase_key, phase_label, phase_order, status, completion_pct, target_date, completed_at, updated_at')
+      .eq('project_id', projectId)
+      .order('phase_order', { ascending: true });
+
+    if (reloadErr) throw reloadErr;
+    return (reloaded || []) as PhaseGate[];
+  }
+
+  return (existing || []) as PhaseGate[];
+}
+
+function hydrateTasks(rows: RawScrumTaskRow[]): ScrumTaskRecord[] {
+  const map = new Map(rows.map((r) => [r.id, r]));
+  return rows.map((row) => {
+    const upstream = row.depends_on_task_id ? map.get(row.depends_on_task_id) : undefined;
+    return {
+      ...row,
+      depends_on_task_title: upstream ? upstream.title : null,
+      depends_on_task_status: upstream ? upstream.status : null,
+    };
+  });
+}
+
+async function resolveProjectId(
+  context: { params: Promise<{ id: string }> | { id: string } }
+): Promise<string> {
+  const params = await Promise.resolve(context.params);
+  return decodeURIComponent(params.id || '').trim();
 }
 
 export async function GET(
@@ -265,65 +229,82 @@ export async function GET(
   context: { params: Promise<{ id: string }> | { id: string } }
 ) {
   try {
-    const resolvedParams = await Promise.resolve(context.params);
-    const projectId = decodeURIComponent(resolvedParams.id);
-    const { searchParams } = new URL(req.url);
-    const projectName = searchParams.get('projectName') || 'Project';
-
-    const allData = await readAllScrumData();
-    let projectData = allData[projectId];
-
-    if (!projectData) {
-      projectData = generateDefaultScrumData(projectId, projectName);
-      allData[projectId] = projectData;
-      await writeAllScrumData(allData);
+    const { supabase, user } = await getSessionSupabase(req);
+    if (!user) {
+      return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
     }
 
-    // Attempt to merge live Supabase blocker alerts if available
-    try {
-      const supabase = getSupabaseAdmin();
-      const { data: dbBlockers } = await supabase
-        .from('blocker_alerts')
+    const projectId = await resolveProjectId(context);
+    if (!UUID_PATTERN.test(projectId)) {
+      return NextResponse.json(
+        { error: 'VALIDATION_ERROR', message: 'Invalid project UUID' },
+        { status: 400 }
+      );
+    }
+
+    const { data: projectRow, error: projectErr } = await supabase
+      .from('projects')
+      .select('id, project_code, code, project_name, name, client_name, company_name, status, project_owner')
+      .eq('id', projectId)
+      .maybeSingle();
+
+    if (projectErr) {
+      return NextResponse.json({ error: projectErr.message }, { status: 500 });
+    }
+    if (!projectRow) {
+      return NextResponse.json(
+        { error: 'PROJECT_NOT_FOUND', message: 'Project not found or access denied' },
+        { status: 404 }
+      );
+    }
+
+    const [gates, tasksRes] = await Promise.all([
+      ensureDefaultPhaseGates(supabase, projectId),
+      supabase
+        .from('scrum_tasks')
         .select('*')
-        .eq('project_id', projectId);
+        .eq('project_id', projectId)
+        .order('position', { ascending: true })
+        .order('created_at', { ascending: true }),
+    ]);
 
-      if (dbBlockers && dbBlockers.length > 0) {
-        dbBlockers.forEach((dbB: Record<string, unknown>) => {
-          const dbId = String(dbB.id || '');
-          const dbTitle = String(dbB.title || 'Site Blocker');
-          const exists = projectData.blockers.some((b) => b.id === dbId || b.title === dbTitle);
-          if (!exists) {
-            const rawPriority = String(dbB.priority || '');
-            projectData.blockers.unshift({
-              id: dbId,
-              projectId,
-              title: dbTitle,
-              description: String(dbB.description || ''),
-              severity: rawPriority === 'CRITICAL' || rawPriority === 'Critical' ? 'L1 Critical' : 'High',
-              status: dbB.status === 'resolved' ? 'resolved' : 'active',
-              loggedBy: String(dbB.created_by || 'Site Team'),
-              loggedAt: String(dbB.created_at || new Date().toISOString()),
-            });
-          }
-        });
-      }
-    } catch {
-      // Graceful fallback to cached/stored scrum data
+    if (tasksRes.error) {
+      return NextResponse.json({ error: tasksRes.error.message }, { status: 500 });
     }
 
-    const metrics = computeScrumMetrics(projectData);
+    const tasks = hydrateTasks((tasksRes.data || []) as RawScrumTaskRow[]);
+    const completedCount = tasks.filter((t) => t.status === 'done').length;
+    const blockedCount = tasks.filter((t) => t.status === 'blocked').length;
+    const inProgressCount = tasks.filter(
+      (t) => t.status === 'in_progress' || t.status === 'in_review'
+    ).length;
+
+    const project: ScrumProjectSummary = {
+      id: String(projectRow.id),
+      project_code: String(projectRow.project_code || projectRow.code || 'PRJ'),
+      project_name: String(projectRow.project_name || projectRow.name || 'Untitled Project'),
+      client_name: (projectRow.client_name || projectRow.company_name || null) as string | null,
+      status: (projectRow.status || null) as string | null,
+      project_owner: (projectRow.project_owner || null) as string | null,
+    };
 
     return NextResponse.json({
       success: true,
-      scrumData: projectData,
-      metrics,
+      project,
+      phase_gates: gates,
+      tasks,
+      metrics: {
+        totalTasks: tasks.length,
+        completedTasks: completedCount,
+        inProgressTasks: inProgressCount,
+        blockedTasks: blockedCount,
+        completionPercent:
+          tasks.length > 0 ? Math.round((completedCount / tasks.length) * 100) : 0,
+      },
     });
-  } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : 'Failed to fetch project scrum data';
-    return NextResponse.json(
-      { success: false, error: message },
-      { status: 500 }
-    );
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Failed to fetch project scrum board';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }
 
@@ -332,254 +313,217 @@ export async function POST(
   context: { params: Promise<{ id: string }> | { id: string } }
 ) {
   try {
-    const resolvedParams = await Promise.resolve(context.params);
-    const projectId = decodeURIComponent(resolvedParams.id);
-    const body = await req.json();
-    const { action, task, blocker, sprint, taskUpdate } = body;
+    const { supabase, user } = await getSessionSupabase(req);
+    if (!user) {
+      return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
+    }
 
-    const allData = await readAllScrumData();
-    const projectData = allData[projectId] || generateDefaultScrumData(projectId);
-
-    if (action === 'create_task' && task) {
-      const rawSubtasks = Array.isArray(task.subtasks) ? task.subtasks : [];
-      const normalizedSubtasks: ScrumSubtask[] = rawSubtasks
-        .map((st: unknown, idx: number) => {
-          if (typeof st === 'string') {
-            const title = st.trim();
-            return title
-              ? {
-                  id: `sub_${Date.now()}_${idx}`,
-                  title,
-                  is_completed: false,
-                  createdAt: new Date().toISOString(),
-                }
-              : null;
-          }
-          if (st && typeof st === 'object') {
-            const obj = st as Record<string, unknown>;
-            const title = String(obj.title || '').trim();
-            if (!title) return null;
-            return {
-              id: typeof obj.id === 'string' && obj.id ? obj.id : `sub_${Date.now()}_${idx}`,
-              title,
-              is_completed: Boolean(obj.is_completed),
-              assigneeId: typeof obj.assigneeId === 'string' && obj.assigneeId ? obj.assigneeId : null,
-              assigneeName:
-                typeof obj.assigneeName === 'string' && obj.assigneeName.trim()
-                  ? obj.assigneeName.trim()
-                  : null,
-              createdAt: new Date().toISOString(),
-            };
-          }
-          return null;
-        })
-        .filter(Boolean) as ScrumSubtask[];
-
-      const newTask: ScrumTask = {
-        id: `task_${projectId}_${Date.now()}`,
-        projectId,
-        title: task.title,
-        description: task.description || '',
-        category: task.category || 'architecture',
-        status: task.status || 'backlog',
-        priority: task.priority || 'Normal',
-        storyPoints: Number(task.storyPoints) || 3,
-        assigneeName: task.assigneeName || 'Unassigned',
-        assigneeRole: task.assigneeRole || '',
-        dueDate: task.dueDate || projectData.sprint.endDate,
-        createdAt: new Date().toISOString(),
-        subtasks: normalizedSubtasks,
-      };
-      projectData.tasks.unshift(newTask);
-    } else if (action === 'update_task_subtasks' && taskUpdate?.taskId) {
-      const { taskId, subtaskAction, subtaskTitle, subtaskId, subtaskAssigneeId, subtaskAssigneeName } =
-        taskUpdate;
-      const cleanAssigneeId =
-        typeof subtaskAssigneeId === 'string' && subtaskAssigneeId.trim()
-          ? subtaskAssigneeId.trim()
-          : null;
-      const cleanAssigneeName =
-        typeof subtaskAssigneeName === 'string' && subtaskAssigneeName.trim()
-          ? subtaskAssigneeName.trim()
-          : null;
-      projectData.tasks = projectData.tasks.map((t) => {
-        if (t.id !== taskId) return t;
-        const current = Array.isArray(t.subtasks) ? [...t.subtasks] : [];
-        let next = current;
-        if (subtaskAction === 'add' && String(subtaskTitle || '').trim()) {
-          next = [
-            ...current,
-            {
-              id: `sub_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-              title: String(subtaskTitle).trim(),
-              is_completed: false,
-              assigneeId: cleanAssigneeId,
-              assigneeName: cleanAssigneeName,
-              createdAt: new Date().toISOString(),
-            },
-          ];
-        } else if (subtaskAction === 'toggle' && subtaskId) {
-          next = current.map((s) =>
-            s.id === subtaskId ? { ...s, is_completed: !s.is_completed } : s
-          );
-        } else if (subtaskAction === 'edit' && subtaskId && String(subtaskTitle || '').trim()) {
-          next = current.map((s) =>
-            s.id === subtaskId
-              ? {
-                  ...s,
-                  title: String(subtaskTitle).trim(),
-                  ...(subtaskAssigneeId !== undefined ? { assigneeId: cleanAssigneeId } : {}),
-                  ...(subtaskAssigneeName !== undefined ? { assigneeName: cleanAssigneeName } : {}),
-                }
-              : s
-          );
-        } else if (subtaskAction === 'assign' && subtaskId) {
-          next = current.map((s) =>
-            s.id === subtaskId
-              ? { ...s, assigneeId: cleanAssigneeId, assigneeName: cleanAssigneeName }
-              : s
-          );
-        } else if (subtaskAction === 'delete' && subtaskId) {
-          next = current.filter((s) => s.id !== subtaskId);
-        }
-        return { ...t, subtasks: next };
-      });
-    } else if (action === 'update_task' && taskUpdate?.taskId) {
-      const {
-        taskId,
-        title,
-        description,
-        priority,
-        dueDate,
-        startDate,
-        startTime,
-        endTime,
-        assigneeName,
-        category,
-        storyPoints,
-      } = taskUpdate;
-      projectData.tasks = projectData.tasks.map((t) =>
-        t.id === taskId
-          ? {
-              ...t,
-              title: title ? String(title).trim() : t.title,
-              description: description !== undefined ? String(description) : t.description,
-              priority: priority || t.priority,
-              dueDate: dueDate !== undefined ? String(dueDate) : t.dueDate,
-              startDate: startDate !== undefined ? String(startDate) : t.startDate,
-              startTime: startTime !== undefined ? String(startTime) : t.startTime,
-              endTime: endTime !== undefined ? String(endTime) : t.endTime,
-              assigneeName: assigneeName !== undefined ? String(assigneeName).trim() || t.assigneeName : t.assigneeName,
-              category: category || t.category,
-              storyPoints: storyPoints !== undefined ? Number(storyPoints) || t.storyPoints : t.storyPoints,
-            }
-          : t
-      );
-    } else if (action === 'update_task_status' && taskUpdate) {
-      const { taskId, newStatus, blockerReason } = taskUpdate;
-      projectData.tasks = projectData.tasks.map((t) => {
-        if (t.id === taskId) {
-          return {
-            ...t,
-            status: newStatus,
-            blockerReason: newStatus === 'blocked' ? blockerReason || t.blockerReason : undefined,
-            completedAt: newStatus === 'done' ? new Date().toISOString() : undefined,
-          };
-        }
-        return t;
-      });
-    } else if (action === 'delete_task' && taskUpdate?.taskId) {
-      projectData.tasks = projectData.tasks.filter((t) => t.id !== taskUpdate.taskId);
-    } else if (action === 'log_blocker' && blocker) {
-      const newBlocker: ScrumBlocker = {
-        id: `blocker_${projectId}_${Date.now()}`,
-        projectId,
-        title: blocker.title,
-        description: blocker.description || '',
-        severity: blocker.severity || 'High',
-        status: 'active',
-        loggedBy: blocker.loggedBy || 'Executive Leadership',
-        loggedAt: new Date().toISOString(),
-      };
-      projectData.blockers.unshift(newBlocker);
-
-      // Attempt to also insert into Supabase blocker_alerts for studio visibility
-      try {
-        const supabase = getSupabaseAdmin();
-        await supabase.from('blocker_alerts').insert({
-          project_id: projectId,
-          title: blocker.title,
-          description: blocker.description || '',
-          priority: blocker.severity === 'L1 Critical' ? 'CRITICAL' : 'HIGH',
-        });
-      } catch {
-        // Silently continue if Supabase write fails
-      }
-    } else if (action === 'resolve_blocker' && blocker?.id) {
-      let foundInJson = false;
-      projectData.blockers = projectData.blockers.map((b) => {
-        if (b.id === blocker.id) {
-          foundInJson = true;
-          return {
-            ...b,
-            status: 'resolved',
-            resolvedAt: new Date().toISOString(),
-            resolutionNotes: blocker.resolutionNotes || 'Resolved by Executive Scrum Master',
-          };
-        }
-        return b;
-      });
-      if (!foundInJson) {
-        projectData.blockers.unshift({
-          id: blocker.id,
-          projectId,
-          title: blocker.title || 'Resolved Impediment',
-          description: blocker.description || '',
-          severity: blocker.severity || 'High',
-          status: 'resolved',
-          loggedBy: 'Site Team',
-          loggedAt: new Date().toISOString(),
-          resolvedAt: new Date().toISOString(),
-          resolutionNotes: blocker.resolutionNotes || 'Resolved by Executive Scrum Master',
-        });
-      }
-      try {
-        const supabase = getSupabaseAdmin();
-        await supabase
-          .from('blocker_alerts')
-          .update({ status: 'resolved' })
-          .eq('id', blocker.id);
-      } catch {
-        // Non-blocking Supabase update
-      }
-    } else if (action === 'update_sprint' && sprint) {
-      projectData.sprint = {
-        ...projectData.sprint,
-        ...sprint,
-      };
-    } else {
+    const projectId = await resolveProjectId(context);
+    if (!UUID_PATTERN.test(projectId)) {
       return NextResponse.json(
-        { success: false, error: `Unsupported or incomplete scrum action: ${String(action || 'unknown')}` },
+        { error: 'VALIDATION_ERROR', message: 'Invalid project UUID' },
         { status: 400 }
       );
     }
 
-    projectData.updatedAt = new Date().toISOString();
-    allData[projectId] = projectData;
-    await writeAllScrumData(allData);
-
-    return NextResponse.json({
-      success: true,
-      scrumData: projectData,
-      metrics: computeScrumMetrics(projectData),
-      message: 'Scrum data updated successfully',
+    const rawBody = await req.json().catch(() => null);
+    const parsed = createScrumTaskSchema.safeParse({
+      ...(rawBody && typeof rawBody === 'object' ? rawBody : {}),
+      project_id: projectId,
     });
-  } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : 'Failed to update project scrum data';
-    return NextResponse.json(
-      { success: false, error: message },
-      { status: 500 }
-    );
+
+    if (!parsed.success) {
+      return NextResponse.json(
+        {
+          error: 'VALIDATION_ERROR',
+          message: 'Invalid task payload',
+          issues: parsed.error.issues,
+        },
+        { status: 400 }
+      );
+    }
+
+    const input = parsed.data;
+    const gates = await ensureDefaultPhaseGates(supabase, projectId);
+    const matchedGate = gates.find((g) => g.phase_key === input.phase_key);
+
+    const { data: created, error: insertErr } = await supabase
+      .from('scrum_tasks')
+      .insert({
+        project_id: projectId,
+        phase_gate_id: input.phase_gate_id ?? matchedGate?.id ?? null,
+        phase_key: input.phase_key,
+        title: input.title,
+        description: input.description ?? null,
+        status: input.status,
+        priority: input.priority,
+        assignee_id: input.assignee_id ?? null,
+        assignee_name: input.assignee_name ?? null,
+        depends_on_task_id: input.depends_on_task_id ?? null,
+        blocker_reason: input.blocker_reason ?? null,
+        due_date: input.due_date ?? null,
+        position: input.position ?? 0,
+        created_by: user.id,
+      })
+      .select('*')
+      .single();
+
+    if (insertErr) {
+      if (isDependencyBlockedError(insertErr)) {
+        return buildDependencyConflictResponse(supabase, insertErr, input.depends_on_task_id);
+      }
+      return NextResponse.json({ error: insertErr.message }, { status: 500 });
+    }
+
+    return NextResponse.json({ success: true, task: created }, { status: 201 });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Failed to create project scrum task';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }
 
+export async function PATCH(
+  req: NextRequest,
+  context: { params: Promise<{ id: string }> | { id: string } }
+) {
+  try {
+    const { supabase, user } = await getSessionSupabase(req);
+    if (!user) {
+      return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
+    }
+
+    const projectId = await resolveProjectId(context);
+    if (!UUID_PATTERN.test(projectId)) {
+      return NextResponse.json(
+        { error: 'VALIDATION_ERROR', message: 'Invalid project UUID' },
+        { status: 400 }
+      );
+    }
+
+    const rawBody = await req.json().catch(() => null);
+    const parsed = updateScrumTaskSchema.safeParse({
+      ...(rawBody && typeof rawBody === 'object' ? rawBody : {}),
+      project_id: projectId,
+    });
+
+    if (!parsed.success) {
+      return NextResponse.json(
+        {
+          error: 'VALIDATION_ERROR',
+          message: 'Invalid task update payload',
+          issues: parsed.error.issues,
+        },
+        { status: 400 }
+      );
+    }
+
+    const input = parsed.data;
+    const { data: existing, error: fetchErr } = await supabase
+      .from('scrum_tasks')
+      .select('id, project_id, phase_key, depends_on_task_id')
+      .eq('id', input.id)
+      .eq('project_id', projectId)
+      .maybeSingle();
+
+    if (fetchErr) {
+      return NextResponse.json({ error: fetchErr.message }, { status: 500 });
+    }
+    if (!existing) {
+      return NextResponse.json({ error: 'TASK_NOT_FOUND' }, { status: 404 });
+    }
+
+    const updatePayload: Record<string, unknown> = {};
+    if (input.title !== undefined) updatePayload.title = input.title;
+    if (input.description !== undefined) updatePayload.description = input.description;
+    if (input.status !== undefined) updatePayload.status = input.status;
+    if (input.priority !== undefined) updatePayload.priority = input.priority;
+    if (input.assignee_id !== undefined) updatePayload.assignee_id = input.assignee_id;
+    if (input.assignee_name !== undefined) updatePayload.assignee_name = input.assignee_name;
+    if (input.depends_on_task_id !== undefined) {
+      updatePayload.depends_on_task_id = input.depends_on_task_id;
+    }
+    if (input.blocker_reason !== undefined) updatePayload.blocker_reason = input.blocker_reason;
+    if (input.due_date !== undefined) updatePayload.due_date = input.due_date;
+    if (input.position !== undefined) updatePayload.position = input.position;
+
+    if (input.phase_key !== undefined) {
+      updatePayload.phase_key = input.phase_key;
+      const gates = await ensureDefaultPhaseGates(supabase, projectId);
+      const gate = gates.find((g) => g.phase_key === input.phase_key);
+      updatePayload.phase_gate_id = input.phase_gate_id ?? gate?.id ?? null;
+    }
+
+    const { data: updated, error: updateErr } = await supabase
+      .from('scrum_tasks')
+      .update(updatePayload)
+      .eq('id', input.id)
+      .eq('project_id', projectId)
+      .select('*')
+      .single();
+
+    if (updateErr) {
+      if (isDependencyBlockedError(updateErr)) {
+        const effectiveDepId =
+          input.depends_on_task_id !== undefined
+            ? input.depends_on_task_id
+            : (existing.depends_on_task_id as string | null);
+        return buildDependencyConflictResponse(supabase, updateErr, effectiveDepId);
+      }
+      return NextResponse.json({ error: updateErr.message }, { status: 500 });
+    }
+
+    return NextResponse.json({ success: true, task: updated });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Failed to update project scrum task';
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+export async function DELETE(
+  req: NextRequest,
+  context: { params: Promise<{ id: string }> | { id: string } }
+) {
+  try {
+    const { supabase, user } = await getSessionSupabase(req);
+    if (!user) {
+      return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
+    }
+
+    const projectId = await resolveProjectId(context);
+    if (!UUID_PATTERN.test(projectId)) {
+      return NextResponse.json(
+        { error: 'VALIDATION_ERROR', message: 'Invalid project UUID' },
+        { status: 400 }
+      );
+    }
+
+    const taskId = req.nextUrl.searchParams.get('taskId') || req.nextUrl.searchParams.get('id') || '';
+    const parsed = deleteScrumTaskQuerySchema.safeParse({ id: taskId });
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: 'VALIDATION_ERROR', message: 'Valid task id UUID is required' },
+        { status: 400 }
+      );
+    }
+
+    const { data: deleted, error: deleteErr } = await supabase
+      .from('scrum_tasks')
+      .delete()
+      .eq('id', parsed.data.id)
+      .eq('project_id', projectId)
+      .select('id')
+      .maybeSingle();
+
+    if (deleteErr) {
+      return NextResponse.json({ error: deleteErr.message }, { status: 500 });
+    }
+    if (!deleted) {
+      return NextResponse.json({ error: 'TASK_NOT_FOUND' }, { status: 404 });
+    }
+
+    return NextResponse.json({ success: true, deleted: true, id: deleted.id });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Failed to delete project scrum task';
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}

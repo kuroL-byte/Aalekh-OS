@@ -18,11 +18,17 @@ import ProjectChatBox from './ProjectChatBox';
 import RohitChatbotWidget from './RohitChatbotWidget';
 import GetStartedModal from './GetStartedModal';
 import SectionHelpDrawer from './SectionHelpDrawer';
+import CeoTokenModal from './CeoTokenModal';
 import { BellRing, CalendarDays, MessageSquare, X, Loader2 } from 'lucide-react';
 import { DailyTask } from '@/app/api/tasks/daily/route';
 import { EmployeeLeaveNotification } from './EmployeeNotificationCenter';
 import NotificationPopupTray from './NotificationPopupTray';
 import { extractDelegationInfo } from '@/lib/delegationUtils';
+import {
+  isApprovedLeaveStatus,
+  isHRVerifiedStatus,
+  isRejectedLeaveStatus,
+} from '@/lib/leaveWorkflow';
 import {
   crossReferenceWithCeoMatrix,
   filterProjectsForUser,
@@ -37,6 +43,7 @@ import {
   WebNotificationPermissionState,
 } from '@/lib/webNotifications';
 import { useCalendarReminders } from '@/lib/useCalendarReminders';
+import { isBoqPricingAuthorizedRole } from '@/lib/site/boqPricingSecurity';
 
 interface EnterpriseAppShellProps {
   children: React.ReactNode;
@@ -87,6 +94,65 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
   const [isSectionHelpOpen, setIsSectionHelpOpen] = useState<boolean>(false);
   const [isGetStartedReplayOpen, setIsGetStartedReplayOpen] = useState<boolean>(false);
+  const [isCeoTokenModalOpen, setIsCeoTokenModalOpen] = useState<boolean>(false);
+  const [ceoTokenModalTab, setCeoTokenModalTab] = useState<'my_token' | 'queue' | undefined>(
+    undefined
+  );
+  const [ceoActiveTokenCode, setCeoActiveTokenCode] = useState<string | null>(null);
+  const [ceoPendingQueueCount, setCeoPendingQueueCount] = useState<number>(0);
+
+  const loadCeoTokenSummary = useCallback(async () => {
+    if (!user?.id) return;
+    try {
+      const res = await fetch('/api/ceo-tokens', { cache: 'no-store' });
+      const data = await res.json();
+      if (res.ok && data?.success) {
+        setCeoActiveTokenCode(data.activeToken?.token_code || null);
+        setCeoPendingQueueCount(
+          data.isCeoManager ? Number(data.pendingCount || 0) : 0
+        );
+      }
+    } catch {
+      // non-blocking
+    }
+  }, [user?.id]);
+
+  useEffect(() => {
+    if (!user?.id) return;
+    let active = true;
+    fetch('/api/ceo-tokens', { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((data) => {
+        if (!active || !data?.success) return;
+        setCeoActiveTokenCode(data.activeToken?.token_code || null);
+        setCeoPendingQueueCount(data.isCeoManager ? Number(data.pendingCount || 0) : 0);
+      })
+      .catch(() => {});
+
+    const onOpenTokenEvt = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ tab?: 'my_token' | 'queue' }>).detail;
+      setCeoTokenModalTab(detail?.tab);
+      setIsCeoTokenModalOpen(true);
+    };
+    const onTokensUpdated = () => {
+      void loadCeoTokenSummary();
+    };
+    window.addEventListener('archemist-open-ceo-tokens', onOpenTokenEvt);
+    window.addEventListener('archemist_ceo_tokens_updated', onTokensUpdated);
+
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('ceoToken') === '1') {
+        queueMicrotask(() => setIsCeoTokenModalOpen(true));
+      }
+    }
+
+    return () => {
+      active = false;
+      window.removeEventListener('archemist-open-ceo-tokens', onOpenTokenEvt);
+      window.removeEventListener('archemist_ceo_tokens_updated', onTokensUpdated);
+    };
+  }, [user?.id, loadCeoTokenSummary]);
 
   // Restore sidebar state cleanly after mount + support Cmd+B / Ctrl+B shortcut
   useEffect(() => {
@@ -506,7 +572,7 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
         ? ownLeavesRes.data
         : []
       ).map((item) => {
-        const isDecided = item.status === 'approved' || item.status === 'rejected';
+        const isDecided = isApprovedLeaveStatus(item.status) || isRejectedLeaveStatus(item.status);
         const isRead = isDecided ? readIds.includes(item.id) : true;
         return {
           ...item,
@@ -619,6 +685,16 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
     const initTimer = window.setTimeout(() => {
       void fetchUserNotifications(true);
       void fetchDailyTasks();
+      if (isBoqPricingAuthorizedRole(user)) {
+        void fetch('/api/site/boq/passkey', { cache: 'no-store' })
+          .then((res) => (res.ok ? res.json() : null))
+          .then((data) => {
+            if (data?.authorized) {
+              void fetchUserNotifications(true);
+            }
+          })
+          .catch(() => {});
+      }
     }, 0);
 
     const pollInterval = window.setInterval(() => {
@@ -644,7 +720,8 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
             const leaveType = String(newRecord.leave_type || 'Leave');
             const daysCount = Number(newRecord.days_count || 0);
             const recordId = String(newRecord.id || '');
-            if (newRecord.status === 'approved') {
+            const newStatus = String(newRecord.status || '');
+            if (isApprovedLeaveStatus(newStatus)) {
               studioToast.success(
                 'Leave Approved by CEO!',
                 `Your ${leaveType} for ${daysCount} ${
@@ -660,7 +737,7 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
                 tag: `leave-approved-${recordId}`,
                 dedupeKey: `leave_app_${recordId}`,
               });
-            } else if (newRecord.status === 'hr_verified') {
+            } else if (isHRVerifiedStatus(newStatus)) {
               studioToast.info(
                 'Leave Verified by HR',
                 `Your ${leaveType} for ${daysCount} ${
@@ -674,7 +751,7 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
                 tag: `leave-hr-${recordId}`,
                 dedupeKey: `leave_hr_${recordId}`,
               });
-            } else if (newRecord.status === 'rejected') {
+            } else if (isRejectedLeaveStatus(newStatus)) {
               studioToast.error(
                 'Leave Denied',
                 `Your ${leaveType} request for ${daysCount} ${
@@ -935,6 +1012,23 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
           notif.status === 'PROJECT_CHAT' ||
           /project\s*chat|msg\s*sent\s*by/i.test(`${notif.leave_type || ''} ${notif.reason || ''}`);
         const urlStr = notif.actionUrl || '';
+        if (urlStr.includes('ceoToken=1') || /ceo\s*token/i.test(notif.leave_type || '')) {
+          setIsNotificationDrawerOpen(false);
+          setCeoTokenModalTab(undefined);
+          setIsCeoTokenModalOpen(true);
+          return;
+        }
+        if (urlStr.includes('boqPasskey=1') || /boq\s*(?:rate\s*)?passkey/i.test(notif.leave_type || '')) {
+          setIsNotificationDrawerOpen(false);
+          const isProc = (user?.department || '').toLowerCase().trim() === 'procurement';
+          if (isProc && pathname === '/procurement') {
+            window.dispatchEvent(new CustomEvent('archemist_open_procurement_boq'));
+          } else if (!isProc && pathname === '/site') {
+            window.dispatchEvent(new CustomEvent('archemist_open_site_boq'));
+          }
+          router.push(isProc ? '/procurement?tab=boq&boqPasskey=1' : '/site?tab=boq&boqPasskey=1');
+          return;
+        }
         const projectMatch =
           urlStr.match(/\/projects\/([^/?#]+)/i)?.[1] ||
           urlStr.match(/[?&]chat=([^&]+)/i)?.[1];
@@ -964,9 +1058,11 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
     [
       handleMarkOneAsRead,
       openAssignedProjectChat,
+      pathname,
       persistDismissedPopupIds,
       router,
       syncReadStateToServer,
+      user,
     ]
   );
 
@@ -994,6 +1090,10 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
         onCloseMobile={() => setIsMobileSidebarOpen(false)}
         onOpenInbox={() => setIsNotificationDrawerOpen(true)}
         onOpenCalendar={() => setIsPersonalCalendarOpen(true)}
+        onOpenCeoTokens={() => {
+          setCeoTokenModalTab(undefined);
+          setIsCeoTokenModalOpen(true);
+        }}
       />
 
       {/* Right Main Column (offset only at >= 1024px via .shell-main-column) */}
@@ -1008,6 +1108,12 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
           onOpenDailyTasks={() => setIsDailyTasksOpen(true)}
           onOpenLeaveModal={(tab) => handleOpenLeaveModal(tab || 'history')}
           onOpenCalendar={() => setIsPersonalCalendarOpen(true)}
+          onOpenCeoTokenModal={() => {
+            setCeoTokenModalTab(undefined);
+            setIsCeoTokenModalOpen(true);
+          }}
+          ceoTokenBadgeText={ceoActiveTokenCode}
+          ceoPendingQueueCount={ceoPendingQueueCount}
           onOpenChangePassword={() => setIsSecurityModalOpen(true)}
           onStartTour={() => setIsGetStartedReplayOpen(true)}
           onOpenSectionHelp={() => setIsSectionHelpOpen((prev) => !prev)}
@@ -1084,6 +1190,21 @@ export default function EnterpriseAppShell({ children }: EnterpriseAppShellProps
         onOpenDailyTasks={() => setIsDailyTasksOpen(true)}
         onOpenThemeSettings={() => openSettings()}
         onOpenSecuritySettings={() => setIsSecurityModalOpen(true)}
+        onOpenCeoTokens={() => {
+          setCeoTokenModalTab(undefined);
+          setIsCeoTokenModalOpen(true);
+        }}
+      />
+
+      {/* CEO Meeting Token Modal (Jayesh Sir Only + HR Coordinator) */}
+      <CeoTokenModal
+        isOpen={isCeoTokenModalOpen}
+        onClose={() => setIsCeoTokenModalOpen(false)}
+        initialTab={ceoTokenModalTab}
+        onUpdated={() => {
+          void loadCeoTokenSummary();
+          fetchUserNotifications();
+        }}
       />
 
       {/* Employee Leave Quota & Application Modal */}

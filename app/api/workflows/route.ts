@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getRun, start } from 'workflow/api';
+import { getAuthenticatedActor } from '@/lib/serverSessionAuth';
 import { handleExecutiveDigestWorkflow } from '@/workflows/executiveBriefing';
 import {
   BlockerEscalationInput,
@@ -15,6 +16,11 @@ export const dynamic = 'force-dynamic';
 // GET /api/workflows?runId=... - Inspect a Vercel Workflow run status
 export async function GET(req: NextRequest) {
   try {
+    const actor = await getAuthenticatedActor(req);
+    if (!actor) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
+
     const { searchParams } = new URL(req.url);
     const runId = searchParams.get('runId')?.trim();
 
@@ -63,11 +69,23 @@ export async function GET(req: NextRequest) {
 // POST /api/workflows - Start a durable studio workflow asynchronously
 export async function POST(req: NextRequest) {
   try {
+    const actor = await getAuthenticatedActor(req);
+    if (!actor) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
+
     const body = await req.json();
     const workflow = String(body?.workflow || '').trim();
 
     if (workflow === 'executiveBriefing') {
-      const triggeredBy = String(body?.triggeredBy || 'Executive Cockpit');
+      const dept = (actor.profile.department || '').toLowerCase().trim();
+      if (!actor.isExecutive && dept !== 'hr' && dept !== 'it') {
+        return NextResponse.json(
+          { success: false, error: 'Insufficient role permissions to trigger executiveBriefing' },
+          { status: 403 }
+        );
+      }
+      const triggeredBy = actor.profile.full_name || String(body?.triggeredBy || 'Executive Cockpit');
       const run = await start(handleExecutiveDigestWorkflow, [triggeredBy]);
       return NextResponse.json({
         success: true,

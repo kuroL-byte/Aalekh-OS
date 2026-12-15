@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { randomUUID } from 'node:crypto';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { readCloudJson, writeCloudJson } from '@/lib/cloudStorage';
+import { getAuthenticatedActor } from '@/lib/serverSessionAuth';
 import {
   SHIFT_CONFIG,
   getISTNow,
@@ -172,10 +173,31 @@ async function touchHeartbeatSafe(
 // GET /api/auth/log-event?userId=...&date=... or ?mode=active
 export async function GET(req: NextRequest) {
   try {
+    const actor = await getAuthenticatedActor(req);
+    if (!actor) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
+
     const { searchParams } = new URL(req.url);
     const userId = searchParams.get('userId');
     const date = searchParams.get('date');
     const mode = searchParams.get('mode');
+    const actorDept = (actor.profile.department || '').toLowerCase().trim();
+    const canViewOtherAudit =
+      actor.isExecutive || actorDept === 'hr' || actorDept === 'admin' || actorDept === 'office_admin';
+
+    if (userId && userId !== actor.user.id && !canViewOtherAudit) {
+      return NextResponse.json(
+        { success: false, error: 'Forbidden: cannot inspect another employee’s session audit' },
+        { status: 403 }
+      );
+    }
+    if (!mode && !userId && !canViewOtherAudit) {
+      return NextResponse.json(
+        { success: false, error: 'Forbidden: HR or Executive permissions required for global session logs' },
+        { status: 403 }
+      );
+    }
 
     const supabaseAdmin = getSupabaseAdmin();
 
@@ -375,6 +397,11 @@ export async function GET(req: NextRequest) {
 // POST /api/auth/log-event
 export async function POST(req: NextRequest) {
   try {
+    const actor = await getAuthenticatedActor(req);
+    if (!actor) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
+
     let body: LogEventRequestBody;
     try {
       body = (await req.json()) as LogEventRequestBody;
@@ -384,6 +411,14 @@ export async function POST(req: NextRequest) {
     }
 
     const { user_id, email, full_name, event_type, is_stale_cleanup, tab_id } = body;
+    const actorDept = (actor.profile.department || '').toLowerCase().trim();
+    const canActForOthers = actor.isExecutive || actorDept === 'hr';
+    if (user_id && user_id !== actor.user.id && !canActForOthers) {
+      return NextResponse.json(
+        { success: false, error: 'Forbidden: cannot log auth events for another user' },
+        { status: 403 }
+      );
+    }
 
     if (!user_id || !email || !event_type) {
       return NextResponse.json(

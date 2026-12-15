@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Calendar,
   Check,
@@ -64,11 +64,31 @@ export default function GoogleCalendarSyncModal({
     [events]
   );
 
+  const [signedSubPath, setSignedSubPath] = useState<string>('');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    const qs = userId ? `&userId=${encodeURIComponent(userId)}` : '';
+    fetch(`/api/calendar/ics?action=signed_url${qs}`)
+      .then((r) => r.json())
+      .then((data) => {
+        if (active && data?.success && data.subscriptionPath) {
+          setSignedSubPath(String(data.subscriptionPath));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isOpen, userId]);
+
   const subscriptionUrl = useMemo(() => {
     const base = typeof window !== 'undefined' ? window.location.origin : 'https://studio.archemist.in';
+    if (signedSubPath) return `${base}${signedSubPath}`;
     const qs = userId ? `?userId=${encodeURIComponent(userId)}` : '';
     return `${base}/api/calendar/ics${qs}`;
-  }, [userId]);
+  }, [userId, signedSubPath]);
 
   const downloadIcsUrl = useMemo(() => {
     const qs = userId

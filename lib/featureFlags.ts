@@ -1,17 +1,14 @@
 /**
- * Feature visibility flags for views temporarily hidden from the UI.
- * Underlying route and API files are intentionally preserved on disk.
+ * Feature visibility flags for executive & AEC Scrum views.
  */
 export const FEATURE_FLAGS = {
   /**
-   * Hides the Scrum Master & Project Analytics view (/projects/[id])
-   * and all buttons/double-click triggers pointing to it.
+   * Enables the AEC Phase-Gated Scrum Board view (/projects/[id]/scrum & /projects/[id]).
    */
-  ENABLE_SCRUM_MASTER_VIEW: false,
+  ENABLE_SCRUM_MASTER_VIEW: true,
 
   /**
-   * Hides the Executive Dashboard (/executive/dashboard, /executive/pipeline, /executive)
-   * while keeping the main CEO Pipeline Matrix (/dashboard) active.
+   * Enables the CEO Executive Analytical Command Center (/executive/dashboard, /executive/pipeline, /executive).
    */
-  ENABLE_EXECUTIVE_DASHBOARD: false,
+  ENABLE_EXECUTIVE_DASHBOARD: true,
 } as const;

@@ -7,6 +7,7 @@ import { studioToast } from '@/lib/toast';
 import { extractDelegationInfo } from '@/lib/delegationUtils';
 import { isExecutiveRole } from '@/lib/projectAccess';
 import {
+  extractMeetingAttendeeEmails,
   formatMeetingTimeRange,
   MEETING_MODE_OPTIONS,
   MeetingMode,
@@ -48,6 +49,13 @@ import AppleCalendarWorkspace, {
 import GoogleCalendarSyncModal, {
   GoogleSyncEventItem,
 } from '@/components/calendar/GoogleCalendarSyncModal';
+import {
+  canManageCeoTokens,
+  hasScheduledAccessToJayesh,
+  isJayeshCeoActor,
+  referencesJayeshCeo,
+  type CeoMeetingTokenRecord,
+} from '@/lib/ceoTokens';
 import MentionSuggestionPopover, {
   getActiveMentionToken,
   insertMentionIntoText,
@@ -203,6 +211,7 @@ export default function StudioTeamCalendar({
   const [taskRows, setTaskRows] = useState<DailyTaskRow[]>([]);
   const [reviewEvents, setReviewEvents] = useState<CalendarReviewEvent[]>([]);
   const [meetingEvents, setMeetingEvents] = useState<CalendarMeetingEvent[]>([]);
+  const [ceoTokensList, setCeoTokensList] = useState<CeoMeetingTokenRecord[]>([]);
 
   const isLeadershipOrHr =
     isExecutiveRole(user?.department, user?.role_title, user?.designation) ||
@@ -265,7 +274,7 @@ export default function StudioTeamCalendar({
         new Set([windowStart.slice(0, 7), monthStart.slice(0, 7), windowEnd.slice(0, 7)])
       );
 
-      const [profilesRes, projRes, leavesRes, attJsonList, tasksApiRes, detailsRes] = await Promise.all([
+      const [profilesRes, projRes, leavesRes, attJsonList, tasksApiRes, detailsRes, ceoTokenRes] = await Promise.all([
         supabase.from('user_profiles').select('id, full_name, department, email'),
         supabase.from('projects').select('id, project_name, name, company_name, status, deadline'),
         supabase
@@ -284,6 +293,9 @@ export default function StudioTeamCalendar({
           .then((r) => r.json())
           .catch(() => null),
         fetch('/api/project-details').then((r) => r.json()).catch(() => null),
+        fetch('/api/ceo-tokens', { cache: 'no-store' })
+          .then((r) => r.json())
+          .catch(() => null),
       ]);
 
       if (profilesRes.data) setProfiles(profilesRes.data as ProfileMini[]);
@@ -428,12 +440,9 @@ export default function StudioTeamCalendar({
 
           (proj.scheduled_meetings || []).forEach((mtg: ProjectMeetingItem) => {
             if (!mtg.meeting_date) return;
-            const parsedCsvEmails = (mtg.attendees || '')
-              .split(',')
-              .map((s) => s.trim())
-              .filter((s) => s.includes('@'));
-            const combinedEmails = Array.from(
-              new Set([...(mtg.attendee_emails || []), ...parsedCsvEmails])
+            const combinedEmails = extractMeetingAttendeeEmails(
+              mtg.attendees,
+              mtg.attendee_emails
             );
 
             const parsedRange = parseMeetingTimeRange(mtg.meeting_time);
@@ -489,6 +498,51 @@ export default function StudioTeamCalendar({
         });
       });
 
+      const tokenPool: CeoMeetingTokenRecord[] = Array.isArray(ceoTokenRes?.allTokens)
+        ? (ceoTokenRes.allTokens as CeoMeetingTokenRecord[])
+        : Array.isArray(ceoTokenRes?.myTokens)
+        ? (ceoTokenRes.myTokens as CeoMeetingTokenRecord[])
+        : [];
+      setCeoTokensList(tokenPool);
+
+      const viewerIsManager = canManageCeoTokens({
+        id: user?.id,
+        email: user?.email,
+        full_name: user?.full_name,
+        department: user?.department,
+        role_title: user?.role_title,
+        designation: user?.designation,
+      });
+
+      tokenPool.forEach((tok) => {
+        if ((tok.status !== 'SCHEDULED' && tok.status !== 'IN_PROGRESS') || !tok.scheduled_date) {
+          return;
+        }
+        if (!viewerIsManager && tok.requester_id !== user?.id) return;
+        meetings.push({
+          id: `ceo-tok-${tok.id}`,
+          rawId: tok.id,
+          date: String(tok.scheduled_date).slice(0, 10),
+          time:
+            formatMeetingTimeRange(tok.scheduled_start_time, tok.scheduled_end_time) || null,
+          startTime: tok.scheduled_start_time || null,
+          endTime: tok.scheduled_end_time || null,
+          projectId: tok.project_id || 'ceo-token',
+          projectName: tok.project_name || 'Jayesh Sir (CEO) Token',
+          title: `👑 CEO Token ${tok.token_code}: ${tok.title} (${tok.requester_name})`,
+          notes: tok.ceo_notes || tok.agenda || null,
+          meetingLink:
+            tok.meeting_mode === 'online' ? tok.scheduled_location_or_link || null : null,
+          meetingMode: tok.meeting_mode || 'in_office',
+          meetingLocation: tok.scheduled_location_or_link || 'Jayesh Sir Cabin',
+          reminderMinutes: 15,
+          attendeeIds: [tok.requester_id],
+          attendeeEmails: tok.requester_email ? [tok.requester_email] : [],
+          rsvpByUser: {},
+          createdById: tok.assigned_by || tok.requester_id,
+        });
+      });
+
       setReviewEvents(reviews);
       setMeetingEvents(meetings);
     } catch (err) {
@@ -502,7 +556,14 @@ export default function StudioTeamCalendar({
     const timer = window.setTimeout(() => {
       void fetchStudioCalendarData();
     }, 0);
-    return () => window.clearTimeout(timer);
+    const onCeoTokensUpdated = () => {
+      void fetchStudioCalendarData();
+    };
+    window.addEventListener('archemist_ceo_tokens_updated', onCeoTokensUpdated);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('archemist_ceo_tokens_updated', onCeoTokensUpdated);
+    };
   }, [fetchStudioCalendarData]);
 
   const profileMap = useMemo(() => {
@@ -847,6 +908,29 @@ export default function StudioTeamCalendar({
             : `Added "${quickTitle.trim()}" on ${formatShortDayHeader(selectedDate)}`
         );
       } else if (quickAddType === 'meeting') {
+        const canBypassGate = canManageCeoTokens({
+          id: user.id,
+          email: user.email,
+          full_name: user.full_name,
+          department: user.department,
+          role_title: user.role_title,
+          designation: user.designation,
+        });
+        const targetsJayesh = referencesJayeshCeo({
+          text: `${quickTitle} ${quickMeetingNotes}`,
+          emails: invitedEmails,
+          names: invitedProfiles.map((p) => p.full_name),
+        });
+        if (!canBypassGate && targetsJayesh && !hasScheduledAccessToJayesh(ceoTokensList, user.id)) {
+          studioToast.error(
+            'CEO Meeting Token Required',
+            'Meetings with Jayesh Sir require an allotted CEO Token first (1 active token at a time). Anagh & Rohit do not use CEO tokens.'
+          );
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('archemist-open-ceo-tokens'));
+          }
+          return;
+        }
         const targetProject =
           projectsList.find((p) => p.id === quickProjectId) || projectsList[0];
         if (!targetProject) {

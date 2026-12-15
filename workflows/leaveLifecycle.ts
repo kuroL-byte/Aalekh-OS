@@ -3,6 +3,7 @@ import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { readCloudJson, writeCloudJson } from '@/lib/cloudStorage';
 import type { StudioNotificationItem } from '@/lib/projectMilestones';
 import { isApprovedLeaveStatus, isRejectedLeaveStatus } from '@/lib/leaveWorkflow';
+import { dispatchDirectEmployeeNotifications } from '@/lib/mentionNotifications';
 
 export interface LeaveGovernanceWorkflowInput {
   leaveId: string;
@@ -47,28 +48,30 @@ export async function handleLeaveGovernanceWorkflow(input: LeaveGovernanceWorkfl
 async function notifyLeaveStakeholdersStep(input: LeaveGovernanceWorkflowInput) {
   'use step';
 
-  const existing = await readCloudJson<StudioNotificationItem[]>('studio_notifications.json', []);
-  const now = new Date().toISOString();
-  const nextItems: StudioNotificationItem[] = [...existing];
-
-  nextItems.unshift({
-    id: `leave-notif-apr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    user_id: input.designatedApproverId,
-    type: 'milestone_tag',
-    title: `Leave Approval Requested · ${input.applicantName}`,
-    message: `${input.applicantName} requested ${input.leaveType} (${input.startDate} to ${input.endDate}, ${input.daysCount}d). Please review in HR Governance.`,
-    project_id: '',
-    project_name: 'HR Leave Governance',
-    actor_id: input.userId,
-    actor_name: input.applicantName,
-    created_at: now,
-    is_read: false,
+  const existing = await readCloudJson<StudioNotificationItem[]>('studio_notifications.json', [], {
+    bypassCache: true,
   });
+  const now = new Date().toISOString();
+  const newEntries: StudioNotificationItem[] = [
+    {
+      id: `leave-notif-apr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      user_id: input.designatedApproverId,
+      type: 'milestone_tag',
+      title: `Leave Approval Requested · ${input.applicantName}`,
+      message: `${input.applicantName} requested ${input.leaveType} (${input.startDate} to ${input.endDate}, ${input.daysCount}d). Please review in HR Governance.`,
+      project_id: '',
+      project_name: 'HR Leave Governance',
+      actor_id: input.userId,
+      actor_name: input.applicantName,
+      created_at: now,
+      is_read: false,
+    },
+  ];
 
   let notifiedCount = 1;
 
   if (input.delegatedPersonId) {
-    nextItems.unshift({
+    newEntries.unshift({
       id: `leave-notif-del-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       user_id: input.delegatedPersonId,
       type: 'milestone_tag',
@@ -84,7 +87,8 @@ async function notifyLeaveStakeholdersStep(input: LeaveGovernanceWorkflowInput) 
     notifiedCount += 1;
   }
 
-  await writeCloudJson('studio_notifications.json', nextItems.slice(0, 500));
+  const nextItems = [...newEntries, ...(Array.isArray(existing) ? existing : [])].slice(0, 500);
+  await writeCloudJson('studio_notifications.json', nextItems);
   return { notifiedCount };
 }
 
@@ -107,21 +111,43 @@ async function checkPendingLeaveSlaStep(input: LeaveGovernanceWorkflowInput) {
     return { escalated: false, reason: `Resolved cleanly with status ${st}` };
   }
 
-  const existing = await readCloudJson<StudioNotificationItem[]>('studio_notifications.json', []);
-  existing.unshift({
+  const reminderTitle = `24h Reminder: Pending Leave Review (${input.applicantName})`;
+  const reminderMsg = `Leave application (${input.startDate} to ${input.endDate}) is awaiting approval action.`;
+
+  const existing = await readCloudJson<StudioNotificationItem[]>('studio_notifications.json', [], {
+    bypassCache: true,
+  });
+  const slaNotification: StudioNotificationItem = {
     id: `leave-sla-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     user_id: input.designatedApproverId,
     type: 'milestone_tag',
-    title: `24h Reminder: Pending Leave Review (${input.applicantName})`,
-    message: `Leave application (${input.startDate} to ${input.endDate}) is awaiting approval action.`,
+    title: reminderTitle,
+    message: reminderMsg,
     project_id: '',
     project_name: 'HR Leave Governance',
     actor_id: input.userId,
     actor_name: 'Studio Workflow Monitor',
     created_at: new Date().toISOString(),
     is_read: false,
-  });
+  };
+  const nextItems: StudioNotificationItem[] = [
+    slaNotification,
+    ...(Array.isArray(existing) ? existing : []),
+  ].slice(0, 500);
 
-  await writeCloudJson('studio_notifications.json', existing.slice(0, 500));
+  await Promise.all([
+    writeCloudJson('studio_notifications.json', nextItems),
+    dispatchDirectEmployeeNotifications({
+      supabaseAdmin,
+      recipientIds: [input.designatedApproverId],
+      type: 'LEAVE_SLA_REMINDER',
+      title: reminderTitle,
+      message: reminderMsg,
+      senderName: 'Studio Workflow Monitor',
+      senderId: input.userId,
+      linkUrl: '/hr',
+      priority: 'High',
+    }).catch(() => 0),
+  ]);
   return { escalated: true };
 }

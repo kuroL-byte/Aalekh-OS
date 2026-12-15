@@ -38,6 +38,7 @@ import { studioToast } from '@/lib/toast';
 import { StaffProfile } from '@/app/hr/page';
 import { LeaveRequestRecord } from '@/components/LeaveDetailsModal';
 import { extractDelegationInfo } from '@/lib/delegationUtils';
+import { isApprovedLeaveStatus } from '@/lib/leaveWorkflow';
 import { isExecutiveRole } from '@/lib/projectAccess';
 import { createClient } from '@/lib/supabaseClient';
 import { useAuth } from '@/context/AuthContext';
@@ -321,7 +322,7 @@ export default function MemberAttendanceCalendar({
   const approvedLeavesMap = useMemo(() => {
     const map = new Map<string, { type: string; reason: string }>();
     leaveRequests.forEach((req) => {
-      if (req.status === 'approved') {
+      if (isApprovedLeaveStatus(req.status)) {
         const start = new Date(req.start_date);
         const end = new Date(req.end_date);
         const cur = new Date(start);

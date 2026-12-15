@@ -10,6 +10,16 @@ import {
 } from '@/lib/chatbot/actionProposals';
 import { isHrOrExecutive } from '@/lib/chatbot/agentTools';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
+import {
+  ANNUAL_DEFAULT_LEAVE_QUOTA,
+  computeEmployeeLeaveBalances,
+  getYyyyMmFromDateStr,
+  isHalfDayLeaveType,
+  validateLeaveQuotaRequest,
+} from '@/lib/leaveBalance';
+import { listCompOffLedgerEntries, resolveCompOffBalance } from '@/lib/leaveServer';
+import { createCeoMeetingToken } from '@/lib/ceoTokensServer';
+import type { CeoMeetingMode, CeoTokenPriority } from '@/lib/ceoTokens';
 import { readCloudJson, writeCloudJson } from '@/lib/cloudStorage';
 import { verifyDelegatePresence } from '@/lib/presenceVerification';
 import {
@@ -359,20 +369,54 @@ async function executeApplyLeave(
       : null;
   const delegationNotes = String(payload.delegationNotes || '').trim();
 
-  // Re-check quota and delegate availability cleanly at commit time
-  const { data: applicantProfile } = await admin
-    .from('user_profiles')
-    .select('id, full_name, allocated_leaves_per_year, leaves_taken')
-    .eq('id', employee.id)
-    .maybeSingle();
+  // Re-check quota (Monthly 2, Annual 24/yr, Comp-Off) and delegate availability cleanly at commit time
+  const [{ data: applicantProfile }, { data: existingLeaves }, compOffRec, compOffLedger] =
+    await Promise.all([
+      admin
+        .from('user_profiles')
+        .select('id, full_name, allocated_leaves_per_year, leaves_taken')
+        .eq('id', employee.id)
+        .maybeSingle(),
+      admin
+        .from('leave_requests')
+        .select('id, leave_type, start_date, end_date, days_count, status')
+        .eq('user_id', employee.id),
+      resolveCompOffBalance(admin, employee.id),
+      listCompOffLedgerEntries(admin, employee.id),
+    ]);
 
-  const allocated = Number(applicantProfile?.allocated_leaves_per_year ?? 18);
-  const taken = Number(applicantProfile?.leaves_taken ?? 0);
-  const remaining = allocated - taken;
-  if (daysCount > remaining) {
-    throw new Error(
-      `Quota exceeded: only ${remaining} day(s) remaining in your annual leave quota.`
-    );
+  const pendingEncashmentDays = compOffLedger
+    .filter((entry) => entry.entry_type === 'ENCASHMENT' && entry.status === 'PENDING')
+    .reduce((acc, entry) => acc + Math.abs(Number(entry.delta_days) || 0), 0);
+
+  const balances = computeEmployeeLeaveBalances({
+    profile: {
+      allocated_leaves_per_year:
+        applicantProfile?.allocated_leaves_per_year ?? ANNUAL_DEFAULT_LEAVE_QUOTA,
+      leaves_taken: applicantProfile?.leaves_taken ?? 0,
+      comp_off_allocated: compOffRec.comp_off_allocated,
+      comp_off_used: compOffRec.comp_off_used,
+      comp_off_encashed: compOffRec.comp_off_encashed,
+    },
+    leaveRequests: (existingLeaves || []) as Array<{
+      id: string;
+      leave_type: string;
+      start_date: string;
+      end_date: string;
+      days_count: number;
+      status: string;
+    }>,
+    targetMonth: getYyyyMmFromDateStr(startDate),
+    pendingEncashmentDays,
+  });
+
+  const quotaCheck = validateLeaveQuotaRequest({
+    balances,
+    leaveType,
+    requestedDays: daysCount,
+  });
+  if (!quotaCheck.ok) {
+    throw new Error(quotaCheck.error || 'Leave quota exceeded.');
   }
 
   const { data: overlaps } = await admin
@@ -414,7 +458,7 @@ async function executeApplyLeave(
     approverName: designatedApproverName,
   });
 
-  const isHalfDay = leaveType.toLowerCase().startsWith('half day');
+  const isHalfDay = isHalfDayLeaveType(leaveType);
   const fullFields = {
     user_id: employee.id,
     leave_type: leaveType,
@@ -1074,6 +1118,36 @@ async function executeSyncCalendar(
   };
 }
 
+async function executeRaiseCeoToken(
+  proposal: ChatbotActionProposal,
+  employee: ChatbotEmployeeProfile
+): Promise<ExecutionOutcome> {
+  const admin = getSupabaseAdmin();
+  const payload = proposal.payload;
+  const result = await createCeoMeetingToken(admin, {
+    requesterId: employee.id,
+    requesterName: employee.full_name,
+    requesterEmail: employee.email,
+    requesterDepartment: employee.department,
+    title: String(payload.title || ''),
+    agenda: typeof payload.agenda === 'string' ? payload.agenda : null,
+    requestedDurationMins: Number(payload.requestedDurationMins) || 15,
+    preferredDate: typeof payload.preferredDate === 'string' ? payload.preferredDate : null,
+    preferredWindow: typeof payload.preferredWindow === 'string' ? payload.preferredWindow : null,
+    meetingMode: (payload.meetingMode as CeoMeetingMode) || 'in_office',
+    priority: (payload.priority as CeoTokenPriority) || 'Normal',
+  });
+
+  if (!result.ok) {
+    throw new Error(result.error || 'Could not raise CEO meeting token.');
+  }
+
+  return {
+    summary: `Raised CEO Meeting Token ${result.token.token_code} for Jayesh Sir. HR & Jayesh Sir have been notified to allot your slot.`,
+    linkUrl: '/?ceoToken=1',
+  };
+}
+
 async function executeConfirmedProposal(
   proposal: ChatbotActionProposal,
   employee: ChatbotEmployeeProfile
@@ -1099,6 +1173,8 @@ async function executeConfirmedProposal(
       return executeSendProjectChat(proposal, employee);
     case 'sync_calendar':
       return executeSyncCalendar(proposal, employee);
+    case 'raise_ceo_token':
+      return executeRaiseCeoToken(proposal, employee);
     default:
       throw new Error(`Unsupported action type: ${String(proposal.actionType)}`);
   }

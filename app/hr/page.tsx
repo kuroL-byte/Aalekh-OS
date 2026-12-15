@@ -43,12 +43,21 @@ import {
   MessageSquare,
   StickyNote,
   Radio,
+  Award,
+  Crown,
   ArrowRightCircle,
   Package,
   ExternalLink,
   Layers,
   Activity
 } from 'lucide-react';
+import GrantCompOffModal from '@/components/GrantCompOffModal';
+import {
+  ANNUAL_DEFAULT_LEAVE_QUOTA,
+  isCompOffLeaveType,
+  isHalfDayLeaveType,
+  isUnpaidLeaveType,
+} from '@/lib/leaveBalance';
 import DailyTasksModal from '@/components/DailyTasksModal';
 import LeaveDetailsModal, { LeaveRequestRecord } from '@/components/LeaveDetailsModal';
 import AddEmployeeModal from '@/components/AddEmployeeModal';
@@ -59,6 +68,13 @@ import HrCommissionSheet from '@/components/HrCommissionSheet';
 import { EmployeeExtendedRecord } from '@/app/api/hr/employees/route';
 import { extractDelegationInfo, getCleanReason } from '@/lib/delegationUtils';
 import { getISTNow, formatISTTime, SHIFT_CONFIG } from '@/lib/shiftGovernance';
+import {
+  isApprovedLeaveStatus,
+  isHRVerifiedStatus,
+  isPendingDesignatedStatus,
+  isPendingHRStatus,
+  isRejectedLeaveStatus,
+} from '@/lib/leaveWorkflow';
 
 export interface HRProject {
   id: string;
@@ -103,6 +119,10 @@ export interface StaffProfile extends EmployeeExtendedRecord {
   department: string;
   allocated_leaves_per_year: number;
   leaves_taken: number;
+  comp_off_allocated?: number;
+  comp_off_used?: number;
+  comp_off_encashed?: number;
+  comp_off_remaining?: number;
   is_active: boolean;
 }
 
@@ -298,9 +318,11 @@ export default function PeopleAndHRHub() {
   const [rejectReason, setRejectReason] = useState('');
   const [rejectSaving, setRejectSaving] = useState(false);
 
-  // Add New Staff Modal
+  // Add New Staff & Comp-Off Modals
   const [isAddStaffModalOpen, setIsAddStaffModalOpen] = useState(false);
   const [isDailyTasksOpen, setIsDailyTasksOpen] = useState(false);
+  const [isCompOffModalOpen, setIsCompOffModalOpen] = useState(false);
+  const [compOffTargetStaffId, setCompOffTargetStaffId] = useState<string | null>(null);
 
   // Staff Edit Modal
   const [isEditStaffModalOpen, setIsEditStaffModalOpen] = useState(false);
@@ -336,7 +358,7 @@ export default function PeopleAndHRHub() {
     bank_account_number: '',
     bank_ifsc_code: '',
     uan_pf_number: '',
-    allocated_leaves_per_year: 18,
+    allocated_leaves_per_year: ANNUAL_DEFAULT_LEAVE_QUOTA,
     leaves_taken: 0,
     is_active: true,
     can_approve_budget: false,
@@ -554,7 +576,7 @@ export default function PeopleAndHRHub() {
   // Staff remaining quota resolver
   const getStaffBalance = (userId: string) => {
     const staff = staffList.find((s) => s.id === userId);
-    const allocated = staff?.allocated_leaves_per_year ?? 18;
+    const allocated = staff?.allocated_leaves_per_year ?? ANNUAL_DEFAULT_LEAVE_QUOTA;
     const taken = staff?.leaves_taken ?? 0;
     return {
       allocated,
@@ -817,62 +839,90 @@ export default function PeopleAndHRHub() {
     }
 
     try {
-      // 1. Update the leave request record
-      const authorityLabel = isCEOUser ? 'CEO' : 'HR';
-      const updateData: { status: 'approved' | 'rejected'; reviewed_by: string | null; reason?: string } = {
-        status: decision,
-        reviewed_by: user?.id || null,
-      };
-
-      if (decision === 'rejected' && note?.trim()) {
-        const existing = leaveRequests.find((r) => r.id === leaveId);
-        updateData.reason = existing
-          ? `${existing.reason} (${authorityLabel} Rejection Note: ${note.trim()})`
-          : `${authorityLabel} Rejection Note: ${note.trim()}`;
-      } else if (decision === 'approved' && note?.trim()) {
-        const existing = leaveRequests.find((r) => r.id === leaveId);
-        updateData.reason = existing
-          ? `${existing.reason} (CEO Approval Remarks: ${note.trim()})`
-          : `CEO Approval Remarks: ${note.trim()}`;
+      // 1. Prefer server leave lifecycle API (correctly separates Comp-Off, Unpaid & Standard buckets)
+      const targetLeave = leaveRequests.find((r) => r.id === leaveId);
+      const targetLeaveType = targetLeave?.leave_type || '';
+      let apiHandled = false;
+      try {
+        const res = await fetch('/api/hr/leave', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            leaveId,
+            action: decision === 'approved' ? 'ceo_approve' : 'reject',
+            actorId: user?.id,
+            note: note?.trim() || undefined,
+          }),
+        });
+        const apiJson = await res.json();
+        if (res.ok && apiJson?.success) {
+          apiHandled = true;
+        }
+      } catch {
+        // fallback cleanly below
       }
 
-      const { error: leaveErr } = await supabase
-        .from('leave_requests')
-        .update(updateData)
-        .eq('id', leaveId);
+      if (!apiHandled) {
+        const authorityLabel = isCEOUser ? 'CEO' : 'HR';
+        const updateData: { status: 'approved' | 'rejected'; reviewed_by: string | null; reason?: string } = {
+          status: decision,
+          reviewed_by: user?.id || null,
+        };
 
-      if (leaveErr) throw leaveErr;
-
-      // 2. If approved, immediately deduct leave days from employee's balance in user_profiles
-      if (decision === 'approved') {
-        const staff = staffList.find((s) => s.id === userId);
-        const currentTaken = staff?.leaves_taken || 0;
-        const newTaken = currentTaken + Number(daysCount);
-
-        let { error: profileErr } = await supabase
-          .from('user_profiles')
-          .update({ leaves_taken: newTaken })
-          .eq('id', userId);
-
-        if (profileErr && (profileErr as any).code === '22P02') {
-          const roundedTaken = Math.ceil(newTaken);
-          const fallbackRes = await supabase
-            .from('user_profiles')
-            .update({ leaves_taken: roundedTaken })
-            .eq('id', userId);
-          profileErr = fallbackRes.error;
+        if (decision === 'rejected' && note?.trim()) {
+          updateData.reason = targetLeave
+            ? `${targetLeave.reason} (${authorityLabel} Rejection Note: ${note.trim()})`
+            : `${authorityLabel} Rejection Note: ${note.trim()}`;
+        } else if (decision === 'approved' && note?.trim()) {
+          updateData.reason = targetLeave
+            ? `${targetLeave.reason} (CEO Approval Remarks: ${note.trim()})`
+            : `CEO Approval Remarks: ${note.trim()}`;
         }
 
-        if (profileErr) throw profileErr;
+        const { error: leaveErr } = await supabase
+          .from('leave_requests')
+          .update(updateData)
+          .eq('id', leaveId);
 
-        // Update local state immediately
-        setStaffList((prev) =>
-          prev.map((s) => (s.id === userId ? { ...s, leaves_taken: newTaken } : s))
-        );
+        if (leaveErr) throw leaveErr;
 
+        // 2. Deduct annual leaves_taken ONLY for standard paid leaves (Comp-Off & Unpaid never consume leaves_taken)
+        if (
+          decision === 'approved' &&
+          !isCompOffLeaveType(targetLeaveType) &&
+          !isUnpaidLeaveType(targetLeaveType)
+        ) {
+          const staff = staffList.find((s) => s.id === userId);
+          const currentTaken = staff?.leaves_taken || 0;
+          const newTaken = currentTaken + Number(daysCount);
+
+          let { error: profileErr } = await supabase
+            .from('user_profiles')
+            .update({ leaves_taken: newTaken })
+            .eq('id', userId);
+
+          if (profileErr && (profileErr as { code?: string }).code === '22P02') {
+            const roundedTaken = Math.ceil(newTaken);
+            const fallbackRes = await supabase
+              .from('user_profiles')
+              .update({ leaves_taken: roundedTaken })
+              .eq('id', userId);
+            profileErr = fallbackRes.error;
+          }
+
+          if (profileErr) throw profileErr;
+        }
+      }
+
+      const staff = staffList.find((s) => s.id === userId);
+      if (decision === 'approved') {
         studioToast.success(
-          'Leave Approved & Quota Deducted',
-          `Deducted ${Number(daysCount) === 0.5 ? '0.5 day (Half Day)' : `${daysCount} ${daysCount === 1 ? 'day' : 'days'}`} from ${staff?.full_name || 'Staff'}'s annual quota.`
+          'Leave Approved & Quota Updated',
+          isCompOffLeaveType(targetLeaveType)
+            ? `Approved ${daysCount}d Comp-Off (Earned Leave) for ${staff?.full_name || 'Staff'}.`
+            : isUnpaidLeaveType(targetLeaveType)
+              ? `Approved ${daysCount}d Unpaid Leave for ${staff?.full_name || 'Staff'}.`
+              : `Deducted ${Number(daysCount) === 0.5 ? '0.5 day (Half Day)' : `${daysCount} ${daysCount === 1 ? 'day' : 'days'}`} from ${staff?.full_name || 'Staff'}'s quota.`
         );
       } else {
         studioToast.info('Leave Application Rejected', 'No days deducted from employee balance.');
@@ -1028,7 +1078,9 @@ export default function PeopleAndHRHub() {
     return matchesSearch && matchesDept && matchesStatus && matchesLocation;
   });
 
-  const pendingLeaves = leaveRequests.filter((l) => l.status === 'pending');
+  const pendingLeaves = leaveRequests.filter(
+    (l) => isPendingDesignatedStatus(l.status) || isPendingHRStatus(l.status)
+  );
 
   return (
     <div className="w-full p-4 md:p-6 lg:p-8 space-y-6 font-sans selection:bg-[#A78D78] selection:text-white">
@@ -1096,6 +1148,36 @@ export default function PeopleAndHRHub() {
             >
               <UserPlus className="w-4 h-4 text-[#72B0AB]" /> Onboard Staff
             </button>
+          )}
+
+          {(activeTab === 'directory' || activeTab === 'leaves') && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  window.dispatchEvent(
+                    new CustomEvent('archemist-open-ceo-tokens', { detail: { tab: 'queue' } })
+                  );
+                }}
+                className="px-3.5 py-2.5 bg-[#053229] hover:bg-[#084539] text-amber-200 border border-amber-400/40 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
+                title="Assign meeting slots on Jayesh Sir (CEO)'s behalf"
+              >
+                <Crown className="w-4 h-4 text-amber-300" />
+                <span>CEO Token Queue</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCompOffTargetStaffId(staffList[0]?.id || null);
+                  setIsCompOffModalOpen(true);
+                }}
+                className="px-3.5 py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
+                title="Grant Comp-Off (Earned Leave) or process Comp-Off encashment"
+              >
+                <Award className="w-4 h-4 text-amber-700" />
+                <span>Comp-Off Desk</span>
+              </button>
+            </>
           )}
 
           {activeTab === 'directory' && (
@@ -1453,6 +1535,36 @@ export default function PeopleAndHRHub() {
       ) : (
         <>
           {/* TAB 1: STAFF DIRECTORY */}
+          {(activeTab === 'directory' || activeTab === 'leaves') && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  window.dispatchEvent(
+                    new CustomEvent('archemist-open-ceo-tokens', { detail: { tab: 'queue' } })
+                  );
+                }}
+                className="px-3.5 py-2.5 bg-[#053229] hover:bg-[#084539] text-amber-200 border border-amber-400/40 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
+                title="Assign meeting slots on Jayesh Sir (CEO)'s behalf"
+              >
+                <Crown className="w-4 h-4 text-amber-300" />
+                <span>CEO Token Queue</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCompOffTargetStaffId(staffList[0]?.id || null);
+                  setIsCompOffModalOpen(true);
+                }}
+                className="px-3.5 py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
+                title="Grant Comp-Off (Earned Leave) or process Comp-Off encashment"
+              >
+                <Award className="w-4 h-4 text-amber-700" />
+                <span>Comp-Off Desk</span>
+              </button>
+            </>
+          )}
+
           {activeTab === 'directory' && (
             <div className="bg-white border border-[#A78D78]/25 rounded-2xl shadow-xs overflow-hidden">
               
@@ -1562,9 +1674,17 @@ export default function PeopleAndHRHub() {
                     </thead>
                     <tbody className="divide-y divide-[#A78D78]/15 bg-white">
                       {filteredStaff.map((staff, idx) => {
-                        const quota = staff.allocated_leaves_per_year || 18;
+                        const quota = staff.allocated_leaves_per_year || ANNUAL_DEFAULT_LEAVE_QUOTA;
                         const balance = quota - (staff.leaves_taken || 0);
                         const leavePercent = Math.min(100, Math.max(0, (balance / quota) * 100));
+                        const compOffRem =
+                          staff.comp_off_remaining ??
+                          Math.max(
+                            0,
+                            (staff.comp_off_allocated || 0) -
+                              (staff.comp_off_used || 0) -
+                              (staff.comp_off_encashed || 0)
+                          );
 
                         return (
                           <tr
@@ -1679,8 +1799,8 @@ export default function PeopleAndHRHub() {
 
                             {/* Leave Balance */}
                             <td className="py-3.5 px-4 align-middle">
-                              <div className="w-28">
-                                <div className="flex items-center justify-between text-xs font-mono mb-1">
+                              <div className="w-32 space-y-1">
+                                <div className="flex items-center justify-between text-xs font-mono">
                                   <span className="font-bold text-[#053229]">{balance}d</span>
                                   <span className="text-[10px] text-[#A78D78]">of {quota}d</span>
                                 </div>
@@ -1689,6 +1809,9 @@ export default function PeopleAndHRHub() {
                                     className="h-full bg-[#72B0AB] rounded-full transition-all duration-300"
                                     style={{ width: `${leavePercent}%` }}
                                   />
+                                </div>
+                                <div className="text-[10px] font-mono text-amber-800 font-semibold">
+                                  Comp-Off: {compOffRem}d
                                 </div>
                               </div>
                             </td>
@@ -1727,6 +1850,19 @@ export default function PeopleAndHRHub() {
 
                                 return (
                                   <div className="flex items-center justify-end gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setCompOffTargetStaffId(staff.id);
+                                        setIsCompOffModalOpen(true);
+                                      }}
+                                      className="p-1.5 rounded-lg bg-amber-50 hover:bg-amber-600 hover:text-white text-amber-800 border border-amber-200 transition-all shadow-2xs cursor-pointer"
+                                      title="Grant / Encash Comp-Off (Earned Leave)"
+                                    >
+                                      <Award className="w-3.5 h-3.5" />
+                                    </button>
+
                                     <button
                                       type="button"
                                       onClick={(e) => {
@@ -1799,15 +1935,22 @@ export default function PeopleAndHRHub() {
 
           {/* TAB 2: LEAVE GOVERNANCE */}
           {activeTab === 'leaves' && (() => {
-            const pendingList = leaveRequests.filter((l) => l.status === 'pending');
-            const hrVerifiedList = leaveRequests.filter((l) => l.status === 'hr_verified');
-            const approvedList = leaveRequests.filter((l) => l.status === 'approved');
-            const rejectedList = leaveRequests.filter((l) => l.status === 'rejected');
+            const pendingList = leaveRequests.filter(
+              (l) => isPendingDesignatedStatus(l.status) || isPendingHRStatus(l.status)
+            );
+            const hrVerifiedList = leaveRequests.filter((l) => isHRVerifiedStatus(l.status));
+            const approvedList = leaveRequests.filter((l) => isApprovedLeaveStatus(l.status));
+            const rejectedList = leaveRequests.filter((l) => isRejectedLeaveStatus(l.status));
 
             const filteredLeaves = leaveRequests.filter((req) => {
               const staff = getStaffForLeave(req);
               const matchesStatus =
-                leaveStatusFilter === 'all' || req.status === leaveStatusFilter;
+                leaveStatusFilter === 'all' ||
+                (leaveStatusFilter === 'pending' &&
+                  (isPendingDesignatedStatus(req.status) || isPendingHRStatus(req.status))) ||
+                (leaveStatusFilter === 'hr_verified' && isHRVerifiedStatus(req.status)) ||
+                (leaveStatusFilter === 'approved' && isApprovedLeaveStatus(req.status)) ||
+                (leaveStatusFilter === 'rejected' && isRejectedLeaveStatus(req.status));
               const matchesSearch =
                 staff.full_name?.toLowerCase().includes(leaveSearchQuery.toLowerCase()) ||
                 req.leave_type?.toLowerCase().includes(leaveSearchQuery.toLowerCase()) ||
@@ -1950,7 +2093,9 @@ export default function PeopleAndHRHub() {
                         {filteredLeaves.map((req) => {
                           const staff = getStaffForLeave(req);
                           const balance = getStaffBalance(req.user_id);
-                          const isExceeded = req.status === 'pending' && req.days_count > balance.remaining;
+                          const isExceeded =
+                            (isPendingDesignatedStatus(req.status) || isPendingHRStatus(req.status)) &&
+                            req.days_count > balance.remaining;
 
                           return (
                             <tr
@@ -2041,21 +2186,27 @@ export default function PeopleAndHRHub() {
                               <td className="py-3 px-4">
                                 <span
                                   className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
-                                    req.status === 'approved'
+                                    isApprovedLeaveStatus(req.status)
                                       ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                                      : req.status === 'rejected'
+                                      : isRejectedLeaveStatus(req.status)
                                       ? 'bg-red-50 text-red-800 border border-red-200'
-                                      : req.status === 'hr_verified'
+                                      : isHRVerifiedStatus(req.status)
                                       ? 'bg-cyan-50 text-cyan-800 border border-cyan-200'
+                                      : isPendingDesignatedStatus(req.status)
+                                      ? 'bg-violet-50 text-violet-800 border border-violet-200'
                                       : 'bg-amber-50 text-amber-800 border border-amber-200'
                                   }`}
                                 >
-                                  {req.status === 'pending'
+                                  {isPendingDesignatedStatus(req.status)
+                                    ? 'Pending Designated'
+                                    : isPendingHRStatus(req.status)
                                     ? 'Pending HR'
-                                    : req.status === 'hr_verified'
+                                    : isHRVerifiedStatus(req.status)
                                     ? 'HR Verified'
-                                    : req.status === 'approved'
+                                    : isApprovedLeaveStatus(req.status)
                                     ? 'Approved (CEO)'
+                                    : isRejectedLeaveStatus(req.status)
+                                    ? 'Denied'
                                     : req.status}
                                 </span>
                                 {req.reviewer?.full_name && (
@@ -2066,7 +2217,7 @@ export default function PeopleAndHRHub() {
                               </td>
 
                               <td className="py-3 px-4 text-right">
-                                {req.status === 'pending' ? (
+                                {(isPendingDesignatedStatus(req.status) || isPendingHRStatus(req.status)) ? (
                                   <div className="flex items-center justify-end gap-1.5">
                                     {isCEOUser ? (
                                       <button
@@ -2131,7 +2282,7 @@ export default function PeopleAndHRHub() {
                                       <span>Edit / Dossier</span>
                                     </button>
                                   </div>
-                                ) : req.status === 'hr_verified' ? (
+                                ) : isHRVerifiedStatus(req.status) ? (
                                   <div className="flex items-center justify-end gap-1.5">
                                     {isCEOUser ? (
                                       <button
@@ -2180,7 +2331,7 @@ export default function PeopleAndHRHub() {
                                       <span>Edit / Dossier</span>
                                     </button>
                                   </div>
-                                ) : req.status === 'approved' ? (
+                                ) : isApprovedLeaveStatus(req.status) ? (
                                   <div className="flex items-center justify-end gap-2">
                                     <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
                                       <CheckCircle2 className="w-3 h-3 text-emerald-600" />
@@ -3115,8 +3266,10 @@ export default function PeopleAndHRHub() {
                     <option value="Half Day (First Half)">Half Day (First Half &bull; 0.5d)</option>
                     <option value="Half Day (Second Half)">Half Day (Second Half &bull; 0.5d)</option>
                     <option value="Sick Leave">Sick Leave</option>
-                    <option value="Compensatory Off">Compensatory Off</option>
+                    <option value="Compensatory Off">Compensatory Off (Earned Leave)</option>
+                    <option value="Compensatory Off — Half Day (0.5d)">Compensatory Off — Half Day (0.5d)</option>
                     <option value="Bereavement Leave">Bereavement Leave</option>
+                    <option value="Unpaid Leave">Unpaid Leave</option>
                   </select>
                 </div>
 
@@ -3129,7 +3282,7 @@ export default function PeopleAndHRHub() {
                       value={leaveForm.start_date}
                       onChange={(e) => {
                         const nextStart = e.target.value;
-                        if (leaveForm.leave_type.startsWith('Half Day')) {
+                        if (isHalfDayLeaveType(leaveForm.leave_type)) {
                           setLeaveForm((prev) => ({
                             ...prev,
                             start_date: nextStart,
@@ -3313,6 +3466,14 @@ export default function PeopleAndHRHub() {
         userName={user?.full_name || 'HR Lead'}
         department="hr"
         userId={user?.id || ''}
+      />
+
+      <GrantCompOffModal
+        isOpen={isCompOffModalOpen}
+        onClose={() => setIsCompOffModalOpen(false)}
+        employees={staffList}
+        initialEmployeeId={compOffTargetStaffId}
+        onUpdated={loadHRData}
       />
     </div>
   );

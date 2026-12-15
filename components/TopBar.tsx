@@ -14,6 +14,7 @@ import {
   CalendarDays,
   CheckSquare,
   ChevronRight,
+  Crown,
   HelpCircle,
   KeyRound,
   LogOut,
@@ -33,6 +34,9 @@ export interface TopBarProps {
   onOpenDailyTasks?: () => void;
   onOpenLeaveModal: (tab?: 'apply' | 'history' | 'delegated') => void;
   onOpenCalendar?: () => void;
+  onOpenCeoTokenModal?: () => void;
+  ceoTokenBadgeText?: string | null;
+  ceoPendingQueueCount?: number;
   onOpenChangePassword: () => void;
   onStartTour?: () => void;
   onOpenSectionHelp?: () => void;
@@ -71,6 +75,9 @@ export default function TopBar({
   onOpenCommandPalette,
   onOpenProjectChat,
   onOpenLeaveModal,
+  onOpenCeoTokenModal,
+  ceoTokenBadgeText,
+  ceoPendingQueueCount = 0,
   onOpenChangePassword,
   onStartTour,
   onOpenSectionHelp,
@@ -176,6 +183,29 @@ export default function TopBar({
             ⌘K
           </kbd>
         </button>
+
+        {onOpenCeoTokenModal && (
+          <button
+            type="button"
+            onClick={onOpenCeoTokenModal}
+            className="h-8 px-2.5 rounded-xl border border-amber-400/45 bg-amber-500/12 hover:bg-amber-500/20 text-xs font-bold text-[#053229] dark:text-amber-200 flex items-center gap-1.5 transition-colors cursor-pointer"
+            title="Raise or manage Jayesh Sir (CEO) Meeting Tokens (1 active token at a time)"
+          >
+            <Crown className="w-3.5 h-3.5 text-amber-600 dark:text-amber-300 shrink-0" />
+            <span className="hidden md:inline">
+              {ceoPendingQueueCount > 0 ? 'CEO Queue' : 'CEO Token'}
+            </span>
+            {ceoPendingQueueCount > 0 ? (
+              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-extrabold bg-amber-500 text-slate-950">
+                {ceoPendingQueueCount}
+              </span>
+            ) : ceoTokenBadgeText ? (
+              <span className="px-1.5 py-0.2 rounded-md text-[10px] font-mono font-bold bg-[#053229] text-amber-300">
+                {ceoTokenBadgeText}
+              </span>
+            ) : null}
+          </button>
+        )}
 
         <button
           type="button"

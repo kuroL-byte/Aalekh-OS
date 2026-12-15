@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { readCloudJson, writeCloudJson } from '@/lib/cloudStorage';
+import { getAuthenticatedActor } from '@/lib/serverSessionAuth';
+import { signCalendarFeedToken } from '@/lib/calendarFeedToken';
 
 export const dynamic = 'force-dynamic';
 
@@ -122,9 +124,18 @@ function buildGoogleCalendarEventBody(ev: SyncEventPayload) {
 
 export async function POST(req: NextRequest) {
   try {
+    const actor = await getAuthenticatedActor(req);
+    if (!actor) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
+
     const body = (await req.json()) as SyncRequestBody;
     const googleAccessToken = body?.googleAccessToken?.trim() || undefined;
-    const effectiveUserId = body?.userId?.trim() || 'studio-global';
+    const requestedUserId = body?.userId?.trim();
+    const effectiveUserId =
+      requestedUserId && (requestedUserId === actor.user.id || actor.isExecutive)
+        ? requestedUserId
+        : actor.user.id;
     const events = Array.isArray(body?.events) ? body.events : [];
 
     const supabase = getSupabaseAdmin();
@@ -171,13 +182,15 @@ export async function POST(req: NextRequest) {
       cloudMappings[`${effectiveUserId}::__last_sync__`] = { last_synced_at: nowIso };
       await writeCloudJson('calendar_sync_mappings.json', cloudMappings).catch(() => {});
 
+      const feedToken = signCalendarFeedToken(effectiveUserId);
+      const signedQuery = `?userId=${encodeURIComponent(effectiveUserId)}&token=${encodeURIComponent(feedToken)}`;
       return NextResponse.json({
         success: true,
         syncedCount: events.length,
         invitedAttendeesCount: totalInvites,
         mode: 'ICS_FEED_SYNC',
-        icsUrl: '/api/calendar/ics?download=true',
-        subscriptionUrl: '/api/calendar/ics',
+        icsUrl: `/api/calendar/ics${signedQuery}&download=true`,
+        subscriptionUrl: `/api/calendar/ics${signedQuery}`,
         syncedAt: nowIso,
       });
     }

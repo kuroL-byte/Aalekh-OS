@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import fs from 'fs';
 import path from 'path';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
+import { getAuthenticatedActor } from '@/lib/serverSessionAuth';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,6 +12,11 @@ const MAX_FILE_BYTES = 25 * 1024 * 1024; // 25 MB
 
 export async function POST(req: NextRequest) {
   try {
+    const actor = await getAuthenticatedActor(req);
+    if (!actor) {
+      return NextResponse.json({ success: false, error: 'Authentication required.' }, { status: 401 });
+    }
+
     const formData = await req.formData();
     const file = formData.get('file') as File | null;
     const projectId = String(formData.get('projectId') || 'general').trim() || 'general';

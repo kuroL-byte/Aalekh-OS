@@ -4,6 +4,7 @@ import path from 'path';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { FEATURE_FLAGS } from '@/lib/featureFlags';
 import { dispatchMentionNotifications, dispatchDirectEmployeeNotifications } from '@/lib/mentionNotifications';
+import { getAuthenticatedActor } from '@/lib/serverSessionAuth';
 
 export const dynamic = 'force-dynamic';
 
@@ -171,10 +172,15 @@ function matchesProjectFilter(
 // GET /api/project-chat?projectId=...&projectName=...&limit=50&before=...&offset=0&userId=...
 export async function GET(req: NextRequest) {
   try {
+    const actor = await getAuthenticatedActor(req);
+    if (!actor) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
+
     const { searchParams } = new URL(req.url);
     const projectId = searchParams.get('projectId')?.trim() || '';
     const projectName = searchParams.get('projectName')?.trim() || '';
-    const userId = searchParams.get('userId')?.trim() || '';
+    const userId = searchParams.get('userId')?.trim() || actor.user.id;
     const before = searchParams.get('before')?.trim() || '';
     const offset = Math.max(Number(searchParams.get('offset') || 0), 0);
     const limit = Math.min(Math.max(Number(searchParams.get('limit') || 50), 1), 200);
@@ -183,25 +189,34 @@ export async function GET(req: NextRequest) {
     const byId = new Map<string, ProjectChatMessage>();
     let tableAvailable = true;
 
-    // Fetch newest N from Supabase table if provisioned (strictly base schema columns; omit optional project_name)
-    let chatQuery = supabaseAdmin
-      .from('project_chat_messages')
-      .select(
-        'id, project_id, sender_id, sender_name, sender_email, sender_department, message_type, content, bubble_color, attachments, task_payload, created_at'
-      )
-      .order('created_at', { ascending: false })
-      .limit(limit + 1);
+    const buildChatQuery = (columns: string) => {
+      let q = supabaseAdmin
+        .from('project_chat_messages')
+        .select(columns)
+        .order('created_at', { ascending: false })
+        .limit(limit + 1);
+      if (projectId) {
+        q = q.eq('project_id', projectId);
+      }
+      if (before) {
+        q = q.lt('created_at', before);
+      } else if (offset > 0) {
+        q = q.range(offset, offset + limit);
+      }
+      return q;
+    };
 
-    if (projectId) {
-      chatQuery = chatQuery.eq('project_id', projectId);
-    }
-    if (before) {
-      chatQuery = chatQuery.lt('created_at', before);
-    } else if (offset > 0) {
-      chatQuery = chatQuery.range(offset, offset + limit);
-    }
+    let { data, error } = await buildChatQuery(
+      'id, project_id, sender_id, sender_name, sender_email, sender_department, message_type, content, bubble_color, attachments, task_payload, created_at'
+    );
 
-    const { data, error } = await chatQuery;
+    if (error && isMissingChatRelationError(error)) {
+      const baseRetry = await buildChatQuery(
+        'id, project_id, sender_id, sender_name, sender_department, message_type, content, bubble_color, created_at'
+      );
+      data = baseRetry.data;
+      error = baseRetry.error;
+    }
 
     if (error) {
       if (isMissingChatRelationError(error)) {
@@ -210,7 +225,7 @@ export async function GET(req: NextRequest) {
         throw new Error(error.message);
       }
     } else if (Array.isArray(data)) {
-      (data as ProjectChatMessage[]).forEach((m) => {
+      (data as unknown as ProjectChatMessage[]).forEach((m) => {
         if (m?.id && matchesProjectFilter(m, projectId, projectName)) {
           byId.set(m.id, m);
         }
@@ -287,14 +302,15 @@ export async function GET(req: NextRequest) {
 // POST /api/project-chat - Create a persistent chat note / CEO directive / assigned task card (with optional photos & files)
 export async function POST(req: NextRequest) {
   try {
+    const actor = await getAuthenticatedActor(req);
+    if (!actor) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
+
     const body = await req.json();
     const {
       projectId,
       projectName,
-      senderId,
-      senderName,
-      senderEmail,
-      senderDepartment = 'Studio',
       messageType = 'note',
       content = '',
       bubbleColor = '#10b981',
@@ -302,6 +318,10 @@ export async function POST(req: NextRequest) {
       attachments = [],
       notifyMentions = true,
     } = body || {};
+    const senderId = actor.user.id;
+    const senderName = actor.profile.full_name || String(body?.senderName || 'Studio Member');
+    const senderEmail = actor.profile.email || String(body?.senderEmail || '');
+    const senderDepartment = actor.profile.department || String(body?.senderDepartment || 'Studio');
 
     const cleanAttachments: ProjectChatAttachment[] = Array.isArray(attachments)
       ? attachments.filter((a): a is ProjectChatAttachment => Boolean(a && a.url && a.name))
@@ -356,7 +376,7 @@ export async function POST(req: NextRequest) {
       attachments: record.attachments,
       created_at: record.created_at,
     };
-    const { data: inserted, error } = await supabaseAdmin
+    let { data: inserted, error } = await supabaseAdmin
       .from('project_chat_messages')
       .insert([dbRecord])
       .select(
@@ -364,12 +384,38 @@ export async function POST(req: NextRequest) {
       )
       .maybeSingle();
 
+    if (error && isMissingChatRelationError(error)) {
+      const baseInsert = {
+        id: record.id,
+        project_id: record.project_id,
+        sender_id: record.sender_id,
+        sender_name: record.sender_name,
+        sender_department: record.sender_department,
+        message_type: record.message_type,
+        content: record.content,
+        bubble_color: record.bubble_color,
+        created_at: record.created_at,
+      };
+      const baseRetry = await supabaseAdmin
+        .from('project_chat_messages')
+        .insert([baseInsert])
+        .select(
+          'id, project_id, sender_id, sender_name, sender_department, message_type, content, bubble_color, created_at'
+        )
+        .maybeSingle();
+      inserted = baseRetry.data as typeof inserted;
+      error = baseRetry.error;
+    }
+
     if (error) {
       if (!isMissingChatRelationError(error)) {
         console.warn('[API project-chat POST] DB insert warning (saved in store):', error.message);
       }
     } else if (inserted) {
-      savedMessage = inserted as ProjectChatMessage;
+      savedMessage = {
+        ...record,
+        ...(inserted as Partial<ProjectChatMessage>),
+      };
     }
 
     // 3. Trigger @mention / explicit assignee email & in-app notifications (non-blocking)
@@ -505,12 +551,14 @@ export async function POST(req: NextRequest) {
 // PATCH /api/project-chat - Save user's chat_bubble_color and/or chat_room_theme
 export async function PATCH(req: NextRequest) {
   try {
-    const body = await req.json();
-    const { userId, chatBubbleColor, chatRoomTheme } = body || {};
-
-    if (!userId) {
-      return NextResponse.json({ success: false, error: 'userId is required.' }, { status: 400 });
+    const actor = await getAuthenticatedActor(req);
+    if (!actor) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
     }
+
+    const body = await req.json();
+    const { chatBubbleColor, chatRoomTheme } = body || {};
+    const userId = actor.user.id;
 
     const updates: Record<string, string> = {};
     if (chatBubbleColor) updates.chat_bubble_color = String(chatBubbleColor);

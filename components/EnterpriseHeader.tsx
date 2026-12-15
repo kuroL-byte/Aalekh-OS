@@ -187,7 +187,7 @@ export default function EnterpriseHeader({
   }, []);
 
   return (
-    <header className="sticky top-[max(0.5rem,env(safe-area-inset-top))] sm:top-3 z-40 mx-2 sm:mx-3 mt-2 sm:mt-3 pt-[env(safe-area-inset-top)] sm:pt-2 min-h-13 sm:min-h-14 py-1.5 sm:py-2 rounded-2xl glass-card-static text-slate-900 dark:text-slate-100 px-2.5 sm:px-5 flex items-center justify-between gap-1.5 sm:gap-3">
+    <header className="print:hidden sticky top-[max(0.5rem,env(safe-area-inset-top))] sm:top-3 z-40 mx-2 sm:mx-3 mt-2 sm:mt-3 pt-[env(safe-area-inset-top)] sm:pt-2 min-h-13 sm:min-h-14 py-1.5 sm:py-2 rounded-2xl glass-card-static text-slate-900 dark:text-slate-100 px-2.5 sm:px-5 flex items-center justify-between gap-1.5 sm:gap-3">
       {/* Left: Blank space for staff, Department Switcher Navbar strictly for CEO / Executive */}
       <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 flex-1">
         {(isExec || onOpenPersonalCalendar || onOpenProjectChat) && (

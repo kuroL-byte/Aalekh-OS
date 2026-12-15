@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { readCloudJson, writeCloudJson } from '@/lib/cloudStorage';
+import { requireAuthorizedActor } from '@/lib/serverSessionAuth';
 
 export interface ItCustomColumnDef {
   id: string;
@@ -118,8 +119,14 @@ function sanitizeProjectInput(raw: Partial<ItProjectRecord>, fallbackId?: string
 }
 
 // GET /api/it/projects - Completely isolated IT workspace (starts empty by design)
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
+    const auth = await requireAuthorizedActor(req, {
+      allowedDepartments: ['it', 'software', 'tech'],
+      allowExecutive: true,
+    });
+    if (auth.errorResponse) return auth.errorResponse;
+
     const store = await readItStore();
     return NextResponse.json({
       success: true,
@@ -135,6 +142,12 @@ export async function GET() {
 // POST /api/it/projects - Create an IT project row or import rows
 export async function POST(req: NextRequest) {
   try {
+    const auth = await requireAuthorizedActor(req, {
+      allowedDepartments: ['it', 'software', 'tech'],
+      allowExecutive: true,
+    });
+    if (auth.errorResponse) return auth.errorResponse;
+
     const body = await req.json();
     const store = await readItStore();
 
@@ -186,6 +199,12 @@ export async function POST(req: NextRequest) {
 // PATCH /api/it/projects - Update IT project row or matrix meta settings
 export async function PATCH(req: NextRequest) {
   try {
+    const auth = await requireAuthorizedActor(req, {
+      allowedDepartments: ['it', 'software', 'tech'],
+      allowExecutive: true,
+    });
+    if (auth.errorResponse) return auth.errorResponse;
+
     const body = await req.json();
     const store = await readItStore();
 
@@ -253,6 +272,12 @@ export async function PATCH(req: NextRequest) {
 // DELETE /api/it/projects - Remove an IT project row
 export async function DELETE(req: NextRequest) {
   try {
+    const auth = await requireAuthorizedActor(req, {
+      allowedDepartments: ['it', 'software', 'tech'],
+      allowExecutive: true,
+    });
+    if (auth.errorResponse) return auth.errorResponse;
+
     const idFromQuery = req.nextUrl.searchParams.get('id');
     let id = idFromQuery || '';
     if (!id) {

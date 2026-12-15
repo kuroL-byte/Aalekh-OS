@@ -1,0 +1,37 @@
+{
+  "tokens": [
+    {
+      "id": "f57186bf-c862-4928-95e0-dc52d46cc4d0",
+      "token_number": 1,
+      "token_code": "JK-001",
+      "requester_id": "35d1b91a-cab6-4a8c-b745-17ae3340c8f3",
+      "requester_name": "Anagh Kulkarni",
+      "requester_email": "ceo@archemist.com",
+      "requester_department": "ceo",
+      "title": "hiring of new interns",
+      "agenda": null,
+      "project_id": null,
+      "project_name": null,
+      "priority": "High",
+      "requested_duration_mins": 15,
+      "preferred_date": "2026-12-11",
+      "preferred_window": "Evening (5 PM–7 PM)",
+      "meeting_mode": "in_office",
+      "status": "COMPLETED",
+      "created_at": "2026-12-11T12:16:38.705Z",
+      "updated_at": "2026-12-11T12:18:06.168Z",
+      "scheduled_date": "2026-12-11",
+      "scheduled_start_time": "11:00",
+      "scheduled_end_time": "11:15",
+      "scheduled_location_or_link": "Jayesh Sir Cabin",
+      "ceo_notes": null,
+      "assigned_by": "79faa878-7b45-4a4f-a7f5-7ce47cb5b0d9",
+      "assigned_by_name": "Gauri Potekar",
+      "assigned_at": "2026-12-11T12:17:48.900Z",
+      "completed_at": "2026-12-11T12:18:06.168Z",
+      "outcome_notes": null
+    }
+  ],
+  "lastTokenNumber": 1,
+  "updatedAt": "2026-12-11T12:18:06.392Z"
+}

@@ -3,6 +3,7 @@ import { readCloudJson, writeCloudJson } from '@/lib/cloudStorage';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { isExecutiveRole } from '@/lib/projectAccess';
 import { resolveValidProjectsFkId } from '@/lib/projectFk';
+import { getAuthenticatedActor } from '@/lib/serverSessionAuth';
 import type {
   HrNoteComment,
   HrProjectNote,
@@ -73,6 +74,10 @@ async function resolveActorProfile(
 // GET /api/hr/project-notes?projectId=...
 export async function GET(req: NextRequest) {
   try {
+    const sessionActor = await getAuthenticatedActor(req);
+    if (!sessionActor) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
     const { searchParams } = new URL(req.url);
     const projectId = searchParams.get('projectId')?.trim();
     const all = await readAllDetails();
@@ -105,6 +110,11 @@ export async function GET(req: NextRequest) {
 // - action = 'add_comment': CEO / Executive only
 export async function POST(req: NextRequest) {
   try {
+    const sessionActor = await getAuthenticatedActor(req);
+    if (!sessionActor) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
+
     const body = await req.json();
     const {
       action = 'create_note',
@@ -112,10 +122,6 @@ export async function POST(req: NextRequest) {
       projectName,
       noteId,
       content,
-      userId,
-      userEmail,
-      userName,
-      userDepartment,
     } = body || {};
 
     if (!projectId || !String(content || '').trim()) {
@@ -125,13 +131,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const actor = await resolveActorProfile(userId, userEmail);
-    const effectiveDept = (actor?.department || userDepartment || '').toLowerCase().trim();
-    const effectiveName = actor?.full_name || userName || userEmail || 'Studio Member';
+    const userId = sessionActor.user.id;
+    const actor = sessionActor.profile;
+    const effectiveDept = (actor.department || '').toLowerCase().trim();
+    const effectiveName = actor.full_name || 'Studio Member';
     const isHrActor = effectiveDept === 'hr';
-    const isCeoOrExecActor = actor
-      ? isExecutiveRole(actor.department, actor.role_title, actor.designation)
-      : isExecutiveRole(userDepartment, undefined, undefined);
+    const isCeoOrExecActor = sessionActor.isExecutive;
 
     const supabase = getSupabaseAdmin();
     const nowIso = new Date().toISOString();
@@ -293,8 +298,13 @@ export async function POST(req: NextRequest) {
 // PATCH /api/hr/project-notes - Edit an existing HR Note (HR only)
 export async function PATCH(req: NextRequest) {
   try {
+    const sessionActor = await getAuthenticatedActor(req);
+    if (!sessionActor) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
+
     const body = await req.json();
-    const { projectId, noteId, content, userId, userEmail, userName, userDepartment } = body || {};
+    const { projectId, noteId, content } = body || {};
 
     if (!projectId || !noteId || !String(content || '').trim()) {
       return NextResponse.json(
@@ -303,10 +313,9 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
-    const actor = await resolveActorProfile(userId, userEmail);
-    const effectiveDept = (actor?.department || userDepartment || '').toLowerCase().trim();
-    const effectiveName = actor?.full_name || userName || userEmail || 'HR Lead';
-    if (effectiveDept !== 'hr') {
+    const effectiveDept = (sessionActor.profile.department || '').toLowerCase().trim();
+    const effectiveName = sessionActor.profile.full_name || 'HR Lead';
+    if (effectiveDept !== 'hr' && !sessionActor.isExecutive) {
       return NextResponse.json(
         { success: false, error: 'Only HR personnel can edit HR Notes.' },
         { status: 403 }
@@ -356,12 +365,14 @@ export async function PATCH(req: NextRequest) {
 // DELETE /api/hr/project-notes?projectId=...&noteId=...&userId=...&userEmail=...
 export async function DELETE(req: NextRequest) {
   try {
+    const sessionActor = await getAuthenticatedActor(req);
+    if (!sessionActor) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
+
     const { searchParams } = new URL(req.url);
     const projectId = searchParams.get('projectId')?.trim();
     const noteId = searchParams.get('noteId')?.trim();
-    const userId = searchParams.get('userId')?.trim();
-    const userEmail = searchParams.get('userEmail')?.trim();
-    const userDepartment = searchParams.get('userDepartment')?.trim();
 
     if (!projectId || !noteId) {
       return NextResponse.json(
@@ -370,9 +381,8 @@ export async function DELETE(req: NextRequest) {
       );
     }
 
-    const actor = await resolveActorProfile(userId, userEmail);
-    const effectiveDept = (actor?.department || userDepartment || '').toLowerCase().trim();
-    if (effectiveDept !== 'hr') {
+    const effectiveDept = (sessionActor.profile.department || '').toLowerCase().trim();
+    if (effectiveDept !== 'hr' && !sessionActor.isExecutive) {
       return NextResponse.json(
         { success: false, error: 'Only HR personnel can delete HR Notes.' },
         { status: 403 }

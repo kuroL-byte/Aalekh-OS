@@ -55,7 +55,7 @@ async function persistCeoBlockerNotificationStep(record: BlockerEscalationInput)
     `${record.description || 'Immediate site inspection requested.'}` +
     (record.photo_proof_url ? `\nPhoto Proof: ${record.photo_proof_url}` : '');
 
-  const { data: notifRow } = await supabaseAdmin
+  const { data: notifRow, error: notifErr } = await supabaseAdmin
     .from('ceo_notifications')
     .insert({
       project_id: projectId,
@@ -71,7 +71,11 @@ async function persistCeoBlockerNotificationStep(record: BlockerEscalationInput)
     .select('id')
     .maybeSingle();
 
-  await supabaseAdmin
+  if (notifErr) {
+    throw new Error(`Failed to persist CEO blocker notification: ${notifErr.message}`);
+  }
+
+  const { error: projErr } = await supabaseAdmin
     .from('projects')
     .update({
       has_unread_ceo_update: true,
@@ -79,6 +83,10 @@ async function persistCeoBlockerNotificationStep(record: BlockerEscalationInput)
       last_updated_at: nowIso,
     })
     .eq('id', projectId);
+
+  if (projErr) {
+    console.warn('[Blocker Workflow] Failed updating project unread marker:', projErr.message);
+  }
 
   return { notificationId: notifRow?.id ? String(notifRow.id) : null };
 }
@@ -97,22 +105,47 @@ async function dispatchExternalBlockerWebhookStep(record: BlockerEscalationInput
   const webhookUrl =
     process.env.WHATSAPP_WEBHOOK_URL || process.env.SLACK_WEBHOOK_URL || '';
 
-  if (!webhookUrl) {
-    console.log('[Blocker Workflow Dispatch]:', alertMessage);
-    return { dispatched: false, channel: 'console' };
+  if (webhookUrl) {
+    const res = await fetch(webhookUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: alertMessage, record }),
+    });
+
+    if (!res.ok) {
+      throw new Error(`External webhook responded with status ${res.status}`);
+    }
+
+    return { dispatched: true, channel: 'webhook' };
   }
 
-  const res = await fetch(webhookUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text: alertMessage, record }),
-  });
+  const waToken = process.env.WHATSAPP_ACCESS_TOKEN;
+  const waPhoneId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+  const waRecipient = process.env.WHATSAPP_ALERT_RECIPIENT;
+  if (waToken && waPhoneId && waRecipient) {
+    const res = await fetch(`https://graph.facebook.com/v20.0/${encodeURIComponent(waPhoneId)}/messages`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${waToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        messaging_product: 'whatsapp',
+        to: waRecipient,
+        type: 'text',
+        text: { body: alertMessage },
+      }),
+    });
 
-  if (!res.ok) {
-    throw new Error(`External webhook responded with status ${res.status}`);
+    if (!res.ok) {
+      throw new Error(`WhatsApp Cloud API responded with status ${res.status}`);
+    }
+
+    return { dispatched: true, channel: 'whatsapp_cloud' };
   }
 
-  return { dispatched: true, channel: 'webhook' };
+  console.log('[Blocker Workflow Dispatch]:', alertMessage);
+  return { dispatched: false, channel: 'console' };
 }
 
 async function escalateIfUnreadBlockerStep(

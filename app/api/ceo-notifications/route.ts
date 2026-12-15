@@ -2,10 +2,17 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { normalizeCeoPriority } from '@/lib/ceoNotifications';
 import { resolveValidProjectsFkId } from '@/lib/projectFk';
+import { getAuthenticatedActor, requireAuthorizedActor } from '@/lib/serverSessionAuth';
 
 // GET /api/ceo-notifications - Fetch recent CEO alerts with project & sender details
 export async function GET(req: NextRequest) {
   try {
+    const auth = await requireAuthorizedActor(req, {
+      allowedDepartments: ['it', 'hr', 'admin', 'office_admin'],
+      allowExecutive: true,
+    });
+    if (auth.errorResponse) return auth.errorResponse;
+
     const { searchParams } = new URL(req.url);
     const projectId = searchParams.get('projectId')?.trim();
     const sourceModule = searchParams.get('sourceModule')?.trim();
@@ -82,6 +89,11 @@ export async function GET(req: NextRequest) {
 // POST /api/ceo-notifications - Insert CEO notification AND mark parent project unread/prioritized
 export async function POST(req: NextRequest) {
   try {
+    const actor = await getAuthenticatedActor(req);
+    if (!actor) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
+
     const body = await req.json();
     const {
       projectId,
@@ -226,6 +238,12 @@ export async function POST(req: NextRequest) {
 // PATCH /api/ceo-notifications - Mark single notification, entire project, or all notifications as read
 export async function PATCH(req: NextRequest) {
   try {
+    const auth = await requireAuthorizedActor(req, {
+      allowedDepartments: ['it', 'hr', 'admin', 'office_admin'],
+      allowExecutive: true,
+    });
+    if (auth.errorResponse) return auth.errorResponse;
+
     const body = await req.json();
     const { notificationId, projectId, markProjectRead, markAllRead } = body;
 

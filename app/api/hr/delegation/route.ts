@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { extractDelegationInfo, formatReasonWithDelegation, getCleanReason } from '@/lib/delegationUtils';
 import { dispatchDirectEmployeeNotifications } from '@/lib/mentionNotifications';
+import { getAuthenticatedActor } from '@/lib/serverSessionAuth';
 
 const getSupabaseAdmin = () => {
   return createClient(
@@ -16,11 +17,22 @@ const getSupabaseAdmin = () => {
 // GET /api/hr/delegation?userId=...
 export async function GET(req: NextRequest) {
   try {
-    const { searchParams } = new URL(req.url);
-    const userId = searchParams.get('userId');
+    const actor = await getAuthenticatedActor(req);
+    if (!actor) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
 
-    if (!userId) {
-      return NextResponse.json({ success: false, error: 'User ID is required' }, { status: 400 });
+    const { searchParams } = new URL(req.url);
+    const userId = searchParams.get('userId') || actor.user.id;
+    const actorDept = (actor.profile.department || '').toLowerCase().trim();
+    const isHrOrExec =
+      actor.isExecutive || actorDept === 'hr' || actorDept === 'admin' || actorDept === 'office_admin';
+
+    if (userId !== actor.user.id && !isHrOrExec) {
+      return NextResponse.json(
+        { success: false, error: 'Forbidden: cannot inspect another colleague’s delegations' },
+        { status: 403 }
+      );
     }
 
     const supabase = getSupabaseAdmin();
@@ -80,8 +92,14 @@ export async function GET(req: NextRequest) {
 // Body: { leaveId, decision: 'accepted' | 'declined', userId }
 export async function POST(req: NextRequest) {
   try {
+    const actor = await getAuthenticatedActor(req);
+    if (!actor) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
+
     const body = await req.json();
-    const { leaveId, decision, userId } = body;
+    const { leaveId, decision } = body;
+    const userId = actor.user.id;
 
     if (!leaveId || !decision) {
       return NextResponse.json(
@@ -114,6 +132,19 @@ export async function POST(req: NextRequest) {
     }
 
     const currentInfo = extractDelegationInfo(leave);
+    const actorDept = (actor.profile.department || '').toLowerCase().trim();
+    const isHrOrExec =
+      actor.isExecutive || actorDept === 'hr' || actorDept === 'admin' || actorDept === 'office_admin';
+    if (
+      currentInfo.delegated_to_id &&
+      currentInfo.delegated_to_id !== actor.user.id &&
+      !isHrOrExec
+    ) {
+      return NextResponse.json(
+        { success: false, error: 'Forbidden: only the assigned delegate, HR, or CEO can respond to this handover' },
+        { status: 403 }
+      );
+    }
     const now = new Date().toISOString();
 
     const updatedDelegation = {

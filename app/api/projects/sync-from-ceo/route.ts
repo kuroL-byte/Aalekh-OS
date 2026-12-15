@@ -1,11 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { syncAllCeoProjectsToProjects, syncCeoRowToProjects } from '@/lib/projectSync';
+import { requireAuthorizedActor } from '@/lib/serverSessionAuth';
 
 // POST /api/projects/sync-from-ceo
 // Syncs a single CEO Matrix project (when project/projectId passed) or all CEO Matrix projects into public.projects
 export async function POST(req: NextRequest) {
   try {
+    const auth = await requireAuthorizedActor(req, {
+      allowedDepartments: ['hr', 'it', 'admin', 'office_admin'],
+      allowExecutive: true,
+    });
+    if (auth.errorResponse) return auth.errorResponse;
+
     const body = await req.json().catch(() => ({}));
     const supabaseAdmin = getSupabaseAdmin();
 

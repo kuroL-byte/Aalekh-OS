@@ -2309,7 +2309,7 @@
     "subtasks": []
   },
   "79315ae6-e887-4702-85ea-d78abf18ec0f": {
-    "status": "pending",
+    "status": "wip",
     "start_date": "2026-12-03",
     "due_date": "2026-12-03",
     "start_time": "10:00",
@@ -2931,7 +2931,7 @@
     "status": "wip"
   },
   "15f6842e-dbf3-4193-985b-4a32bb26ed71": {
-    "status": "pending",
+    "status": "completed",
     "start_date": "2026-12-07",
     "due_date": null,
     "carried_from_date": null,
@@ -2951,7 +2951,7 @@
     "project_name": null
   },
   "fba997c1-7013-4a8f-befe-f080553a1b0a": {
-    "status": "pending",
+    "status": "completed",
     "start_date": "2026-12-07",
     "due_date": null,
     "start_time": null,
@@ -2979,5 +2979,632 @@
     "reminder_minutes": null,
     "project_id": null,
     "project_name": null
+  },
+  "75f62ab7-11cf-4176-b46d-af1909180e14": {
+    "status": "completed",
+    "start_date": "2026-12-07",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "db7f606b-4c58-4595-ac7e-21418b808c26": {
+    "status": "wip"
+  },
+  "81c1b08d-6791-4f3b-b88f-273b60e481a6": {
+    "status": "wip"
+  },
+  "ecd692d1-4144-419d-9749-e6572c61ee1b": {
+    "status": "wip"
+  },
+  "96cbc7ff-6a1a-4e24-accc-892c8265e916": {
+    "status": "completed"
+  },
+  "06a7f491-2973-4cb1-9301-8fa97ef96b55": {
+    "status": "pending",
+    "start_date": "2026-12-07",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "28911495-c8b4-4ed7-850a-8401a020db11": {
+    "status": "completed",
+    "start_date": "2026-12-07",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "e898740a-4ca7-4f4b-9e1b-5baf63b9b125": {
+    "status": "completed",
+    "start_date": "2026-12-07",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "21b2003c-7685-4c2c-80b5-8774459fe524": {
+    "status": "completed",
+    "start_date": "2026-12-08",
+    "due_date": null,
+    "start_time": null,
+    "end_time": null,
+    "reminder_minutes": null,
+    "project_id": null,
+    "project_name": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "fc1f9acd-9102-471a-a17f-9d3ddf11f7b5": {
+    "status": "completed"
+  },
+  "6f841692-1055-4620-a999-b98c6bb3a85a": {
+    "status": "completed"
+  },
+  "cc99b2fa-36cb-47dc-b46f-cf0796b8844f": {
+    "status": "pending",
+    "start_date": "2026-12-08",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "2f9feed0-a7bf-4ebe-8c67-a70c385da3b6": {
+    "status": "completed",
+    "start_date": "2026-12-08",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "791b3e90-c16b-4234-888b-340bb968b738": {
+    "status": "completed"
+  },
+  "8b1bfecf-478f-438b-a179-b6b32d8cd2af": {
+    "status": "pending",
+    "start_date": "2026-12-08",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "c6f5a1b3-7758-452d-8d77-d69679ee96fa": {
+    "status": "pending",
+    "start_date": "2026-12-08",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "922ff21c-7633-4a12-bf32-b9d18ebd6d63": {
+    "status": "pending",
+    "start_date": "2026-12-08",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "b94fc94d-b04f-4d4b-91d3-9cac80a10a2d": {
+    "status": "completed",
+    "start_date": "2026-12-08",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "4e287c64-9925-4a34-9061-97f1051c3a7b": {
+    "status": "completed"
+  },
+  "46b60b02-e3a5-487d-922c-49e2c4c3bc76": {
+    "status": "completed"
+  },
+  "f5c9bf58-4586-41a3-8dd8-472665b380b2": {
+    "status": "completed"
+  },
+  "8a04dabe-519e-4813-9221-8812a97c48b2": {
+    "status": "pending",
+    "start_date": "2026-12-08",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "1b439c0e-70a7-4980-9ffb-e3fc12115572": {
+    "status": "completed",
+    "start_date": "2026-12-08",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "a527fc85-d491-45cc-a978-369b5334c433": {
+    "status": "wip",
+    "start_date": "2026-12-08",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "8b0c31fe-760c-4d38-809d-f87e73cc5b70": {
+    "status": "wip"
+  },
+  "11c72534-43e1-4bf7-a481-fc193684f303": {
+    "status": "wip",
+    "start_date": "2026-12-08",
+    "due_date": null,
+    "carried_from_date": "2026-12-08",
+    "subtasks": []
+  },
+  "9aa91ecc-918d-4844-b529-2311337c17c3": {
+    "status": "completed"
+  },
+  "43094c1a-c5ab-4ae5-a5b2-96919dbb42e1": {
+    "status": "wip",
+    "start_date": "2026-11-26",
+    "due_date": null,
+    "carried_from_date": "2026-11-26",
+    "subtasks": []
+  },
+  "1fb368cb-3fed-4f71-a070-a60060f7a34a": {
+    "status": "wip",
+    "start_date": "2026-12-01",
+    "due_date": null,
+    "carried_from_date": "2026-12-01",
+    "subtasks": []
+  },
+  "f6908f70-5844-4115-8842-2a2ee3cbfc3b": {
+    "status": "wip",
+    "start_date": "2026-12-02",
+    "due_date": null,
+    "carried_from_date": "2026-12-02",
+    "subtasks": []
+  },
+  "0103d7eb-bca0-4cfa-b834-b9e5128b36fa": {
+    "status": "wip",
+    "start_date": "2026-12-03",
+    "due_date": null,
+    "carried_from_date": "2026-12-03",
+    "subtasks": []
+  },
+  "0af3d84b-5279-47ad-b144-8accd89a738e": {
+    "status": "completed",
+    "start_date": "2026-12-04",
+    "due_date": null,
+    "carried_from_date": "2026-12-04",
+    "subtasks": []
+  },
+  "f34ac97c-1f5d-412a-9850-68af6e35f22c": {
+    "status": "wip",
+    "start_date": "2026-11-21",
+    "due_date": null,
+    "carried_from_date": "2026-12-04",
+    "subtasks": []
+  },
+  "fcbcdb6e-6e11-48b2-8b3c-7782cf3eac76": {
+    "status": "completed",
+    "start_date": "2026-12-09",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "84e5043b-6ed0-4e72-82f8-d8d62d491ee4": {
+    "status": "pending",
+    "start_date": "2026-12-09",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "fb2f5985-d866-4331-8f72-edef6c6bf9bc": {
+    "status": "completed",
+    "start_date": "2026-12-09",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "41f7e3f0-2a55-4e39-8ce1-d14c9587424b": {
+    "status": "completed",
+    "start_date": "2026-12-09",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "3d4ffef3-2aae-4881-b9c0-a908bf0fcc4c": {
+    "status": "completed"
+  },
+  "4bd4b1a9-a547-4011-9115-b18c4dd9f30b": {
+    "status": "pending",
+    "start_date": "2026-12-09",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "dfa8d372-3bf2-40b6-96bb-cbce9ab3df5f": {
+    "status": "pending",
+    "start_date": "2026-12-09",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "f4a4f71a-6740-4be6-99fc-179d6da4db64": {
+    "status": "pending",
+    "start_date": "2026-12-09",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "2c77344d-1613-40de-a695-66f1929d9cf8": {
+    "status": "pending",
+    "start_date": "2026-12-09",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "3e5e3c1d-2610-4fb9-ac29-d0a743957aa8": {
+    "status": "pending",
+    "start_date": "2026-12-09",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "7f518c50-80f2-4f1f-a4de-6858be384a12": {
+    "status": "pending",
+    "start_date": "2026-12-09",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "9cdbb4d1-7837-4795-a604-a9e98f099df6": {
+    "status": "pending",
+    "start_date": "2026-12-09",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "1c71846f-3bf2-4104-ab47-5168e378a5ff": {
+    "status": "pending",
+    "start_date": "2026-12-09",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "dbf08e31-a481-40f2-a4b8-2387297eb60d": {
+    "status": "pending",
+    "start_date": "2026-12-09",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "e1072785-62b4-4a76-a995-e74505e1c1e1": {
+    "status": "completed"
+  },
+  "60e38812-dc3f-443a-818e-349265765f0a": {
+    "status": "wip",
+    "start_date": "2026-11-14",
+    "due_date": null,
+    "carried_from_date": "2026-11-25",
+    "subtasks": []
+  },
+  "199bffbb-bf4c-4726-8d4e-ebec32abf591": {
+    "status": "wip",
+    "start_date": "2026-11-26",
+    "due_date": null,
+    "carried_from_date": "2026-11-26",
+    "subtasks": []
+  },
+  "37c300cf-0aa1-4076-86fd-cdae6d858d7f": {
+    "status": "wip",
+    "start_date": "2026-11-27",
+    "due_date": null,
+    "carried_from_date": "2026-11-27",
+    "subtasks": []
+  },
+  "5af00dea-859f-4c5a-8d2d-85b28b5e341e": {
+    "status": "completed",
+    "start_date": "2026-11-27",
+    "due_date": null,
+    "carried_from_date": "2026-11-27",
+    "subtasks": []
+  },
+  "869ef091-f3b9-4b6c-9065-34a573224977": {
+    "status": "completed",
+    "start_date": "2026-11-28",
+    "due_date": "2026-11-28",
+    "carried_from_date": "2026-11-28",
+    "subtasks": []
+  },
+  "3910a167-9b3e-48b6-93cc-720847a9387e": {
+    "status": "wip",
+    "start_date": "2026-11-28",
+    "due_date": null,
+    "carried_from_date": "2026-11-28",
+    "subtasks": []
+  },
+  "80732529-8bab-4695-979e-edbd5e927efa": {
+    "status": "completed",
+    "start_date": "2026-11-28",
+    "due_date": null,
+    "carried_from_date": "2026-11-28",
+    "subtasks": []
+  },
+  "1be493a0-1ffc-4ad9-b21e-9883f8237fe8": {
+    "status": "completed",
+    "start_date": "2026-11-30",
+    "due_date": null,
+    "carried_from_date": "2026-11-30",
+    "subtasks": []
+  },
+  "0d8289c5-395e-467d-a03d-f42ab66370fc": {
+    "status": "completed",
+    "start_date": "2026-12-02",
+    "due_date": null,
+    "carried_from_date": "2026-12-02",
+    "subtasks": []
+  },
+  "407cd8bb-307b-4869-a69b-3b39d142f3f5": {
+    "status": "completed",
+    "start_date": "2026-12-03",
+    "due_date": null,
+    "carried_from_date": "2026-12-03",
+    "subtasks": []
+  },
+  "7ff66471-fb93-4799-aca7-c7b54e697b22": {
+    "status": "pending",
+    "start_date": "2026-12-09",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "97a16c91-4448-4dce-8cff-5db5f80398af": {
+    "status": "pending",
+    "start_date": "2026-12-09",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "dbecd2b7-28e4-4dd7-8b18-329eaada405a": {
+    "status": "pending",
+    "start_date": "2026-12-09",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "21bc5c7f-4c20-4b8b-9c2a-e2ed97c5ab34": {
+    "status": "pending",
+    "start_date": "2026-12-09",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "a7173ba2-d96c-492e-8875-7aa8d21a9caa": {
+    "status": "pending",
+    "start_date": "2026-12-09",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "70c3a0cb-784a-4ac3-98e0-66be22b40cab": {
+    "status": "completed"
+  },
+  "75e08177-5a48-4c8d-b7e6-589f592d12fd": {
+    "status": "wip",
+    "start_date": "2026-11-26",
+    "due_date": null,
+    "carried_from_date": "2026-11-26",
+    "subtasks": []
+  },
+  "2c64286d-43b0-4a09-ada2-a5f0e5c6dc68": {
+    "status": "wip",
+    "start_date": "2026-12-01",
+    "due_date": null,
+    "carried_from_date": "2026-12-01",
+    "subtasks": []
+  },
+  "692379c7-2e49-4710-aa82-295967569dee": {
+    "status": "wip",
+    "start_date": "2026-12-02",
+    "due_date": null,
+    "carried_from_date": "2026-12-02",
+    "subtasks": []
+  },
+  "e2482fb2-5062-4e04-a75d-968bbf24fdce": {
+    "status": "completed",
+    "start_date": "2026-12-03",
+    "due_date": null,
+    "carried_from_date": "2026-12-03",
+    "subtasks": []
+  },
+  "81ddd548-f86e-4a25-afee-979a6688d8bc": {
+    "status": "wip",
+    "start_date": "2026-12-04",
+    "due_date": null,
+    "carried_from_date": "2026-12-04",
+    "subtasks": []
+  },
+  "e321f6f9-b645-4bbb-892b-dd1facbceba8": {
+    "status": "wip",
+    "start_date": "2026-11-21",
+    "due_date": null,
+    "carried_from_date": "2026-12-04",
+    "subtasks": []
+  },
+  "56ca1f9e-618f-47bd-b239-6caf3e887375": {
+    "status": "wip",
+    "start_date": "2026-12-09",
+    "due_date": null,
+    "carried_from_date": "2026-12-09",
+    "subtasks": []
+  },
+  "d4a1f93f-85a3-47e2-85ba-23f508e40089": {
+    "status": "completed",
+    "start_date": "2026-12-09",
+    "due_date": null,
+    "carried_from_date": "2026-12-09",
+    "subtasks": []
+  },
+  "cc2bcc34-1e7b-4da1-92d9-06010242ad40": {
+    "status": "completed",
+    "start_date": "2026-12-09",
+    "due_date": null,
+    "carried_from_date": "2026-12-09",
+    "subtasks": []
+  },
+  "a7130c61-c6d9-47da-9e59-63a134f60242": {
+    "status": "wip",
+    "start_date": "2026-12-09",
+    "due_date": null,
+    "carried_from_date": "2026-12-09",
+    "subtasks": []
+  },
+  "c95f520c-13cc-4acb-ba47-c1d9f782105a": {
+    "status": "completed",
+    "start_date": "2026-11-28",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "17560e69-f373-4163-9f6d-20b0fa1f2e37": {
+    "status": "pending",
+    "start_date": "2026-11-28",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "2aa0f5e3-f5c8-48e0-ae2b-051de37ed3b9": {
+    "status": "pending",
+    "start_date": "2026-11-28",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "c420eb0e-abbd-47fe-a511-44114b9fad02": {
+    "status": "completed"
+  },
+  "778e228f-8cd2-4dbe-bae9-bd2f9ec06c60": {
+    "status": "pending",
+    "start_date": "2026-11-30",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "8c43a9f0-419c-477e-948e-975e35e9df30": {
+    "status": "completed",
+    "start_date": "2026-11-30",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "5185fd26-4b8c-49e0-b7fc-11741ab5e3a9": {
+    "subtasks": [
+      {
+        "id": "sub-1796885227164-6xcf",
+        "title": "NAS setup",
+        "is_completed": false,
+        "created_at": "2026-12-10T06:47:07.164Z",
+        "completed_at": null
+      }
+    ]
+  },
+  "f23047c3-ec94-4e3b-bb1e-eb34f78c3577": {
+    "status": "completed"
+  },
+  "b385a17f-d5d5-4c34-912a-b8a310b71225": {
+    "status": "completed",
+    "start_date": "2026-12-10",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": [
+      {
+        "id": "sub-1796900475652-kvua",
+        "title": "Shuttering and steel placing for F2",
+        "is_completed": false,
+        "created_at": "2026-12-10T11:01:15.652Z",
+        "completed_at": null
+      }
+    ]
+  },
+  "570618f8-99ab-4fa2-aa5f-8105bfb90d74": {
+    "status": "pending",
+    "start_date": "2026-12-10",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "51bcf2a2-d3ff-4f89-8c80-f9babfc88ee6": {
+    "due_date": null
+  },
+  "a2970677-24aa-47cd-ae9a-8658a3842b11": {
+    "status": "pending",
+    "start_date": "2026-12-10",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "39e0d68b-d789-46d7-a11f-31da5c74ab97": {
+    "status": "completed",
+    "start_date": "2026-12-10",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "3f20d73c-b1ff-401b-abd9-6d771a2d7b26": {
+    "status": "pending",
+    "start_date": "2026-12-10",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "48e118a7-161e-49ff-a407-ba1833d094ea": {
+    "status": "pending",
+    "start_date": "2026-12-10",
+    "due_date": null,
+    "carried_from_date": "2026-12-10",
+    "subtasks": []
+  },
+  "415e594e-2a10-43f9-8c70-6ba2d0487f1d": {
+    "status": "pending",
+    "start_date": "2026-12-10",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "930c5350-baa2-4d0a-8434-6dd6ba7564d9": {
+    "status": "completed"
+  },
+  "63ae5443-a762-43d3-b363-cb609f69aa64": {
+    "status": "pending",
+    "start_date": "2026-12-11",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "39188872-011f-4c69-9fd1-cd4e19e10b14": {
+    "status": "pending",
+    "start_date": "2026-12-11",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "25911545-3436-4e4d-b33a-80b71f4575ec": {
+    "status": "pending",
+    "start_date": "2026-12-11",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "d7c7a484-57fe-423b-ba7c-84828ea2d26d": {
+    "status": "pending",
+    "start_date": "2026-12-11",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "d6378dab-596e-487a-8c09-c486e08de1fc": {
+    "status": "pending",
+    "start_date": "2026-12-11",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "7e8f736e-c86f-47ff-a2ef-8c630e24f932": {
+    "status": "pending",
+    "start_date": "2026-12-11",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
+  },
+  "ddb5dc2e-5950-4f7f-a24b-46ecb9cd613c": {
+    "status": "pending",
+    "start_date": "2026-12-11",
+    "due_date": null,
+    "carried_from_date": null,
+    "subtasks": []
   }
 }

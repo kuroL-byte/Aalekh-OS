@@ -253,7 +253,13 @@ export default function QuickDsrPage() {
           fetch('/api/webhooks/blocker', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ record: blockerRow }),
+            body: JSON.stringify({
+              record: {
+                ...blockerRow,
+                title: `L1 Blocker · ${selectedProject?.project_code || selectedProject?.project_name || 'Site Execution'}`,
+                photo_proof_url: uploadedUrls[0] || null,
+              },
+            }),
           }).catch(() => {});
         }
       }

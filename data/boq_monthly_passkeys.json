@@ -1,0 +1,22 @@
+{
+  "byMonth": {
+    "2026-12": {
+      "month_key": "2026-12",
+      "passkey": "ARC-2612-6029",
+      "version": 1,
+      "rotated_by": null,
+      "rotated_by_name": "Monthly Auto-Rotation",
+      "rotated_at": "2026-12-14T06:13:46.820Z",
+      "notified_user_ids": [
+        "b4105b13-b798-41c7-8948-12bf9f031bf1",
+        "92cf907a-c972-44a6-989f-fa00b338ee81",
+        "35d1b91a-cab6-4a8c-b745-17ae3340c8f3",
+        "6701c534-adf6-4233-aeb9-5c35c802fdc7",
+        "9ac1c0b5-0940-4d55-94ab-d397b6156b03",
+        "b3b3bd6a-dfce-4cba-9f6e-6ed0971d8bc0"
+      ],
+      "created_at": "2026-12-14T06:13:46.820Z"
+    }
+  },
+  "updatedAt": "2026-12-14T06:44:56.086Z"
+}

@@ -2,10 +2,23 @@ import { NextRequest, NextResponse } from 'next/server';
 import { start } from 'workflow/api';
 import { handleLeaveGovernanceWorkflow } from '@/workflows/leaveLifecycle';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
+import { getAuthenticatedActor } from '@/lib/serverSessionAuth';
 import { verifyDelegatePresence } from '@/lib/presenceVerification';
 import { dispatchDirectEmployeeNotifications } from '@/lib/mentionNotifications';
 import { isExecutiveRole } from '@/lib/projectAccess';
-import { adjustUserLeaveQuota, isMissingColumnOrSchemaError } from '@/lib/leaveServer';
+import {
+  applyApprovedLeaveDeduction,
+  isMissingColumnOrSchemaError,
+  listCompOffLedgerEntries,
+  resolveCompOffBalance,
+} from '@/lib/leaveServer';
+import {
+  ANNUAL_DEFAULT_LEAVE_QUOTA,
+  computeEmployeeLeaveBalances,
+  getYyyyMmFromDateStr,
+  isHalfDayLeaveType,
+  validateLeaveQuotaRequest,
+} from '@/lib/leaveBalance';
 import {
   isActivePendingLeaveStatus,
   isApprovedLeaveStatus,
@@ -41,10 +54,18 @@ function buildTaggedReason(
 // POST /api/hr/leave - Create or update a leave request with Designated Approver & Presence Verification
 export async function POST(req: NextRequest) {
   try {
+    const sessionActor = await getAuthenticatedActor(req);
+    if (!sessionActor) {
+      return NextResponse.json(
+        { success: false, error: 'Authentication required.' },
+        { status: 401 }
+      );
+    }
+
     const body = await req.json();
     const {
       leaveId,
-      userId,
+      userId: requestedUserId,
       leaveType,
       startDate,
       endDate,
@@ -54,6 +75,20 @@ export async function POST(req: NextRequest) {
       delegatedPersonId,
       delegationNotes,
     } = body;
+
+    const actorDeptLower = (sessionActor.profile.department || '').toLowerCase().trim();
+    const canActOnBehalf =
+      sessionActor.isExecutive ||
+      actorDeptLower === 'hr' ||
+      actorDeptLower === 'admin' ||
+      actorDeptLower === 'office_admin';
+    const userId = String(requestedUserId || sessionActor.user.id).trim();
+    if (userId !== sessionActor.user.id && !canActOnBehalf) {
+      return NextResponse.json(
+        { success: false, error: 'Forbidden: you can only submit leave requests for yourself.' },
+        { status: 403 }
+      );
+    }
 
     if (!userId || !leaveType || !startDate || !endDate) {
       return NextResponse.json(
@@ -92,24 +127,61 @@ export async function POST(req: NextRequest) {
 
     const supabaseAdmin = getSupabaseAdmin();
 
-    // 1. Validate leave quota balance
-    const isHalfDay = String(leaveType).startsWith('Half Day');
+    // 1. Validate leave quota balance (Monthly 2 limit, Annual 24/yr, and separate Comp-Off balance)
+    const isHalfDay = isHalfDayLeaveType(leaveType);
     const finalDays = isHalfDay ? 0.5 : Number(daysCount || 1);
     const finalEnd = isHalfDay ? startDate : endDate;
 
-    const { data: applicantProfile } = await supabaseAdmin
-      .from('user_profiles')
-      .select('id, full_name, allocated_leaves_per_year, leaves_taken')
-      .eq('id', userId)
-      .maybeSingle();
+    const [{ data: applicantProfile }, { data: existingLeaves }, compOffRec, ledger] =
+      await Promise.all([
+        supabaseAdmin
+          .from('user_profiles')
+          .select('id, full_name, allocated_leaves_per_year, leaves_taken')
+          .eq('id', userId)
+          .maybeSingle(),
+        supabaseAdmin
+          .from('leave_requests')
+          .select('id, leave_type, start_date, end_date, days_count, status')
+          .eq('user_id', userId),
+        resolveCompOffBalance(supabaseAdmin, userId),
+        listCompOffLedgerEntries(supabaseAdmin, userId),
+      ]);
 
-    const allocated = Number(applicantProfile?.allocated_leaves_per_year ?? 18);
-    const taken = Number(applicantProfile?.leaves_taken ?? 0);
-    const remaining = allocated - taken;
+    const pendingEncashmentDays = ledger
+      .filter((entry) => entry.entry_type === 'ENCASHMENT' && entry.status === 'PENDING')
+      .reduce((acc, entry) => acc + Math.abs(Number(entry.delta_days) || 0), 0);
 
-    if (!leaveId && finalDays > remaining) {
+    const balances = computeEmployeeLeaveBalances({
+      profile: {
+        allocated_leaves_per_year:
+          applicantProfile?.allocated_leaves_per_year ?? ANNUAL_DEFAULT_LEAVE_QUOTA,
+        leaves_taken: applicantProfile?.leaves_taken ?? 0,
+        comp_off_allocated: compOffRec.comp_off_allocated,
+        comp_off_used: compOffRec.comp_off_used,
+        comp_off_encashed: compOffRec.comp_off_encashed,
+      },
+      leaveRequests: (existingLeaves || []) as Array<{
+        id: string;
+        leave_type: string;
+        start_date: string;
+        end_date: string;
+        days_count: number;
+        status: string;
+      }>,
+      targetMonth: getYyyyMmFromDateStr(startDate),
+      pendingEncashmentDays,
+      excludeLeaveId: leaveId || null,
+    });
+
+    const quotaCheck = validateLeaveQuotaRequest({
+      balances,
+      leaveType,
+      requestedDays: finalDays,
+    });
+
+    if (!quotaCheck.ok) {
       return NextResponse.json(
-        { success: false, error: `Quota exceeded: ${remaining} days remaining in annual quota.` },
+        { success: false, error: quotaCheck.error || 'Leave quota exceeded.' },
         { status: 400 }
       );
     }
@@ -358,12 +430,21 @@ export async function POST(req: NextRequest) {
 // PATCH /api/hr/leave - Multi-tier status transitions (designated_approve | hr_verify | ceo_approve | reject | edit_terms)
 export async function PATCH(req: NextRequest) {
   try {
-    const body = await req.json();
-    const { leaveId, action, actorId, note, terms } = body;
-
-    if (!leaveId || !action || !actorId) {
+    const sessionActor = await getAuthenticatedActor(req);
+    if (!sessionActor) {
       return NextResponse.json(
-        { success: false, error: 'leaveId, action, and actorId are required.' },
+        { success: false, error: 'Authentication required.' },
+        { status: 401 }
+      );
+    }
+
+    const body = await req.json();
+    const { leaveId, action, note, terms } = body;
+    const actorId = sessionActor.user.id;
+
+    if (!leaveId || !action) {
+      return NextResponse.json(
+        { success: false, error: 'leaveId and action are required.' },
         { status: 400 }
       );
     }
@@ -605,17 +686,32 @@ export async function PATCH(req: NextRequest) {
 
       if (upErr) throw upErr;
 
-      let newTaken = null;
+      let deductionResult: { bucket: string; newValue: number | null } = {
+        bucket: 'standard',
+        newValue: null,
+      };
       if (!isApprovedLeaveStatus(leave.status) && leave.user_id) {
-        newTaken = await adjustUserLeaveQuota(supabaseAdmin, leave.user_id, Number(leave.days_count));
+        deductionResult = await applyApprovedLeaveDeduction(
+          supabaseAdmin,
+          leave.user_id,
+          leave.leave_type,
+          Number(leave.days_count)
+        );
       }
 
       return NextResponse.json({
         success: true,
         record: updated,
         status: updated?.status || 'APPROVED',
-        leaves_taken: newTaken,
-        message: 'Leave approved by CEO and annual quota updated.',
+        deduction_bucket: deductionResult.bucket,
+        leaves_taken: deductionResult.bucket === 'standard' ? deductionResult.newValue : null,
+        comp_off_used: deductionResult.bucket === 'comp_off' ? deductionResult.newValue : null,
+        message:
+          deductionResult.bucket === 'comp_off'
+            ? 'Leave approved by CEO and deducted from Comp-Off (Earned Leave) balance.'
+            : deductionResult.bucket === 'unpaid'
+              ? 'Unpaid Leave approved by CEO (no paid quota deducted).'
+              : 'Leave approved by CEO and annual/monthly quota updated.',
       });
     }
 
@@ -676,7 +772,12 @@ export async function PATCH(req: NextRequest) {
       if (upErr) throw upErr;
 
       if (isApprovedLeaveStatus(leave.status) && leave.user_id) {
-        await adjustUserLeaveQuota(supabaseAdmin, leave.user_id, -Number(leave.days_count));
+        await applyApprovedLeaveDeduction(
+          supabaseAdmin,
+          leave.user_id,
+          leave.leave_type,
+          -Number(leave.days_count)
+        );
       }
 
       return NextResponse.json({
@@ -701,7 +802,8 @@ export async function PATCH(req: NextRequest) {
 
       const oldDays = Number(leave.days_count);
       const newDays = Number(terms.days_count ?? oldDays);
-      const isHalf = String(terms.leave_type || leave.leave_type).startsWith('Half Day');
+      const nextLeaveType = terms.leave_type ?? leave.leave_type;
+      const isHalf = isHalfDayLeaveType(nextLeaveType);
       const finalDays = isHalf ? 0.5 : newDays;
       const finalEnd = isHalf ? terms.start_date : terms.end_date;
 
@@ -755,9 +857,14 @@ export async function PATCH(req: NextRequest) {
       if (upErr) throw upErr;
 
       if (isApprovedLeaveStatus(leave.status) && leave.user_id) {
-        const delta = finalDays - oldDays;
-        if (delta !== 0) {
-          await adjustUserLeaveQuota(supabaseAdmin, leave.user_id, delta);
+        if (nextLeaveType !== leave.leave_type) {
+          await applyApprovedLeaveDeduction(supabaseAdmin, leave.user_id, leave.leave_type, -oldDays);
+          await applyApprovedLeaveDeduction(supabaseAdmin, leave.user_id, nextLeaveType, finalDays);
+        } else {
+          const delta = finalDays - oldDays;
+          if (delta !== 0) {
+            await applyApprovedLeaveDeduction(supabaseAdmin, leave.user_id, leave.leave_type, delta);
+          }
         }
       }
 

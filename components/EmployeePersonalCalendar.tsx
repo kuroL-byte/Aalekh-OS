@@ -12,9 +12,11 @@ import {
   Send,
 } from 'lucide-react';
 import { extractDelegationInfo, getCleanReason } from '@/lib/delegationUtils';
+import { isApprovedLeaveStatus } from '@/lib/leaveWorkflow';
 import type { DailyTask } from '@/app/api/tasks/daily/route';
 import type { ProjectExtendedDetails } from '@/app/api/project-details/route';
 import {
+  extractMeetingAttendeeEmails,
   formatMeetingTimeRange,
   MEETING_MODE_OPTIONS,
   MeetingMode,
@@ -47,6 +49,13 @@ import AppleCalendarWorkspace, {
 import GoogleCalendarSyncModal, {
   GoogleSyncEventItem,
 } from '@/components/calendar/GoogleCalendarSyncModal';
+import {
+  canManageCeoTokens,
+  hasScheduledAccessToJayesh,
+  isJayeshCeoActor,
+  referencesJayeshCeo,
+  type CeoMeetingTokenRecord,
+} from '@/lib/ceoTokens';
 import MentionSuggestionPopover, {
   MentionProfileOption,
   getActiveMentionToken,
@@ -174,6 +183,7 @@ export default function EmployeePersonalCalendar({
     { id: string; date: string; projectId?: string; projectName: string; title: string; isCompleted: boolean }[]
   >([]);
   const [meetingsList, setMeetingsList] = useState<PersonalMeetingItem[]>([]);
+  const [ceoTokensList, setCeoTokensList] = useState<CeoMeetingTokenRecord[]>([]);
   const [projectsList, setProjectsList] = useState<Array<{ id: string; name: string }>>([]);
   const [projectDetailsMap, setProjectDetailsMap] = useState<Record<string, ProjectExtendedDetails>>({});
   const [projectHighlights, setProjectHighlights] = useState<ProjectHighlightMap>(() => getProjectHighlights());
@@ -242,7 +252,7 @@ export default function EmployeePersonalCalendar({
         return { data: rows };
       };
 
-      const [attRes, authRes, sessionRes, myLeavesRes, allLeavesRes, tasksRes, detailsRes, projRes, profilesRes] =
+      const [attRes, authRes, sessionRes, myLeavesRes, allLeavesRes, tasksRes, detailsRes, projRes, profilesRes, ceoTokenRes] =
         await Promise.all([
           supabase
             .from('attendance_records')
@@ -282,6 +292,9 @@ export default function EmployeePersonalCalendar({
             .from('user_profiles')
             .select('id, full_name, email, department')
             .order('full_name', { ascending: true }),
+          fetch('/api/ceo-tokens', { cache: 'no-store' })
+            .then((r) => r.json())
+            .catch(() => null),
         ]);
 
       if (profilesRes.data) {
@@ -346,7 +359,7 @@ export default function EmployeePersonalCalendar({
         const info = extractDelegationInfo(item);
         if (
           info.delegated_to_id === activeUserId &&
-          (info.delegation_status === 'accepted' || item.status === 'approved')
+          (info.delegation_status === 'accepted' || isApprovedLeaveStatus(item.status))
         ) {
           coverages.push({
             leaveId: item.id,
@@ -418,12 +431,9 @@ export default function EmployeePersonalCalendar({
 
           (det.scheduled_meetings || []).forEach((mtg: ProjectMeetingItem) => {
             if (!mtg.meeting_date) return;
-            const parsedCsvEmails = (mtg.attendees || '')
-              .split(',')
-              .map((s) => s.trim())
-              .filter((s) => s.includes('@'));
-            const combinedEmails = Array.from(
-              new Set([...(mtg.attendee_emails || []), ...parsedCsvEmails])
+            const combinedEmails = extractMeetingAttendeeEmails(
+              mtg.attendees,
+              mtg.attendee_emails
             );
             const parsedRange = parseMeetingTimeRange(mtg.meeting_time);
             const startVal = parsedRange.startTime || mtg.meeting_time || mtg.start_at || null;
@@ -488,6 +498,53 @@ export default function EmployeePersonalCalendar({
             });
           });
       }
+      const tokenPool: CeoMeetingTokenRecord[] = Array.isArray(ceoTokenRes?.allTokens)
+        ? (ceoTokenRes.allTokens as CeoMeetingTokenRecord[])
+        : Array.isArray(ceoTokenRes?.myTokens)
+        ? (ceoTokenRes.myTokens as CeoMeetingTokenRecord[])
+        : [];
+      setCeoTokensList(tokenPool);
+
+      const viewerIsJayeshCeo = isJayeshCeoActor({
+        id: user?.id,
+        email: user?.email,
+        full_name: user?.full_name,
+        department: user?.department,
+        role_title: user?.role_title,
+        designation: user?.designation,
+      });
+
+      tokenPool.forEach((tok) => {
+        if ((tok.status !== 'SCHEDULED' && tok.status !== 'IN_PROGRESS') || !tok.scheduled_date) {
+          return;
+        }
+        const canSeeOnPersonal = viewerIsJayeshCeo || tok.requester_id === activeUserId;
+        if (!canSeeOnPersonal) return;
+
+        mtgs.push({
+          id: `ceo-tok-${tok.id}`,
+          rawId: tok.id,
+          date: String(tok.scheduled_date).slice(0, 10),
+          time:
+            formatMeetingTimeRange(tok.scheduled_start_time, tok.scheduled_end_time) || null,
+          startTime: tok.scheduled_start_time || null,
+          endTime: tok.scheduled_end_time || null,
+          projectId: tok.project_id || 'ceo-token',
+          projectName: tok.project_name || 'Jayesh Sir (CEO) Token',
+          title: `👑 CEO Token ${tok.token_code}: ${tok.title}${viewerIsJayeshCeo ? ` (${tok.requester_name})` : ''}`,
+          notes: tok.ceo_notes || tok.agenda || null,
+          meetingLink:
+            tok.meeting_mode === 'online' ? tok.scheduled_location_or_link || null : null,
+          meetingMode: tok.meeting_mode || 'in_office',
+          meetingLocation: tok.scheduled_location_or_link || 'Jayesh Sir Cabin',
+          reminderMinutes: 15,
+          attendeeEmails: tok.requester_email ? [tok.requester_email] : [],
+          attendeeIds: [tok.requester_id],
+          rsvpByUser: {},
+          createdById: tok.assigned_by || tok.requester_id,
+        });
+      });
+
       setMilestonesList(ms);
       setMeetingsList(mtgs);
     } catch (err) {
@@ -528,8 +585,10 @@ export default function EmployeePersonalCalendar({
 
     const onTasksUpdated = () => fetchCalendarData();
     const onAttendanceUpdated = () => fetchCalendarData();
+    const onCeoTokensUpdated = () => fetchCalendarData();
     window.addEventListener('archemist_tasks_updated', onTasksUpdated);
     window.addEventListener('archemist_attendance_updated', onAttendanceUpdated);
+    window.addEventListener('archemist_ceo_tokens_updated', onCeoTokensUpdated);
 
     const heartbeat = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
@@ -539,6 +598,7 @@ export default function EmployeePersonalCalendar({
       supabase.removeChannel(channel);
       window.removeEventListener('archemist_tasks_updated', onTasksUpdated);
       window.removeEventListener('archemist_attendance_updated', onAttendanceUpdated);
+      window.removeEventListener('archemist_ceo_tokens_updated', onCeoTokensUpdated);
       clearInterval(heartbeat);
     };
   }, [user?.id, supabase, fetchCalendarData]);
@@ -1012,6 +1072,27 @@ export default function EmployeePersonalCalendar({
     setQuickSaving(true);
     try {
       if (quickAddType === 'meeting') {
+        const canBypassGate = canManageCeoTokens({
+          id: user.id,
+          email: user.email,
+          full_name: user.full_name,
+          department: user.department,
+          role_title: user.role_title,
+          designation: user.designation,
+        });
+        const targetsJayesh = referencesJayeshCeo({
+          text: `${quickTitle} ${quickMeetingNotes}`,
+        });
+        if (!canBypassGate && targetsJayesh && !hasScheduledAccessToJayesh(ceoTokensList, user.id)) {
+          studioToast.error(
+            'CEO Meeting Token Required',
+            'Meetings with Jayesh Sir require an allotted CEO Token first. Raise 1 token at a time via CEO Token Desk.'
+          );
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('archemist-open-ceo-tokens'));
+          }
+          return;
+        }
         const targetProj = projectsList.find((p) => p.id === quickProjectId) || projectsList[0];
         if (!targetProj) {
           throw new Error('Select a studio project to attach the meeting.');

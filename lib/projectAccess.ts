@@ -76,20 +76,25 @@ export function isExecutiveRole(
     d === 'super_admin' ||
     d === 'superadmin' ||
     d === 'executive' ||
+    d === 'exec' ||
     d === 'it' ||
     d === 'software' ||
     d === 'tech' ||
     r === 'ceo' ||
     r.includes('executive') ||
+    /\bexec\b/.test(r) ||
     r.includes('managing director') ||
     r.includes('founder') ||
     r.includes('software developer') ||
     des === 'ceo' ||
     des.includes('executive') ||
+    /\bexec\b/.test(des) ||
     des.includes('managing director') ||
     des.includes('founder') ||
     des.includes('software developer') ||
     EXECUTIVE_MEMBER_EMAILS.includes(em) ||
+    /^(anagh|jayesh|rohit)([.@]|$)/.test(em) ||
+    /\b(anagh|jayesh|rohit)\b/.test(fn) ||
     EXECUTIVE_MEMBER_NAMES.some((n) => fn === n || (fn.length > 3 && fn.includes(n)))
   );
 }

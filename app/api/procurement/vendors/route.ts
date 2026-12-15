@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { readCloudJson, writeCloudJson } from '@/lib/cloudStorage';
 import { createClient } from '@supabase/supabase-js';
+import { getAuthenticatedActor, requireAuthorizedActor } from '@/lib/serverSessionAuth';
 
 export interface ProcurementVendorRecord {
   id: string;
@@ -38,6 +39,10 @@ function getSupabaseAdmin() {
 
 export async function GET(req: NextRequest) {
   try {
+    const actor = await getAuthenticatedActor(req);
+    if (!actor) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
     const { searchParams } = new URL(req.url);
     const projectId = searchParams.get('projectId');
 
@@ -84,6 +89,12 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    const auth = await requireAuthorizedActor(req, {
+      allowedDepartments: ['procurement', 'procure', 'site_engineering', 'site', 'civil', 'admin'],
+      allowExecutive: true,
+    });
+    if (auth.errorResponse) return auth.errorResponse;
+
     const body = await req.json();
     const {
       project_ids, // array of project IDs or single project_id
@@ -165,6 +176,12 @@ export async function POST(req: NextRequest) {
 
 export async function PUT(req: NextRequest) {
   try {
+    const auth = await requireAuthorizedActor(req, {
+      allowedDepartments: ['procurement', 'procure', 'site_engineering', 'site', 'civil', 'admin'],
+      allowExecutive: true,
+    });
+    if (auth.errorResponse) return auth.errorResponse;
+
     const body = await req.json();
     const { id, project_id, name, category, work, contact, email } = body;
 
@@ -213,6 +230,12 @@ export async function PUT(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
+    const auth = await requireAuthorizedActor(req, {
+      allowedDepartments: ['procurement', 'procure', 'site_engineering', 'site', 'civil', 'admin'],
+      allowExecutive: true,
+    });
+    if (auth.errorResponse) return auth.errorResponse;
+
     const { searchParams } = new URL(req.url);
     const id = searchParams.get('id');
 

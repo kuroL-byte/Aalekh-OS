@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
-import { isExecutiveRole } from '@/lib/projectAccess';
 import { syncCeoRowToProjects } from '@/lib/projectSync';
+import { requireAuthorizedActor } from '@/lib/serverSessionAuth';
 
 const ALLOWED_FIELDS = new Set([
   'company_name',
@@ -28,9 +28,14 @@ const ALLOWED_FIELDS = new Set([
 // Prevents silent 0-row client RLS rejections for executive/IT/super_admin/HR editors.
 export async function PATCH(req: NextRequest) {
   try {
+    const auth = await requireAuthorizedActor(req, {
+      allowedDepartments: ['hr', 'it', 'admin', 'office_admin'],
+      allowExecutive: true,
+    });
+    if (auth.errorResponse) return auth.errorResponse;
+
     const body = await req.json();
     const id = String(body?.id || '').trim();
-    const actorId = String(body?.actorId || '').trim();
     const rawUpdates = (body?.updates || {}) as Record<string, unknown>;
 
     if (!id) {
@@ -38,33 +43,6 @@ export async function PATCH(req: NextRequest) {
     }
 
     const supabaseAdmin = getSupabaseAdmin();
-
-    if (actorId) {
-      const { data: actor } = await supabaseAdmin
-        .from('user_profiles')
-        .select('id, full_name, email, department, role_title, designation')
-        .eq('id', actorId)
-        .maybeSingle();
-
-      if (actor) {
-        const dept = String(actor.department || '').toLowerCase().trim();
-        const allowed =
-          dept === 'hr' ||
-          isExecutiveRole(
-            actor.department,
-            actor.role_title,
-            actor.designation,
-            actor.email,
-            actor.full_name
-          );
-        if (!allowed) {
-          return NextResponse.json(
-            { success: false, error: 'Insufficient permissions to edit pipeline project.' },
-            { status: 403 }
-          );
-        }
-      }
-    }
 
     const sanitizedUpdates: Record<string, unknown> = {
       updated_at: new Date().toISOString(),

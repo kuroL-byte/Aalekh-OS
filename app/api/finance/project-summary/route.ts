@@ -46,28 +46,73 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    const [incomeRes, committedItemsRes, pendingUploadsRes] = await Promise.all([
-      supabaseAdmin
-        .from('finance_project_income')
-        .select(INCOME_COLUMNS)
-        .eq('project_id', projectId)
-        .order('entry_date', { ascending: false })
-        .order('created_at', { ascending: false }),
-      supabaseAdmin
-        .from('finance_expense_items')
-        .select('id, category, paid_amount')
-        .eq('project_id', projectId)
-        .eq('is_committed', true),
-      supabaseAdmin
-        .from('finance_expense_uploads')
-        .select('id, total_amount')
-        .eq('project_id', projectId)
-        .eq('status', 'pending_verification'),
-    ]);
+    const candidateIds = Array.from(new Set([projectId, rawProjectId].filter(Boolean)));
+
+    const [incomeRes, committedItemsRes, pendingUploadsRes, budgetRes, paidInvoicesRes, ledgerExpensesRes] =
+      await Promise.all([
+        supabaseAdmin
+          .from('finance_project_income')
+          .select(INCOME_COLUMNS)
+          .eq('project_id', projectId)
+          .order('entry_date', { ascending: false })
+          .order('created_at', { ascending: false }),
+        supabaseAdmin
+          .from('finance_expense_items')
+          .select('id, category, paid_amount')
+          .eq('project_id', projectId)
+          .eq('is_committed', true),
+        supabaseAdmin
+          .from('finance_expense_uploads')
+          .select('id, total_amount')
+          .eq('project_id', projectId)
+          .eq('status', 'pending_verification'),
+        supabaseAdmin
+          .from('project_budgets')
+          .select('total_spent, total_received_from_client, excel_income_data, excel_expense_data')
+          .in('project_id', candidateIds)
+          .order('updated_at', { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+        supabaseAdmin
+          .from('finance_invoices')
+          .select('base_amount, total_amount, status')
+          .eq('project_id', projectId)
+          .eq('status', 'PAID'),
+        supabaseAdmin
+          .from('finance_expenses')
+          .select('category, amount, approval_status')
+          .eq('project_id', projectId)
+          .in('approval_status', ['APPROVED', 'PAID']),
+      ]);
 
     const incomeEntries = incomeRes.data || [];
+    const manualIncomeTotal = incomeEntries.reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
+
+    const budgetRow = budgetRes.data as
+      | {
+          total_spent?: number;
+          total_received_from_client?: number;
+          excel_income_data?: Array<Record<string, unknown>>;
+          excel_expense_data?: Array<Record<string, unknown>>;
+        }
+      | null;
+
+    let excelIncomeTotal = 0;
+    if (Array.isArray(budgetRow?.excel_income_data) && budgetRow.excel_income_data.length > 0) {
+      for (const r of budgetRow.excel_income_data) {
+        excelIncomeTotal += Number(r.paid_amt !== undefined ? r.paid_amt : r.amount) || 0;
+      }
+    } else if (Number(budgetRow?.total_received_from_client) > 0) {
+      excelIncomeTotal = Number(budgetRow?.total_received_from_client) || 0;
+    }
+
+    const paidInvoiceTotal = (paidInvoicesRes.data || []).reduce(
+      (sum, inv) => sum + (Number(inv.total_amount ?? inv.base_amount) || 0),
+      0
+    );
+
     const recordedIncomeTotal = Number(
-      incomeEntries.reduce((sum, r) => sum + (Number(r.amount) || 0), 0).toFixed(2)
+      (manualIncomeTotal + excelIncomeTotal + paidInvoiceTotal).toFixed(2)
     );
 
     let materialTotal = 0;
@@ -79,6 +124,41 @@ export async function GET(req: NextRequest) {
       if (cat === 'labour' || cat === 'labor') labourTotal += amt;
       else if (cat === 'other') otherTotal += amt;
       else materialTotal += amt;
+    }
+
+    if (Array.isArray(budgetRow?.excel_expense_data) && budgetRow.excel_expense_data.length > 0) {
+      for (const r of budgetRow.excel_expense_data) {
+        const amt =
+          Number(
+            r.paid_amt !== undefined &&
+              (Number(r.loi_amt) > 0 || Number(r.pi_bill_amt) > 0 || Number(r.paid_amt) > 0)
+              ? r.paid_amt
+              : r.amount
+          ) || 0;
+        const txt = `${String(r.category || '')} ${String(r.work_description || '')}`.toLowerCase();
+        const hasMat = txt.includes('material') || txt.includes('supply');
+        const hasLab = txt.includes('labour') || txt.includes('labor') || txt.includes('wages');
+        if (hasMat && hasLab) {
+          materialTotal += amt * 0.5;
+          labourTotal += amt * 0.5;
+        } else if (hasLab) {
+          labourTotal += amt;
+        } else if (hasMat) {
+          materialTotal += amt;
+        } else {
+          otherTotal += amt;
+        }
+      }
+    } else if (Number(budgetRow?.total_spent) > 0) {
+      otherTotal += Number(budgetRow?.total_spent) || 0;
+    }
+
+    for (const exp of ledgerExpensesRes.data || []) {
+      const amt = Number(exp.amount) || 0;
+      const cat = String(exp.category || '').toUpperCase();
+      if (cat === 'LABOUR_WAGES') labourTotal += amt;
+      else if (cat === 'SITE_MATERIAL') materialTotal += amt;
+      else otherTotal += amt;
     }
 
     materialTotal = Number(materialTotal.toFixed(2));

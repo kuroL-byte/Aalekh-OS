@@ -8,7 +8,8 @@ export type ChatbotActionType =
   | 'create_task_from_note_action_item'
   | 'send_mention'
   | 'send_project_chat'
-  | 'sync_calendar';
+  | 'sync_calendar'
+  | 'raise_ceo_token';
 
 export type ChatbotActionStatus =
   | 'pending'

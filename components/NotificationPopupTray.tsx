@@ -13,6 +13,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { EmployeeLeaveNotification } from './EmployeeNotificationCenter';
+import { isApprovedLeaveStatus, isRejectedLeaveStatus } from '@/lib/leaveWorkflow';
 
 interface NotificationPopupTrayProps {
   notifications: EmployeeLeaveNotification[];
@@ -57,8 +58,8 @@ export default function NotificationPopupTray({
         const isDelegation = notif.kind === 'delegation_request';
         const isCalendarInvite = notif.kind === 'calendar_invite';
         const isMention = notif.kind === 'task_mention';
-        const isApproved = !isDelegation && !isCalendarInvite && !isMention && notif.status === 'approved';
-        const isRejected = !isDelegation && !isCalendarInvite && !isMention && notif.status === 'rejected';
+        const isApproved = !isDelegation && !isCalendarInvite && !isMention && isApprovedLeaveStatus(notif.status);
+        const isRejected = !isDelegation && !isCalendarInvite && !isMention && isRejectedLeaveStatus(notif.status);
         const isBusy = busyId === notif.id;
 
         const accentStripe = isDelegation

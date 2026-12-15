@@ -30,8 +30,41 @@ import {
   Download,
   Upload,
   Undo2,
+  Calculator,
+  Lock,
+  Unlock,
+  AlertTriangle,
+  RefreshCw,
+  Check,
+  FileText,
+  Loader2,
+  KeyRound,
+  ShieldCheck,
+  BellRing,
 } from 'lucide-react';
+import * as XLSX from 'xlsx';
 import { fetchCatalogItems } from '@/lib/finance/financeData';
+import {
+  buildPublicArcCatalogEntries,
+  calculateArcBuiltUpRate,
+  matchBoqRowAgainstSchedule,
+  parseMinBillableQty,
+  searchBoqCatalogSmart,
+  type ArcResourceRate,
+  type ArcScheduleItem,
+} from '@/lib/site/arcCatalogPublic';
+import {
+  HIDDEN_BOQ_PRICE_TEXT,
+  sanitizeBoqProjectsForViewer,
+} from '@/lib/site/boqPricingSecurity';
+import {
+  BOQ_UNITS,
+  buildBoqXlsxWorkbook,
+  computeScopedBoqComparison,
+  getSelectableUnits,
+  listBoqSpreadsheetSheets,
+  parseBoqSpreadsheetInput,
+} from '@/lib/site/boqUtils';
 
 // ============================================================================
 // TYPES & CONSTANTS
@@ -46,6 +79,12 @@ export interface BoqCatalogItem {
   brand: string;
   unit: string;
   suggestedRate?: number;
+  itemCode?: string;
+  arcRate?: number;
+  advanceWithWo?: string;
+  minBillableQty?: string;
+  buildUpRef?: string;
+  isArcItem?: boolean;
 }
 
 export interface BoqLineItem {
@@ -61,6 +100,13 @@ export interface BoqLineItem {
   qty: number | '';
   unit: string;
   rate: number | '';
+  itemCode?: string;
+  arcRate?: number;
+  advanceWithWo?: string;
+  minBillableQty?: string;
+  rateSource?: 'manual' | 'arc' | 'arc_custom' | 'site_proposed';
+  isRateHidden?: boolean;
+  siteProposedBy?: string;
 }
 
 export interface BoqColumnHeaders {
@@ -78,6 +124,8 @@ export interface BoqRevision {
   id: string;
   name: string;
   isMain: boolean;
+  status?: 'DRAFT' | 'FINALIZED';
+  arcAppliedAt?: string;
   createdAt: string;
   preparedBy: string;
   notes: string;
@@ -340,7 +388,7 @@ const CATALOG_ITEMS_DB: BoqCatalogItem[] = [
   },
 ];
 
-const UNITS_LIST = ['RMT', 'Sq.m', 'Nos', 'cum', 'kg', 'Bags', 'ltr', 'set'];
+const UNITS_LIST: string[] = [...BOQ_UNITS];
 
 const DEFAULT_COLUMN_HEADERS: BoqColumnHeaders = {
   srNo: 'Sr. No.',
@@ -1116,113 +1164,7 @@ const computeBoqComparison = (
   mainRev?: BoqRevision | null,
   targetRev?: BoqRevision | null
 ): BoqComparisonRow[] => {
-  const mainMap = new Map<string, BoqLineItem>();
-  (mainRev?.items || []).forEach((item) => {
-    const key = (item.itemName || '').trim().toLowerCase();
-    if (key) mainMap.set(key, item);
-  });
-
-  const rows: BoqComparisonRow[] = [];
-  const processedKeys = new Set<string>();
-
-  (targetRev?.items || []).forEach((tItem) => {
-    const key = (tItem.itemName || '').trim().toLowerCase();
-    if (key) processedKeys.add(key);
-    const mItem = key ? mainMap.get(key) : undefined;
-
-    if (!mItem) {
-      const revQty = Number(tItem.qty) || 0;
-      const revRate = Number(tItem.rate) || 0;
-      const revAmt = revQty * revRate;
-      rows.push({
-        id: tItem.id,
-        srNo: tItem.srNo,
-        majorCategory: tItem.majorCategory,
-        subSection: tItem.subSection,
-        itemName: tItem.itemName,
-        specification: tItem.specification,
-        brand: tItem.brand,
-        unit: tItem.unit,
-        status: 'NEW',
-        mainQty: 0,
-        revQty,
-        qtyDelta: revQty,
-        mainRate: 0,
-        revRate,
-        rateDelta: revRate,
-        mainAmount: 0,
-        revAmount: revAmt,
-        amountDelta: revAmt,
-      });
-    } else {
-      const mQty = Number(mItem.qty) || 0;
-      const rQty = Number(tItem.qty) || 0;
-      const mRate = Number(mItem.rate) || 0;
-      const rRate = Number(tItem.rate) || 0;
-      const qDelta = Number((rQty - mQty).toFixed(4));
-      const rDelta = Number((rRate - mRate).toFixed(2));
-      const mAmt = mQty * mRate;
-      const rAmt = rQty * rRate;
-      const aDelta = rAmt - mAmt;
-
-      let status: BoqComparisonRow['status'] = 'UNCHANGED';
-      if (qDelta > 0) status = 'INCREASED';
-      else if (qDelta < 0) status = 'DECREASED';
-      else if (rDelta !== 0) status = 'RATE_CHANGED';
-
-      rows.push({
-        id: tItem.id,
-        srNo: tItem.srNo,
-        majorCategory: tItem.majorCategory,
-        subSection: tItem.subSection,
-        itemName: tItem.itemName,
-        specification: tItem.specification,
-        brand: tItem.brand,
-        unit: tItem.unit,
-        status,
-        mainQty: mQty,
-        revQty: rQty,
-        qtyDelta: qDelta,
-        mainRate: mRate,
-        revRate: rRate,
-        rateDelta: rDelta,
-        mainAmount: mAmt,
-        revAmount: rAmt,
-        amountDelta: aDelta,
-      });
-    }
-  });
-
-  (mainRev?.items || []).forEach((mItem) => {
-    const key = (mItem.itemName || '').trim().toLowerCase();
-    if (key && !processedKeys.has(key)) {
-      const mQty = Number(mItem.qty) || 0;
-      const mRate = Number(mItem.rate) || 0;
-      const mAmt = mQty * mRate;
-      rows.push({
-        id: mItem.id,
-        srNo: mItem.srNo,
-        majorCategory: mItem.majorCategory,
-        subSection: mItem.subSection,
-        itemName: mItem.itemName,
-        specification: mItem.specification,
-        brand: mItem.brand,
-        unit: mItem.unit,
-        status: 'DECREASED',
-        mainQty: mQty,
-        revQty: 0,
-        qtyDelta: -mQty,
-        mainRate: mRate,
-        revRate: mRate,
-        rateDelta: 0,
-        mainAmount: mAmt,
-        revAmount: 0,
-        amountDelta: -mAmt,
-      });
-    }
-  });
-
-  return rows;
+  return computeScopedBoqComparison(mainRev, targetRev);
 };
 
 // ============================================================================
@@ -1231,15 +1173,18 @@ const computeBoqComparison = (
 const InlineCatalogCellInput = memo(function InlineCatalogCellInput({
   value,
   catalog,
+  canViewActualPrices,
   onChange,
   onSelectCatalog,
 }: {
   value: string;
   catalog: BoqCatalogItem[];
+  canViewActualPrices: boolean;
   onChange: (val: string) => void;
   onSelectCatalog: (item: BoqCatalogItem) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [activeIdx, setActiveIdx] = useState(0);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -1255,60 +1200,108 @@ const InlineCatalogCellInput = memo(function InlineCatalogCellInput({
 
   const matches = useMemo(() => {
     if (!open) return [];
-    const q = (value || '').trim().toLowerCase();
-    if (!q) return catalog.slice(0, 35);
-    return catalog
-      .filter(
-        (it) =>
-          it.itemName.toLowerCase().includes(q) ||
-          it.brand.toLowerCase().includes(q) ||
-          it.specification.toLowerCase().includes(q)
-      )
-      .slice(0, 35);
+    return searchBoqCatalogSmart(catalog, value, 30);
   }, [catalog, open, value]);
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!open || matches.length === 0) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setActiveIdx((prev) => (prev + 1) % matches.length);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setActiveIdx((prev) => (prev - 1 + matches.length) % matches.length);
+    } else if (e.key === 'Enter' && open) {
+      e.preventDefault();
+      const chosen = matches[activeIdx] || matches[0];
+      if (chosen) {
+        onSelectCatalog(chosen);
+        setOpen(false);
+      }
+    } else if (e.key === 'Escape') {
+      setOpen(false);
+    }
+  };
 
   return (
     <div ref={wrapperRef} className="relative w-full">
       <input
         type="text"
         value={value}
-        onFocus={() => setOpen(true)}
-        onChange={(e) => {
-          onChange(e.target.value);
+        onFocus={() => {
+          setActiveIdx(0);
           setOpen(true);
         }}
-        placeholder="Enter work item description..."
+        onChange={(e) => {
+          onChange(e.target.value);
+          setActiveIdx(0);
+          setOpen(true);
+        }}
+        onKeyDown={handleKeyDown}
+        placeholder="Type 2+ letters, initials (dfc, tgp), or code (B-01)..."
         className="w-full h-8 px-2 text-xs font-medium text-slate-900 placeholder:text-slate-400 bg-transparent hover:bg-amber-50/40 focus:bg-white border border-transparent focus:border-[#E59A00] rounded outline-none transition-colors"
       />
       {open && matches.length > 0 && (
-        <div className="absolute z-40 left-0 mt-1 w-80 sm:w-96 bg-white border border-slate-200 rounded-xl shadow-2xl max-h-56 overflow-y-auto divide-y divide-slate-100">
-          <div className="px-3 py-1.5 bg-[#FFF8E7] text-[10px] font-bold uppercase tracking-wider text-[#9A6700] flex items-center justify-between sticky top-0">
+        <div className="absolute z-40 left-0 mt-1 w-[340px] sm:w-[540px] bg-white border border-slate-200 rounded-xl shadow-2xl max-h-80 overflow-y-auto divide-y divide-slate-100">
+          <div className="px-3 py-1.5 bg-[#FFF8E7] text-[10px] font-bold uppercase tracking-wider text-[#9A6700] flex items-center justify-between sticky top-0 z-10">
             <span className="flex items-center gap-1">
-              <Sparkles className="w-3 h-3" /> Catalog Autofill ({matches.length})
+              <Sparkles className="w-3 h-3" /> Smart ARC &amp; Catalog Match ({matches.length})
             </span>
-            <span>Fills Spec, Brand &amp; Unit</span>
+            <span>Full Description • Brand • Unit</span>
           </div>
-          {matches.map((cat) => (
-            <button
-              key={cat.id}
-              type="button"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                onSelectCatalog(cat);
-                setOpen(false);
-              }}
-              className="w-full text-left px-3 py-2 hover:bg-amber-50/70 transition-colors cursor-pointer block"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-slate-900">{cat.itemName}</span>
-                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 shrink-0">
-                  {cat.unit}
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-500 line-clamp-1 mt-0.5">{cat.specification}</p>
-              <p className="text-[10px] text-slate-400">Make: {cat.brand}</p>
-            </button>
-          ))}
+          {matches.map((cat, idx) => {
+            const effectiveArcRate = cat.arcRate ?? cat.suggestedRate;
+            const isActive = idx === activeIdx;
+            return (
+              <button
+                key={cat.id}
+                type="button"
+                onMouseEnter={() => setActiveIdx(idx)}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  onSelectCatalog(cat);
+                  setOpen(false);
+                }}
+                className={`w-full text-left px-3 py-2.5 transition-colors cursor-pointer block ${
+                  isActive ? 'bg-amber-50/90' : 'hover:bg-amber-50/60'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center flex-wrap gap-1.5 min-w-0">
+                    {cat.itemCode && (
+                      <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-[#3D428B]/10 text-[#3D428B] shrink-0">
+                        {cat.itemCode}
+                      </span>
+                    )}
+                    <span className="text-xs font-bold text-slate-900">{cat.itemName}</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {canViewActualPrices && effectiveArcRate && effectiveArcRate > 0 ? (
+                      <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200/80 tabular-nums">
+                        ARC ₹{formatINR(effectiveArcRate).replace(/\.00$/, '')}
+                      </span>
+                    ) : null}
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
+                      {cat.unit}
+                    </span>
+                  </div>
+                </div>
+                <p className="text-[11px] text-slate-600 whitespace-normal break-words leading-relaxed mt-1">
+                  {cat.specification}
+                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2 mt-1 text-[10px] text-slate-400">
+                  <span>
+                    Make: <strong className="text-slate-600">{cat.brand}</strong>
+                  </span>
+                  {cat.minBillableQty && (
+                    <span>
+                      Min WO: {cat.minBillableQty} • Adv: {cat.advanceWithWo || '50%'}
+                    </span>
+                  )}
+                </div>
+              </button>
+            );
+          })}
         </div>
       )}
     </div>
@@ -1319,36 +1312,65 @@ const BoqLineItemRow = memo(function BoqLineItemRow({
   item,
   rowIndex,
   catalog,
+  autoFillArcOnPick,
+  canViewActualPrices,
+  isRevisionFinalized,
   onUpdateItem,
   onDeleteItem,
 }: {
   item: BoqLineItem;
   rowIndex: number;
   catalog: BoqCatalogItem[];
+  autoFillArcOnPick: boolean;
+  canViewActualPrices: boolean;
+  isRevisionFinalized: boolean;
   onUpdateItem: (itemId: string, patch: Partial<BoqLineItem>) => void;
   onDeleteItem: (itemId: string) => void;
 }) {
   const rowTotal = (Number(item.qty) || 0) * (Number(item.rate) || 0);
+  const pendingArcRate =
+    canViewActualPrices && item.arcRate && (item.rate === '' || Number(item.rate) === 0);
+  const isLockedHiddenRate = !canViewActualPrices && Boolean(item.isRateHidden);
+  const isLockedSavedSiteDraft =
+    !canViewActualPrices &&
+    !item.isRateHidden &&
+    (Boolean(item.siteProposedBy) || (isRevisionFinalized && Number(item.rate) > 0));
 
   return (
-    <tr className="bg-white hover:bg-slate-50/70 transition-colors">
+    <tr className="bg-white hover:bg-slate-50/70 transition-colors align-top">
       <td className="py-2 px-2.5 border-r border-slate-200 text-center font-semibold text-slate-700 tabular-nums">
-        {rowIndex + 1}
+        <div>{rowIndex + 1}</div>
+        {item.itemCode && (
+          <div className="mt-0.5 text-[9px] font-extrabold px-1 py-0.2 rounded bg-[#3D428B]/10 text-[#3D428B] inline-block">
+            {item.itemCode}
+          </div>
+        )}
       </td>
       <td className="py-1.5 px-2 border-r border-slate-200">
         <InlineCatalogCellInput
           value={item.itemName}
           catalog={catalog}
+          canViewActualPrices={canViewActualPrices}
           onChange={(val) => onUpdateItem(item.id, { itemName: val })}
-          onSelectCatalog={(cat) =>
+          onSelectCatalog={(cat) => {
+            const candidateArc = canViewActualPrices ? cat.arcRate ?? cat.suggestedRate : undefined;
             onUpdateItem(item.id, {
+              itemCode: cat.itemCode || item.itemCode,
               itemName: cat.itemName,
               specification: cat.specification,
               brand: cat.brand,
               unit: cat.unit,
-              rate: item.rate === '' && cat.suggestedRate ? cat.suggestedRate : item.rate,
-            })
-          }
+              arcRate: canViewActualPrices ? candidateArc || item.arcRate : item.arcRate,
+              advanceWithWo: cat.advanceWithWo || item.advanceWithWo,
+              minBillableQty: cat.minBillableQty || item.minBillableQty,
+              rate:
+                canViewActualPrices && autoFillArcOnPick && candidateArc
+                  ? candidateArc
+                  : item.rate,
+              rateSource:
+                canViewActualPrices && autoFillArcOnPick && candidateArc ? 'arc' : item.rateSource,
+            });
+          }}
         />
       </td>
       <td className="py-1.5 px-2 border-r border-slate-200">
@@ -1386,6 +1408,7 @@ const BoqLineItemRow = memo(function BoqLineItemRow({
       <td className="py-1.5 px-2 border-r border-slate-200">
         <input
           type="text"
+          list="boq-standard-units"
           value={item.unit}
           onChange={(e) => onUpdateItem(item.id, { unit: e.target.value })}
           placeholder="Unit"
@@ -1393,23 +1416,89 @@ const BoqLineItemRow = memo(function BoqLineItemRow({
         />
       </td>
       <td className="py-1.5 px-2 border-r border-slate-200">
-        <input
-          type="number"
-          step="any"
-          value={item.rate}
-          onChange={(e) =>
-            onUpdateItem(item.id, {
-              rate: e.target.value === '' ? '' : parseFloat(e.target.value),
-            })
-          }
-          placeholder="0"
-          className="w-full h-8 px-2 text-right font-mono text-xs font-semibold text-slate-900 placeholder:text-slate-300 bg-transparent hover:bg-slate-50 focus:bg-white border border-transparent focus:border-[#3D428B] rounded tabular-nums outline-none"
-        />
+        {isLockedHiddenRate ? (
+          <div
+            title="Actual price hidden — unlock with monthly passkey (CEO / Executive / Procurement)"
+            className="h-8 px-2 flex items-center justify-end gap-1 rounded bg-slate-100 text-slate-500 font-mono text-[11px] font-bold select-none"
+          >
+            <Lock className="w-3 h-3 shrink-0" />
+            <span>Hidden</span>
+          </div>
+        ) : isLockedSavedSiteDraft ? (
+          <div
+            title="Submitted Site Draft Rate locked — only CEO, Executive, or Procurement can compare or modify rates"
+            className="h-8 px-2 flex items-center justify-end gap-1 rounded bg-amber-50 border border-amber-200/80 text-amber-800 font-mono text-xs font-bold"
+          >
+            <Lock className="w-3 h-3 shrink-0" />
+            <span>{formatINR(Number(item.rate) || 0)}</span>
+          </div>
+        ) : (
+          <div className="space-y-0.5">
+            <input
+              type="number"
+              step="any"
+              value={item.rate}
+              onChange={(e) => {
+                const nextVal = e.target.value === '' ? '' : parseFloat(e.target.value);
+                onUpdateItem(item.id, {
+                  rate: nextVal,
+                  rateSource:
+                    nextVal === ''
+                      ? undefined
+                      : canViewActualPrices
+                        ? 'manual'
+                        : 'site_proposed',
+                });
+              }}
+              placeholder={
+                canViewActualPrices && item.arcRate
+                  ? `ARC ₹${item.arcRate}`
+                  : canViewActualPrices
+                    ? '0'
+                    : 'Draft ₹ (opt.)'
+              }
+              className="w-full h-8 px-2 text-right font-mono text-xs font-semibold text-slate-900 placeholder:text-amber-600/80 bg-transparent hover:bg-slate-50 focus:bg-white border border-transparent focus:border-[#3D428B] rounded tabular-nums outline-none"
+            />
+            {pendingArcRate && (
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateItem(item.id, { rate: item.arcRate, rateSource: 'arc' })
+                }
+                title="Apply this item's ARC rate now"
+                className="w-full text-[9px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded px-1 py-0.5 transition-colors cursor-pointer text-right"
+              >
+                ARC ₹{formatINR(item.arcRate || 0).replace(/\.00$/, '')}
+              </button>
+            )}
+            {canViewActualPrices && item.rateSource === 'arc' && Number(item.rate) > 0 && (
+              <div className="text-[9px] font-bold text-[#3D428B] text-right pr-1">
+                ARC Applied
+              </div>
+            )}
+            {canViewActualPrices && item.rateSource === 'arc_custom' && Number(item.rate) > 0 && (
+              <div className="text-[9px] font-bold text-amber-700 text-right pr-1">
+                ARC Built-Up
+              </div>
+            )}
+            {!canViewActualPrices && item.rateSource === 'site_proposed' && Number(item.rate) > 0 && (
+              <div className="text-[9px] font-bold text-amber-700 text-right pr-1">
+                Site Draft
+              </div>
+            )}
+          </div>
+        )}
       </td>
       <td className="py-2 px-3 text-right">
         <div className="inline-flex items-center justify-end gap-2 w-full">
           <span className="font-mono font-bold text-xs text-slate-900 tabular-nums">
-            {formatINR(rowTotal)}
+            {isLockedHiddenRate || (!canViewActualPrices && item.rateSource !== 'site_proposed') ? (
+              <span className="text-slate-400 text-[11px] font-semibold">
+                {HIDDEN_BOQ_PRICE_TEXT}
+              </span>
+            ) : (
+              formatINR(rowTotal)
+            )}
           </span>
           <button
             type="button"
@@ -1431,15 +1520,18 @@ const BoqLineItemRow = memo(function BoqLineItemRow({
 function FinanceItemCombobox({
   value,
   catalog,
+  canViewActualPrices,
   onChange,
   onSelectCatalogItem,
 }: {
   value: string;
   catalog: BoqCatalogItem[];
+  canViewActualPrices: boolean;
   onChange: (val: string) => void;
   onSelectCatalogItem: (item: BoqCatalogItem) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [activeIdx, setActiveIdx] = useState(0);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -1454,16 +1546,28 @@ function FinanceItemCombobox({
   }, [open]);
 
   const matches = useMemo(() => {
-    const q = (value || '').trim().toLowerCase();
-    if (!q) return catalog;
-    return catalog.filter(
-      (it) =>
-        it.itemName.toLowerCase().includes(q) ||
-        it.brand.toLowerCase().includes(q) ||
-        it.specification.toLowerCase().includes(q) ||
-        it.subSection.toLowerCase().includes(q)
-    );
+    return searchBoqCatalogSmart(catalog, value, 35);
   }, [catalog, value]);
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!open || matches.length === 0) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setActiveIdx((prev) => (prev + 1) % matches.length);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setActiveIdx((prev) => (prev - 1 + matches.length) % matches.length);
+    } else if (e.key === 'Enter' && open) {
+      e.preventDefault();
+      const chosen = matches[activeIdx] || matches[0];
+      if (chosen) {
+        onSelectCatalogItem(chosen);
+        setOpen(false);
+      }
+    } else if (e.key === 'Escape') {
+      setOpen(false);
+    }
+  };
 
   return (
     <div ref={containerRef} className="relative">
@@ -1471,12 +1575,17 @@ function FinanceItemCombobox({
         <input
           type="text"
           value={value}
-          onFocus={() => setOpen(true)}
-          onChange={(e) => {
-            onChange(e.target.value);
+          onFocus={() => {
+            setActiveIdx(0);
             setOpen(true);
           }}
-          placeholder="Search item (e.g. Cement, Column C1, Handrail)..."
+          onChange={(e) => {
+            onChange(e.target.value);
+            setActiveIdx(0);
+            setOpen(true);
+          }}
+          onKeyDown={handleKeyDown}
+          placeholder="Type 2+ letters, initials (dfc, gbf) or code (B-01)..."
           className="w-full h-11 bg-white border border-slate-200 hover:border-slate-300 focus:border-[#3D428B] focus:ring-2 focus:ring-[#3D428B]/15 rounded-xl px-3.5 pr-9 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-all"
         />
         <ChevronDown
@@ -1485,47 +1594,73 @@ function FinanceItemCombobox({
         />
       </div>
       {open && (
-        <div className="absolute z-50 left-0 right-0 sm:w-[460px] mt-1.5 bg-white border border-slate-200 rounded-xl shadow-2xl max-h-64 overflow-y-auto divide-y divide-slate-100">
-          <div className="px-3.5 py-2 bg-[#F8F9FA] flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-500 sticky top-0">
+        <div className="absolute z-50 left-0 right-0 sm:w-[540px] mt-1.5 bg-white border border-slate-200 rounded-xl shadow-2xl max-h-80 overflow-y-auto divide-y divide-slate-100">
+          <div className="px-3.5 py-2 bg-[#F8F9FA] flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-500 sticky top-0 z-10">
             <span className="flex items-center gap-1.5">
               <Search className="w-3 h-3 text-[#3D428B]" />
-              Finance &amp; BOQ Master Catalog ({matches.length})
+              ARC &amp; Master BOQ Catalog ({matches.length})
             </span>
-            <span className="text-[#D07A1E]">Auto-fills Spec, Brand &amp; Unit</span>
+            <span className="text-[#D07A1E]">Full Spec • Brand • Unit</span>
           </div>
           {matches.length === 0 ? (
             <div className="px-4 py-3 text-xs text-slate-500">
               No catalog match. Custom item <strong className="text-slate-800">&ldquo;{value}&rdquo;</strong> will be created.
             </div>
           ) : (
-            matches.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  onSelectCatalogItem(item);
-                  setOpen(false);
-                }}
-                className="w-full text-left px-3.5 py-2.5 hover:bg-[#3D428B]/5 transition-colors flex flex-col gap-0.5 group cursor-pointer"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-slate-900 group-hover:text-[#3D428B]">
-                    {item.itemName}
-                  </span>
-                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-700 shrink-0">
-                    {item.unit}
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-500 line-clamp-1">{item.specification}</p>
-                <div className="text-[10px] text-slate-400 flex items-center justify-between">
-                  <span>
-                    Brand/Std: <strong className="text-slate-600">{item.brand}</strong>
-                  </span>
-                  <span className="text-slate-400">{item.subSection}</span>
-                </div>
-              </button>
-            ))
+            matches.map((item, idx) => {
+              const effectiveArcRate = item.arcRate ?? item.suggestedRate;
+              const isActive = idx === activeIdx;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onMouseEnter={() => setActiveIdx(idx)}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    onSelectCatalogItem(item);
+                    setOpen(false);
+                  }}
+                  className={`w-full text-left px-3.5 py-2.5 transition-colors flex flex-col gap-1 group cursor-pointer ${
+                    isActive ? 'bg-[#3D428B]/10' : 'hover:bg-[#3D428B]/5'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center flex-wrap gap-1.5 min-w-0">
+                      {item.itemCode && (
+                        <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-[#3D428B]/10 text-[#3D428B] shrink-0">
+                          {item.itemCode}
+                        </span>
+                      )}
+                      <span className="text-xs font-bold text-slate-900 group-hover:text-[#3D428B]">
+                        {item.itemName}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {canViewActualPrices && effectiveArcRate && effectiveArcRate > 0 ? (
+                        <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200/80 tabular-nums">
+                          ARC ₹{formatINR(effectiveArcRate).replace(/\.00$/, '')}
+                        </span>
+                      ) : null}
+                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                        {item.unit}
+                      </span>
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-slate-600 whitespace-normal break-words leading-relaxed">
+                    {item.specification}
+                  </p>
+                  <div className="text-[10px] text-slate-400 flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      Make: <strong className="text-slate-600">{item.brand}</strong>
+                    </span>
+                    <span className="text-slate-400">
+                      {item.subSection}
+                      {item.minBillableQty ? ` • Min ${item.minBillableQty}` : ''}
+                    </span>
+                  </div>
+                </button>
+              );
+            })
           )}
         </div>
       )}
@@ -1543,6 +1678,8 @@ function AddBoqItemModal({
   catalog,
   defaultProjectId,
   defaultRevisionId,
+  autoFillArcOnPick,
+  canViewActualPrices,
   onSaveItem,
 }: {
   isOpen: boolean;
@@ -1551,6 +1688,8 @@ function AddBoqItemModal({
   catalog: BoqCatalogItem[];
   defaultProjectId: string;
   defaultRevisionId: string | null;
+  autoFillArcOnPick: boolean;
+  canViewActualPrices: boolean;
   onSaveItem: (payload: {
     projectId: string;
     revisionId: string;
@@ -1566,48 +1705,81 @@ function AddBoqItemModal({
     defaultRevisionId || currentProject?.revisions[currentProject.revisions.length - 1]?.id || ''
   );
 
+  const [itemCode, setItemCode] = useState('');
   const [itemName, setItemName] = useState('');
   const [majorCategory, setMajorCategory] = useState('A. STRUCTURAL MS STEEL WORK');
   const [subSection, setSubSection] = useState('1. COLUMNS (SHS 100x100x6mm)');
   const [specification, setSpecification] = useState('');
   const [brand, setBrand] = useState('');
-  const [unit, setUnit] = useState('RMT');
+  const [unit, setUnit] = useState('m2');
   const [quantity, setQuantity] = useState('');
   const [rate, setRate] = useState('');
+  const [selectedArcRate, setSelectedArcRate] = useState<number | undefined>(undefined);
+  const [selectedAdvance, setSelectedAdvance] = useState<string | undefined>(undefined);
+  const [selectedMinQty, setSelectedMinQty] = useState<string | undefined>(undefined);
 
   if (!isOpen) return null;
 
+  const selectableUnits = getSelectableUnits(unit);
+
   const handleSelectCatalog = (cat: BoqCatalogItem) => {
+    const candidateArc = canViewActualPrices ? cat.arcRate ?? cat.suggestedRate : undefined;
+    setItemCode(cat.itemCode || '');
     setItemName(cat.itemName);
     setMajorCategory(cat.majorCategory);
     setSubSection(cat.subSection);
     setSpecification(cat.specification);
     setBrand(cat.brand);
-    setUnit(cat.unit);
+    setUnit(cat.unit || 'm2');
+    setSelectedArcRate(candidateArc);
+    setSelectedAdvance(cat.advanceWithWo);
+    setSelectedMinQty(cat.minBillableQty);
+    if (canViewActualPrices && autoFillArcOnPick && candidateArc) {
+      setRate(String(candidateArc));
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!itemName.trim() || !selectedProjId || !selectedRevId) return;
+    const numericRate = rate.trim() === '' ? '' : parseFloat(rate);
+    const hasRate = typeof numericRate === 'number' && Number.isFinite(numericRate);
     onSaveItem({
       projectId: selectedProjId,
       revisionId: selectedRevId,
       item: {
+        itemCode: itemCode.trim() || undefined,
         itemName: itemName.trim(),
         majorCategory: majorCategory.trim() || 'A. STRUCTURAL MS STEEL WORK',
         subSection: subSection.trim() || '1. GENERAL ITEMS',
         specification: specification.trim() || itemName.trim(),
         brand: brand.trim() || 'Standard Approved Make',
         unit,
-        qty: parseFloat(quantity) || 0,
-        rate: parseFloat(rate) || 0,
+        qty: quantity.trim() === '' ? 0 : parseFloat(quantity) || 0,
+        rate: hasRate ? numericRate : '',
+        arcRate: canViewActualPrices ? selectedArcRate : undefined,
+        advanceWithWo: selectedAdvance,
+        minBillableQty: selectedMinQty,
+        rateSource: !canViewActualPrices
+          ? hasRate
+            ? 'site_proposed'
+            : undefined
+          : hasRate && selectedArcRate && numericRate === selectedArcRate
+            ? 'arc'
+            : hasRate
+              ? 'manual'
+              : undefined,
       },
     });
+    setItemCode('');
     setItemName('');
     setSpecification('');
     setBrand('');
     setQuantity('');
     setRate('');
+    setSelectedArcRate(undefined);
+    setSelectedAdvance(undefined);
+    setSelectedMinQty(undefined);
     onClose();
   };
 
@@ -1695,6 +1867,7 @@ function AddBoqItemModal({
               <FinanceItemCombobox
                 value={itemName}
                 catalog={catalog}
+                canViewActualPrices={canViewActualPrices}
                 onChange={setItemName}
                 onSelectCatalogItem={handleSelectCatalog}
               />
@@ -1751,7 +1924,7 @@ function AddBoqItemModal({
                   onChange={(e) => setUnit(e.target.value)}
                   className="w-full h-11 appearance-none bg-white border border-slate-200 hover:border-slate-300 focus:border-[#3D428B] focus:ring-2 focus:ring-[#3D428B]/15 rounded-xl px-3.5 pr-8 text-sm font-semibold text-slate-800 outline-none"
                 >
-                  {UNITS_LIST.map((u) => (
+                  {selectableUnits.map((u) => (
                     <option key={u} value={u}>
                       {u}
                     </option>
@@ -1778,17 +1951,35 @@ function AddBoqItemModal({
               />
             </div>
             <div>
-              <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-600 mb-1.5">
-                RATE (₹) (MANUAL)
+              <label className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                <span>
+                  {canViewActualPrices
+                    ? 'RATE (₹) (OPTIONAL — OR APPLY AT FINAL)'
+                    : 'PROPOSED DRAFT RATE (₹) (OPTIONAL)'}
+                </span>
+                {canViewActualPrices && selectedArcRate ? (
+                  <button
+                    type="button"
+                    onClick={() => setRate(String(selectedArcRate))}
+                    className="text-[10px] font-extrabold text-emerald-700 hover:text-emerald-900 bg-emerald-50 px-1.5 py-0.5 rounded cursor-pointer"
+                  >
+                    Fill ARC ₹{formatINR(selectedArcRate).replace(/\.00$/, '')}
+                  </button>
+                ) : null}
               </label>
               <input
                 type="number"
                 step="any"
                 min="0"
-                required
                 value={rate}
                 onChange={(e) => setRate(e.target.value)}
-                placeholder="e.g. 2150"
+                placeholder={
+                  canViewActualPrices && selectedArcRate
+                    ? `Leave blank or ₹${selectedArcRate}`
+                    : canViewActualPrices
+                      ? 'Optional (apply ARC later)'
+                      : 'Optional initial draft rate'
+                }
                 className="w-full h-11 bg-white border border-slate-200 hover:border-slate-300 focus:border-[#3D428B] focus:ring-2 focus:ring-[#3D428B]/15 rounded-xl px-3.5 text-sm font-semibold text-slate-900 placeholder:text-slate-400 tabular-nums outline-none"
               />
             </div>
@@ -1824,6 +2015,641 @@ function AddBoqItemModal({
             </div>
           </div>
         </form>
+      </div>
+    </div>
+  );
+}
+
+function ApplyArcRatesModal({
+  isOpen,
+  onClose,
+  revision,
+  arcScheduleItems,
+  arcResourceRates,
+  onApplyBatch,
+  onApplyCustomBuiltUp,
+}: {
+  isOpen: boolean;
+  onClose: () => void;
+  revision: BoqRevision;
+  arcScheduleItems: ArcScheduleItem[];
+  arcResourceRates: ArcResourceRate[];
+  onApplyBatch: (
+    updates: Array<{
+      itemId: string;
+      rate: number;
+      itemCode?: string;
+      arcRate?: number;
+      advanceWithWo?: string;
+      minBillableQty?: string;
+      rateSource: 'arc';
+    }>,
+    markFinal: boolean
+  ) => void;
+  onApplyCustomBuiltUp: (itemId: string, arcRate: number) => void;
+}) {
+  const [activeTab, setActiveTab] = useState<'SCHEDULE' | 'CALCULATOR'>('SCHEDULE');
+  const [overwriteManual, setOverwriteManual] = useState(false);
+  const [markFinalOnApply, setMarkFinalOnApply] = useState(true);
+  const [manualOverrides, setManualOverrides] = useState<Record<string, string>>({});
+  const [excludedRowIds, setExcludedRowIds] = useState<Record<string, boolean>>({});
+
+  // Built-up calculator states
+  const nonEmptyItems = useMemo(
+    () =>
+      (revision.items || []).filter(
+        (it) =>
+          (it.itemName || '').trim() !== '' ||
+          (it.specification || '').trim() !== '' ||
+          (Number(it.qty) || 0) > 0
+      ),
+    [revision.items]
+  );
+  const [calcTargetRowId, setCalcTargetRowId] = useState<string>(
+    () => nonEmptyItems[0]?.id || ''
+  );
+  const [resourceSearch, setResourceSearch] = useState('');
+  const [rawMaterial, setRawMaterial] = useState('0');
+  const [rawLabour, setRawLabour] = useState('0');
+  const [rawEquipment, setRawEquipment] = useState('0');
+  const [wastagePct, setWastagePct] = useState('0');
+  const [profitMode, setProfitMode] = useState<'18' | '10'>('18');
+  const [pickedResources, setPickedResources] = useState<
+    Array<{ code: string; name: string; head: string; unit: string; rate: number; qty: number }>
+  >([]);
+
+  const rowEvaluations = useMemo(() => {
+    return nonEmptyItems.map((row) => {
+      const overrideCode = manualOverrides[row.id];
+      const overrideArc = overrideCode
+        ? arcScheduleItems.find((a) => a.itemCode === overrideCode) || null
+        : null;
+      const autoMatch = matchBoqRowAgainstSchedule(row, arcScheduleItems);
+      const matchedArc = overrideArc || autoMatch.arcItem;
+      const confidence = overrideArc ? 'code' : autoMatch.confidence;
+
+      const currentRate = Number(row.rate) || 0;
+      const hasManualRate =
+        row.rate !== '' && currentRate > 0 && row.rateSource !== 'arc';
+      const willApply =
+        Boolean(matchedArc) &&
+        !excludedRowIds[row.id] &&
+        (!hasManualRate || overwriteManual);
+
+      const minParsed = matchedArc ? parseMinBillableQty(matchedArc.minBillableQty) : null;
+      const qtyNum = Number(row.qty) || 0;
+      const minQtyWarning =
+        minParsed && qtyNum > 0 && qtyNum < minParsed.minValue
+          ? `Qty ${qtyNum} < Min WO ${matchedArc?.minBillableQty}`
+          : null;
+
+      return {
+        row,
+        matchedArc,
+        confidence,
+        currentRate,
+        hasManualRate,
+        willApply,
+        minQtyWarning,
+        qtyNum,
+      };
+    });
+  }, [arcScheduleItems, nonEmptyItems, manualOverrides, excludedRowIds, overwriteManual]);
+
+  const applySummary = useMemo(() => {
+    let applyCount = 0;
+    let matchedCount = 0;
+    let minWarnings = 0;
+    let currentTotal = 0;
+    let projectedTotal = 0;
+
+    rowEvaluations.forEach((ev) => {
+      if (ev.matchedArc) matchedCount++;
+      if (ev.minQtyWarning) minWarnings++;
+      const curAmt = ev.qtyNum * ev.currentRate;
+      currentTotal += curAmt;
+      if (ev.willApply && ev.matchedArc) {
+        applyCount++;
+        projectedTotal += ev.qtyNum * ev.matchedArc.arcRate;
+      } else {
+        projectedTotal += curAmt;
+      }
+    });
+
+    return { applyCount, matchedCount, minWarnings, currentTotal, projectedTotal };
+  }, [rowEvaluations]);
+
+  const filteredResources = useMemo(() => {
+    const q = resourceSearch.trim().toLowerCase();
+    if (!q) return arcResourceRates.slice(0, 25);
+    return arcResourceRates.filter(
+      (r) =>
+        r.name.toLowerCase().includes(q) ||
+        r.code.toLowerCase().includes(q) ||
+        r.head.toLowerCase().includes(q)
+    ).slice(0, 30);
+  }, [arcResourceRates, resourceSearch]);
+
+  const resourceTotals = useMemo(() => {
+    let mat = 0;
+    let lab = 0;
+    let eq = 0;
+    pickedResources.forEach((r) => {
+      const amt = (Number(r.qty) || 0) * (Number(r.rate) || 0);
+      const head = r.head.toLowerCase();
+      if (head.includes('labour') || head.includes('labor')) lab += amt;
+      else if (head.includes('equip') || head.includes('other')) eq += amt;
+      else mat += amt;
+    });
+    return { mat, lab, eq };
+  }, [pickedResources]);
+
+  const effectiveDirectMaterial =
+    pickedResources.length > 0 ? resourceTotals.mat : Number(rawMaterial) || 0;
+  const effectiveDirectLabour =
+    pickedResources.length > 0 ? resourceTotals.lab : Number(rawLabour) || 0;
+  const effectiveDirectEquipment =
+    pickedResources.length > 0 ? resourceTotals.eq : Number(rawEquipment) || 0;
+
+  const builtUpResult = useMemo(
+    () =>
+      calculateArcBuiltUpRate({
+        rawMaterial: effectiveDirectMaterial,
+        rawLabour: effectiveDirectLabour,
+        rawEquipment: effectiveDirectEquipment,
+        wastagePct: Number(wastagePct) || 0,
+        profitPct: profitMode === '10' ? 0.1 : 0.18,
+      }),
+    [effectiveDirectMaterial, effectiveDirectLabour, effectiveDirectEquipment, wastagePct, profitMode]
+  );
+
+  if (!isOpen) return null;
+
+  const handleConfirmBatch = () => {
+    const updates = rowEvaluations
+      .filter((ev) => ev.willApply && ev.matchedArc)
+      .map((ev) => ({
+        itemId: ev.row.id,
+        rate: ev.matchedArc!.arcRate,
+        itemCode: ev.matchedArc!.itemCode,
+        arcRate: ev.matchedArc!.arcRate,
+        advanceWithWo: ev.matchedArc!.advanceWithWo,
+        minBillableQty: ev.matchedArc!.minBillableQty,
+        rateSource: 'arc' as const,
+      }));
+    onApplyBatch(updates, markFinalOnApply);
+    onClose();
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-3 sm:p-5 overflow-y-auto">
+      <div className="bg-white w-full max-w-5xl rounded-2xl shadow-2xl border border-slate-200 overflow-hidden my-auto flex flex-col max-h-[92vh]">
+        <div className="px-5 py-4 bg-[#053229] text-white flex items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded bg-[#E59A00] text-slate-950">
+                CRODA INDIA ARC SCHEDULE
+              </span>
+              <h2 className="text-base sm:text-lg font-extrabold tracking-tight">
+                Apply ARC Rates — {revision.name}
+              </h2>
+            </div>
+            <p className="text-xs text-emerald-100/80 mt-0.5">
+              Match finalized BOQ rows against all 71 approved ARC items (B-01..S-80) or compute custom ARC built-up rates
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-emerald-100 hover:bg-white/10 transition-colors cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* MODAL TABS */}
+        <div className="px-5 pt-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveTab('SCHEDULE')}
+              className={`px-3.5 py-2 text-xs font-bold rounded-t-xl border-b-2 transition-colors cursor-pointer ${
+                activeTab === 'SCHEDULE'
+                  ? 'border-[#3D428B] text-[#3D428B] bg-white'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              ARC Schedule Batch Match ({applySummary.matchedCount}/{nonEmptyItems.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('CALCULATOR')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-t-xl border-b-2 transition-colors cursor-pointer ${
+                activeTab === 'CALCULATOR'
+                  ? 'border-[#E59A00] text-[#9A6700] bg-white'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <Calculator className="w-3.5 h-3.5" />
+              <span>Custom ARC Build-Up Calculator</span>
+            </button>
+          </div>
+
+          {activeTab === 'SCHEDULE' && (
+            <div className="flex flex-wrap items-center gap-4 pb-2 text-xs">
+              <label className="inline-flex items-center gap-1.5 text-slate-700 font-semibold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={overwriteManual}
+                  onChange={(e) => setOverwriteManual(e.target.checked)}
+                  className="accent-[#3D428B]"
+                />
+                <span>Overwrite existing manual rates</span>
+              </label>
+              <label className="inline-flex items-center gap-1.5 text-slate-700 font-semibold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={markFinalOnApply}
+                  onChange={(e) => setMarkFinalOnApply(e.target.checked)}
+                  className="accent-emerald-700"
+                />
+                <span>Mark BOQ Finalized on Apply</span>
+              </label>
+            </div>
+          )}
+        </div>
+
+        {/* TAB 1: SCHEDULE MATCHING */}
+        {activeTab === 'SCHEDULE' ? (
+          <>
+            <div className="p-4 sm:p-5 overflow-y-auto flex-1 space-y-3">
+              {applySummary.minWarnings > 0 && (
+                <div className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
+                  <span>
+                    <strong>{applySummary.minWarnings}</strong> item(s) have BOQ quantity below Croda&apos;s{' '}
+                    <strong>Min. billable qty / WO</strong> threshold (shown beside qty below).
+                  </span>
+                </div>
+              )}
+
+              {rowEvaluations.length === 0 ? (
+                <div className="py-12 text-center text-sm text-slate-500">
+                  Add BOQ line items first, then open Apply ARC Rates.
+                </div>
+              ) : (
+                <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                  <table className="w-full border-collapse text-left text-xs min-w-[780px]">
+                    <thead className="bg-slate-100 text-slate-700 font-bold border-b border-slate-200">
+                      <tr>
+                        <th className="py-2.5 px-3 w-10 text-center">Use</th>
+                        <th className="py-2.5 px-3">BOQ Work Item</th>
+                        <th className="py-2.5 px-3 w-24 text-right">Qty / Unit</th>
+                        <th className="py-2.5 px-3 min-w-[240px]">Matched ARC Schedule Item</th>
+                        <th className="py-2.5 px-3 w-28 text-right">Current ₹</th>
+                        <th className="py-2.5 px-3 w-28 text-right">ARC Rate ₹</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {rowEvaluations.map((ev) => {
+                        const checked = ev.willApply;
+                        return (
+                          <tr
+                            key={ev.row.id}
+                            className={checked ? 'bg-emerald-50/35' : 'bg-white'}
+                          >
+                            <td className="py-2.5 px-3 text-center">
+                              <input
+                                type="checkbox"
+                                disabled={!ev.matchedArc}
+                                checked={Boolean(ev.matchedArc && !excludedRowIds[ev.row.id] && (!ev.hasManualRate || overwriteManual))}
+                                onChange={(e) =>
+                                  setExcludedRowIds((prev) => ({
+                                    ...prev,
+                                    [ev.row.id]: !e.target.checked,
+                                  }))
+                                }
+                                className="accent-[#053229] cursor-pointer"
+                              />
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <div className="font-bold text-slate-900">{ev.row.itemName}</div>
+                              {ev.row.specification && (
+                                <p className="text-[11px] text-slate-500 mt-0.5 whitespace-normal">
+                                  {ev.row.specification}
+                                </p>
+                              )}
+                              {ev.hasManualRate && !overwriteManual && (
+                                <span className="inline-block mt-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
+                                  Keeping existing manual rate
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                              <div className="font-bold text-slate-900">
+                                {ev.row.qty !== '' ? formatQty(ev.qtyNum) : '—'}{' '}
+                                <span className="font-sans text-[10px] text-slate-500">{ev.row.unit}</span>
+                              </div>
+                              {ev.minQtyWarning && (
+                                <div className="text-[10px] font-bold text-amber-700 mt-0.5">
+                                  {ev.minQtyWarning}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <select
+                                value={ev.matchedArc?.itemCode || ''}
+                                onChange={(e) =>
+                                  setManualOverrides((prev) => ({
+                                    ...prev,
+                                    [ev.row.id]: e.target.value,
+                                  }))
+                                }
+                                className="w-full h-8 px-2 rounded-lg border border-slate-200 text-xs font-semibold text-slate-800 bg-white outline-none focus:border-[#3D428B]"
+                              >
+                                <option value="">— Unmatched Custom Item —</option>
+                                {arcScheduleItems.map((arc) => (
+                                  <option key={arc.itemCode} value={arc.itemCode}>
+                                    {arc.itemCode}: {arc.itemName} (₹{arc.arcRate}/{arc.unit})
+                                  </option>
+                                ))}
+                              </select>
+                              {ev.matchedArc && (
+                                <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[10px] text-slate-500">
+                                  <span className="px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800 font-bold">
+                                    {ev.confidence === 'code'
+                                      ? 'Code Match'
+                                      : ev.confidence === 'exact_name'
+                                        ? 'Exact Match'
+                                        : 'Smart Match'}
+                                  </span>
+                                  <span>Adv: {ev.matchedArc.advanceWithWo}</span>
+                                  <span>Min: {ev.matchedArc.minBillableQty}</span>
+                                </div>
+                              )}
+                              {!ev.matchedArc && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setCalcTargetRowId(ev.row.id);
+                                    setActiveTab('CALCULATOR');
+                                  }}
+                                  className="mt-1 text-[10px] font-bold text-[#9A6700] hover:underline cursor-pointer"
+                                >
+                                  Calculate custom ARC rate →
+                                </button>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono text-slate-500 tabular-nums">
+                              {ev.currentRate > 0 ? formatINR(ev.currentRate) : 'Pending'}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono font-extrabold text-emerald-800 tabular-nums">
+                              {ev.matchedArc ? formatINR(ev.matchedArc.arcRate) : '—'}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs text-slate-600 flex flex-wrap items-center gap-4">
+                <span>
+                  Ready to update: <strong className="text-slate-900">{applySummary.applyCount} row(s)</strong>
+                </span>
+                <span>
+                  Current Total:{' '}
+                  <strong className="font-mono text-slate-700">₹ {formatINR(applySummary.currentTotal)}</strong>
+                </span>
+                <span>
+                  Projected Total:{' '}
+                  <strong className="font-mono text-emerald-800">₹ {formatINR(applySummary.projectedTotal)}</strong>
+                </span>
+              </div>
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-700 bg-white border border-slate-200 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={applySummary.applyCount === 0}
+                  onClick={handleConfirmBatch}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white bg-[#053229] hover:bg-[#084539] disabled:opacity-40 cursor-pointer shadow-xs"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Confirm &amp; Apply ARC Rates ({applySummary.applyCount})</span>
+                </button>
+              </div>
+            </div>
+          </>
+        ) : (
+          /* TAB 2: CUSTOM ARC BUILD-UP CALCULATOR */
+          <div className="p-5 overflow-y-auto flex-1 grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <div className="lg:col-span-7 space-y-4">
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-600 mb-1">
+                  TARGET BOQ ROW TO UPDATE
+                </label>
+                <select
+                  value={calcTargetRowId}
+                  onChange={(e) => setCalcTargetRowId(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl border border-slate-200 text-xs font-bold text-slate-800 outline-none focus:border-[#3D428B]"
+                >
+                  {nonEmptyItems.map((it) => (
+                    <option key={it.id} value={it.id}>
+                      {it.itemCode ? `[${it.itemCode}] ` : ''}{it.itemName} ({it.unit})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 p-3.5 bg-slate-50/70 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-800">
+                    Option A: Pick from Croda Resource Rates (512 items)
+                  </span>
+                  {pickedResources.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setPickedResources([])}
+                      className="text-[11px] font-bold text-rose-600 hover:underline cursor-pointer"
+                    >
+                      Clear resources
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  value={resourceSearch}
+                  onChange={(e) => setResourceSearch(e.target.value)}
+                  placeholder="Search Mason, Electrician, Gypsum, Polycab, L-S01..."
+                  className="w-full h-9 px-3 rounded-lg bg-white border border-slate-200 text-xs outline-none focus:border-[#3D428B]"
+                />
+                <div className="max-h-36 overflow-y-auto divide-y divide-slate-100 bg-white rounded-lg border border-slate-200">
+                  {filteredResources.map((res) => (
+                    <button
+                      key={`${res.code}-${res.name}`}
+                      type="button"
+                      onClick={() =>
+                        setPickedResources((prev) => [
+                          ...prev,
+                          { code: res.code, name: res.name, head: res.head, unit: res.unit, rate: res.rate, qty: 1 },
+                        ])
+                      }
+                      className="w-full text-left px-3 py-1.5 hover:bg-amber-50/70 flex items-center justify-between gap-2 text-xs cursor-pointer"
+                    >
+                      <span className="truncate">
+                        <strong className="text-[#3D428B]">{res.code}</strong> — {res.name}
+                      </span>
+                      <span className="font-mono font-bold text-slate-700 shrink-0">
+                        ₹{res.rate}/{res.unit}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+                {pickedResources.length > 0 && (
+                  <div className="space-y-1.5 pt-1">
+                    {pickedResources.map((pr, idx) => (
+                      <div key={`${pr.code}-${idx}`} className="flex items-center gap-2 text-xs bg-white px-2.5 py-1.5 rounded-lg border border-slate-200">
+                        <span className="flex-1 truncate font-medium">{pr.code} {pr.name}</span>
+                        <input
+                          type="number"
+                          step="any"
+                          value={pr.qty}
+                          onChange={(e) => {
+                            const nextQty = parseFloat(e.target.value) || 0;
+                            setPickedResources((prev) =>
+                              prev.map((x, i) => (i === idx ? { ...x, qty: nextQty } : x))
+                            );
+                          }}
+                          className="w-16 h-7 px-2 border border-slate-200 rounded text-right font-mono"
+                        />
+                        <span className="text-[11px] font-mono text-slate-500">× ₹{pr.rate}</span>
+                        <button
+                          type="button"
+                          onClick={() => setPickedResources((prev) => prev.filter((_, i) => i !== idx))}
+                          className="text-rose-500 hover:text-rose-700 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {pickedResources.length === 0 && (
+                <div className="grid grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                      Direct Material ₹
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      value={rawMaterial}
+                      onChange={(e) => setRawMaterial(e.target.value)}
+                      className="w-full h-9 px-3 rounded-lg border border-slate-200 text-xs font-mono font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                      Direct Labour ₹
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      value={rawLabour}
+                      onChange={(e) => setRawLabour(e.target.value)}
+                      className="w-full h-9 px-3 rounded-lg border border-slate-200 text-xs font-mono font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                      Direct Equipment ₹
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      value={rawEquipment}
+                      onChange={(e) => setRawEquipment(e.target.value)}
+                      className="w-full h-9 px-3 rounded-lg border border-slate-200 text-xs font-mono font-bold"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                    Material Wastage %
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    value={wastagePct}
+                    onChange={(e) => setWastagePct(e.target.value)}
+                    className="w-full h-9 px-3 rounded-lg border border-slate-200 text-xs font-mono font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                    Contractor&apos;s Profit %
+                  </label>
+                  <select
+                    value={profitMode}
+                    onChange={(e) => setProfitMode(e.target.value as '18' | '10')}
+                    className="w-full h-9 px-3 rounded-lg border border-slate-200 text-xs font-bold"
+                  >
+                    <option value="18">18% Standard Croda ARC Profit</option>
+                    <option value="10">10% Special (e.g. Masonry E-01)</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div className="lg:col-span-5 bg-[#FFFDF8] border border-amber-200 rounded-2xl p-4 flex flex-col justify-between space-y-4">
+              <div className="space-y-2 text-xs">
+                <h3 className="text-sm font-extrabold text-slate-900 pb-2 border-b border-amber-200/80">
+                  Official Croda ARC Build-Up Summary
+                </h3>
+                <div className="flex justify-between"><span>Raw Material</span><strong className="font-mono">₹ {formatINR(builtUpResult.rawMaterial)}</strong></div>
+                <div className="flex justify-between"><span>Raw Labour</span><strong className="font-mono">₹ {formatINR(builtUpResult.rawLabour)}</strong></div>
+                <div className="flex justify-between"><span>Raw Equipment</span><strong className="font-mono">₹ {formatINR(builtUpResult.rawEquipment)}</strong></div>
+                <div className="flex justify-between text-slate-600"><span>Labour Loading (+42% L1/L2/L3/L7)</span><span className="font-mono">₹ {formatINR(builtUpResult.labourLoading)}</span></div>
+                <div className="flex justify-between text-slate-600"><span>Equip Loading (5% Eq + 15% Lab)</span><span className="font-mono">₹ {formatINR(builtUpResult.equipmentLoading)}</span></div>
+                <div className="flex justify-between text-slate-600"><span>Material Wastage</span><span className="font-mono">₹ {formatINR(builtUpResult.wastageAmount)}</span></div>
+                <div className="flex justify-between pt-2 border-t border-amber-200/60 font-bold"><span>Gross Sum</span><span className="font-mono">₹ {formatINR(builtUpResult.grossSum)}</span></div>
+                <div className="flex justify-between text-slate-600"><span>Overheads (15% H1/H2/H5)</span><span className="font-mono">₹ {formatINR(builtUpResult.overheads)}</span></div>
+                <div className="flex justify-between text-slate-600"><span>Profit ({profitMode}% on Gross+OH)</span><span className="font-mono">₹ {formatINR(builtUpResult.profit)}</span></div>
+                <div className="flex justify-between text-slate-500"><span>Unrounded Built-Up</span><span className="font-mono">₹ {formatINR(builtUpResult.unroundedTotal)}</span></div>
+                <div className="flex justify-between items-center pt-3 border-t-2 border-amber-300 text-base font-extrabold text-[#053229]">
+                  <span>ARC RATE / UNIT</span>
+                  <span className="font-mono text-lg">₹ {formatINR(builtUpResult.arcRate)}</span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={!calcTargetRowId || builtUpResult.arcRate <= 0}
+                onClick={() => {
+                  onApplyCustomBuiltUp(calcTargetRowId, builtUpResult.arcRate);
+                  onClose();
+                }}
+                className="w-full py-2.5 rounded-xl bg-[#053229] hover:bg-[#084539] disabled:opacity-40 text-white text-xs font-bold cursor-pointer transition-colors"
+              >
+                Apply Built-Up ₹{builtUpResult.arcRate} to Selected Row
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -1935,17 +2761,19 @@ export default function BoqRevisionWorkspace({
   preparedByName?: string;
 } = {}) {
   const [projects, setProjects] = useState<BoqProject[]>(() => {
-    if (typeof window === 'undefined') return INITIAL_PROJECTS;
+    if (typeof window === 'undefined') return sanitizeBoqProjectsForViewer(INITIAL_PROJECTS, false);
     try {
       const raw = localStorage.getItem(BOQ_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return sanitizeBoqProjectsForViewer(parsed as BoqProject[], false);
+        }
       }
     } catch {
       // Fallback cleanly to initial BOQ revisions
     }
-    return INITIAL_PROJECTS;
+    return sanitizeBoqProjectsForViewer(INITIAL_PROJECTS, false);
   });
 
   const displayProjects = useMemo(
@@ -1953,7 +2781,31 @@ export default function BoqRevisionWorkspace({
     [projects, studioProjects, preparedByName]
   );
 
-  const [catalogItems, setCatalogItems] = useState<BoqCatalogItem[]>(CATALOG_ITEMS_DB);
+  const [catalogItems, setCatalogItems] = useState<BoqCatalogItem[]>(() => {
+    const arcEntries: BoqCatalogItem[] = buildPublicArcCatalogEntries().map((item) => ({
+      id: item.id,
+      itemCode: item.itemCode,
+      itemName: item.itemName,
+      majorCategory: item.majorCategory,
+      subSection: item.subSection,
+      specification: item.specification,
+      brand: item.brand,
+      unit: item.unit,
+      advanceWithWo: item.advanceWithWo,
+      minBillableQty: item.minBillableQty,
+      buildUpRef: item.buildUpRef,
+      isArcItem: true,
+    }));
+    const seen = new Set(arcEntries.map((a) => a.itemName.trim().toLowerCase()));
+    const combined = [...arcEntries];
+    CATALOG_ITEMS_DB.forEach((legacy) => {
+      if (!seen.has(legacy.itemName.trim().toLowerCase())) {
+        seen.add(legacy.itemName.trim().toLowerCase());
+        combined.push({ ...legacy, suggestedRate: undefined, arcRate: undefined });
+      }
+    });
+    return combined;
+  });
   const [searchQuery, setSearchQuery] = useState('');
   const [activeLayer, setActiveLayer] = useState<
     'PROJECTS' | 'BOQ_LIST' | 'BOQ_SHEET' | 'SEGREGATE' | 'CONSOLIDATE'
@@ -1969,6 +2821,25 @@ export default function BoqRevisionWorkspace({
   >('ALL');
   const [showUnchangedInSegregate, setShowUnchangedInSegregate] = useState(false);
   const [isExcelView, setIsExcelView] = useState(false);
+  const [autoFillArcOnPick, setAutoFillArcOnPick] = useState(false);
+  const [isArcModalOpen, setIsArcModalOpen] = useState(false);
+
+  // Monthly BOQ Passkey & Pricing Visibility State
+  const [canAccessRates, setCanAccessRates] = useState(false);
+  const [canRotatePasskey, setCanRotatePasskey] = useState(false);
+  const [ratesUnlocked, setRatesUnlocked] = useState(false);
+  const [passkeyMonthKey, setPasskeyMonthKey] = useState('');
+  const [passkeyMonthLabel, setPasskeyMonthLabel] = useState('');
+  const [currentMonthPasskey, setCurrentMonthPasskey] = useState<string | null>(null);
+  const [passkeyVersion, setPasskeyVersion] = useState<number>(1);
+  const [showRevealedPasskey, setShowRevealedPasskey] = useState(false);
+  const [arcScheduleItems, setArcScheduleItems] = useState<ArcScheduleItem[]>([]);
+  const [arcResourceRates, setArcResourceRates] = useState<ArcResourceRate[]>([]);
+  const [isPasskeyModalOpen, setIsPasskeyModalOpen] = useState(false);
+  const [passkeyInput, setPasskeyInput] = useState('');
+  const [customRotateInput, setCustomRotateInput] = useState('');
+  const [passkeySubmitting, setPasskeySubmitting] = useState(false);
+  const [passkeyError, setPasskeyError] = useState<string | null>(null);
 
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [modalDefaultRevId, setModalDefaultRevId] = useState<string | null>(null);
@@ -1992,16 +2863,31 @@ export default function BoqRevisionWorkspace({
   } | null>(null);
 
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
+  const [importTargetProjectId, setImportTargetProjectId] = useState<string>('NEW_PROJECT');
   const [importTargetRevId, setImportTargetRevId] = useState<string>('NEW_REV');
+  const [importNewProjName, setImportNewProjName] = useState('');
+  const [importNewProjClient, setImportNewProjClient] = useState('');
   const [importFileName, setImportFileName] = useState('');
+  const [importFileKind, setImportFileKind] = useState<'excel' | 'pdf' | null>(null);
+  const [importSpreadsheetData, setImportSpreadsheetData] = useState<ArrayBuffer | string | null>(null);
+  const [importSheetNames, setImportSheetNames] = useState<string[]>([]);
+  const [importSelectedSheet, setImportSelectedSheet] = useState<string>('');
+  const [importExtracting, setImportExtracting] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importEngineLabel, setImportEngineLabel] = useState<string | null>(null);
+  const [importWarnings, setImportWarnings] = useState<string[]>([]);
+  const [importEnrichWithArc, setImportEnrichWithArc] = useState(true);
+  const [importRawParsedItems, setImportRawParsedItems] = useState<BoqLineItem[]>([]);
   const [importParsedItems, setImportParsedItems] = useState<BoqLineItem[]>([]);
+  const [isImportDragging, setIsImportDragging] = useState(false);
 
   const [deletedRevisionsStack, setDeletedRevisionsStack] = useState<
     Array<{ projectId: string; revision: BoqRevision; index: number }>
   >([]);
 
   const [toast, setToast] = useState<string | null>(null);
-  const [cloudSyncState, setCloudSyncState] = useState<'idle' | 'saving' | 'synced'>('idle');
+  const [cloudSyncState, setCloudSyncState] = useState<'idle' | 'saving' | 'synced' | 'error'>('idle');
+  const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
   const [cloudSyncTick, setCloudSyncTick] = useState(0);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -2009,11 +2895,27 @@ export default function BoqRevisionWorkspace({
   const hasLoadedCatalogRef = useRef(false);
   const hasLoadedCloudBoqRef = useRef(false);
   const hasLocalEditsRef = useRef(false);
+  const [deletedProjectIds, setDeletedProjectIds] = useState<string[]>([]);
+  const deletedProjectIdsRef = useRef<string[]>([]);
+  const latestProjectsRef = useRef<BoqProject[]>(projects);
+  const hasPendingCloudSaveRef = useRef(false);
+
+  useEffect(() => {
+    latestProjectsRef.current = projects;
+  }, [projects]);
+
+  useEffect(() => {
+    deletedProjectIdsRef.current = deletedProjectIds;
+  }, [deletedProjectIds]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 3200);
+    return () => clearTimeout(timer);
+  }, [toast]);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToast(null), 3200);
   }, []);
 
   const updateBoqProjects = useCallback(
@@ -2026,41 +2928,159 @@ export default function BoqRevisionWorkspace({
     [studioProjects, preparedByName]
   );
 
+  const persistProjectsToCloud = useCallback(async (projectsSnapshot: BoqProject[]) => {
+    setCloudSyncState('saving');
+    setCloudSyncError(null);
+    try {
+      const res = await fetch('/api/site/boq', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          projects: projectsSnapshot,
+          deletedProjectIds: deletedProjectIdsRef.current,
+        }),
+      });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        throw new Error(errBody?.error || `Cloud save failed (HTTP ${res.status})`);
+      }
+      setDeletedProjectIds([]);
+      deletedProjectIdsRef.current = [];
+      hasPendingCloudSaveRef.current = false;
+      setCloudSyncState('synced');
+      setCloudSyncError(null);
+      return true;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Cloud sync failed';
+      setCloudSyncState('error');
+      setCloudSyncError(msg);
+      return false;
+    }
+  }, []);
+
   useEffect(() => {
     if (cloudSyncTick > 0) {
       hasLocalEditsRef.current = true;
+      hasPendingCloudSaveRef.current = true;
     }
   }, [cloudSyncTick]);
 
-  // Load cloud-synced BOQ projects once on mount
+  const refreshAuthorizedArcCatalog = useCallback(async () => {
+    try {
+      const res = await fetch('/api/site/boq/arc-rates', { cache: 'no-store' });
+      if (!res.ok) {
+        setArcScheduleItems([]);
+        setArcResourceRates([]);
+        return;
+      }
+      const data = await res.json();
+      if (!data?.success) return;
+      const items = (Array.isArray(data.items) ? data.items : []) as ArcScheduleItem[];
+      const resources = (Array.isArray(data.resources) ? data.resources : []) as ArcResourceRate[];
+      setArcScheduleItems(items);
+      setArcResourceRates(resources);
+
+      const rateByCode = new Map(items.map((it) => [it.itemCode, it.arcRate]));
+      setCatalogItems((prev) =>
+        prev.map((cat) => {
+          const matchedRate = cat.itemCode ? rateByCode.get(cat.itemCode) : undefined;
+          return matchedRate !== undefined
+            ? { ...cat, arcRate: matchedRate, suggestedRate: matchedRate }
+            : cat;
+        })
+      );
+    } catch {
+      // Keep rates cleared on error
+    }
+  }, []);
+
+  const clearUnlockedArcCatalog = useCallback(() => {
+    setArcScheduleItems([]);
+    setArcResourceRates([]);
+    setAutoFillArcOnPick(false);
+    setCatalogItems((prev) =>
+      prev.map((cat) => ({ ...cat, arcRate: undefined, suggestedRate: undefined }))
+    );
+  }, []);
+
+  // Load cloud-synced BOQ projects & monthly passkey status once on mount
   useEffect(() => {
     if (hasLoadedCloudBoqRef.current) return;
     hasLoadedCloudBoqRef.current = true;
     let mounted = true;
     (async () => {
       try {
-        const res = await fetch('/api/site/boq', { cache: 'no-store' });
-        if (!res.ok) return;
-        const data = await res.json();
-        if (!mounted || hasLocalEditsRef.current) return;
-        if (Array.isArray(data?.projects) && data.projects.length > 0) {
-          setProjects(data.projects);
+        const [boqRes, passkeyRes] = await Promise.all([
+          fetch('/api/site/boq', { cache: 'no-store' }),
+          fetch('/api/site/boq/passkey', { cache: 'no-store' }),
+        ]);
+        if (!mounted) return;
+
+        let unlockedNow = false;
+        let authorizedNow = false;
+
+        if (boqRes.ok) {
+          const data = await boqRes.json();
+          if (mounted && data) {
+            if (typeof data.canAccessRates === 'boolean') authorizedNow = data.canAccessRates;
+            if (typeof data.ratesUnlocked === 'boolean') unlockedNow = data.ratesUnlocked;
+            if (typeof data.monthKey === 'string') setPasskeyMonthKey(data.monthKey);
+            if (!hasLocalEditsRef.current && Array.isArray(data.projects) && data.projects.length > 0) {
+              setProjects(data.projects);
+            }
+          }
+        }
+
+        if (passkeyRes.ok) {
+          const pData = await passkeyRes.json();
+          if (mounted && pData) {
+            authorizedNow = Boolean(pData.authorized);
+            unlockedNow = Boolean(pData.unlocked);
+            setCanAccessRates(authorizedNow);
+            setCanRotatePasskey(Boolean(pData.canRotate));
+            setRatesUnlocked(unlockedNow);
+            if (pData.monthKey) setPasskeyMonthKey(String(pData.monthKey));
+            if (pData.monthLabel) setPasskeyMonthLabel(String(pData.monthLabel));
+            setCurrentMonthPasskey(
+              typeof pData.currentPasskey === 'string' ? pData.currentPasskey : null
+            );
+            if (typeof pData.version === 'number') setPasskeyVersion(pData.version);
+          }
+        } else {
+          setCanAccessRates(authorizedNow);
+          setRatesUnlocked(unlockedNow);
+        }
+
+        if (unlockedNow) {
+          await refreshAuthorizedArcCatalog();
+        } else {
+          clearUnlockedArcCatalog();
+        }
+
+        if (
+          typeof window !== 'undefined' &&
+          window.location.search.includes('boqPasskey=1') &&
+          authorizedNow &&
+          !unlockedNow
+        ) {
+          setIsPasskeyModalOpen(true);
         }
       } catch {
-        // Offline / localStorage fallback
+        // Offline / localStorage fallback (always sanitized)
       }
     })();
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [clearUnlockedArcCatalog, refreshAuthorizedArcCatalog]);
 
-  // Debounced localStorage persistence outside keystroke state updaters (prevents UI freeze)
+  // Debounced localStorage persistence outside keystroke state updaters (NEVER caches unredacted prices)
   useEffect(() => {
     if (persistTimerRef.current) clearTimeout(persistTimerRef.current);
     persistTimerRef.current = setTimeout(() => {
       try {
-        localStorage.setItem(BOQ_STORAGE_KEY, JSON.stringify(projects));
+        const redactedSnapshot = sanitizeBoqProjectsForViewer(projects, false);
+        localStorage.setItem(BOQ_STORAGE_KEY, JSON.stringify(redactedSnapshot));
       } catch (err) {
         console.warn('Could not persist BOQ workspace to localStorage:', err);
       }
@@ -2071,23 +3091,36 @@ export default function BoqRevisionWorkspace({
   useEffect(() => {
     if (cloudSyncTick === 0 || !hasLocalEditsRef.current) return;
     if (cloudSaveTimerRef.current) clearTimeout(cloudSaveTimerRef.current);
-    cloudSaveTimerRef.current = setTimeout(async () => {
-      setCloudSyncState('saving');
-      try {
-        const res = await fetch('/api/site/boq', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ projects }),
-        });
-        setCloudSyncState(res.ok ? 'synced' : 'idle');
-      } catch {
-        setCloudSyncState('idle');
-      }
+    cloudSaveTimerRef.current = setTimeout(() => {
+      void persistProjectsToCloud(projects);
     }, 1200);
     return () => {
       if (cloudSaveTimerRef.current) clearTimeout(cloudSaveTimerRef.current);
     };
-  }, [cloudSyncTick, projects]);
+  }, [cloudSyncTick, projects, persistProjectsToCloud]);
+
+  // Flush pending cloud edits on tab close / navigation
+  useEffect(() => {
+    const flushPending = () => {
+      if (!hasPendingCloudSaveRef.current || !hasLocalEditsRef.current) return;
+      try {
+        localStorage.setItem(BOQ_STORAGE_KEY, JSON.stringify(latestProjectsRef.current));
+        void fetch('/api/site/boq', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          keepalive: true,
+          body: JSON.stringify({
+            projects: latestProjectsRef.current,
+            deletedProjectIds: deletedProjectIdsRef.current,
+          }),
+        });
+      } catch {
+        // Best-effort unload flush
+      }
+    };
+    window.addEventListener('pagehide', flushPending);
+    return () => window.removeEventListener('pagehide', flushPending);
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -2217,6 +3250,7 @@ export default function BoqRevisionWorkspace({
       return;
     }
     const remaining = displayProjects.filter((p) => p.id !== projectId);
+    setDeletedProjectIds((prev) => (prev.includes(projectId) ? prev : [...prev, projectId]));
     updateBoqProjects((prev) => prev.filter((p) => p.id !== projectId));
     if (selectedProjectId === projectId) {
       setSelectedProjectId(remaining[0]?.id || '');
@@ -2283,13 +3317,146 @@ export default function BoqRevisionWorkspace({
     notify(`Restored "${entryToRestore.revision.name}"`);
   };
 
+  const handleUnlockWithPasskey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!passkeyInput.trim() || passkeySubmitting) return;
+    setPasskeySubmitting(true);
+    setPasskeyError(null);
+    try {
+      if (hasPendingCloudSaveRef.current) {
+        await persistProjectsToCloud(latestProjectsRef.current);
+      }
+      const res = await fetch('/api/site/boq/passkey', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'unlock', passkey: passkeyInput.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        setPasskeyError(data?.error || 'Invalid monthly passkey.');
+        return;
+      }
+      setRatesUnlocked(true);
+      setPasskeyInput('');
+      setIsPasskeyModalOpen(false);
+      await Promise.all([
+        (async () => {
+          const boqRes = await fetch('/api/site/boq', { cache: 'no-store' });
+          if (boqRes.ok) {
+            const bData = await boqRes.json();
+            if (Array.isArray(bData?.projects) && bData.projects.length > 0) {
+              setProjects(bData.projects);
+            }
+          }
+        })(),
+        refreshAuthorizedArcCatalog(),
+      ]);
+      notify(`Unlocked actual BOQ prices & ARC catalog for ${passkeyMonthLabel || passkeyMonthKey}`);
+    } catch {
+      setPasskeyError('Network error verifying passkey. Please retry.');
+    } finally {
+      setPasskeySubmitting(false);
+    }
+  };
+
+  const handleLockRates = async () => {
+    setPasskeySubmitting(true);
+    try {
+      if (hasPendingCloudSaveRef.current) {
+        await persistProjectsToCloud(latestProjectsRef.current);
+      }
+      await fetch('/api/site/boq/passkey', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'lock' }),
+      });
+      setRatesUnlocked(false);
+      setIsArcModalOpen(false);
+      if (activeLayer === 'SEGREGATE' || activeLayer === 'CONSOLIDATE') {
+        setActiveLayer('BOQ_SHEET');
+      }
+      clearUnlockedArcCatalog();
+      const boqRes = await fetch('/api/site/boq', { cache: 'no-store' });
+      if (boqRes.ok) {
+        const bData = await boqRes.json();
+        if (Array.isArray(bData?.projects) && bData.projects.length > 0) {
+          setProjects(bData.projects);
+        }
+      } else {
+        setProjects((prev) => sanitizeBoqProjectsForViewer(prev, false));
+      }
+      notify('BOQ prices & ARC rates locked');
+    } finally {
+      setPasskeySubmitting(false);
+    }
+  };
+
+  const handleRotateMonthlyPasskey = async () => {
+    if (!canRotatePasskey || passkeySubmitting) return;
+    setPasskeySubmitting(true);
+    setPasskeyError(null);
+    try {
+      const res = await fetch('/api/site/boq/passkey', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'rotate',
+          customPasskey: customRotateInput.trim() || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        setPasskeyError(data?.error || 'Could not rotate passkey.');
+        return;
+      }
+      setCurrentMonthPasskey(data.currentPasskey || null);
+      if (typeof data.version === 'number') setPasskeyVersion(data.version);
+      setCustomRotateInput('');
+      setRatesUnlocked(false);
+      clearUnlockedArcCatalog();
+      setProjects((prev) => sanitizeBoqProjectsForViewer(prev, false));
+      notify(`Passkey rotated (v${data.version}) & reminder sent to CEO, Executive & Procurement`);
+    } catch {
+      setPasskeyError('Failed to rotate passkey.');
+    } finally {
+      setPasskeySubmitting(false);
+    }
+  };
+
+  const handleResendPasskeyReminder = async () => {
+    if (!canAccessRates || passkeySubmitting) return;
+    setPasskeySubmitting(true);
+    try {
+      const res = await fetch('/api/site/boq/passkey', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'remind' }),
+      });
+      if (res.ok) {
+        notify('Monthly passkey reminder dispatched to CEO, Executive & Procurement logins');
+      }
+    } finally {
+      setPasskeySubmitting(false);
+    }
+  };
+
   const openSegregateView = (revId?: string) => {
+    if (!ratesUnlocked) {
+      if (canAccessRates) setIsPasskeyModalOpen(true);
+      notify('Locked: Unlock the monthly passkey to compare & modify BOQ rates in Segregate.');
+      return;
+    }
     if (revId) setSelectedRevisionId(revId);
     setSegregateFilter('ALL');
     setActiveLayer('SEGREGATE');
   };
 
   const openConsolidateView = (revId?: string) => {
+    if (!ratesUnlocked) {
+      if (canAccessRates) setIsPasskeyModalOpen(true);
+      notify('Locked: Unlock the monthly passkey to view & modify Consolidated pricing.');
+      return;
+    }
     if (revId) setSelectedRevisionId(revId);
     setActiveLayer('CONSOLIDATE');
   };
@@ -2342,17 +3509,25 @@ export default function BoqRevisionWorkspace({
           revisions: proj.revisions.map((rev) => {
             if (rev.id !== revisionId) return rev;
             const existingIdx = rev.items.findIndex(
-              (it) => it.itemName.trim().toLowerCase() === item.itemName.trim().toLowerCase()
+              (it) =>
+                it.majorCategory.trim().toLowerCase() === item.majorCategory.trim().toLowerCase() &&
+                it.subSection.trim().toLowerCase() === item.subSection.trim().toLowerCase() &&
+                it.itemName.trim().toLowerCase() === item.itemName.trim().toLowerCase()
             );
             if (existingIdx > -1) {
               const updatedItems = [...rev.items];
               updatedItems[existingIdx] = {
                 ...updatedItems[existingIdx],
+                itemCode: item.itemCode || updatedItems[existingIdx].itemCode,
                 specification: item.specification,
                 brand: item.brand,
                 unit: item.unit,
                 qty: item.qty,
-                rate: item.rate,
+                rate: item.rate !== '' ? item.rate : updatedItems[existingIdx].rate,
+                arcRate: item.arcRate ?? updatedItems[existingIdx].arcRate,
+                advanceWithWo: item.advanceWithWo ?? updatedItems[existingIdx].advanceWithWo,
+                minBillableQty: item.minBillableQty ?? updatedItems[existingIdx].minBillableQty,
+                rateSource: item.rateSource ?? updatedItems[existingIdx].rateSource,
               };
               return { ...rev, items: updatedItems };
             }
@@ -2374,6 +3549,117 @@ export default function BoqRevisionWorkspace({
     );
     notify(`Saved "${item.itemName}" into BOQ`);
   };
+
+  const handleToggleFinalized = useCallback(
+    (revId: string, currentStatus?: 'DRAFT' | 'FINALIZED') => {
+      if (!activeProject) return;
+      const nextStatus: 'DRAFT' | 'FINALIZED' =
+        currentStatus === 'FINALIZED' ? 'DRAFT' : 'FINALIZED';
+      updateBoqProjects((prev) =>
+        prev.map((proj) => {
+          if (proj.id !== activeProject.id) return proj;
+          return {
+            ...proj,
+            revisions: proj.revisions.map((rev) =>
+              rev.id === revId ? { ...rev, status: nextStatus } : rev
+            ),
+          };
+        })
+      );
+      notify(
+        nextStatus === 'FINALIZED'
+          ? 'BOQ marked FINALIZED — click Apply ARC Rates to populate approved rates'
+          : 'BOQ reopened as DRAFT'
+      );
+    },
+    [activeProject, updateBoqProjects, notify]
+  );
+
+  const handleApplyArcBatch = useCallback(
+    (
+      updates: Array<{
+        itemId: string;
+        rate: number;
+        itemCode?: string;
+        arcRate?: number;
+        advanceWithWo?: string;
+        minBillableQty?: string;
+        rateSource: 'arc';
+      }>,
+      markFinal: boolean
+    ) => {
+      if (!ratesUnlocked) {
+        notify('Unlock monthly passkey (CEO / Executive / Procurement) before applying ARC rates.');
+        return;
+      }
+      if (!activeProject || !activeRevision) return;
+      const mapById = new Map(updates.map((u) => [u.itemId, u]));
+      updateBoqProjects((prev) =>
+        prev.map((proj) => {
+          if (proj.id !== activeProject.id) return proj;
+          return {
+            ...proj,
+            revisions: proj.revisions.map((rev) => {
+              if (rev.id !== activeRevision.id) return rev;
+              return {
+                ...rev,
+                status: markFinal ? 'FINALIZED' : rev.status,
+                arcAppliedAt: new Date().toISOString(),
+                items: rev.items.map((it) => {
+                  const u = mapById.get(it.id);
+                  if (!u) return it;
+                  return {
+                    ...it,
+                    rate: u.rate,
+                    itemCode: u.itemCode || it.itemCode,
+                    arcRate: u.arcRate ?? it.arcRate,
+                    advanceWithWo: u.advanceWithWo ?? it.advanceWithWo,
+                    minBillableQty: u.minBillableQty ?? it.minBillableQty,
+                    rateSource: 'arc',
+                  };
+                }),
+              };
+            }),
+          };
+        })
+      );
+      notify(
+        `Applied official ARC rates to ${updates.length} row(s)${markFinal ? ' & marked BOQ Finalized' : ''}`
+      );
+    },
+    [activeProject, activeRevision, ratesUnlocked, updateBoqProjects, notify]
+  );
+
+  const handleApplyCustomBuiltUp = useCallback(
+    (itemId: string, builtUpArcRate: number) => {
+      if (!ratesUnlocked) {
+        notify('Unlock monthly passkey before applying custom ARC built-up rates.');
+        return;
+      }
+      if (!activeProject || !activeRevision) return;
+      updateBoqProjects((prev) =>
+        prev.map((proj) => {
+          if (proj.id !== activeProject.id) return proj;
+          return {
+            ...proj,
+            revisions: proj.revisions.map((rev) => {
+              if (rev.id !== activeRevision.id) return rev;
+              return {
+                ...rev,
+                items: rev.items.map((it) =>
+                  it.id === itemId
+                    ? { ...it, rate: builtUpArcRate, arcRate: builtUpArcRate, rateSource: 'arc_custom' }
+                    : it
+                ),
+              };
+            }),
+          };
+        })
+      );
+      notify(`Applied Built-Up ARC rate ₹${formatINR(builtUpArcRate)} to item`);
+    },
+    [activeProject, activeRevision, ratesUnlocked, updateBoqProjects, notify]
+  );
 
   const handleUpdateRevisionMeta = useCallback(
     (updater: (rev: BoqRevision) => BoqRevision) => {
@@ -2620,104 +3906,285 @@ export default function BoqRevisionWorkspace({
     setEditingRevision(null);
   };
 
+  const buildEnrichedImportPreview = useCallback(
+    (rawItems: BoqLineItem[], enrichArc: boolean): BoqLineItem[] => {
+      const majorIdMap = new Map<string, string>();
+      const subIdMap = new Map<string, string>();
+      const stamp = Date.now();
+      return rawItems.map((row, idx) => {
+        const majorTitle = (row.majorCategory || 'A. IMPORTED BOQ WORKS').trim();
+        const subTitle = (row.subSection || '1. IMPORTED SCHEDULE').trim();
+        let majorId = majorIdMap.get(majorTitle);
+        if (!majorId) {
+          majorId = `maj-imp-${stamp}-${majorIdMap.size}`;
+          majorIdMap.set(majorTitle, majorId);
+        }
+        const subKey = `${majorTitle}::${subTitle}`;
+        let subId = subIdMap.get(subKey);
+        if (!subId) {
+          subId = `sub-imp-${stamp}-${subIdMap.size}`;
+          subIdMap.set(subKey, subId);
+        }
+
+        const matchedArc =
+          ratesUnlocked && enrichArc
+            ? matchBoqRowAgainstSchedule(row, arcScheduleItems).arcItem
+            : undefined;
+        const currentRateNum = Number(row.rate) || 0;
+        const shouldFillRate = Boolean(ratesUnlocked && matchedArc && currentRateNum <= 0);
+
+        return {
+          ...row,
+          id: row.id || `imp-${stamp}-${idx}`,
+          srNo: row.srNo || `${idx + 1}`,
+          majorId,
+          majorCategory: majorTitle,
+          subId,
+          subSection: subTitle,
+          itemCode: row.itemCode || matchedArc?.itemCode,
+          specification: row.specification || matchedArc?.specification || '',
+          brand: row.brand || matchedArc?.brand || '',
+          unit: row.unit || matchedArc?.unit || 'Nos',
+          rate: !ratesUnlocked
+            ? ''
+            : shouldFillRate && matchedArc
+              ? matchedArc.arcRate
+              : row.rate,
+          arcRate: ratesUnlocked ? row.arcRate ?? matchedArc?.arcRate : undefined,
+          advanceWithWo: row.advanceWithWo ?? matchedArc?.advanceWithWo,
+          minBillableQty: row.minBillableQty ?? matchedArc?.minBillableQty,
+          rateSource: !ratesUnlocked
+            ? undefined
+            : shouldFillRate
+              ? 'arc'
+              : row.rateSource || (matchedArc && currentRateNum === matchedArc.arcRate ? 'arc' : undefined),
+        };
+      });
+    },
+    [arcScheduleItems, ratesUnlocked]
+  );
+
+  const openImportModal = useCallback(
+    (opts?: { projectId?: string; revId?: string }) => {
+      const targetProj = opts?.projectId || (activeLayer === 'PROJECTS' ? 'NEW_PROJECT' : activeProject?.id || 'NEW_PROJECT');
+      setImportTargetProjectId(targetProj);
+      setImportTargetRevId(opts?.revId || 'NEW_REV');
+      setImportNewProjName('');
+      setImportNewProjClient('');
+      setImportFileName('');
+      setImportFileKind(null);
+      setImportSpreadsheetData(null);
+      setImportSheetNames([]);
+      setImportSelectedSheet('');
+      setImportExtracting(false);
+      setImportError(null);
+      setImportEngineLabel(null);
+      setImportWarnings([]);
+      setImportRawParsedItems([]);
+      setImportParsedItems([]);
+      setIsImportDragging(false);
+      setIsImportModalOpen(true);
+    },
+    [activeLayer, activeProject?.id]
+  );
+
+  const processImportedFile = useCallback(
+    async (file: File) => {
+      const fileName = file.name || 'boq-import';
+      const isPdf = /\.pdf$/i.test(fileName) || file.type === 'application/pdf';
+      const isBinaryExcel = /\.(xlsx|xls|xlsm)$/i.test(fileName);
+      const isCsvOrText = /\.(csv|txt)$/i.test(fileName);
+
+      if (!isPdf && !isBinaryExcel && !isCsvOrText) {
+        setImportError('Unsupported file format. Upload .xlsx, .xls, .csv, or .pdf.');
+        return;
+      }
+
+      setImportFileName(fileName);
+      setImportFileKind(isPdf ? 'pdf' : 'excel');
+      setImportError(null);
+      setImportWarnings([]);
+      setImportEngineLabel(null);
+      setImportRawParsedItems([]);
+      setImportParsedItems([]);
+      setImportSheetNames([]);
+      setImportSelectedSheet('');
+
+      if (!importNewProjName.trim()) {
+        const cleanBase = fileName.replace(/\.(xlsx|xls|xlsm|csv|txt|pdf)$/i, '').replace(/[_-]+/g, ' ').trim();
+        if (cleanBase) setImportNewProjName(cleanBase);
+      }
+
+      if (isPdf) {
+        setImportExtracting(true);
+        try {
+          const formData = new FormData();
+          formData.append('file', file);
+          const res = await fetch('/api/site/boq/import-pdf', {
+            method: 'POST',
+            body: formData,
+          });
+          const data = await res.json();
+          if (!res.ok || !data?.success) {
+            throw new Error(data?.error || 'Could not extract BOQ rows from PDF.');
+          }
+          const rawItems = (Array.isArray(data.items) ? data.items : []) as BoqLineItem[];
+          setImportRawParsedItems(rawItems);
+          setImportParsedItems(buildEnrichedImportPreview(rawItems, importEnrichWithArc));
+          setImportWarnings(Array.isArray(data.warnings) ? data.warnings : []);
+          setImportEngineLabel(
+            data.extractionEngine === 'gemini_pdf'
+              ? 'AI Multimodal PDF Extractor'
+              : 'PDF Table Stream Extractor'
+          );
+          if (rawItems.length === 0) {
+            setImportError(
+              data.warnings?.[0] ||
+                'No BOQ table rows detected in this PDF. Try uploading an Excel/CSV export.'
+            );
+          }
+        } catch (err: unknown) {
+          console.error('Failed to parse PDF BOQ file:', err);
+          const msg = err instanceof Error ? err.message : 'PDF extraction failed.';
+          setImportError(msg);
+          notify('Could not extract BOQ from PDF');
+        } finally {
+          setImportExtracting(false);
+        }
+        return;
+      }
+
+      setImportExtracting(true);
+      try {
+        const payload: ArrayBuffer | string = isBinaryExcel
+          ? await file.arrayBuffer()
+          : await file.text();
+        setImportSpreadsheetData(payload);
+        const sheets = listBoqSpreadsheetSheets(payload);
+        const initialSheet =
+          sheets.find((name) => /arc rate schedule|boq/i.test(name)) || sheets[0] || '';
+        setImportSheetNames(sheets);
+        setImportSelectedSheet(initialSheet);
+
+        const rawItems = parseBoqSpreadsheetInput(
+          payload,
+          fileName,
+          initialSheet || undefined
+        ) as BoqLineItem[];
+        setImportRawParsedItems(rawItems);
+        setImportParsedItems(buildEnrichedImportPreview(rawItems, importEnrichWithArc));
+        setImportEngineLabel('Excel / CSV Sheet Parser');
+        if (rawItems.length === 0) {
+          setImportError('No valid BOQ line items found in selected worksheet.');
+        }
+      } catch (err) {
+        console.error('Failed to parse BOQ file:', err);
+        setImportRawParsedItems([]);
+        setImportParsedItems([]);
+        setImportError('Could not parse file — check worksheet columns or try CSV/XLSX/PDF.');
+      } finally {
+        setImportExtracting(false);
+      }
+    },
+    [buildEnrichedImportPreview, importEnrichWithArc, importNewProjName, notify]
+  );
+
   const handleImportFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setImportFileName(file.name);
-    const reader = new FileReader();
-    reader.onload = (evt) => {
-      const content = String(evt.target?.result || '');
-      const parsed: BoqLineItem[] = [];
-      let currentMajor = 'A. IMPORTED BOQ WORKS';
-      let currentSub = '1. IMPORTED SCHEDULE';
+    void processImportedFile(file);
+    e.target.value = '';
+  };
 
-      if (content.includes('<table') || content.includes('<tr')) {
-        const parsedDoc = new DOMParser().parseFromString(content, 'text/html');
-        const trs = Array.from(parsedDoc.querySelectorAll('tr'));
-        trs.forEach((tr) => {
-          const cells = Array.from(tr.querySelectorAll('th,td')).map((c) =>
-            (c.textContent || '').replace(/\s+/g, ' ').trim()
-          );
-          if (cells.length >= 2 && cells.length <= 3 && cells[0].length <= 3 && cells[1]) {
-            if (/^[A-Z]$/i.test(cells[0])) currentMajor = cells[1];
-            else if (/^\d+$/.test(cells[0])) currentSub = cells[1];
-          } else if (cells.length >= 6) {
-            const [srNo, itemName, spec, brand, qtyRaw, unit, rateRaw] = cells;
-            if (
-              !itemName ||
-              /item description|sr\.?\s*no|grand total|scope of work/i.test(itemName) ||
-              /sr\.?\s*no/i.test(srNo)
-            ) {
-              return;
-            }
-            const qty = parseFloat(String(qtyRaw || '').replace(/,/g, ''));
-            const rate = parseFloat(String(rateRaw || '').replace(/,/g, ''));
-            parsed.push({
-              id: `imp-${Date.now()}-${parsed.length}`,
-              srNo: srNo || `${parsed.length + 1}`,
-              majorCategory: currentMajor,
-              subSection: currentSub,
-              itemName,
-              specification: spec || '',
-              brand: brand || '',
-              qty: Number.isFinite(qty) ? qty : '',
-              unit: unit || 'Nos',
-              rate: Number.isFinite(rate) ? rate : '',
-            });
-          }
-        });
-      } else {
-        const lines = content.split(/\r?\n/).filter((l) => l.trim());
-        lines.forEach((line, idx) => {
-          const cols = line
-            .split(/,(?=(?:(?:[^"]*"){2})*[^"]*$)/)
-            .map((c) => c.replace(/^"|"$/g, '').trim());
-          if (cols.length < 2) return;
-          if (idx === 0 && /item|description|sr/i.test(cols[0] + cols[1])) return;
-          const hasSr = cols.length >= 7;
-          const srNo = hasSr ? cols[0] : `${parsed.length + 1}`;
-          const itemName = hasSr ? cols[1] : cols[0];
-          const spec = hasSr ? cols[2] : cols[1] || '';
-          const brand = hasSr ? cols[3] : cols[2] || '';
-          const qty = parseFloat(String((hasSr ? cols[4] : cols[3]) || '').replace(/,/g, ''));
-          const unit = (hasSr ? cols[5] : cols[4]) || 'Nos';
-          const rate = parseFloat(String((hasSr ? cols[6] : cols[5]) || '').replace(/,/g, ''));
-          if (itemName) {
-            parsed.push({
-              id: `imp-${Date.now()}-${parsed.length}`,
-              srNo,
-              majorCategory: currentMajor,
-              subSection: currentSub,
-              itemName,
-              specification: spec,
-              brand,
-              qty: Number.isFinite(qty) ? qty : '',
-              unit,
-              rate: Number.isFinite(rate) ? rate : '',
-            });
-          }
-        });
-      }
-      setImportParsedItems(parsed);
-    };
-    reader.readAsText(file);
+  const handleImportSheetSwitch = (sheetName: string) => {
+    setImportSelectedSheet(sheetName);
+    if (!importSpreadsheetData) return;
+    try {
+      const rawItems = parseBoqSpreadsheetInput(
+        importSpreadsheetData,
+        importFileName || 'import.xlsx',
+        sheetName
+      ) as BoqLineItem[];
+      setImportRawParsedItems(rawItems);
+      setImportParsedItems(buildEnrichedImportPreview(rawItems, importEnrichWithArc));
+      setImportError(rawItems.length === 0 ? `No BOQ items found in sheet "${sheetName}".` : null);
+    } catch {
+      setImportError(`Failed to read sheet "${sheetName}".`);
+    }
+  };
+
+  const handleToggleImportArcEnrich = (checked: boolean) => {
+    setImportEnrichWithArc(checked);
+    if (importRawParsedItems.length > 0) {
+      setImportParsedItems(buildEnrichedImportPreview(importRawParsedItems, checked));
+    }
+  };
+
+  const handleRemoveImportPreviewRow = (rowId: string) => {
+    setImportRawParsedItems((prev) => prev.filter((it) => it.id !== rowId));
+    setImportParsedItems((prev) => prev.filter((it) => it.id !== rowId));
   };
 
   const handleConfirmImport = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeProject || importParsedItems.length === 0) return;
+    if (importParsedItems.length === 0) return;
+
+    if (importTargetProjectId === 'NEW_PROJECT') {
+      const fallbackBase =
+        importNewProjName.trim() ||
+        importFileName.replace(/\.(xlsx|xls|xlsm|csv|txt|pdf)$/i, '').trim() ||
+        'Imported Site BOQ';
+      const newCode = `BOQ-${Math.floor(110 + Math.random() * 880)}`;
+      const newProjId = `prj-imp-${Date.now()}`;
+      const mainRevId = `rev-${Date.now()}`;
+      const created: BoqProject = {
+        id: newProjId,
+        code: newCode,
+        name: `${newCode} • ${fallbackBase}`,
+        client: importNewProjClient.trim() || 'Client BOQ Import',
+        location: 'Site Location TBD',
+        drawingRef: `Imported: ${importFileName || 'File'}`,
+        revisions: [
+          {
+            id: mainRevId,
+            name: 'BOQ Main',
+            isMain: true,
+            status: 'DRAFT',
+            createdAt: formatTodayShort(),
+            preparedBy: preparedByName || 'Site Engineer',
+            notes: `Imported ${importParsedItems.length} items from ${importFileName || 'file'}`,
+            scopeOfWork: '',
+            sectionTitle: 'i. Execution Cost',
+            columnHeaders: { ...DEFAULT_COLUMN_HEADERS },
+            items: importParsedItems,
+          },
+        ],
+      };
+
+      updateBoqProjects((prev) => [created, ...prev]);
+      setSelectedProjectId(created.id);
+      setSelectedRevisionId(mainRevId);
+      setActiveLayer('BOQ_SHEET');
+      notify(`Created ${created.code} with ${importParsedItems.length} imported BOQ items`);
+      setIsImportModalOpen(false);
+      return;
+    }
+
+    const targetProj = displayProjects.find((p) => p.id === importTargetProjectId) || activeProject;
+    if (!targetProj) return;
 
     if (importTargetRevId === 'NEW_REV') {
-      const revCount = activeProject.revisions.length;
-      const nextRevName = `BOQ R${revCount}`;
+      const revCount = targetProj.revisions.length;
+      const nextRevName = revCount === 0 ? 'BOQ Main' : `BOQ R${revCount}`;
       const newRevId = `rev-${Date.now()}`;
       const newRevision: BoqRevision = {
         id: newRevId,
         name: nextRevName,
-        isMain: false,
+        isMain: revCount === 0,
+        status: 'DRAFT',
         createdAt: formatTodayShort(),
-        preparedBy: 'Imported File',
-        notes: `Imported ${importParsedItems.length} items from ${importFileName || 'spreadsheet'}`,
+        preparedBy: preparedByName || 'Imported File',
+        notes: `Imported ${importParsedItems.length} items from ${importFileName || 'file'}`,
         scopeOfWork: '',
         sectionTitle: 'i. Execution Cost',
         columnHeaders: { ...DEFAULT_COLUMN_HEADERS },
@@ -2725,24 +4192,37 @@ export default function BoqRevisionWorkspace({
       };
       updateBoqProjects((prev) =>
         prev.map((p) =>
-          p.id === activeProject.id ? { ...p, revisions: [...p.revisions, newRevision] } : p
+          p.id === targetProj.id ? { ...p, revisions: [...p.revisions, newRevision] } : p
         )
       );
+      setSelectedProjectId(targetProj.id);
       setSelectedRevisionId(newRevId);
+      setActiveLayer('BOQ_SHEET');
       notify(`Imported ${importParsedItems.length} items into ${nextRevName}`);
     } else {
       updateBoqProjects((prev) =>
         prev.map((p) => {
-          if (p.id !== activeProject.id) return p;
+          if (p.id !== targetProj.id) return p;
           return {
             ...p,
             revisions: p.revisions.map((r) =>
-              r.id === importTargetRevId ? { ...r, items: [...r.items, ...importParsedItems] } : r
+              r.id === importTargetRevId
+                ? {
+                    ...r,
+                    items: [
+                      ...r.items.filter((existing) => existing.itemName.trim() !== ''),
+                      ...importParsedItems,
+                    ],
+                  }
+                : r
             ),
           };
         })
       );
-      const targetRev = activeProject.revisions.find((r) => r.id === importTargetRevId);
+      const targetRev = targetProj.revisions.find((r) => r.id === importTargetRevId);
+      setSelectedProjectId(targetProj.id);
+      setSelectedRevisionId(importTargetRevId);
+      setActiveLayer('BOQ_SHEET');
       notify(`Appended ${importParsedItems.length} imported items to ${targetRev?.name || 'BOQ'}`);
     }
     setIsImportModalOpen(false);
@@ -2756,140 +4236,23 @@ export default function BoqRevisionWorkspace({
       ...DEFAULT_COLUMN_HEADERS,
       ...(activeRevision.columnHeaders || {}),
     };
-    const esc = (val: string | number | undefined | null) =>
-      String(val ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;');
-
-    let rowsHtml = `
-      <tr>
-        <th colspan="8" style="background:#F1F5F9;font-size:14px;font-weight:bold;padding:10px;border:1px solid #94A3B8;text-align:left;">
-          BOQ — ${esc(activeProject.name)} (${esc(activeRevision.name)})
-        </th>
-      </tr>
-    `;
-
-    if ((activeRevision.scopeOfWork || '').trim()) {
-      rowsHtml += `
-        <tr>
-          <td colspan="8" style="background:#F8FAFC;padding:8px;border:1px solid #CBD5E1;">
-            <strong>Scope of Work:</strong> ${esc(activeRevision.scopeOfWork)}
-          </td>
-        </tr>
-      `;
-    }
-
-    rowsHtml += `
-      <tr style="background:#E8EEF5;font-weight:bold;">
-        <th style="border:1px solid #94A3B8;padding:8px;text-align:center;">${esc(colHeaders.srNo)}</th>
-        <th style="border:1px solid #94A3B8;padding:8px;text-align:left;">${esc(colHeaders.itemDescription)}</th>
-        <th style="border:1px solid #94A3B8;padding:8px;text-align:left;">${esc(colHeaders.specifications)}</th>
-        <th style="border:1px solid #94A3B8;padding:8px;text-align:left;">${esc(colHeaders.brand)}</th>
-        <th style="border:1px solid #94A3B8;padding:8px;text-align:right;">${esc(colHeaders.qty)}</th>
-        <th style="border:1px solid #94A3B8;padding:8px;text-align:center;">${esc(colHeaders.unit)}</th>
-        <th style="border:1px solid #94A3B8;padding:8px;text-align:right;">${esc(colHeaders.unitPrice)}</th>
-        <th style="border:1px solid #94A3B8;padding:8px;text-align:right;">${esc(colHeaders.totalPrice)}</th>
-      </tr>
-    `;
-
-    hierarchy.forEach((majorGroup, majorIdx) => {
-      const headingLetter = String.fromCharCode(65 + (majorIdx % 26));
-      const hasMajorTitle = (majorGroup.majorTitle || '').trim().length > 0;
-      if (majorIdx > 0) {
-        rowsHtml += `<tr><td colspan="8" style="height:18px;border:none;"></td></tr>`;
-      }
-      if (hasMajorTitle) {
-        rowsHtml += `
-          <tr style="background:#E2E8F0;font-weight:bold;">
-            <td style="border:1px solid #94A3B8;padding:8px;text-align:center;"><strong>${esc(headingLetter)}</strong></td>
-            <td colspan="7" style="border:1px solid #94A3B8;padding:8px;"><strong>${esc(majorGroup.majorTitle)}</strong></td>
-          </tr>
-        `;
-      }
-
-      majorGroup.subSections.forEach((sub, subIdx) => {
-        const subNumber = `${subIdx + 1}`;
-        const hasSubTitle = (sub.subTitle || '').trim().length > 0;
-        const filledItems = sub.items.filter(
-          (it) =>
-            (it.itemName || '').trim() !== '' ||
-            (it.specification || '').trim() !== '' ||
-            (it.brand || '').trim() !== '' ||
-            (Number(it.qty) || 0) > 0 ||
-            (Number(it.rate) || 0) > 0
-        );
-        if (subIdx > 0) {
-          rowsHtml += `<tr><td colspan="8" style="height:12px;border:none;"></td></tr>`;
-        }
-        if (hasSubTitle) {
-          rowsHtml += `
-            <tr style="background:#F1F5F9;font-weight:bold;">
-              <td style="border:1px solid #CBD5E1;padding:6px;text-align:center;"><strong>${esc(subNumber)}</strong></td>
-              <td colspan="7" style="border:1px solid #CBD5E1;padding:6px;"><strong>${esc(sub.subTitle)}</strong></td>
-            </tr>
-          `;
-        }
-
-        filledItems.forEach((item, rowIdx) => {
-          const qtyNum = Number(item.qty) || 0;
-          const rateNum = Number(item.rate) || 0;
-          const rowTotal = qtyNum * rateNum;
-          const excelSr = `${subIdx + 1}.${String(rowIdx + 1).padStart(2, '0')}`;
-          rowsHtml += `
-            <tr>
-              <td style="border:1px solid #CBD5E1;padding:6px;text-align:center;">${esc(excelSr)}</td>
-              <td style="border:1px solid #CBD5E1;padding:6px;font-weight:bold;">${esc(item.itemName)}</td>
-              <td style="border:1px solid #CBD5E1;padding:6px;">${esc(item.specification)}</td>
-              <td style="border:1px solid #CBD5E1;padding:6px;">${esc(item.brand)}</td>
-              <td style="border:1px solid #CBD5E1;padding:6px;text-align:right;">${
-                item.qty !== '' && item.qty !== null ? esc(formatQty(qtyNum)) : ''
-              }</td>
-              <td style="border:1px solid #CBD5E1;padding:6px;text-align:center;">${esc(item.unit)}</td>
-              <td style="border:1px solid #CBD5E1;padding:6px;text-align:right;">${
-                rateNum > 0 ? esc(formatINR(rateNum)) : ''
-              }</td>
-              <td style="border:1px solid #CBD5E1;padding:6px;text-align:right;font-weight:bold;">${esc(
-                formatINR(rowTotal)
-              )}</td>
-            </tr>
-          `;
-        });
-      });
+    const workbook = buildBoqXlsxWorkbook({
+      projectName: activeProject.name,
+      projectCode: activeProject.code,
+      revisionName: activeRevision.name,
+      sectionTitle: activeRevision.sectionTitle,
+      scopeOfWork: activeRevision.scopeOfWork,
+      columnHeaders: colHeaders,
+      hierarchy,
+      grandTotal,
+      hidePrices: !ratesUnlocked,
     });
-
-    rowsHtml += `
-      <tr><td colspan="8" style="height:14px;border:none;"></td></tr>
-      <tr style="background:#E8EEF5;font-weight:bold;">
-        <td colspan="7" style="border:1px solid #94A3B8;padding:8px;text-align:right;">
-          GRAND TOTAL (${esc(activeRevision.sectionTitle || 'Execution Cost')})
-        </td>
-        <td style="border:1px solid #94A3B8;padding:8px;text-align:right;">
-          ${esc(formatINR(grandTotal))}
-        </td>
-      </tr>
-    `;
-
-    const htmlDoc = `
-      <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
-      <head><meta charset="utf-8" /></head>
-      <body><table style="border-collapse:collapse;font-family:Calibri,Arial,sans-serif;font-size:11pt;">${rowsHtml}</table></body>
-      </html>
-    `;
-
-    const blob = new Blob([htmlDoc], { type: 'application/vnd.ms-excel;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
     const safeName = `${activeProject.code}_${activeRevision.name}`
       .replace(/[^a-zA-Z0-9_-]+/g, '_')
       .replace(/^_+|_+$/g, '');
-    link.href = url;
-    link.download = `${safeName || 'BOQ_Sheet'}.xls`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-    notify(`Downloaded ${safeName || 'BOQ_Sheet'}.xls`);
+    const outFile = `${safeName || 'BOQ_Sheet'}.xlsx`;
+    XLSX.writeFile(workbook, outFile);
+    notify(`Downloaded genuine Excel file ${outFile}`);
   };
 
   // ==========================================================================
@@ -2956,15 +4319,84 @@ export default function BoqRevisionWorkspace({
           )}
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
           {cloudSyncState === 'saving' && (
-            <span className="hidden sm:inline-flex items-center px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600 text-[11px] font-semibold">
-              Syncing...
+            <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600 text-[11px] font-semibold">
+              <RefreshCw className="w-3 h-3 animate-spin" /> Syncing...
             </span>
           )}
           {cloudSyncState === 'synced' && (
             <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200/70 text-[11px] font-semibold">
               Cloud Synced
+            </span>
+          )}
+          {cloudSyncState === 'error' && (
+            <button
+              type="button"
+              onClick={() => void persistProjectsToCloud(projects)}
+              title={cloudSyncError || 'Cloud save failed — click to retry'}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-bold cursor-pointer hover:bg-rose-100"
+            >
+              <AlertTriangle className="w-3 h-3" /> Retry Cloud Save
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void persistProjectsToCloud(projects)}
+            title="Save all BOQ projects to Cloud now"
+            className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors cursor-pointer"
+          >
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
+            <span>Save Cloud</span>
+          </button>
+          {canAccessRates ? (
+            ratesUnlocked ? (
+              <div className="inline-flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setIsPasskeyModalOpen(true)}
+                  title="Manage monthly BOQ passkey & reminders"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 text-xs font-bold transition-colors cursor-pointer"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />
+                  <span className="hidden md:inline">Rates Unlocked</span>
+                  {passkeyMonthKey && (
+                    <span className="text-[10px] font-mono bg-emerald-100 px-1.5 py-0.5 rounded">
+                      {passkeyMonthKey}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleLockRates()}
+                  disabled={passkeySubmitting}
+                  title="Lock BOQ prices immediately"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors cursor-pointer"
+                >
+                  <Lock className="w-3 h-3" />
+                  <span className="hidden lg:inline">Lock</span>
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setPasskeyError(null);
+                  setIsPasskeyModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FFF8E7] text-[#9A6700] border border-[#E59A00]/50 hover:bg-[#FCEAC2] text-xs font-bold transition-colors cursor-pointer"
+              >
+                <KeyRound className="w-3.5 h-3.5 text-[#D07A1E]" />
+                <span>Unlock Rates ({passkeyMonthKey || 'Monthly'})</span>
+              </button>
+            )
+          ) : (
+            <span
+              title="Actual BOQ prices & ARC rates are passkey-restricted to CEO, Executive & Procurement logins"
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 text-slate-600 border border-slate-200 text-xs font-semibold"
+            >
+              <Lock className="w-3.5 h-3.5 text-slate-500" />
+              <span>Prices Protected</span>
             </span>
           )}
           {activeLayer !== 'PROJECTS' && activeProject && (
@@ -2985,6 +4417,21 @@ export default function BoqRevisionWorkspace({
           </button>
         </div>
       </header>
+      {cloudSyncState === 'error' && cloudSyncError && (
+        <div className="bg-rose-50 border-b border-rose-200 px-4 sm:px-6 py-2 flex items-center justify-between gap-3 text-xs text-rose-800">
+          <span className="flex items-center gap-1.5 font-semibold">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            Cloud save error: {cloudSyncError} (saved in browser local storage as backup)
+          </span>
+          <button
+            type="button"
+            onClick={() => void persistProjectsToCloud(projects)}
+            className="px-2.5 py-1 rounded-lg bg-rose-600 text-white font-bold hover:bg-rose-700 cursor-pointer shrink-0"
+          >
+            Retry Now
+          </button>
+        </div>
+      )}
 
       {/* MAIN CONTENT */}
       <div className="p-4 sm:p-6">
@@ -3013,6 +4460,14 @@ export default function BoqRevisionWorkspace({
                     className="w-full h-10 pl-9 pr-3 rounded-xl border border-slate-200 text-xs outline-none focus:border-[#3D428B]"
                   />
                 </div>
+                <button
+                  type="button"
+                  onClick={() => openImportModal({ projectId: 'NEW_PROJECT', revId: 'NEW_REV' })}
+                  className="inline-flex items-center gap-1.5 px-4 h-10 rounded-xl bg-[#3D428B] hover:bg-[#313573] text-white text-xs font-bold transition-colors cursor-pointer shrink-0 shadow-xs"
+                >
+                  <Upload className="w-4 h-4" />
+                  <span>Import Excel / PDF</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setIsNewProjModalOpen(true)}
@@ -3104,9 +4559,9 @@ export default function BoqRevisionWorkspace({
                           Latest ({latestRev?.name})
                         </div>
                         <div className="text-lg font-extrabold text-slate-900 tabular-nums">
-                          ₹ {formatINR(latestTotal)}
+                          {ratesUnlocked ? `₹ ${formatINR(latestTotal)}` : HIDDEN_BOQ_PRICE_TEXT}
                         </div>
-                        {diff !== 0 && (
+                        {ratesUnlocked && diff !== 0 && (
                           <div
                             className={`text-[11px] font-bold tabular-nums ${
                               diff > 0 ? 'text-emerald-700' : 'text-rose-700'
@@ -3157,30 +4612,51 @@ export default function BoqRevisionWorkspace({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      openSegregateView(
-                        activeProject.revisions[activeProject.revisions.length - 1]?.id
-                      )
-                    }
-                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#D07A1E] hover:bg-[#b86917] text-white text-xs font-bold shadow-2xs transition-colors cursor-pointer"
-                  >
-                    <GitCompareArrows className="w-4 h-4" />
-                    <span>Segregate (Changes +/-)</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      openConsolidateView(
-                        activeProject.revisions[activeProject.revisions.length - 1]?.id
-                      )
-                    }
-                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#111315] hover:bg-slate-800 text-white text-xs font-bold shadow-2xs transition-colors cursor-pointer"
-                  >
-                    <Sigma className="w-4 h-4 text-[#D4A017]" />
-                    <span>Consolidate (Final Diff)</span>
-                  </button>
+                  {ratesUnlocked ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openSegregateView(
+                            activeProject.revisions[activeProject.revisions.length - 1]?.id
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#D07A1E] hover:bg-[#b86917] text-white text-xs font-bold shadow-2xs transition-colors cursor-pointer"
+                      >
+                        <GitCompareArrows className="w-4 h-4" />
+                        <span>Segregate (Changes +/-)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openConsolidateView(
+                            activeProject.revisions[activeProject.revisions.length - 1]?.id
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#111315] hover:bg-slate-800 text-white text-xs font-bold shadow-2xs transition-colors cursor-pointer"
+                      >
+                        <Sigma className="w-4 h-4 text-[#D4A017]" />
+                        <span>Consolidate (Final Diff)</span>
+                      </button>
+                    </>
+                  ) : canAccessRates ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPasskeyError(null);
+                        setIsPasskeyModalOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#FFF8E7] border border-[#E59A00]/50 hover:bg-[#FCEAC2] text-[#9A6700] text-xs font-bold transition-colors cursor-pointer"
+                    >
+                      <KeyRound className="w-4 h-4 text-[#D07A1E]" />
+                      <span>Unlock Passkey for ARC &amp; Diff</span>
+                    </button>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 text-slate-600 text-xs font-semibold">
+                      <Lock className="w-3.5 h-3.5" />
+                      <span>Rate Comparison Restricted</span>
+                    </span>
+                  )}
                   <button
                     type="button"
                     onClick={handleCreateNewRevision}
@@ -3191,16 +4667,11 @@ export default function BoqRevisionWorkspace({
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      setImportTargetRevId('NEW_REV');
-                      setImportFileName('');
-                      setImportParsedItems([]);
-                      setIsImportModalOpen(true);
-                    }}
+                    onClick={() => openImportModal({ projectId: activeProject.id, revId: 'NEW_REV' })}
                     className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#3D428B] hover:bg-[#313573] text-white text-xs font-bold shadow-2xs transition-colors cursor-pointer"
                   >
                     <Upload className="w-3.5 h-3.5" />
-                    <span>Import</span>
+                    <span>Import Excel / PDF</span>
                   </button>
                   {(() => {
                     const projectDeletedCount = deletedRevisionsStack.filter(
@@ -3285,6 +4756,11 @@ export default function BoqRevisionWorkspace({
                             Original Baseline
                           </span>
                         )}
+                        {rev.status === 'FINALIZED' && (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            <Lock className="w-3 h-3" /> Finalized
+                          </span>
+                        )}
                         <span className="text-xs text-slate-400 flex items-center gap-1">
                           <Calendar className="w-3.5 h-3.5" /> {rev.createdAt}
                         </span>
@@ -3303,9 +4779,9 @@ export default function BoqRevisionWorkspace({
                           Total Execution Cost ({rev.items.length} items)
                         </div>
                         <div className="text-lg font-extrabold text-slate-900 tabular-nums">
-                          ₹ {formatINR(revTotal)}
+                          {ratesUnlocked ? `₹ ${formatINR(revTotal)}` : HIDDEN_BOQ_PRICE_TEXT}
                         </div>
-                        {!rev.isMain && (
+                        {ratesUnlocked && !rev.isMain && (
                           <div
                             className={`text-[11px] font-bold tabular-nums ${
                               delta >= 0 ? 'text-emerald-700' : 'text-rose-700'
@@ -3317,31 +4793,52 @@ export default function BoqRevisionWorkspace({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
-                        {!rev.isMain && (
+                        {ratesUnlocked ? (
                           <>
                             <button
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                openSegregateView(rev.id);
+                                setSelectedRevisionId(rev.id);
+                                setIsArcModalOpen(true);
                               }}
-                              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#D07A1E]/10 hover:bg-[#D07A1E] text-[#D07A1E] hover:text-white text-xs font-bold transition-colors cursor-pointer"
+                              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#053229]/10 hover:bg-[#053229] text-[#053229] hover:text-white text-xs font-bold transition-colors cursor-pointer"
                             >
-                              <GitCompareArrows className="w-3.5 h-3.5" />
-                              <span>Segregate</span>
+                              <Calculator className="w-3.5 h-3.5" />
+                              <span>Apply ARC Rates</span>
                             </button>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                openConsolidateView(rev.id);
-                              }}
-                              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-[#111315] text-slate-800 hover:text-white text-xs font-bold transition-colors cursor-pointer"
-                            >
-                              <Sigma className="w-3.5 h-3.5" />
-                              <span>Consolidate</span>
-                            </button>
+                            {!rev.isMain && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openSegregateView(rev.id);
+                                  }}
+                                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#D07A1E]/10 hover:bg-[#D07A1E] text-[#D07A1E] hover:text-white text-xs font-bold transition-colors cursor-pointer"
+                                >
+                                  <GitCompareArrows className="w-3.5 h-3.5" />
+                                  <span>Segregate</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openConsolidateView(rev.id);
+                                  }}
+                                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-[#111315] text-slate-800 hover:text-white text-xs font-bold transition-colors cursor-pointer"
+                                >
+                                  <Sigma className="w-3.5 h-3.5" />
+                                  <span>Consolidate</span>
+                                </button>
+                              </>
+                            )}
                           </>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 text-slate-500 text-[11px] font-semibold">
+                            <Lock className="w-3 h-3" />
+                            <span>ARC &amp; Pricing Locked</span>
+                          </span>
                         )}
                       </div>
                     </div>
@@ -3377,6 +4874,25 @@ export default function BoqRevisionWorkspace({
                     <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight">
                       {activeRevision.name} — Standard BOQ Form
                     </h1>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleFinalized(activeRevision.id, activeRevision.status)}
+                      className={`inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-lg border transition-colors cursor-pointer ${
+                        activeRevision.status === 'FINALIZED'
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
+                          : 'bg-slate-100 text-slate-700 border-slate-200 hover:border-slate-300'
+                      }`}
+                    >
+                      {activeRevision.status === 'FINALIZED' ? (
+                        <>
+                          <Lock className="w-3 h-3" /> Finalized (Click to Draft)
+                        </>
+                      ) : (
+                        <>
+                          <Unlock className="w-3 h-3" /> Draft • Mark BOQ Final
+                        </>
+                      )}
+                    </button>
                     <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-lg bg-amber-50 text-[#9A6700] border border-amber-200/70">
                       {isExcelView ? 'Excel Print Preview' : 'Click any column header to rename'}
                     </span>
@@ -3384,6 +4900,60 @@ export default function BoqRevisionWorkspace({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  {ratesUnlocked && (
+                    <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-semibold cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={autoFillArcOnPick}
+                        onChange={(e) => setAutoFillArcOnPick(e.target.checked)}
+                        className="accent-[#053229]"
+                      />
+                      <span>Auto-fill ARC rate on pick</span>
+                    </label>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openImportModal({
+                        projectId: activeProject?.id,
+                        revId: activeRevision.id,
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#3D428B] hover:bg-[#313573] text-white text-xs font-bold shadow-2xs transition-colors cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Import Excel / PDF</span>
+                  </button>
+                  {ratesUnlocked ? (
+                    <button
+                      type="button"
+                      onClick={() => setIsArcModalOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#053229] hover:bg-[#084539] text-white text-xs font-bold shadow-2xs transition-colors cursor-pointer"
+                    >
+                      <Calculator className="w-3.5 h-3.5 text-[#E59A00]" />
+                      <span>Apply ARC Rates</span>
+                    </button>
+                  ) : canAccessRates ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPasskeyError(null);
+                        setIsPasskeyModalOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FFF8E7] text-[#9A6700] border border-[#E59A00]/50 hover:bg-[#FCEAC2] text-xs font-bold transition-colors cursor-pointer"
+                    >
+                      <KeyRound className="w-3.5 h-3.5 text-[#D07A1E]" />
+                      <span>Unlock Passkey for ARC</span>
+                    </button>
+                  ) : (
+                    <span
+                      title="Only CEO, Executive, and Procurement logins can apply ARC rates"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 text-slate-500 text-xs font-semibold"
+                    >
+                      <Lock className="w-3.5 h-3.5" />
+                      <span>ARC Restricted</span>
+                    </span>
+                  )}
                   {isExcelView && (
                     <button
                       type="button"
@@ -3391,7 +4961,7 @@ export default function BoqRevisionWorkspace({
                       className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-2xs transition-colors cursor-pointer"
                     >
                       <Download className="w-3.5 h-3.5" />
-                      <span>Save / Download View</span>
+                      <span>{ratesUnlocked ? 'Save / Download View' : 'Download (Prices Masked)'}</span>
                     </button>
                   )}
                   <button
@@ -3406,7 +4976,7 @@ export default function BoqRevisionWorkspace({
                     <Eye className="w-3.5 h-3.5" />
                     <span>{isExcelView ? 'Back to Form' : 'View'}</span>
                   </button>
-                  {!activeRevision.isMain && (
+                  {ratesUnlocked && !activeRevision.isMain && (
                     <>
                       <button
                         type="button"
@@ -3564,10 +5134,20 @@ export default function BoqRevisionWorkspace({
                                             {item.unit}
                                           </td>
                                           <td className="py-2 px-3 border-r border-slate-200 text-right font-mono text-slate-800 tabular-nums">
-                                            {rateNum > 0 ? formatINR(rateNum) : '—'}
+                                            {!ratesUnlocked
+                                              ? item.isRateHidden || rateNum > 0
+                                                ? HIDDEN_BOQ_PRICE_TEXT
+                                                : '—'
+                                              : rateNum > 0
+                                                ? formatINR(rateNum)
+                                                : '—'}
                                           </td>
                                           <td className="py-2 px-3 text-right font-mono font-bold text-slate-900 tabular-nums">
-                                            {rowTotal > 0 ? formatINR(rowTotal) : '0.00'}
+                                            {!ratesUnlocked
+                                              ? HIDDEN_BOQ_PRICE_TEXT
+                                              : rowTotal > 0
+                                                ? formatINR(rowTotal)
+                                                : '0.00'}
                                           </td>
                                         </tr>
                                       );
@@ -3588,7 +5168,7 @@ export default function BoqRevisionWorkspace({
                             Grand Total ({activeRevision.sectionTitle || 'Execution Cost'})
                           </td>
                           <td className="py-3 px-3 text-right font-mono text-sm tabular-nums">
-                            {formatINR(grandTotal)}
+                            {ratesUnlocked ? formatINR(grandTotal) : HIDDEN_BOQ_PRICE_TEXT}
                           </td>
                         </tr>
                       </tfoot>
@@ -3637,7 +5217,7 @@ export default function BoqRevisionWorkspace({
                               />
                             </th>
                             <th className="py-2 px-4 text-right font-mono font-extrabold text-xs sm:text-sm tabular-nums w-36">
-                              {formatINR(grandTotal)}
+                              {ratesUnlocked ? formatINR(grandTotal) : HIDDEN_BOQ_PRICE_TEXT}
                             </th>
                           </tr>
 
@@ -3817,7 +5397,9 @@ export default function BoqRevisionWorkspace({
                                     </div>
                                   </td>
                                   <td className="py-2 px-3 text-right font-mono font-extrabold text-[#B87400] tabular-nums">
-                                    {formatINR(majorGroup.majorTotal)}
+                                    {ratesUnlocked
+                                      ? formatINR(majorGroup.majorTotal)
+                                      : HIDDEN_BOQ_PRICE_TEXT}
                                   </td>
                                 </tr>
 
@@ -3891,7 +5473,9 @@ export default function BoqRevisionWorkspace({
                                           </div>
                                         </td>
                                         <td className="py-2 px-3 text-right font-mono font-bold text-slate-800 tabular-nums">
-                                          {formatINR(sub.subTotal)}
+                                          {ratesUnlocked
+                                            ? formatINR(sub.subTotal)
+                                            : HIDDEN_BOQ_PRICE_TEXT}
                                         </td>
                                       </tr>
 
@@ -3901,6 +5485,9 @@ export default function BoqRevisionWorkspace({
                                           item={item}
                                           rowIndex={rowIdx}
                                           catalog={catalogItems}
+                                          autoFillArcOnPick={autoFillArcOnPick}
+                                          canViewActualPrices={ratesUnlocked}
+                                          isRevisionFinalized={activeRevision.status === 'FINALIZED'}
                                           onUpdateItem={handleUpdateSheetItem}
                                           onDeleteItem={handleDeleteSheetItem}
                                         />
@@ -3939,7 +5526,7 @@ export default function BoqRevisionWorkspace({
                               Total Project Execution Cost : &ldquo;I&rdquo;
                             </td>
                             <td className="py-3 px-3 text-right font-mono font-extrabold text-xs sm:text-sm text-[#D98A00] tabular-nums">
-                              {formatINR(grandTotal)}
+                              {ratesUnlocked ? formatINR(grandTotal) : HIDDEN_BOQ_PRICE_TEXT}
                             </td>
                           </tr>
                         </tfoot>
@@ -3955,7 +5542,7 @@ export default function BoqRevisionWorkspace({
         {/* ==================================================================
             LAYER 3A: SEGREGATE VIEW (INCREASE / DECREASE DELTA ANALYSIS)
         ================================================================== */}
-        {activeLayer === 'SEGREGATE' && activeProject && (
+        {activeLayer === 'SEGREGATE' && activeProject && ratesUnlocked && (
           <div className="space-y-6">
             <div className="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-2xs">
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -4288,7 +5875,7 @@ export default function BoqRevisionWorkspace({
         {/* ==================================================================
             LAYER 3B: CONSOLIDATE VIEW (FINAL MERGED QUANTITIES & TOTALS)
         ================================================================== */}
-        {activeLayer === 'CONSOLIDATE' && activeProject && (
+        {activeLayer === 'CONSOLIDATE' && activeProject && ratesUnlocked && (
           <div className="space-y-6">
             <div className="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-2xs">
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -4513,7 +6100,23 @@ export default function BoqRevisionWorkspace({
           catalog={catalogItems}
           defaultProjectId={selectedProjectId}
           defaultRevisionId={modalDefaultRevId}
+          autoFillArcOnPick={autoFillArcOnPick}
+          canViewActualPrices={ratesUnlocked}
           onSaveItem={handleSaveItemFromModal}
+        />
+      )}
+
+      {/* MODAL 1B: APPLY ARC RATES & CUSTOM BUILD-UP CALCULATOR */}
+      {isArcModalOpen && activeRevision && ratesUnlocked && (
+        <ApplyArcRatesModal
+          key={`arc-modal-${activeRevision.id}-${activeRevision.items.length}`}
+          isOpen={isArcModalOpen}
+          onClose={() => setIsArcModalOpen(false)}
+          revision={activeRevision}
+          arcScheduleItems={arcScheduleItems}
+          arcResourceRates={arcResourceRates}
+          onApplyBatch={handleApplyArcBatch}
+          onApplyCustomBuiltUp={handleApplyCustomBuiltUp}
         />
       )}
 
@@ -4773,17 +6376,18 @@ export default function BoqRevisionWorkspace({
         </div>
       )}
 
-      {/* MODAL 5: IMPORT BOQ FILE INTO PROJECT */}
-      {isImportModalOpen && activeProject && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-[2px] p-4">
-          <div className="bg-white w-full max-w-lg rounded-2xl shadow-2xl border border-slate-200 p-6">
-            <div className="flex items-center justify-between mb-4">
+      {/* MODAL 5: IMPORT EXCEL / PDF BOQ FILE INTO PROJECT */}
+      {isImportModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-[2px] p-4 overflow-y-auto">
+          <div className="bg-white w-full max-w-2xl max-h-[90dvh] flex flex-col rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-slate-50/70">
               <div>
-                <h2 className="text-base font-bold text-slate-900">
-                  Import BOQ into {activeProject.code}
+                <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <Upload className="w-4 h-4 text-[#3D428B]" />
+                  <span>Import Excel or PDF BOQ</span>
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Upload a CSV or exported Excel (.xls) BOQ sheet to import line items
+                  Upload a spreadsheet (.xlsx, .xls, .csv) or BOQ PDF document to extract line items into Site BOQ Maker
                 </p>
               </div>
               <button
@@ -4794,52 +6398,265 @@ export default function BoqRevisionWorkspace({
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <form onSubmit={handleConfirmImport} className="space-y-4">
-              <div>
-                <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-600 mb-1.5">
-                  IMPORT DESTINATION
-                </label>
-                <select
-                  value={importTargetRevId}
-                  onChange={(e) => setImportTargetRevId(e.target.value)}
-                  className="w-full h-10 px-3 rounded-xl border border-slate-200 text-xs font-bold text-slate-800 outline-none focus:border-[#3D428B]"
-                >
-                  <option value="NEW_REV">
-                    Create New Revision (BOQ R{activeProject.revisions.length})
-                  </option>
-                  {activeProject.revisions.map((rev) => (
-                    <option key={rev.id} value={rev.id}>
-                      Append to {rev.name}
-                    </option>
-                  ))}
-                </select>
+
+            <form onSubmit={handleConfirmImport} className="p-6 space-y-4 overflow-y-auto flex-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                    TARGET PROJECT
+                  </label>
+                  <select
+                    value={importTargetProjectId}
+                    onChange={(e) => {
+                      const nextProjId = e.target.value;
+                      setImportTargetProjectId(nextProjId);
+                      setImportTargetRevId('NEW_REV');
+                    }}
+                    className="w-full h-10 px-3 rounded-xl border border-slate-200 text-xs font-bold text-slate-800 outline-none focus:border-[#3D428B]"
+                  >
+                    <option value="NEW_PROJECT">+ Create New Project BOQ from File</option>
+                    {displayProjects.map((proj) => (
+                      <option key={proj.id} value={proj.id}>
+                        {proj.code} — {proj.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {importTargetProjectId === 'NEW_PROJECT' ? (
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                      NEW PROJECT NAME
+                    </label>
+                    <input
+                      type="text"
+                      value={importNewProjName}
+                      onChange={(e) => setImportNewProjName(e.target.value)}
+                      placeholder="e.g. Croda Phase II Civil BOQ"
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-800 outline-none focus:border-[#3D428B]"
+                    />
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                      IMPORT DESTINATION
+                    </label>
+                    {(() => {
+                      const chosenProj =
+                        displayProjects.find((p) => p.id === importTargetProjectId) || activeProject;
+                      const revList = chosenProj?.revisions || [];
+                      return (
+                        <select
+                          value={importTargetRevId}
+                          onChange={(e) => setImportTargetRevId(e.target.value)}
+                          className="w-full h-10 px-3 rounded-xl border border-slate-200 text-xs font-bold text-slate-800 outline-none focus:border-[#3D428B]"
+                        >
+                          <option value="NEW_REV">
+                            Create New Revision ({revList.length === 0 ? 'BOQ Main' : `BOQ R${revList.length}`})
+                          </option>
+                          {revList.map((rev) => (
+                            <option key={rev.id} value={rev.id}>
+                              Append to {rev.name} ({rev.items.filter((i) => i.itemName.trim()).length} items)
+                            </option>
+                          ))}
+                        </select>
+                      );
+                    })()}
+                  </div>
+                )}
               </div>
+
+              {importTargetProjectId === 'NEW_PROJECT' && (
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                    CLIENT / ACCOUNT (OPTIONAL)
+                  </label>
+                  <input
+                    type="text"
+                    value={importNewProjClient}
+                    onChange={(e) => setImportNewProjClient(e.target.value)}
+                    placeholder="e.g. Croda India Pvt. Ltd."
+                    className="w-full h-9 px-3 rounded-xl border border-slate-200 text-xs text-slate-800 outline-none focus:border-[#3D428B]"
+                  />
+                </div>
+              )}
+
               <div>
                 <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-600 mb-1.5">
-                  SELECT FILE (.CSV OR .XLS)
+                  SELECT FILE (.XLSX, .XLS, .CSV, OR .PDF)
                 </label>
-                <label className="flex flex-col items-center justify-center border-2 border-dashed border-slate-300 hover:border-[#3D428B] rounded-xl p-5 cursor-pointer bg-slate-50/60 transition-colors">
-                  <FileSpreadsheet className="w-7 h-7 text-[#3D428B] mb-1.5" />
-                  <span className="text-xs font-bold text-slate-800">
-                    {importFileName || 'Click to choose a .csv or .xls BOQ file'}
+                <label
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setIsImportDragging(true);
+                  }}
+                  onDragLeave={() => setIsImportDragging(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setIsImportDragging(false);
+                    const dropped = e.dataTransfer.files?.[0];
+                    if (dropped) void processImportedFile(dropped);
+                  }}
+                  className={`flex flex-col items-center justify-center border-2 border-dashed rounded-xl p-5 cursor-pointer transition-colors ${
+                    isImportDragging
+                      ? 'border-[#3D428B] bg-[#3D428B]/5'
+                      : 'border-slate-300 hover:border-[#3D428B] bg-slate-50/60'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 mb-1.5">
+                    {importExtracting ? (
+                      <Loader2 className="w-7 h-7 text-[#3D428B] animate-spin" />
+                    ) : importFileKind === 'pdf' ? (
+                      <FileText className="w-7 h-7 text-rose-600" />
+                    ) : (
+                      <FileSpreadsheet className="w-7 h-7 text-[#3D428B]" />
+                    )}
+                  </div>
+                  <span className="text-xs font-bold text-slate-800 text-center">
+                    {importExtracting
+                      ? `Extracting BOQ items from ${importFileName}...`
+                      : importFileName || 'Drop or click to choose an Excel (.xlsx/.xls/.csv) or PDF (.pdf) BOQ file'}
                   </span>
-                  <span className="text-[11px] text-slate-400 mt-0.5">
-                    Columns: Sr. No., Item Description, Specifications, Brand, Qty, Unit, Rate
+                  <span className="text-[11px] text-slate-400 mt-0.5 text-center">
+                    Supports Excel tables, Croda ARC Schedules (.xlsx), &amp; tender/vendor BOQ PDFs (max 15 MB)
                   </span>
                   <input
                     type="file"
-                    accept=".csv,.xls,.txt"
+                    accept=".xlsx,.xls,.xlsm,.csv,.txt,.pdf,application/pdf"
                     onChange={handleImportFileChange}
                     className="hidden"
                   />
                 </label>
               </div>
-              {importParsedItems.length > 0 && (
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-xs text-emerald-900">
-                  Ready to import <strong>{importParsedItems.length}</strong> BOQ line items.
+
+              {importSheetNames.length > 1 && (
+                <div className="flex items-center justify-between gap-3 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5">
+                  <span className="text-[11px] font-bold text-slate-700">
+                    Excel Worksheet Tab ({importSheetNames.length} found):
+                  </span>
+                  <select
+                    value={importSelectedSheet}
+                    onChange={(e) => handleImportSheetSwitch(e.target.value)}
+                    className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 outline-none focus:border-[#3D428B]"
+                  >
+                    {importSheetNames.map((sheetName) => (
+                      <option key={sheetName} value={sheetName}>
+                        {sheetName}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               )}
-              <div className="pt-2 flex justify-end gap-2">
+
+              {ratesUnlocked ? (
+                <label className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-amber-50/70 border border-amber-200/80 text-xs cursor-pointer">
+                  <span className="flex items-center gap-2 font-semibold text-amber-950">
+                    <Sparkles className="w-3.5 h-3.5 text-[#D07A1E] shrink-0" />
+                    Auto-match ARC Catalog codes &amp; fill missing specs/rates
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={importEnrichWithArc}
+                    onChange={(e) => handleToggleImportArcEnrich(e.target.checked)}
+                    className="accent-[#053229]"
+                  />
+                </label>
+              ) : (
+                <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-slate-100 border border-slate-200 text-xs text-slate-600">
+                  <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                  <span>
+                    Specs, quantities &amp; units will be imported; actual prices are passkey-protected for CEO, Executive &amp; Procurement logins.
+                  </span>
+                </div>
+              )}
+
+              {importError && (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                  <span>{importError}</span>
+                </div>
+              )}
+
+              {importWarnings.length > 0 && !importError && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-[11px] text-amber-900">
+                  {importWarnings.join(' ')}
+                </div>
+              )}
+
+              {importParsedItems.length > 0 && (
+                <div className="space-y-2">
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-900 flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      Ready to import <strong>{importParsedItems.length}</strong> BOQ line items.
+                    </span>
+                    {importEngineLabel && (
+                      <span className="px-2 py-0.5 rounded-md bg-white border border-emerald-200 text-[10px] font-bold text-emerald-800">
+                        {importEngineLabel}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="max-h-52 overflow-y-auto rounded-xl border border-slate-200">
+                    <table className="w-full text-[11px] text-left">
+                      <thead className="bg-slate-100 text-slate-600 font-bold sticky top-0">
+                        <tr>
+                          <th className="py-1.5 px-2.5">Sr</th>
+                          <th className="py-1.5 px-2.5">Code</th>
+                          <th className="py-1.5 px-2.5">Item Description</th>
+                          <th className="py-1.5 px-2.5 text-right">Qty</th>
+                          <th className="py-1.5 px-2">Unit</th>
+                          <th className="py-1.5 px-2.5 text-right">Rate (₹)</th>
+                          <th className="py-1.5 px-1.5"></th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {importParsedItems.slice(0, 60).map((row) => (
+                          <tr key={row.id} className="hover:bg-slate-50">
+                            <td className="py-1.5 px-2.5 font-mono text-slate-500">{row.srNo}</td>
+                            <td className="py-1.5 px-2.5 font-mono text-[10px] text-[#3D428B]">
+                              {row.itemCode || '—'}
+                            </td>
+                            <td className="py-1.5 px-2.5 max-w-[230px]">
+                              <div className="font-semibold text-slate-800 truncate">{row.itemName}</div>
+                              {row.specification && (
+                                <div className="text-[10px] text-slate-400 truncate">{row.specification}</div>
+                              )}
+                            </td>
+                            <td className="py-1.5 px-2.5 text-right tabular-nums">
+                              {row.qty !== '' ? row.qty : '—'}
+                            </td>
+                            <td className="py-1.5 px-2 text-slate-600">{row.unit || '—'}</td>
+                            <td className="py-1.5 px-2.5 text-right tabular-nums font-semibold">
+                              {!ratesUnlocked
+                                ? HIDDEN_BOQ_PRICE_TEXT
+                                : row.rate !== ''
+                                  ? Number(row.rate).toLocaleString('en-IN')
+                                  : '—'}
+                            </td>
+                            <td className="py-1.5 px-1.5 text-right">
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveImportPreviewRow(row.id)}
+                                title="Exclude row"
+                                className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    {importParsedItems.length > 60 && (
+                      <div className="px-3 py-1.5 bg-slate-50 text-[10px] text-slate-500 border-t border-slate-200">
+                        Showing first 60 of {importParsedItems.length} rows in preview; all rows will be imported.
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div className="pt-2 flex justify-end gap-2 border-t border-slate-100">
                 <button
                   type="button"
                   onClick={() => setIsImportModalOpen(false)}
@@ -4849,16 +6666,174 @@ export default function BoqRevisionWorkspace({
                 </button>
                 <button
                   type="submit"
-                  disabled={importParsedItems.length === 0}
+                  disabled={importExtracting || importParsedItems.length === 0}
                   className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-[#3D428B] hover:bg-[#313573] disabled:opacity-40 cursor-pointer"
                 >
-                  Import Items ({importParsedItems.length})
+                  {importTargetProjectId === 'NEW_PROJECT'
+                    ? `Create Project & Import (${importParsedItems.length})`
+                    : `Import Items (${importParsedItems.length})`}
                 </button>
               </div>
             </form>
           </div>
         </div>
       )}
+
+      {/* MODAL 6: MONTHLY BOQ PASSKEY UNLOCK & ROTATION MODAL */}
+      {isPasskeyModalOpen && canAccessRates && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-4 overflow-y-auto">
+          <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+            <div className="px-5 py-4 bg-[#053229] text-white flex items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <KeyRound className="w-4 h-4 text-[#E59A00]" />
+                  <h2 className="text-base font-extrabold tracking-tight">
+                    Monthly BOQ Pricing Passkey
+                  </h2>
+                </div>
+                <p className="text-xs text-emerald-100/80 mt-0.5">
+                  {passkeyMonthLabel || passkeyMonthKey || 'Current Month'} • Key v{passkeyVersion} (CEO, Executive &amp; Procurement Only)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsPasskeyModalOpen(false)}
+                className="p-1.5 rounded-lg text-emerald-100 hover:bg-white/10 transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              {ratesUnlocked ? (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 space-y-2">
+                  <div className="flex items-center gap-2 text-xs font-extrabold text-emerald-900">
+                    <ShieldCheck className="w-4 h-4 text-emerald-700" />
+                    <span>BOQ Actual Prices &amp; Croda ARC Catalog Unlocked</span>
+                  </div>
+                  <p className="text-xs text-emerald-800/90">
+                    You can view actual prices, compare rates in Segregate/Consolidate, and apply ARC rates for {passkeyMonthLabel || passkeyMonthKey}.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void handleLockRates()}
+                    disabled={passkeySubmitting}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-emerald-300 hover:bg-emerald-100 text-emerald-900 text-xs font-bold cursor-pointer"
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>Lock Rates Now</span>
+                  </button>
+                </div>
+              ) : (
+                <form onSubmit={handleUnlockWithPasskey} className="space-y-3">
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                      ENTER {passkeyMonthLabel ? passkeyMonthLabel.toUpperCase() : 'MONTHLY'} PASSKEY
+                    </label>
+                    <input
+                      type="password"
+                      value={passkeyInput}
+                      onChange={(e) => setPasskeyInput(e.target.value)}
+                      placeholder="e.g. ARC-2612-XXXX"
+                      autoFocus
+                      className="w-full h-11 px-3.5 rounded-xl border border-slate-300 focus:border-[#3D428B] focus:ring-2 focus:ring-[#3D428B]/15 text-sm font-mono font-bold tracking-wider outline-none"
+                    />
+                  </div>
+                  {passkeyError && (
+                    <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
+                      {passkeyError}
+                    </div>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={passkeySubmitting || !passkeyInput.trim()}
+                    className="w-full py-2.5 rounded-xl bg-[#053229] hover:bg-[#084539] disabled:opacity-45 text-white text-xs font-bold cursor-pointer transition-colors"
+                  >
+                    {passkeySubmitting ? 'Verifying Passkey...' : 'Unlock BOQ Prices & ARC Rates'}
+                  </button>
+                </form>
+              )}
+
+              {currentMonthPasskey && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-amber-950">
+                      Active Month Key (Authorized Leadership / Procurement View)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowRevealedPasskey((p) => !p)}
+                      className="text-[11px] font-bold text-[#9A6700] hover:underline cursor-pointer"
+                    >
+                      {showRevealedPasskey ? 'Hide' : 'Reveal Key'}
+                    </button>
+                  </div>
+                  {showRevealedPasskey && (
+                    <div className="flex items-center justify-between gap-2 bg-white border border-amber-200 rounded-lg px-3 py-2">
+                      <code className="font-mono text-sm font-extrabold text-slate-900 tracking-wider">
+                        {currentMonthPasskey}
+                      </code>
+                      {!ratesUnlocked && (
+                        <button
+                          type="button"
+                          onClick={() => setPasskeyInput(currentMonthPasskey)}
+                          className="text-[11px] font-bold px-2 py-1 rounded bg-[#053229] text-white cursor-pointer"
+                        >
+                          Fill Box
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void handleResendPasskeyReminder()}
+                    disabled={passkeySubmitting}
+                    className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#9A6700] hover:text-[#784f00] cursor-pointer"
+                  >
+                    <BellRing className="w-3.5 h-3.5" />
+                    <span>Send Monthly Passkey Reminder Notification</span>
+                  </button>
+                </div>
+              )}
+
+              {canRotatePasskey && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2.5">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-700">
+                    CEO Control: Rotate This Month&apos;s Passkey
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={customRotateInput}
+                      onChange={(e) => setCustomRotateInput(e.target.value)}
+                      placeholder="Optional custom passkey (min 6 chars)"
+                      className="flex-1 h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs font-mono font-semibold outline-none focus:border-[#3D428B]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleRotateMonthlyPasskey()}
+                      disabled={passkeySubmitting}
+                      className="px-3 py-2 rounded-lg bg-[#3D428B] hover:bg-[#313573] disabled:opacity-50 text-white text-xs font-bold cursor-pointer shrink-0"
+                    >
+                      Rotate Key
+                    </button>
+                  </div>
+                  <p className="text-[10px] text-slate-500">
+                    Rotating immediately invalidates older passkey cookies and dispatches the new key to CEO, Executive &amp; Procurement notifications.
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* STANDARD BOQ UNIT AUTOCOMPLETE DATALIST */}
+      <datalist id="boq-standard-units">
+        {UNITS_LIST.map((u) => (
+          <option key={u} value={u} />
+        ))}
+      </datalist>
 
       {/* TOAST NOTIFICATION */}
       {toast && (

@@ -23,16 +23,36 @@ import {
   ExternalLink,
   Info,
   Edit2,
-  Trash2
+  Trash2,
+  Award,
+  Wallet,
 } from 'lucide-react';
 import LeaveDetailsModal, { LeaveRequestRecord } from './LeaveDetailsModal';
 import { extractDelegationInfo, formatReasonWithDelegation, getCleanReason } from '@/lib/delegationUtils';
+import {
+  ANNUAL_DEFAULT_LEAVE_QUOTA,
+  computeEmployeeLeaveBalances,
+  formatMonthLabel,
+  getYyyyMmFromDateStr,
+  isCompOffLeaveType,
+  isHalfDayLeaveType,
+  isUnpaidLeaveType,
+  validateLeaveQuotaRequest,
+} from '@/lib/leaveBalance';
+import type { CompOffLedgerEntry } from '@/lib/leaveServer';
+import {
+  isActivePendingLeaveStatus,
+  isApprovedLeaveStatus,
+  isHRVerifiedStatus,
+  isPendingDesignatedStatus,
+  isRejectedLeaveStatus,
+} from '@/lib/leaveWorkflow';
 
 interface ApplyLeaveModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSubmitted?: () => void;
-  initialTab?: 'apply' | 'history' | 'delegated';
+  initialTab?: 'apply' | 'history' | 'delegated' | 'encash';
 }
 
 interface UserLeaveRecord {
@@ -64,7 +84,7 @@ export default function ApplyLeaveModal({
   const { user, onlineUserIds } = useAuth();
   const supabase = createClient();
 
-  const [activeTab, setActiveTab] = useState<'apply' | 'history' | 'delegated'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'apply' | 'history' | 'delegated' | 'encash'>(initialTab);
   const [leaveType, setLeaveType] = useState('Casual Leave');
   const [startDate, setStartDate] = useState(new Date().toISOString().split('T')[0]);
   const [endDate, setEndDate] = useState(new Date().toISOString().split('T')[0]);
@@ -114,12 +134,12 @@ export default function ApplyLeaveModal({
 
   const handleDeleteLeave = async (record: UserLeaveRecord) => {
     let confirmMsg = 'Are you sure you want to delete this leave application?';
-    if (record.status === 'approved') {
+    if (isApprovedLeaveStatus(record.status)) {
       const daysText = Number(record.days_count) === 0.5 ? '0.5 day (Half Day)' : `${record.days_count} day(s)`;
       confirmMsg = `Are you sure you want to cancel and delete this APPROVED leave?\n\n• Schedule: ${record.start_date} to ${record.end_date}\n• Type: ${record.leave_type}\n• Duration: ${daysText}\n\nYour annual quota will be restored by ${daysText}.`;
-    } else if (record.status === 'hr_verified') {
+    } else if (isHRVerifiedStatus(record.status)) {
       confirmMsg = `This leave request has been verified by HR.\nAre you sure you want to cancel and delete it?`;
-    } else if (record.status === 'rejected') {
+    } else if (isRejectedLeaveStatus(record.status)) {
       confirmMsg = `Are you sure you want to delete this denied leave record from your ledger?`;
     } else {
       confirmMsg = `Are you sure you want to withdraw and delete this pending leave application?`;
@@ -146,7 +166,7 @@ export default function ApplyLeaveModal({
 
       // 2. Direct client fallback if API was unavailable
       if (!success) {
-        if (record.status === 'approved' && user?.id) {
+        if (isApprovedLeaveStatus(record.status) && user?.id) {
           const { data: prof } = await supabase
             .from('user_profiles')
             .select('leaves_taken')
@@ -178,7 +198,7 @@ export default function ApplyLeaveModal({
       // 3. Optimistic local update
       setUserHistory((prev) => prev.filter((r) => r.id !== record.id));
 
-      if (record.status === 'approved') {
+      if (isApprovedLeaveStatus(record.status)) {
         studioToast.success(
           'Leave Cancelled & Quota Restored',
           `${Number(record.days_count) === 0.5 ? '0.5 day' : `${record.days_count} day(s)`} has been refunded to your annual leave quota.`
@@ -199,9 +219,20 @@ export default function ApplyLeaveModal({
     }
   };
 
-  // User's live balance
-  const [allocatedLeaves, setAllocatedLeaves] = useState(18);
+  // User's live annual + Comp-Off (Earned Leave) balances
+  const [allocatedLeaves, setAllocatedLeaves] = useState(ANNUAL_DEFAULT_LEAVE_QUOTA);
   const [leavesTaken, setLeavesTaken] = useState(0);
+  const [compOffAllocated, setCompOffAllocated] = useState(0);
+  const [compOffUsed, setCompOffUsed] = useState(0);
+  const [compOffEncashed, setCompOffEncashed] = useState(0);
+  const [compOffLedger, setCompOffLedger] = useState<CompOffLedgerEntry[]>([]);
+  const [perDayEncashEstimate, setPerDayEncashEstimate] = useState(0);
+
+  // Encashment form states
+  const [encashDays, setEncashDays] = useState<string>('0.5');
+  const [encashPayoutMonth, setEncashPayoutMonth] = useState<string>(getYyyyMmFromDateStr());
+  const [encashReason, setEncashReason] = useState<string>('');
+  const [submittingEncash, setSubmittingEncash] = useState(false);
 
   // User's previous leave history
   const [userHistory, setUserHistory] = useState<UserLeaveRecord[]>([]);
@@ -277,9 +308,24 @@ export default function ApplyLeaveModal({
         .maybeSingle()
         .then(({ data }) => {
           if (!ignore && data) {
-            setAllocatedLeaves(data.allocated_leaves_per_year ?? 18);
+            setAllocatedLeaves(data.allocated_leaves_per_year ?? ANNUAL_DEFAULT_LEAVE_QUOTA);
             setLeavesTaken(data.leaves_taken ?? 0);
           }
+        });
+
+      fetch(`/api/hr/comp-off?userId=${encodeURIComponent(user.id)}`, { cache: 'no-store' })
+        .then((r) => r.json())
+        .then((res) => {
+          if (!ignore && res?.success && res.balances) {
+            setCompOffAllocated(Number(res.balances.compOffAllocated ?? 0));
+            setCompOffUsed(Number(res.balances.compOffUsed ?? 0));
+            setCompOffEncashed(Number(res.balances.compOffEncashed ?? 0));
+            setCompOffLedger(Array.isArray(res.ledger) ? res.ledger : []);
+            setPerDayEncashEstimate(Number(res.perDayEncashRateEstimate ?? 0));
+          }
+        })
+        .catch(() => {
+          // Non-blocking fallback
         });
 
       supabase
@@ -381,7 +427,7 @@ export default function ApplyLeaveModal({
       setPresenceCheck({ status: 'idle' });
       return;
     }
-    const effectiveEnd = leaveType.startsWith('Half Day') ? startDate : endDate;
+    const effectiveEnd = isHalfDayLeaveType(leaveType) ? startDate : endDate;
     verifyColleaguePresence(delegatedToId, startDate, effectiveEnd, delegatedToName);
   }, [isOpen, activeTab, delegatedToId, delegatedToName, startDate, endDate, leaveType, verifyColleaguePresence]);
 
@@ -389,7 +435,7 @@ export default function ApplyLeaveModal({
     if (!user?.id) return;
     setLoadingHistory(true);
     try {
-      const [balRes, histRes] = await Promise.all([
+      const [balRes, histRes, compOffRes] = await Promise.all([
         supabase
           .from('user_profiles')
           .select('allocated_leaves_per_year, leaves_taken')
@@ -400,14 +446,24 @@ export default function ApplyLeaveModal({
           .select('id, leave_type, start_date, end_date, days_count, reason, status, created_at, reviewed_by')
           .eq('user_id', user.id)
           .order('created_at', { ascending: false }),
+        fetch(`/api/hr/comp-off?userId=${encodeURIComponent(user.id)}`, { cache: 'no-store' })
+          .then((r) => r.json())
+          .catch(() => null),
       ]);
 
       if (balRes.data) {
-        setAllocatedLeaves(balRes.data.allocated_leaves_per_year ?? 18);
+        setAllocatedLeaves(balRes.data.allocated_leaves_per_year ?? ANNUAL_DEFAULT_LEAVE_QUOTA);
         setLeavesTaken(balRes.data.leaves_taken ?? 0);
       }
       if (histRes.data) {
         setUserHistory(histRes.data as UserLeaveRecord[]);
+      }
+      if (compOffRes?.success && compOffRes.balances) {
+        setCompOffAllocated(Number(compOffRes.balances.compOffAllocated ?? 0));
+        setCompOffUsed(Number(compOffRes.balances.compOffUsed ?? 0));
+        setCompOffEncashed(Number(compOffRes.balances.compOffEncashed ?? 0));
+        setCompOffLedger(Array.isArray(compOffRes.ledger) ? compOffRes.ledger : []);
+        setPerDayEncashEstimate(Number(compOffRes.perDayEncashRateEstimate ?? 0));
       }
       fetchDelegationsToMe();
     } finally {
@@ -417,7 +473,7 @@ export default function ApplyLeaveModal({
 
   const handleLeaveTypeChange = (val: string) => {
     setLeaveType(val);
-    if (val.startsWith('Half Day')) {
+    if (isHalfDayLeaveType(val)) {
       setEndDate(startDate);
       setDaysCount(0.5);
     } else {
@@ -427,7 +483,7 @@ export default function ApplyLeaveModal({
 
   const handleStartDateChange = (val: string) => {
     setStartDate(val);
-    if (leaveType.startsWith('Half Day')) {
+    if (isHalfDayLeaveType(leaveType)) {
       setEndDate(val);
       setDaysCount(0.5);
     } else if (new Date(endDate) < new Date(val)) {
@@ -439,7 +495,7 @@ export default function ApplyLeaveModal({
   };
 
   const handleEndDateChange = (val: string) => {
-    if (leaveType.startsWith('Half Day')) {
+    if (isHalfDayLeaveType(leaveType)) {
       setEndDate(startDate);
       setDaysCount(0.5);
       return;
@@ -448,7 +504,61 @@ export default function ApplyLeaveModal({
     setDaysCount(calculateDays(startDate, val));
   };
 
-  const remainingBalance = allocatedLeaves - leavesTaken;
+  const pendingEncashmentDays = compOffLedger
+    .filter((entry) => entry.entry_type === 'ENCASHMENT' && entry.status === 'PENDING')
+    .reduce((acc, entry) => acc + Math.abs(Number(entry.delta_days) || 0), 0);
+
+  const liveBalances = computeEmployeeLeaveBalances({
+    profile: {
+      allocated_leaves_per_year: allocatedLeaves,
+      leaves_taken: leavesTaken,
+      comp_off_allocated: compOffAllocated,
+      comp_off_used: compOffUsed,
+      comp_off_encashed: compOffEncashed,
+    },
+    leaveRequests: userHistory,
+    targetMonth: getYyyyMmFromDateStr(startDate),
+    pendingEncashmentDays,
+    excludeLeaveId: editingRecordId,
+  });
+
+  const remainingBalance = liveBalances.annualRemaining;
+
+  const handleRequestCompOffEncashment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user?.id) return;
+    setSubmittingEncash(true);
+    try {
+      const res = await fetch('/api/hr/comp-off/encash', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'request',
+          days: Number(encashDays),
+          payoutMonth: encashPayoutMonth,
+          reason: encashReason.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Could not submit Comp-Off encashment request.');
+      }
+      studioToast.success(
+        'Encashment Request Sent',
+        data.message || 'Your Comp-Off encashment request was forwarded to HR & CEO.'
+      );
+      setEncashReason('');
+      await refreshUserData();
+      if (onSubmitted) onSubmitted();
+    } catch (err: unknown) {
+      studioToast.error(
+        'Encashment Request Failed',
+        err instanceof Error ? err.message : 'Unable to request encashment.'
+      );
+    } finally {
+      setSubmittingEncash(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -459,8 +569,14 @@ export default function ApplyLeaveModal({
       return;
     }
 
-    if (daysCount > remainingBalance) {
-      studioToast.error('Quota Exceeded', `You have ${remainingBalance} days remaining in your annual quota.`);
+    const effectiveRequestedDays = isHalfDayLeaveType(leaveType) ? 0.5 : Number(daysCount);
+    const quotaValidation = validateLeaveQuotaRequest({
+      balances: liveBalances,
+      leaveType,
+      requestedDays: effectiveRequestedDays,
+    });
+    if (!quotaValidation.ok) {
+      studioToast.error('Quota Limit Check', quotaValidation.error || 'Insufficient leave quota.');
       return;
     }
 
@@ -476,7 +592,7 @@ export default function ApplyLeaveModal({
 
     setSubmitting(true);
     try {
-      const isHalfDay = leaveType.startsWith('Half Day');
+      const isHalfDay = isHalfDayLeaveType(leaveType);
       const finalDays = isHalfDay ? 0.5 : Number(daysCount);
       const finalEnd = isHalfDay ? startDate : endDate;
 
@@ -634,30 +750,63 @@ export default function ApplyLeaveModal({
           </div>
 
           <div className="p-6 space-y-4 overflow-y-auto flex-1">
-            {/* Live Leave Balance Metric Card */}
-            <div className="bg-[#FAF8F5] border border-[#A78D78]/25 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
-              <div>
+            {/* Live Dual Balance Banner: Monthly (2/mo) + Comp-Off (Earned Leave) + Annual */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="bg-[#FAF8F5] border border-[#A78D78]/25 rounded-2xl p-3.5 shadow-2xs">
                 <span className="text-[10px] font-mono uppercase font-bold text-[#355E58] block">
-                  Available Annual Leave Quota
+                  Monthly Quota ({formatMonthLabel(liveBalances.targetMonth)})
                 </span>
-                <div className="text-2xl font-black text-[#053229] mt-0.5">
-                  {remainingBalance}{' '}
-                  <span className="text-xs font-semibold text-[#355E58]">Days Remaining</span>
+                <div className="text-xl font-black text-[#053229] mt-0.5 tabular-nums">
+                  {liveBalances.monthlyRemaining}{' '}
+                  <span className="text-xs font-semibold text-[#355E58]">/ 2 Remaining</span>
+                </div>
+                <span className="text-[10px] font-mono text-[#A78D78]">
+                  Used in {formatMonthLabel(liveBalances.targetMonth)}: {liveBalances.monthlyUsed}d
+                </span>
+              </div>
+
+              <div className="bg-amber-50/75 border border-amber-300/70 rounded-2xl p-3.5 shadow-2xs flex flex-col justify-between">
+                <div>
+                  <span className="text-[10px] font-mono uppercase font-bold text-amber-900 flex items-center gap-1">
+                    <Award className="w-3 h-3 text-amber-700" />
+                    Comp-Off (Earned Leave)
+                  </span>
+                  <div className="text-xl font-black text-amber-950 mt-0.5 tabular-nums">
+                    {liveBalances.compOffAvailableForNewRequest}{' '}
+                    <span className="text-xs font-semibold text-amber-800">Days Left</span>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-2 mt-1">
+                  <span className="text-[10px] font-mono text-amber-800/80">
+                    Earned {liveBalances.compOffAllocated}d • Encashed {liveBalances.compOffEncashed}d
+                  </span>
+                  {liveBalances.compOffAvailableForNewRequest >= 0.5 && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('encash')}
+                      className="text-[10px] font-bold text-emerald-800 hover:underline cursor-pointer shrink-0"
+                    >
+                      Encash →
+                    </button>
+                  )}
                 </div>
               </div>
-              <div className="flex items-center gap-4 text-xs font-mono text-[#355E58]">
-                <div className="bg-white px-3 py-1.5 rounded-xl border border-[#A78D78]/20">
-                  <span className="text-[#A78D78] block text-[9px] uppercase font-bold">Allocated</span>
-                  <span className="font-bold text-[#053229]">{allocatedLeaves} days</span>
+
+              <div className="bg-[#FAF8F5] border border-[#A78D78]/25 rounded-2xl p-3.5 shadow-2xs">
+                <span className="text-[10px] font-mono uppercase font-bold text-[#355E58] block">
+                  Annual Quota (24/yr Policy)
+                </span>
+                <div className="text-xl font-black text-[#053229] mt-0.5 tabular-nums">
+                  {remainingBalance}{' '}
+                  <span className="text-xs font-semibold text-[#355E58]">/ {allocatedLeaves}d</span>
                 </div>
-                <div className="bg-white px-3 py-1.5 rounded-xl border border-[#A78D78]/20">
-                  <span className="text-[#A78D78] block text-[9px] uppercase font-bold">Utilized</span>
-                  <span className="font-bold text-emerald-800">{leavesTaken} days</span>
-                </div>
+                <span className="text-[10px] font-mono text-emerald-800">
+                  Utilized: {leavesTaken} days
+                </span>
               </div>
             </div>
 
-            {/* Tab Toggle: My Leave Records Ledger vs Apply for Leave vs Delegated Duties */}
+            {/* Tab Toggle: My Leave Records Ledger vs Apply for Leave vs Encash Comp-Off vs Delegated Duties */}
             <div className="flex items-center gap-2 border-b border-[#A78D78]/20 pb-2 flex-wrap">
               <button
                 type="button"
@@ -708,6 +857,19 @@ export default function ApplyLeaveModal({
                   </span>
                 )}
               </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('encash')}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                  activeTab === 'encash'
+                    ? 'bg-[#053229] text-[#E1D4C2] shadow-xs'
+                    : 'text-[#355E58] hover:bg-[#FAF8F5]'
+                }`}
+              >
+                <Wallet className="w-3.5 h-3.5 text-amber-600" />
+                <span>Encash Comp-Off</span>
+              </button>
             </div>
 
             {activeTab === 'apply' ? (
@@ -753,9 +915,41 @@ export default function ApplyLeaveModal({
                       <option value="Sick Leave">Sick Leave</option>
                       <option value="Privilege Leave">Privilege Leave</option>
                       <option value="Bereavement Leave">Bereavement Leave</option>
-                      <option value="Compensatory Off">Compensatory Off</option>
+                      <option value="Compensatory Off">
+                        Compensatory Off (Earned Leave • {liveBalances.compOffAvailableForNewRequest}d left)
+                      </option>
+                      <option value="Compensatory Off — Half Day (0.5d)">
+                        Compensatory Off — Half Day (0.5d • {liveBalances.compOffAvailableForNewRequest}d left)
+                      </option>
                       <option value="Unpaid Leave">Unpaid Leave</option>
                     </select>
+                    <div className="mt-1.5 text-[11px] font-mono">
+                      {isCompOffLeaveType(leaveType) ? (
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-bold ${
+                            liveBalances.compOffAvailableForNewRequest > 0
+                              ? 'bg-amber-100 text-amber-900'
+                              : 'bg-rose-100 text-rose-800'
+                          }`}
+                        >
+                          Comp-Off (Earned Leave) Remaining: {liveBalances.compOffAvailableForNewRequest} day(s)
+                        </span>
+                      ) : isUnpaidLeaveType(leaveType) ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-semibold">
+                          Unpaid Leave — does not consume Monthly 2 or Comp-Off balance
+                        </span>
+                      ) : (
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-bold ${
+                            liveBalances.monthlyRemaining > 0
+                              ? 'bg-emerald-50 text-emerald-800'
+                              : 'bg-rose-100 text-rose-800'
+                          }`}
+                        >
+                          {formatMonthLabel(liveBalances.targetMonth)} Remaining: {liveBalances.monthlyRemaining} / 2 days (Comp-Off: {liveBalances.compOffAvailableForNewRequest}d)
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   <div>
@@ -767,11 +961,11 @@ export default function ApplyLeaveModal({
                       min={0.5}
                       step={0.5}
                       required
-                      readOnly={leaveType.startsWith('Half Day')}
+                      readOnly={isHalfDayLeaveType(leaveType)}
                       value={daysCount}
                       onChange={(e) => setDaysCount(Number(e.target.value))}
                       className={`w-full px-3 py-2 font-mono bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none ${
-                        leaveType.startsWith('Half Day') ? 'bg-amber-50/60 cursor-not-allowed text-amber-900 font-extrabold' : ''
+                        isHalfDayLeaveType(leaveType) ? 'bg-amber-50/60 cursor-not-allowed text-amber-900 font-extrabold' : ''
                       }`}
                     />
                   </div>
@@ -796,11 +990,11 @@ export default function ApplyLeaveModal({
                     <input
                       type="date"
                       required
-                      disabled={leaveType.startsWith('Half Day')}
-                      value={leaveType.startsWith('Half Day') ? startDate : endDate}
+                      disabled={isHalfDayLeaveType(leaveType)}
+                      value={isHalfDayLeaveType(leaveType) ? startDate : endDate}
                       onChange={(e) => handleEndDateChange(e.target.value)}
                       className={`w-full px-3 py-2 font-mono bg-[#FAF8F5] border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] focus:outline-none ${
-                        leaveType.startsWith('Half Day') ? 'bg-zinc-100/80 cursor-not-allowed opacity-75' : ''
+                        isHalfDayLeaveType(leaveType) ? 'bg-zinc-100/80 cursor-not-allowed opacity-75' : ''
                       }`}
                     />
                   </div>
@@ -948,6 +1142,136 @@ export default function ApplyLeaveModal({
                   </button>
                 </div>
               </form>
+            ) : activeTab === 'encash' ? (
+              /* COMP-OFF ENCASHMENT & LEDGER TAB */
+              <div className="space-y-4">
+                <form
+                  onSubmit={handleRequestCompOffEncashment}
+                  className="rounded-2xl border border-amber-200 bg-amber-50/50 p-4 space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-xs font-extrabold text-[#053229]">
+                        Request Comp-Off (Earned Leave) Encashment
+                      </h4>
+                      <p className="text-[11px] text-[#355E58]">
+                        Encashment is calculated on Basic Salary (General HR Policies v2.0) and processed via Payroll upon HR / CEO approval.
+                      </p>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-xl bg-white border border-amber-200 text-xs font-mono font-extrabold text-amber-900">
+                      Available: {liveBalances.compOffAvailableForNewRequest}d
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
+                        Days to Encash (0.5 step)
+                      </label>
+                      <input
+                        type="number"
+                        min={0.5}
+                        step={0.5}
+                        max={Math.max(0.5, liveBalances.compOffAvailableForNewRequest)}
+                        required
+                        value={encashDays}
+                        onChange={(e) => setEncashDays(e.target.value)}
+                        className="w-full px-3 py-2 font-mono bg-white border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-mono uppercase font-bold text-[#355E58] block mb-1">
+                        Target Payroll Month
+                      </label>
+                      <input
+                        type="month"
+                        required
+                        value={encashPayoutMonth}
+                        onChange={(e) => setEncashPayoutMonth(e.target.value)}
+                        className="w-full px-3 py-2 font-mono bg-white border border-[#A78D78]/30 rounded-xl text-xs font-bold text-[#053229] outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  {perDayEncashEstimate > 0 && (
+                    <div className="text-[11px] font-mono text-emerald-800 font-bold">
+                      Estimated Payout on Basic Salary: ₹
+                      {Math.round(perDayEncashEstimate * (Number(encashDays) || 0)).toLocaleString('en-IN')}
+                    </div>
+                  )}
+
+                  <input
+                    type="text"
+                    value={encashReason}
+                    onChange={(e) => setEncashReason(e.target.value)}
+                    placeholder="Optional note (e.g. Late sitting credits for Nov/Dec project milestones)"
+                    className="w-full px-3 py-2 bg-white border border-[#A78D78]/30 rounded-xl text-xs text-[#053229] outline-none"
+                  />
+
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      disabled={submittingEncash || liveBalances.compOffAvailableForNewRequest < 0.5}
+                      className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#053229] hover:bg-[#084539] text-[#E1D4C2] text-xs font-bold cursor-pointer disabled:opacity-40"
+                    >
+                      {submittingEncash ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Wallet className="w-3.5 h-3.5 text-[#F2C94C]" />
+                      )}
+                      <span>Submit Encashment Request</span>
+                    </button>
+                  </div>
+                </form>
+
+                <div className="space-y-2">
+                  <h4 className="text-[11px] font-mono uppercase font-bold text-[#355E58]">
+                    Comp-Off Credit &amp; Encashment History ({compOffLedger.length})
+                  </h4>
+                  {compOffLedger.length === 0 ? (
+                    <p className="text-xs text-slate-400 py-4 text-center border border-dashed border-slate-200 rounded-xl">
+                      No Comp-Off credits or encashment entries yet.
+                    </p>
+                  ) : (
+                    <div className="max-h-56 overflow-y-auto space-y-2 pr-1">
+                      {compOffLedger.map((entry) => (
+                        <div
+                          key={entry.id}
+                          className="p-3 rounded-xl border border-[#A78D78]/20 bg-[#FAF8F5] flex items-center justify-between gap-2 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-bold text-[#053229] flex items-center gap-1.5">
+                              <span className="px-1.5 py-0.2 rounded text-[10px] font-mono bg-white border border-slate-200">
+                                {entry.entry_type}
+                              </span>
+                              <span>
+                                {entry.delta_days > 0 ? `+${entry.delta_days}d` : `${entry.delta_days}d`}
+                              </span>
+                              {entry.encashment_amount ? (
+                                <span className="text-emerald-700 font-mono">
+                                  ₹{Number(entry.encashment_amount).toLocaleString('en-IN')}
+                                </span>
+                              ) : null}
+                            </div>
+                            <p className="text-[11px] text-[#355E58] truncate">{entry.reason}</p>
+                          </div>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                              entry.status === 'APPROVED'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : entry.status === 'REJECTED'
+                                  ? 'bg-rose-100 text-rose-800'
+                                  : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {entry.status}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
             ) : activeTab === 'history' ? (
               /* MY LEAVE RECORDS LEDGER TAB */
               <div className="space-y-3">
@@ -975,8 +1299,11 @@ export default function ApplyLeaveModal({
                     </div>
                   ) : (
                     userHistory.map((item) => {
-                      const isApproved = item.status === 'approved';
-                      const isRejected = item.status === 'rejected';
+                      const isApproved = isApprovedLeaveStatus(item.status);
+                      const isRejected = isRejectedLeaveStatus(item.status);
+                      const isHrVer = isHRVerifiedStatus(item.status);
+                      const isPendingDesig = isPendingDesignatedStatus(item.status);
+                      const isPendingAny = isActivePendingLeaveStatus(item.status) && !isHrVer;
 
                       return (
                         <div
@@ -1020,10 +1347,15 @@ export default function ApplyLeaveModal({
                                 <XCircle className="w-3.5 h-3.5 text-red-600" />
                                 Denied
                               </span>
-                            ) : item.status === 'hr_verified' ? (
+                            ) : isHrVer ? (
                               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-cyan-100 text-cyan-800 border border-cyan-300">
                                 <Check className="w-3.5 h-3.5 text-cyan-600" />
                                 HR Verified &bull; Pending CEO
+                              </span>
+                            ) : isPendingDesig ? (
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-violet-100 text-violet-900 border border-violet-300">
+                                <Clock className="w-3.5 h-3.5 text-violet-600 animate-pulse" />
+                                Awaiting Designated Approver
                               </span>
                             ) : (
                               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
@@ -1078,7 +1410,7 @@ export default function ApplyLeaveModal({
                               Audit Record ID: {item.id.slice(0, 8)}...
                             </span>
                             <div className="flex items-center gap-1.5 sm:gap-2">
-                              {item.status === 'pending' && (
+                              {isPendingAny && (
                                 <button
                                   type="button"
                                   onClick={(e) => {
@@ -1100,22 +1432,22 @@ export default function ApplyLeaveModal({
                                 }}
                                 className="px-2 py-0.5 text-[10px] font-bold text-red-700 hover:text-white hover:bg-red-600 rounded-lg border border-red-200 transition-all flex items-center gap-1 cursor-pointer shadow-2xs"
                                 title={
-                                  item.status === 'approved'
+                                  isApproved
                                     ? 'Cancel approved leave and restore quota balance'
-                                    : item.status === 'hr_verified'
+                                    : isHrVer
                                     ? 'Cancel HR-verified leave request'
-                                    : item.status === 'rejected'
+                                    : isRejected
                                     ? 'Delete denied leave record'
                                     : 'Withdraw and delete pending application'
                                 }
                               >
                                 <Trash2 className="w-3 h-3 text-red-500 hover:text-white" />
                                 <span>
-                                  {item.status === 'approved'
+                                  {isApproved
                                     ? 'Cancel & Restore'
-                                    : item.status === 'pending'
+                                    : isPendingAny
                                     ? 'Withdraw'
-                                    : item.status === 'hr_verified'
+                                    : isHrVer
                                     ? 'Cancel Request'
                                     : 'Delete'}
                                 </span>

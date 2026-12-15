@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { randomUUID } from 'node:crypto';
 import { readCloudJson, writeCloudJson } from '@/lib/cloudStorage';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { getAuthenticatedActor } from '@/lib/serverSessionAuth';
 import {
   formatDisplayClockTime,
   formatISTTime,
@@ -294,6 +295,11 @@ async function upsertAttendanceRowsSafe(
 // GET /api/hr/attendance?month=2026-10 or ?date=2026-10-27
 export async function GET(req: NextRequest) {
   try {
+    const actor = await getAuthenticatedActor(req);
+    if (!actor) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
+
     const { searchParams } = new URL(req.url);
     const month = searchParams.get('month'); // e.g., '2026-11'
     const date = searchParams.get('date'); // e.g., '2026-11-14'
@@ -395,7 +401,23 @@ export async function GET(req: NextRequest) {
 // POST /api/hr/attendance
 export async function POST(req: NextRequest) {
   try {
+    const actor = await getAuthenticatedActor(req);
+    if (!actor) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
+
+    const actorDept = (actor.profile.department || '').toLowerCase().trim();
+    const isHrOrExec =
+      actor.isExecutive || actorDept === 'hr' || actorDept === 'admin' || actorDept === 'office_admin';
+
     const body = await req.json();
+    if (Array.isArray(body.records) && !isHrOrExec) {
+      return NextResponse.json(
+        { success: false, error: 'Only HR, Admin, or Executive roles can bulk-update attendance.' },
+        { status: 403 }
+      );
+    }
+
     const allRecords = await readAllAttendanceRecords();
     const now = new Date().toISOString();
     const supabaseAdmin = getSupabaseAdmin();
@@ -506,6 +528,13 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         { success: false, error: 'user_id and date are required' },
         { status: 400 }
+      );
+    }
+
+    if (!isHrOrExec && (user_id !== actor.user.id || is_manual_override === true)) {
+      return NextResponse.json(
+        { success: false, error: 'Forbidden: only HR/Executive can manually override attendance or edit another user.' },
+        { status: 403 }
       );
     }
 

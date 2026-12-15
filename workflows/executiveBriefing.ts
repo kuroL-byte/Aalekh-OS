@@ -37,14 +37,14 @@ async function gatherStudioMetricsStep() {
     supabaseAdmin
       .from('leave_requests')
       .select('id', { count: 'exact', head: true })
-      .in('status', ['pending', 'hr_verified', 'PENDING_DESIGNATED']),
+      .in('status', ['pending', 'PENDING_DESIGNATED', 'PENDING_HR', 'hr_verified']),
     supabaseAdmin
       .from('ceo_notifications')
       .select('id', { count: 'exact', head: true })
       .eq('is_read', false),
   ]);
 
-  const projects = (projectsRes.data as any[]) || [];
+  const projects = (projectsRes.data as Array<{ priority?: string | null; last_update_priority?: string | null; id?: string | null }>) || [];
   const criticalProjects = projects.filter(
     (p) => String(p.last_update_priority || p.priority || '').toLowerCase() === 'critical'
   ).length;

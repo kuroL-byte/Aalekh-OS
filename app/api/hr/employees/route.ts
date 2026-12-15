@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { readCloudJson, writeCloudJson } from '@/lib/cloudStorage';
+import { ANNUAL_DEFAULT_LEAVE_QUOTA } from '@/lib/leaveBalance';
+import { resolveAllCompOffBalances } from '@/lib/leaveServer';
+import { getAuthenticatedActor, requireAuthorizedActor } from '@/lib/serverSessionAuth';
 
 export interface EmployeeExtendedRecord {
   id: string;
@@ -35,6 +38,11 @@ export interface EmployeeExtendedRecord {
   uan_pf_number?: string;
   allocated_leaves_per_year?: number;
   leaves_taken?: number;
+  comp_off_allocated?: number;
+  comp_off_used?: number;
+  comp_off_encashed?: number;
+  comp_off_remaining?: number;
+  base_monthly_salary?: number;
   is_active?: boolean;
   can_approve_budget?: boolean;
   can_advance_stage?: boolean;
@@ -51,8 +59,39 @@ export async function writeAllEmployeeRecords(data: Record<string, EmployeeExten
   return writeCloudJson('employee_records.json', data);
 }
 
+interface SupabaseUserProfileRow {
+  id: string;
+  employee_id?: string | null;
+  full_name?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  department?: string | null;
+  designation?: string | null;
+  role_title?: string | null;
+  work_location?: string | null;
+  employment_type?: string | null;
+  coa_registration_number?: string | null;
+  joining_date?: string | null;
+  allocated_leaves_per_year?: number | null;
+  leaves_taken?: number | null;
+  comp_off_allocated?: number | null;
+  comp_off_used?: number | null;
+  comp_off_encashed?: number | null;
+  is_active?: boolean | null;
+  can_approve_budget?: boolean | null;
+  can_advance_stage?: boolean | null;
+  can_release_gfc?: boolean | null;
+  can_log_blocker?: boolean | null;
+  created_at?: string | null;
+}
+
 export async function GET(req: NextRequest) {
   try {
+    const actor = await getAuthenticatedActor(req);
+    if (!actor) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
+
     const supabaseAdmin = createClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL!,
       process.env.SUPABASE_SERVICE_ROLE_KEY!,
@@ -72,11 +111,23 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ success: false, error: error.message }, { status: 400 });
     }
 
-    const extendedMap = await readAllEmployeeRecords();
+    const [extendedMap, compOffMap] = await Promise.all([
+      readAllEmployeeRecords(),
+      resolveAllCompOffBalances(supabaseAdmin),
+    ]);
 
-    // 2. Merge Supabase live data with extended JSON records
-    const mergedList: EmployeeExtendedRecord[] = (profiles || []).map((prof: any, index: number) => {
+    // 2. Merge Supabase live data with extended JSON records & Comp-Off balances
+    const mergedList: EmployeeExtendedRecord[] = ((profiles || []) as SupabaseUserProfileRow[]).map(
+      (prof, index) => {
       const ext = extendedMap[prof.id] || {};
+      const compOff = compOffMap[prof.id] || {
+        comp_off_allocated: 0,
+        comp_off_used: 0,
+        comp_off_encashed: 0,
+      };
+      const compAllocated = Number(prof.comp_off_allocated ?? compOff.comp_off_allocated ?? 0);
+      const compUsed = Number(prof.comp_off_used ?? compOff.comp_off_used ?? 0);
+      const compEncashed = Number(prof.comp_off_encashed ?? compOff.comp_off_encashed ?? 0);
       const fallbackEmpId = `ARC-${String(index + 1).padStart(3, '0')}`;
 
       return {
@@ -94,8 +145,13 @@ export async function GET(req: NextRequest) {
         employment_status: ext.employment_status || (prof.is_active ? 'active' : 'resigned'),
         coa_registration_number: prof.coa_registration_number || ext.coa_registration_number || '',
         joining_date: prof.joining_date || ext.joining_date || '',
-        allocated_leaves_per_year: prof.allocated_leaves_per_year ?? ext.allocated_leaves_per_year ?? 18,
+        allocated_leaves_per_year:
+          prof.allocated_leaves_per_year ?? ext.allocated_leaves_per_year ?? ANNUAL_DEFAULT_LEAVE_QUOTA,
         leaves_taken: prof.leaves_taken ?? ext.leaves_taken ?? 0,
+        comp_off_allocated: compAllocated,
+        comp_off_used: compUsed,
+        comp_off_encashed: compEncashed,
+        comp_off_remaining: Math.max(0, Number((compAllocated - compUsed - compEncashed).toFixed(1))),
         is_active: prof.is_active ?? ext.is_active ?? true,
         can_approve_budget: prof.can_approve_budget ?? ext.can_approve_budget ?? false,
         can_advance_stage: prof.can_advance_stage ?? ext.can_advance_stage ?? false,
@@ -123,6 +179,12 @@ export async function GET(req: NextRequest) {
 
 export async function PUT(req: NextRequest) {
   try {
+    const auth = await requireAuthorizedActor(req, {
+      allowedDepartments: ['hr', 'admin', 'office_admin'],
+      allowExecutive: true,
+    });
+    if (auth.errorResponse) return auth.errorResponse;
+
     const supabaseAdmin = createClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL!,
       process.env.SUPABASE_SERVICE_ROLE_KEY!,
@@ -171,7 +233,8 @@ export async function PUT(req: NextRequest) {
         coa_registration_number: body.coa_registration_number || null,
         emergency_contact: body.emergency_contact || null,
         joining_date: body.joining_date || null,
-        allocated_leaves_per_year: Number(body.allocated_leaves_per_year) || 18,
+        allocated_leaves_per_year:
+          Number(body.allocated_leaves_per_year) || ANNUAL_DEFAULT_LEAVE_QUOTA,
         leaves_taken: body.leaves_taken !== undefined ? Number(body.leaves_taken) : undefined,
         is_active: body.is_active !== undefined ? body.is_active : true,
       })
@@ -194,8 +257,11 @@ export async function PUT(req: NextRequest) {
           work_location: body.work_location || 'studio',
         },
       });
-    } catch (authSyncErr: any) {
-      console.warn('Auth user metadata sync warning:', authSyncErr?.message);
+    } catch (authSyncErr: unknown) {
+      console.warn(
+        'Auth user metadata sync warning:',
+        authSyncErr instanceof Error ? authSyncErr.message : String(authSyncErr)
+      );
     }
 
     // Save extended attributes in cloud storage

@@ -27,6 +27,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Compass,
+  Crown,
   FolderKanban,
   HardHat,
   Home,
@@ -84,6 +85,7 @@ export interface SidebarProps {
   onCloseMobile: () => void;
   onOpenInbox: () => void;
   onOpenCalendar?: () => void;
+  onOpenCeoTokens?: () => void;
 }
 
 export default function Sidebar({
@@ -93,6 +95,7 @@ export default function Sidebar({
   mobileOpen,
   onCloseMobile,
   onOpenInbox,
+  onOpenCeoTokens,
 }: SidebarProps) {
   const pathname = usePathname() || '/dashboard';
   const router = useRouter();
@@ -704,6 +707,23 @@ export default function Sidebar({
               <CalendarDays className="w-4 h-4 shrink-0 text-[#BAE6FD]" />
               {!isRail && <span className="truncate">Calendar</span>}
             </Link>
+
+            {onOpenCeoTokens && (
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenCeoTokens();
+                  onCloseMobile();
+                }}
+                title={isRail ? 'CEO Meeting Token (Jayesh Sir)' : undefined}
+                className={`relative w-full flex items-center gap-2.5 rounded-xl px-2.5 min-h-[40px] text-[13px] font-medium text-amber-200 hover:text-white hover:bg-white/10 transition-colors cursor-pointer ${
+                  isRail ? 'justify-center px-0' : ''
+                }`}
+              >
+                <Crown className="w-4 h-4 shrink-0 text-amber-300" />
+                {!isRail && <span className="truncate">CEO Meeting Token</span>}
+              </button>
+            )}
 
             <Link
               href="/assistant"

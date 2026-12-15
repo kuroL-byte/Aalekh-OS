@@ -9,6 +9,9 @@ import {
   ProjectMilestoneItem,
 } from '@/lib/projectMilestones';
 import { isApprovedLeaveStatus } from '@/lib/leaveWorkflow';
+import { getAuthenticatedActor } from '@/lib/serverSessionAuth';
+import { signCalendarFeedToken, verifyCalendarFeedToken } from '@/lib/calendarFeedToken';
+import { listAllCeoTokens, resolveJayeshAndHrProfiles } from '@/lib/ceoTokensServer';
 
 export const dynamic = 'force-dynamic';
 
@@ -99,10 +102,45 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const download = searchParams.get('download') === 'true';
     const userIdFilter = searchParams.get('userId')?.trim() || null;
+    const token = searchParams.get('token')?.trim() || null;
+    const action = searchParams.get('action')?.trim() || null;
+
+    if (action === 'signed_url') {
+      const actor = await getAuthenticatedActor(req);
+      if (!actor) {
+        return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+      }
+      const targetScope = userIdFilter && (userIdFilter === actor.user.id || actor.isExecutive)
+        ? userIdFilter
+        : actor.user.id;
+      const feedToken = signCalendarFeedToken(targetScope);
+      return NextResponse.json({
+        success: true,
+        subscriptionPath: `/api/calendar/ics?userId=${encodeURIComponent(targetScope)}&token=${encodeURIComponent(feedToken)}`,
+      });
+    }
+
+    const tokenScope = userIdFilter || 'studio';
+    const hasValidToken = verifyCalendarFeedToken(tokenScope, token);
+    if (!hasValidToken) {
+      const actor = await getAuthenticatedActor(req);
+      if (!actor) {
+        return NextResponse.json(
+          { success: false, error: 'Authentication or signed calendar feed token required' },
+          { status: 401 }
+        );
+      }
+      if (userIdFilter && userIdFilter !== actor.user.id && !actor.isExecutive) {
+        return NextResponse.json(
+          { success: false, error: 'Forbidden: cannot access another user’s calendar feed' },
+          { status: 403 }
+        );
+      }
+    }
 
     const supabase = getSupabaseAdmin();
 
-    const [projectsRes, metaRes, tasksRes, leavesRes, profilesRes, cloudDetails] =
+    const [projectsRes, metaRes, tasksRes, leavesRes, profilesRes, cloudDetails, ceoTokenStore, jayeshInfo] =
       await Promise.all([
         supabase.from('projects').select('*').then((r) => r, () => ({ data: null, error: true })),
         supabase
@@ -124,6 +162,8 @@ export async function GET(req: NextRequest) {
         readCloudJson<Record<string, ProjectExtendedDetails>>('project_details.json', {}).catch(
           () => ({})
         ),
+        listAllCeoTokens(supabase).catch(() => ({ tokens: [], lastTokenNumber: 0 })),
+        resolveJayeshAndHrProfiles(supabase).catch(() => ({ jayeshIds: [], jayeshEmails: [], hrIds: [] })),
       ]);
 
     const nameByUserId = new Map<string, string>();
@@ -273,6 +313,31 @@ export async function GET(req: NextRequest) {
         endDateInclusive: lr.end_date ? String(lr.end_date).slice(0, 10) : String(lr.start_date).slice(0, 10),
         summary: `[On Leave] ${empName}`,
         description: `${lr.leave_type || 'Leave'} | ${lr.days_count || 1} day(s)`,
+      });
+    });
+
+    // 5. Scheduled CEO Meeting Tokens (for requester & Jayesh Sir)
+    const jayeshIdSet = new Set(jayeshInfo.jayeshIds);
+    (ceoTokenStore.tokens || []).forEach((tok) => {
+      if ((tok.status !== 'SCHEDULED' && tok.status !== 'IN_PROGRESS') || !tok.scheduled_date) {
+        return;
+      }
+      if (
+        userIdFilter &&
+        tok.requester_id !== userIdFilter &&
+        !jayeshIdSet.has(userIdFilter)
+      ) {
+        return;
+      }
+      pushEvent({
+        uid: `ceo-token-${tok.id}@archemist.studio`,
+        date: String(tok.scheduled_date).slice(0, 10),
+        startTime: tok.scheduled_start_time || null,
+        endTime: tok.scheduled_end_time || null,
+        reminderMinutes: 15,
+        summary: `[CEO Token · ${tok.token_code}] ${tok.title}`,
+        location: tok.scheduled_location_or_link || 'Jayesh Sir Cabin',
+        description: `With Jayesh Sir (CEO) | Requester: ${tok.requester_name}${tok.ceo_notes ? ` | Note: ${tok.ceo_notes}` : ''}`,
       });
     });
 

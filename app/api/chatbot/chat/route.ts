@@ -128,7 +128,7 @@ const CHAT_MODEL = process.env.GEMINI_CHAT_MODEL || 'gemini-3.1-flash-lite';
 const ROUTING_MODEL = process.env.GEMINI_ROUTING_MODEL || CHAT_MODEL;
 
 const AGENT_ACTION_HINT_REGEX =
-  /\b(my|mine|create|add|edit|update|reschedule|apply|submit|mark|complete|finish|done|wip|assign|notify|mention|note|notes|task|tasks|todo|overdue|reminder|reminders|leave|leaves|attendance|late|overtime|clock|check-in|check in|check-out|check out|project|projects|pipeline|scrum|sprint|blocker|blockers|delegat|handover|digest|briefing|team|unread|status of|vendor|vendors|procurement|boq|bill of quantities|calendar|ics|google calendar|sync|approval|approvals|ceo alert|ceo alerts|project chat)\b/i;
+  /\b(my|mine|create|add|edit|update|reschedule|apply|submit|mark|complete|finish|done|wip|assign|notify|mention|note|notes|task|tasks|todo|overdue|reminder|reminders|leave|leaves|attendance|late|overtime|clock|check-in|check in|check-out|check out|project|projects|pipeline|scrum|sprint|blocker|blockers|delegat|handover|digest|briefing|team|unread|status of|vendor|vendors|procurement|boq|bill of quantities|calendar|ics|google calendar|sync|approval|approvals|ceo alert|ceo alerts|project chat|token|jayesh|ceo|meeting)\b/i;
 
 function shouldActivateAgentMode(
   classifiedIntent: string,

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { readCloudJson, writeCloudJson } from '@/lib/cloudStorage';
 import { SavedMatrixView } from '@/lib/savedViews';
+import { getAuthenticatedActor, requireAuthorizedActor } from '@/lib/serverSessionAuth';
 
 const STORAGE_FILE = 'saved_matrix_views.json';
 
@@ -14,6 +15,10 @@ async function saveStoredViews(views: SavedMatrixView[]): Promise<void> {
 
 export async function GET(req: NextRequest) {
   try {
+    const actor = await getAuthenticatedActor(req);
+    if (!actor) {
+      return NextResponse.json({ success: false, error: 'Authentication required.' }, { status: 401 });
+    }
     const views = await getStoredViews();
     return NextResponse.json({ success: true, views });
   } catch (err: any) {
@@ -24,6 +29,12 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    const auth = await requireAuthorizedActor(req, {
+      allowedDepartments: ['hr', 'it', 'admin', 'office_admin'],
+      allowExecutive: true,
+    });
+    if (auth.errorResponse) return auth.errorResponse;
+
     const body = await req.json();
     const { view, views: bulkViews } = body as {
       view?: SavedMatrixView;
@@ -75,6 +86,12 @@ export async function POST(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
+    const auth = await requireAuthorizedActor(req, {
+      allowedDepartments: ['hr', 'it', 'admin', 'office_admin'],
+      allowExecutive: true,
+    });
+    if (auth.errorResponse) return auth.errorResponse;
+
     const { searchParams } = new URL(req.url);
     const id = searchParams.get('id');
 

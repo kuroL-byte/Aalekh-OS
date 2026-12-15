@@ -281,7 +281,7 @@ export default function EnterpriseSidebar({
     <>
       {/* Desktop Persistent Floating Glass Dock */}
       <aside
-        className={`hidden md:flex flex-col shrink-0 h-[calc(100dvh-1.5rem)] sticky top-3 m-3 mr-0 z-30 transition-all duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        className={`print:hidden hidden md:flex flex-col shrink-0 h-[calc(100dvh-1.5rem)] sticky top-3 m-3 mr-0 z-30 transition-all duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] ${
           isCollapsed ? 'w-[72px]' : 'w-64'
         }`}
       >

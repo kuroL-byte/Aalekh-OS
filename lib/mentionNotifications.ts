@@ -239,7 +239,10 @@ async function sendMentionEmail({
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          from: process.env.RESEND_FROM_EMAIL || 'Internal Tool <onboarding@resend.dev>',
+          from:
+            process.env.RESEND_FROM_EMAIL ||
+            process.env.NOTIFICATION_FROM_EMAIL ||
+            'Internal Tool <onboarding@resend.dev>',
           to: [toEmail],
           subject,
           html,

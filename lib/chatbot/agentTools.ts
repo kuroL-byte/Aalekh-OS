@@ -31,9 +31,35 @@ import {
 } from '@/lib/delegationUtils';
 import { verifyDelegatePresence } from '@/lib/presenceVerification';
 import {
+  HIDDEN_BOQ_PRICE_TEXT,
+  isBoqPricingAuthorizedRole,
+} from '@/lib/site/boqPricingSecurity';
+import {
   ACTIVE_LEAVE_STATUSES,
   isApprovedLeaveStatus,
 } from '@/lib/leaveWorkflow';
+import {
+  ANNUAL_DEFAULT_LEAVE_QUOTA,
+  computeEmployeeLeaveBalances,
+  getYyyyMmFromDateStr,
+  isHalfDayLeaveType,
+  validateLeaveQuotaRequest,
+} from '@/lib/leaveBalance';
+import {
+  listCompOffLedgerEntries,
+  resolveCompOffBalance,
+} from '@/lib/leaveServer';
+import {
+  canEmployeeRaiseCeoToken,
+  isJayeshCeoActor,
+  type CeoMeetingMode,
+  type CeoTokenPriority,
+} from '@/lib/ceoTokens';
+import {
+  getJayeshBusySlots,
+  getQueuePositionForToken,
+  listAllCeoTokens,
+} from '@/lib/ceoTokensServer';
 
 export interface AgentToolExecutionContext {
   employee: ChatbotEmployeeProfile;
@@ -640,6 +666,59 @@ export function getAgentFunctionDeclarations(
       },
     },
     {
+      name: 'get_my_ceo_token_status',
+      description:
+        'Check the logged-in employee’s active CEO meeting token with Jayesh Sir (only 1 active token at a time), past tokens, and Jayesh Sir’s booked busy time slots for a date.',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          date: {
+            type: Type.STRING,
+            description: 'Optional YYYY-MM-DD date to check Jayesh Sir’s booked slots.',
+          },
+        },
+      },
+    },
+    {
+      name: 'propose_raise_ceo_token',
+      description:
+        'Prepare a confirmation card to raise ONE active CEO Meeting Token for a meeting with Jayesh Sir (CEO) ONLY (not Anagh or Rohit). Fails if the employee already holds an active unresolved token.',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          title: {
+            type: Type.STRING,
+            description: 'Short meeting agenda / topic for Jayesh Sir.',
+          },
+          agenda: {
+            type: Type.STRING,
+            description: 'Optional summary of context or decision needed.',
+          },
+          requestedDurationMins: {
+            type: Type.NUMBER,
+            description: '15, 30, 45, or 60 minutes (default 15).',
+          },
+          preferredDate: {
+            type: Type.STRING,
+            description: 'Optional preferred date (YYYY-MM-DD).',
+          },
+          preferredWindow: {
+            type: Type.STRING,
+            description: "Optional window: 'Flexible', 'Morning (10 AM–1 PM)', 'Afternoon (2 PM–5 PM)', or 'Evening (5 PM–7 PM)'.",
+          },
+          meetingMode: {
+            type: Type.STRING,
+            description: "'in_office' (default), 'online', or 'on_site'.",
+          },
+          priority: {
+            type: Type.STRING,
+            description: "'Normal' (default), 'High', or 'Urgent'.",
+          },
+        },
+        required: ['title'],
+      },
+    },
+    {
       name: 'propose_sync_calendar',
       description:
         'Prepare a confirmation card to sync the logged-in employee’s personal daily tasks, leaves, and accessible project milestones/meetings to their Calendar sync mapping and generate their personal ICS feed/download link.',
@@ -1012,9 +1091,38 @@ async function execGetMyLeaveBalanceAndRequests(
     }
   }
 
-  const allocated = Number(profileRes.data?.allocated_leaves_per_year ?? 18);
-  const taken = Number(profileRes.data?.leaves_taken ?? 0);
-  const remaining = Math.max(0, Number((allocated - taken).toFixed(1)));
+  const [compOffRec, compOffLedger] = await Promise.all([
+    resolveCompOffBalance(supabase, employee.id),
+    listCompOffLedgerEntries(supabase, employee.id),
+  ]);
+  const pendingEncashmentDays = compOffLedger
+    .filter((entry) => entry.entry_type === 'ENCASHMENT' && entry.status === 'PENDING')
+    .reduce((acc, entry) => acc + Math.abs(Number(entry.delta_days) || 0), 0);
+
+  const balances = computeEmployeeLeaveBalances({
+    profile: {
+      allocated_leaves_per_year:
+        profileRes.data?.allocated_leaves_per_year ?? ANNUAL_DEFAULT_LEAVE_QUOTA,
+      leaves_taken: profileRes.data?.leaves_taken ?? 0,
+      comp_off_allocated: compOffRec.comp_off_allocated,
+      comp_off_used: compOffRec.comp_off_used,
+      comp_off_encashed: compOffRec.comp_off_encashed,
+    },
+    leaveRequests: (myLeavesRes.data || []) as Array<{
+      id: string;
+      leave_type: string;
+      start_date: string;
+      end_date: string;
+      days_count: number;
+      status: string;
+    }>,
+    targetMonth: getYyyyMmFromDateStr(checkDate || undefined),
+    pendingEncashmentDays,
+  });
+
+  const allocated = balances.annualAllocated;
+  const taken = balances.annualTaken;
+  const remaining = balances.annualRemaining;
 
   const myRequests = (myLeavesRes.data || []).map((row: Record<string, unknown>) => {
     const info = extractDelegationInfo(row);
@@ -1142,6 +1250,15 @@ async function execGetMyLeaveBalanceAndRequests(
   return {
     ok: true,
     quota: {
+      monthlyLimit: balances.monthlyLimit,
+      monthlyUsed: balances.monthlyUsed,
+      monthlyRemaining: balances.monthlyRemaining,
+      targetMonth: balances.targetMonth,
+      compOffAllocated: balances.compOffAllocated,
+      compOffUsed: balances.compOffUsed,
+      compOffEncashed: balances.compOffEncashed,
+      compOffRemaining: balances.compOffRemaining,
+      compOffAvailableForNewRequest: balances.compOffAvailableForNewRequest,
       allocatedLeavesPerYear: allocated,
       leavesTaken: taken,
       remainingLeaves: remaining,
@@ -1612,6 +1729,7 @@ async function execLookupProcurementAndBoq(
   }
 
   let boqProjectsOut: Array<Record<string, unknown>> = [];
+  const canViewBoqRates = isBoqPricingAuthorizedRole(employee);
   if (includeBoq) {
     const store = await readCloudJson<{ projects?: Array<Record<string, unknown>> }>(
       'site_boq_revisions.json',
@@ -1658,7 +1776,7 @@ async function execLookupProcurementAndBoq(
           revisionsCount: revisions.length,
           latestRevisionName: latestRev?.name || null,
           totalItemsCount: rawItems.length,
-          totalEstimatedValue: Math.round(totalEstimatedValue),
+          totalEstimatedValue: canViewBoqRates ? Math.round(totalEstimatedValue) : HIDDEN_BOQ_PRICE_TEXT,
           matchedItemsCount: matchingItems.length,
           items: matchingItems.slice(0, 12).map((it) => ({
             srNo: it.srNo || null,
@@ -1669,7 +1787,7 @@ async function execLookupProcurementAndBoq(
             brand: it.brand || null,
             qty: Number(it.qty || 0),
             unit: it.unit || '',
-            rate: Number(it.rate || 0),
+            rate: canViewBoqRates ? Number(it.rate || 0) : HIDDEN_BOQ_PRICE_TEXT,
           })),
         };
       })
@@ -2305,24 +2423,60 @@ async function execProposeApplyLeave(
   }
 
   const supabase = getSupabaseAdmin();
-  const isHalfDay = leaveType.toLowerCase().startsWith('half day');
+  const isHalfDay = isHalfDayLeaveType(leaveType);
   const finalEnd = isHalfDay ? startDate : endDate;
   const daysCount = isHalfDay ? 0.5 : computeInclusiveDays(startDate, finalEnd);
 
-  // 1. Check quota
-  const { data: profile } = await supabase
-    .from('user_profiles')
-    .select('id, full_name, allocated_leaves_per_year, leaves_taken')
-    .eq('id', ctx.employee.id)
-    .maybeSingle();
+  // 1. Check Monthly 2, Annual 24/yr, and Comp-Off (Earned Leave) quotas
+  const [{ data: profile }, { data: existingLeaves }, compOffRec, compOffLedger] =
+    await Promise.all([
+      supabase
+        .from('user_profiles')
+        .select('id, full_name, allocated_leaves_per_year, leaves_taken')
+        .eq('id', ctx.employee.id)
+        .maybeSingle(),
+      supabase
+        .from('leave_requests')
+        .select('id, leave_type, start_date, end_date, days_count, status')
+        .eq('user_id', ctx.employee.id),
+      resolveCompOffBalance(supabase, ctx.employee.id),
+      listCompOffLedgerEntries(supabase, ctx.employee.id),
+    ]);
 
-  const allocated = Number(profile?.allocated_leaves_per_year ?? 18);
-  const taken = Number(profile?.leaves_taken ?? 0);
-  const remaining = Math.max(0, Number((allocated - taken).toFixed(1)));
-  if (daysCount > remaining) {
+  const pendingEncashmentDays = compOffLedger
+    .filter((entry) => entry.entry_type === 'ENCASHMENT' && entry.status === 'PENDING')
+    .reduce((acc, entry) => acc + Math.abs(Number(entry.delta_days) || 0), 0);
+
+  const balances = computeEmployeeLeaveBalances({
+    profile: {
+      allocated_leaves_per_year:
+        profile?.allocated_leaves_per_year ?? ANNUAL_DEFAULT_LEAVE_QUOTA,
+      leaves_taken: profile?.leaves_taken ?? 0,
+      comp_off_allocated: compOffRec.comp_off_allocated,
+      comp_off_used: compOffRec.comp_off_used,
+      comp_off_encashed: compOffRec.comp_off_encashed,
+    },
+    leaveRequests: (existingLeaves || []) as Array<{
+      id: string;
+      leave_type: string;
+      start_date: string;
+      end_date: string;
+      days_count: number;
+      status: string;
+    }>,
+    targetMonth: getYyyyMmFromDateStr(startDate),
+    pendingEncashmentDays,
+  });
+
+  const quotaCheck = validateLeaveQuotaRequest({
+    balances,
+    leaveType,
+    requestedDays: daysCount,
+  });
+  if (!quotaCheck.ok) {
     return {
       ok: false,
-      error: `Leave quota exceeded: requested ${daysCount} day(s) but only ${remaining} day(s) remain in your annual quota (${allocated} allocated, ${taken} taken).`,
+      error: quotaCheck.error || 'Leave quota exceeded.',
     };
   }
 
@@ -2425,7 +2579,13 @@ async function execProposeApplyLeave(
             ? `${startDate} (${daysCount}d)`
             : `${startDate} → ${finalEnd} (${daysCount}d)`,
       },
-      { label: 'Remaining Quota', value: `${remaining}d available` },
+      {
+        label: quotaCheck.bucket === 'comp_off' ? 'Comp-Off Remaining' : 'Monthly / Annual Left',
+        value:
+          quotaCheck.bucket === 'comp_off'
+            ? `${balances.compOffAvailableForNewRequest}d Comp-Off`
+            : `${balances.monthlyRemaining}/2d mo (${balances.annualRemaining}d yr)`,
+      },
       { label: 'Designated Approver', value: approver.full_name },
       {
         label: 'Work Cover Delegate',
@@ -2900,6 +3060,137 @@ async function execProposeSyncCalendar(
   };
 }
 
+async function execGetMyCeoTokenStatus(
+  args: Record<string, unknown>,
+  employee: ChatbotEmployeeProfile
+) {
+  const supabase = getSupabaseAdmin();
+  const { tokens } = await listAllCeoTokens(supabase);
+  const targetDate = String(args.date || '').slice(0, 10) || getISTNow().dateStr;
+  const gate = canEmployeeRaiseCeoToken(tokens, employee.id);
+  const queuePos = getQueuePositionForToken(tokens, gate.activeToken);
+  const busySlots = await getJayeshBusySlots(supabase, {
+    tokens,
+    requesterId: employee.id,
+    includeDetails: false,
+  });
+
+  return {
+    ok: true,
+    canRaiseNewToken: gate.allowed,
+    activeToken: gate.activeToken,
+    queuePosition: queuePos,
+    bookedSlotsOnDate: busySlots
+      .filter((s) => s.date === targetDate)
+      .map((s) => ({
+        startTime: s.startTime,
+        endTime: s.endTime,
+        label: s.label,
+      })),
+    recentHistory: tokens
+      .filter((t) => t.requester_id === employee.id)
+      .slice(0, 5)
+      .map((t) => ({
+        token_code: t.token_code,
+        title: t.title,
+        status: t.status,
+        scheduled_date: t.scheduled_date,
+        scheduled_start_time: t.scheduled_start_time,
+        scheduled_end_time: t.scheduled_end_time,
+      })),
+  };
+}
+
+async function execProposeRaiseCeoToken(
+  args: Record<string, unknown>,
+  ctx: AgentToolExecutionContext
+) {
+  if (
+    isJayeshCeoActor({
+      id: ctx.employee.id,
+      email: ctx.employee.email,
+      full_name: ctx.employee.full_name,
+      department: ctx.employee.department,
+      role_title: ctx.employee.role_title,
+      designation: ctx.employee.designation,
+    })
+  ) {
+    return {
+      ok: false,
+      error: 'Jayesh Sir is the CEO receiving tokens — use the CEO Queue Desk in the top bar instead.',
+    };
+  }
+
+  const title = String(args.title || '').trim();
+  if (!title) {
+    return { ok: false, error: 'Please provide the meeting topic/agenda for Jayesh Sir.' };
+  }
+  if (/\b(anagh|rohit)\b/i.test(title)) {
+    return {
+      ok: false,
+      error: 'CEO Meeting Tokens are exclusively for Jayesh Sir (CEO) — Anagh Sir and Rohit Sir are excluded from CEO token booking.',
+    };
+  }
+
+  const supabase = getSupabaseAdmin();
+  const { tokens } = await listAllCeoTokens(supabase);
+  const gate = canEmployeeRaiseCeoToken(tokens, ctx.employee.id);
+  if (!gate.allowed) {
+    return {
+      ok: false,
+      code: 'ACTIVE_CEO_TOKEN_EXISTS',
+      error: gate.reason || 'You already have an active CEO meeting token.',
+    };
+  }
+
+  const duration = ([15, 30, 45, 60].includes(Number(args.requestedDurationMins))
+    ? Number(args.requestedDurationMins)
+    : 15) as 15 | 30 | 45 | 60;
+  const preferredDate = String(args.preferredDate || '').slice(0, 10) || getISTNow().dateStr;
+  const preferredWindow = String(args.preferredWindow || 'Flexible').trim() || 'Flexible';
+  const modeRaw = String(args.meetingMode || 'in_office').toLowerCase().trim();
+  const meetingMode: CeoMeetingMode =
+    modeRaw === 'online' || modeRaw === 'on_site' ? modeRaw : 'in_office';
+  const prioRaw = String(args.priority || 'Normal').trim();
+  const priority: CeoTokenPriority =
+    prioRaw === 'Urgent' || prioRaw === 'High' ? prioRaw : 'Normal';
+  const agenda = String(args.agenda || '').trim() || undefined;
+
+  const proposal = await createActionProposal({
+    actionType: 'raise_ceo_token',
+    title: 'Raise CEO Meeting Token (Jayesh Sir)',
+    description: 'Submit 1 active meeting token for Jayesh Sir / HR slot allocation',
+    userId: ctx.employee.id,
+    userName: ctx.employee.full_name,
+    sessionId: ctx.sessionId,
+    fields: [
+      { label: 'Target Executive', value: 'Jayesh Sir (CEO)' },
+      { label: 'Agenda / Topic', value: title },
+      { label: 'Requested Slot', value: `${duration} mins • ${preferredDate} (${preferredWindow})` },
+      { label: 'Mode & Priority', value: `${meetingMode} • ${priority}` },
+    ],
+    payload: {
+      title,
+      agenda,
+      requestedDurationMins: duration,
+      preferredDate,
+      preferredWindow,
+      meetingMode,
+      priority,
+    },
+  });
+
+  ctx.createdProposals.push(proposal);
+  return {
+    ok: true,
+    requiresConfirmation: true,
+    proposalId: proposal.id,
+    preview: proposal.fields,
+    instruction:
+      'Present the confirmation card to the employee; the CEO token is created only after they click Confirm.',
+  };
+}
+
 export async function executeAgentToolCall(
   name: string,
   args: Record<string, unknown>,
@@ -2953,6 +3244,10 @@ export async function executeAgentToolCall(
         return await execProposeSendProjectChat(args, ctx);
       case 'propose_sync_calendar':
         return await execProposeSyncCalendar(args, ctx);
+      case 'get_my_ceo_token_status':
+        return await execGetMyCeoTokenStatus(args, ctx.employee);
+      case 'propose_raise_ceo_token':
+        return await execProposeRaiseCeoToken(args, ctx);
       default:
         return { ok: false, error: `Unknown tool: ${name}` };
     }

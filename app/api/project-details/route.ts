@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { readCloudJson, writeCloudJson } from '@/lib/cloudStorage';
+import { getAuthenticatedActor } from '@/lib/serverSessionAuth';
 import type {
   MilestoneActivityLog,
   ProjectMeetingItem,
@@ -66,6 +67,11 @@ async function writeAllDetails(data: Record<string, ProjectExtendedDetails>): Pr
 
 export async function GET(req: NextRequest) {
   try {
+    const actor = await getAuthenticatedActor(req);
+    if (!actor) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
+
     const { searchParams } = new URL(req.url);
     const projectId = searchParams.get('projectId');
     const all = await readAllDetails();
@@ -99,6 +105,11 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    const actor = await getAuthenticatedActor(req);
+    if (!actor) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
+
     const body = await req.json();
     const { projectId, details, updatedBy } = body;
 
@@ -117,7 +128,7 @@ export async function POST(req: NextRequest) {
       ...details,
       id: projectId,
       updated_at: new Date().toISOString(),
-      updated_by: updatedBy || existing.updated_by || 'system',
+      updated_by: actor.profile.full_name || updatedBy || existing.updated_by || 'system',
     };
 
     all[projectId] = updated;

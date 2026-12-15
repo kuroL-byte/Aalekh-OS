@@ -102,8 +102,26 @@ export default function CivilSiteMaster() {
   const [surveys, setSurveys] = useState<SiteSurvey[]>([]);
 
   const [selectedProjectId, setSelectedProjectId] = useState<string>('all');
-  const [activeTab, setActiveTab] = useState<'dsr' | 'snags' | 'boq' | 'surveys' | 'attendance'>('dsr');
+  const [activeTab, setActiveTab] = useState<'dsr' | 'snags' | 'boq' | 'surveys' | 'attendance'>(() => {
+    if (
+      typeof window !== 'undefined' &&
+      (new URLSearchParams(window.location.search).get('tab') === 'boq' ||
+        new URLSearchParams(window.location.search).get('boqPasskey') === '1')
+    ) {
+      return 'boq';
+    }
+    return 'dsr';
+  });
   const [boqSubMode, setBoqSubMode] = useState<'revisions' | 'quotation'>('revisions');
+
+  useEffect(() => {
+    const handleOpenSiteBoq = () => {
+      setActiveTab('boq');
+      setBoqSubMode('revisions');
+    };
+    window.addEventListener('archemist_open_site_boq', handleOpenSiteBoq);
+    return () => window.removeEventListener('archemist_open_site_boq', handleOpenSiteBoq);
+  }, []);
   const [loading, setLoading] = useState(true);
   const [isDailyTasksOpen, setIsDailyTasksOpen] = useState(false);
 
@@ -628,7 +646,7 @@ export default function CivilSiteMaster() {
     <div className="min-h-[100dvh] overflow-x-hidden bg-[#FAF8F5] text-[#053229] p-4 md:p-6 space-y-6 font-sans selection:bg-[#A78D78] selection:text-white">
       
       {/* Top Banner */}
-      <div className="bg-white border border-[#A78D78]/25 rounded-2xl p-6 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="print:hidden bg-white border border-[#A78D78]/25 rounded-2xl p-6 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center gap-4">
           <div className="p-3 bg-[#053229] text-[#E1D4C2] rounded-xl shadow-md">
             <HardHat className="w-8 h-8 text-[#72B0AB]" />
@@ -694,7 +712,7 @@ export default function CivilSiteMaster() {
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-2 border-b border-[#A78D78]/30 pb-3 overflow-x-auto">
+      <div className="print:hidden flex items-center gap-2 border-b border-[#A78D78]/30 pb-3 overflow-x-auto">
         <button
           onClick={() => setActiveTab('dsr')}
           className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
@@ -774,7 +792,7 @@ export default function CivilSiteMaster() {
         </div>
       ) : activeTab === 'boq' ? (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-[#A78D78]/25 rounded-2xl px-4 py-3 shadow-xs">
+          <div className="print:hidden flex flex-wrap items-center justify-between gap-3 bg-white border border-[#A78D78]/25 rounded-2xl px-4 py-3 shadow-xs">
             <div>
               <div className="text-xs font-bold text-[#053229]">
                 Site Engineering &bull; BOQ Mode

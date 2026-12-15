@@ -18,6 +18,7 @@ import {
   X,
   Building2,
   CalendarDays,
+  Crown,
   Lock,
 } from 'lucide-react';
 
@@ -28,6 +29,7 @@ interface CommandPaletteProps {
   onOpenDailyTasks?: () => void;
   onOpenThemeSettings?: () => void;
   onOpenSecuritySettings?: () => void;
+  onOpenCeoTokens?: () => void;
 }
 
 interface PaletteItem {
@@ -48,6 +50,7 @@ export default function CommandPalette({
   onOpenDailyTasks,
   onOpenThemeSettings,
   onOpenSecuritySettings,
+  onOpenCeoTokens,
 }: CommandPaletteProps) {
   const router = useRouter();
   const supabase = createClient();
@@ -132,6 +135,17 @@ export default function CommandPalette({
   const actionItems: PaletteItem[] = useMemo(
     () => [
       {
+        id: 'action-ceo-token',
+        title: 'Meet Jayesh Sir (CEO Meeting Token)',
+        subtitle: 'Raise 1 token at a time or manage Jayesh Sir meeting queue',
+        category: 'Actions',
+        icon: Crown,
+        action: () => {
+          onClose();
+          onOpenCeoTokens?.();
+        },
+      },
+      {
         id: 'action-leave',
         title: 'Apply for Leave / Check Balance',
         subtitle: 'Submit leave request or check approval quota ledger',
@@ -176,7 +190,7 @@ export default function CommandPalette({
         },
       },
     ],
-    [onClose, onOpenLeaveModal, onOpenDailyTasks, onOpenThemeSettings, onOpenSecuritySettings]
+    [onClose, onOpenCeoTokens, onOpenLeaveModal, onOpenDailyTasks, onOpenThemeSettings, onOpenSecuritySettings]
   );
 
   const projectItems: PaletteItem[] = useMemo(() => {
