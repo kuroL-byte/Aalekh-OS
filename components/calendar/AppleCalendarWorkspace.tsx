@@ -206,6 +206,25 @@ function formatHourLabel(h: number): string {
   return `${h12} ${mer}`;
 }
 
+function isMainWeekEvent(ev: UnifiedCalendarEvent): boolean {
+  if (ev.layer === 'meetings' || ev.layer === 'milestones' || ev.layer === 'leaves') {
+    return true;
+  }
+  if (ev.layer === 'tasks') {
+    const p = (ev.priority || '').toLowerCase();
+    return p === 'urgent' || p === 'high' || p === 'critical';
+  }
+  return false;
+}
+
+const LAYER_ORDER: Record<CalendarLayerKey, number> = {
+  meetings: 0,
+  milestones: 1,
+  tasks: 2,
+  leaves: 3,
+  attendance: 4,
+};
+
 export default function AppleCalendarWorkspace({
   todayStr,
   selectedDate,
@@ -300,6 +319,13 @@ export default function AppleCalendarWorkspace({
     });
   }, [selectedDate]);
 
+  const openDayView = (dateStr: string, eventId: string | null = null) => {
+    onSelectDate(dateStr);
+    setSelectedEventId(eventId);
+    setEditingNotes(false);
+    setViewMode('day');
+  };
+
   const stepNavigation = (dir: -1 | 1) => {
     if (viewMode === 'day') {
       onSelectDate(shiftYmd(selectedDate, dir));
@@ -323,7 +349,191 @@ export default function AppleCalendarWorkspace({
     return ist.getUTCHours() * 60 + ist.getUTCMinutes();
   }, []);
 
-  const renderTimelineColumns = (datesToRender: string[]) => {
+  const renderDailyView = () => {
+    const dayItems = [...selectedDayEvents].sort(
+      (a, b) => LAYER_ORDER[a.layer] - LAYER_ORDER[b.layer]
+    );
+    const layerCounts = dayItems.reduce<Record<CalendarLayerKey, number>>(
+      (acc, ev) => {
+        acc[ev.layer] += 1;
+        return acc;
+      },
+      { meetings: 0, tasks: 0, milestones: 0, leaves: 0, attendance: 0 }
+    );
+
+    return (
+      <div className="flex flex-col flex-1 divide-y divide-slate-200/70 dark:divide-slate-700/50">
+        {/* Daily Summary Header & User Inputs List (grows dynamically as tasks are added) */}
+        <div className="p-4 space-y-3 bg-slate-50/50 dark:bg-slate-900/30">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
+                Daily View &bull; All User Inputs &amp; Schedule
+              </div>
+              <h2 className="text-base font-black text-slate-900 dark:text-white">
+                {formatShortDayHeader(selectedDate)} &mdash; {dayItems.length}{' '}
+                {dayItems.length === 1 ? 'Entry' : 'Entries'}
+              </h2>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {LAYER_CONFIG.filter((l) => layerCounts[l.key] > 0).map((l) => (
+                <span
+                  key={l.key}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-white/80 dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700 text-slate-700 dark:text-slate-200"
+                >
+                  <span className={`w-1.5 h-1.5 rounded-full ${l.dotClass}`} />
+                  <span>
+                    {layerCounts[l.key]} {l.key}
+                  </span>
+                </span>
+              ))}
+              {onClickPlus && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedEventId(null);
+                    onClickPlus();
+                  }}
+                  className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#053229] text-white hover:opacity-90 flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>Add Entry</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {dayItems.length === 0 ? (
+            <div className="p-6 rounded-xl border border-dashed border-slate-300/70 dark:border-slate-700 text-center text-xs text-slate-500">
+              No tasks, meetings, or logs recorded for {formatShortDayHeader(selectedDate)}.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {dayItems.map((ev) => {
+                const isSel = selectedEventId === ev.id;
+                return (
+                  <div
+                    key={ev.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => {
+                      setSelectedEventId(ev.id);
+                      setEditingNotes(false);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedEventId(ev.id);
+                        setEditingNotes(false);
+                      }
+                    }}
+                    className={`p-3 rounded-xl border text-left transition-all cursor-pointer space-y-1.5 ${
+                      isSel
+                        ? 'bg-sky-500/10 border-sky-500 ring-1 ring-sky-400/50 shadow-sm'
+                        : 'bg-white/85 dark:bg-slate-900/60 border-slate-200/80 dark:border-slate-800 hover:border-sky-400/60'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2 min-w-0">
+                        {ev.canToggleComplete && onToggleTaskComplete ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void onToggleTaskComplete(ev);
+                            }}
+                            title={ev.isCompleted ? 'Reopen task' : 'Mark complete'}
+                            className={`mt-0.5 w-4 h-4 rounded border flex items-center justify-center shrink-0 cursor-pointer ${
+                              ev.isCompleted
+                                ? 'bg-emerald-600 border-emerald-600 text-white'
+                                : 'border-slate-400 hover:border-emerald-500'
+                            }`}
+                          >
+                            {ev.isCompleted && <Check className="w-3 h-3" />}
+                          </button>
+                        ) : (
+                          <span
+                            className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${
+                              ACCENT_STYLES[ev.accentColor].dot
+                            }`}
+                          />
+                        )}
+                        <div className="min-w-0">
+                          <div
+                            className={`text-xs font-bold text-slate-900 dark:text-white leading-snug ${
+                              ev.isCompleted ? 'line-through opacity-60' : ''
+                            }`}
+                          >
+                            {ev.title}
+                          </div>
+                          {ev.subtitle && (
+                            <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5 break-words">
+                              {ev.subtitle}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <span className="text-[10px] font-mono font-semibold text-sky-700 dark:text-sky-300 shrink-0">
+                        {ev.startTime || ev.endTime
+                          ? formatMeetingTimeRange(ev.startTime, ev.endTime)
+                          : 'All day'}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
+                      <span
+                        className={`px-1.5 py-0.5 rounded border uppercase font-bold ${
+                          ACCENT_STYLES[ev.accentColor].pill
+                        }`}
+                      >
+                        {ev.layer}
+                      </span>
+                      {ev.priority && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-400/30 font-bold">
+                          {ev.priority}
+                        </span>
+                      )}
+                      {ev.statusTag && (
+                        <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-300/60 dark:border-slate-700 font-bold">
+                          {ev.statusTag}
+                        </span>
+                      )}
+                      {ev.projectName && (
+                        <span className="text-sky-700 dark:text-sky-300 font-semibold truncate max-w-[180px]">
+                          {ev.projectName}
+                        </span>
+                      )}
+                      {ev.meetingLocation && (
+                        <span className="inline-flex items-center gap-0.5 text-slate-500 truncate max-w-[160px]">
+                          <MapPin className="w-2.5 h-2.5 shrink-0" />
+                          {ev.meetingLocation}
+                        </span>
+                      )}
+                    </div>
+
+                    {ev.notes && (
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300 bg-slate-100/70 dark:bg-slate-800/50 px-2 py-1 rounded-lg line-clamp-2 whitespace-pre-wrap">
+                        {ev.notes}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Hourly Clock Timeline for Selected Day */}
+        <div className="min-h-[420px] flex flex-col">
+          {renderTimelineColumns([selectedDate], false)}
+        </div>
+      </div>
+    );
+  };
+
+  const renderTimelineColumns = (datesToRender: string[], isWeekHighlightOnly = false) => {
     const startMin = 7 * 60;
     const endMin = 23 * 60;
 
@@ -337,7 +547,7 @@ export default function AppleCalendarWorkspace({
           }}
         >
           <div className="p-2 text-[10px] font-mono text-slate-400 flex items-end justify-end pr-2">
-            all-day
+            {isWeekHighlightOnly ? 'highlights' : 'all-day'}
           </div>
           {datesToRender.map((dStr) => {
             const { y, mIdx, d } = parseYmd(dStr);
@@ -345,14 +555,26 @@ export default function AppleCalendarWorkspace({
             const dayName = dt.toLocaleDateString('en-US', { weekday: 'short' });
             const isToday = dStr === todayStr;
             const isSel = dStr === selectedDate;
-            const allDayItems = (eventsByDate.get(dStr) || []).filter(
-              (ev) => timeToMinutes(ev.startTime) === null
-            );
+            const totalDayItems = eventsByDate.get(dStr) || [];
+            const visibleDayItems = isWeekHighlightOnly
+              ? (() => {
+                  const main = totalDayItems.filter(isMainWeekEvent);
+                  if (main.length > 0) return main;
+                  return totalDayItems.filter((ev) => ev.layer === 'tasks').slice(0, 2);
+                })()
+              : totalDayItems;
+            const allDayItems = visibleDayItems.filter((ev) => timeToMinutes(ev.startTime) === null);
+            const hiddenCount = Math.max(0, totalDayItems.length - visibleDayItems.length);
+            const maxPills = isWeekHighlightOnly ? 2 : allDayItems.length;
+            const overflowAllDay = Math.max(0, allDayItems.length - maxPills);
+            const dailyPromptCount = hiddenCount + overflowAllDay;
+
             return (
               <div
                 key={dStr}
-                onClick={() => onSelectDate(dStr)}
-                className={`p-2 border-l border-slate-200/60 dark:border-slate-700/40 cursor-pointer space-y-1 ${
+                onClick={() => openDayView(dStr, null)}
+                title="Click to open Daily View for all entries"
+                className={`p-2 border-l border-slate-200/60 dark:border-slate-700/40 cursor-pointer space-y-1 hover:bg-sky-500/5 transition-colors ${
                   isSel ? 'bg-sky-500/8 dark:bg-sky-500/10' : ''
                 }`}
               >
@@ -372,15 +594,14 @@ export default function AppleCalendarWorkspace({
                     {d}
                   </span>
                 </div>
-                <div className="space-y-0.5 max-h-24 overflow-y-auto">
-                  {allDayItems.slice(0, 6).map((ev) => (
+                <div className="space-y-0.5 max-h-28 overflow-y-auto">
+                  {allDayItems.slice(0, maxPills).map((ev) => (
                     <button
                       key={ev.id}
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        onSelectDate(dStr);
-                        setSelectedEventId(ev.id);
+                        openDayView(dStr, ev.id);
                       }}
                       className={`w-full text-left px-1.5 py-0.5 rounded text-[10px] font-semibold truncate border cursor-pointer ${
                         ACCENT_STYLES[ev.accentColor].pill
@@ -389,10 +610,17 @@ export default function AppleCalendarWorkspace({
                       {ev.title}
                     </button>
                   ))}
-                  {allDayItems.length > 6 && (
-                    <div className="text-[9px] font-mono text-slate-400 px-1">
-                      +{allDayItems.length - 6} more all-day
-                    </div>
+                  {isWeekHighlightOnly && dailyPromptCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openDayView(dStr, null);
+                      }}
+                      className="w-full text-left text-[9px] font-mono font-bold text-sky-700 dark:text-sky-300 hover:underline px-1 cursor-pointer"
+                    >
+                      +{dailyPromptCount} in Daily &rarr;
+                    </button>
                   )}
                 </div>
               </div>
@@ -426,7 +654,11 @@ export default function AppleCalendarWorkspace({
 
             {/* Day Columns */}
             {datesToRender.map((dStr) => {
-              const timedItems = (eventsByDate.get(dStr) || []).filter(
+              const rawDayItems = eventsByDate.get(dStr) || [];
+              const sourceItems = isWeekHighlightOnly
+                ? rawDayItems.filter(isMainWeekEvent)
+                : rawDayItems;
+              const timedItems = sourceItems.filter(
                 (ev) => timeToMinutes(ev.startTime) !== null
               );
               const isToday = dStr === todayStr;
@@ -438,11 +670,8 @@ export default function AppleCalendarWorkspace({
               return (
                 <div
                   key={dStr}
-                  onClick={() => {
-                    onSelectDate(dStr);
-                    setSelectedEventId(null);
-                  }}
-                  className="relative border-l border-slate-200/60 dark:border-slate-700/40"
+                  onClick={() => openDayView(dStr, null)}
+                  className="relative border-l border-slate-200/60 dark:border-slate-700/40 cursor-pointer"
                 >
                   {HOURS.map((h, idx) => (
                     <div
@@ -492,9 +721,7 @@ export default function AppleCalendarWorkspace({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          onSelectDate(dStr);
-                          setSelectedEventId(ev.id);
-                          setEditingNotes(false);
+                          openDayView(dStr, ev.id);
                         }}
                         style={{
                           top: `${topPx}px`,
@@ -847,10 +1074,12 @@ export default function AppleCalendarWorkspace({
         <div
           className={`${
             sidebarOpen ? 'xl:col-span-7' : 'xl:col-span-9'
-          } glass-card-static rounded-2xl overflow-hidden flex flex-col min-h-[640px] xl:h-[calc(100dvh-11rem)]`}
+          } glass-card-static rounded-2xl overflow-hidden flex flex-col min-h-[640px] ${
+            viewMode === 'week' ? 'xl:h-[calc(100dvh-11rem)]' : ''
+          }`}
         >
-          {viewMode === 'day' && renderTimelineColumns([selectedDate])}
-          {viewMode === 'week' && renderTimelineColumns(weekDates)}
+          {viewMode === 'day' && renderDailyView()}
+          {viewMode === 'week' && renderTimelineColumns(weekDates, true)}
 
           {viewMode === 'month' && (
             <div className="flex flex-col flex-1 overflow-y-auto">
@@ -874,10 +1103,7 @@ export default function AppleCalendarWorkspace({
                   return (
                     <div
                       key={dStr}
-                      onClick={() => {
-                        onSelectDate(dStr);
-                        setSelectedEventId(null);
-                      }}
+                      onClick={() => openDayView(dStr, null)}
                       className={`min-h-[96px] p-1.5 rounded-xl border cursor-pointer flex flex-col gap-1 transition-all ${
                         isSel
                           ? 'bg-sky-500/10 border-sky-400 ring-1 ring-sky-400/50'
@@ -897,8 +1123,8 @@ export default function AppleCalendarWorkspace({
                           {dNum}
                         </span>
                         {dayItems.length > 3 && (
-                          <span className="text-[9px] font-mono text-slate-400">
-                            +{dayItems.length - 3}
+                          <span className="text-[9px] font-mono font-bold text-sky-600 dark:text-sky-300">
+                            +{dayItems.length - 3} more
                           </span>
                         )}
                       </div>
@@ -909,8 +1135,7 @@ export default function AppleCalendarWorkspace({
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              onSelectDate(dStr);
-                              setSelectedEventId(ev.id);
+                              openDayView(dStr, ev.id);
                             }}
                             className={`w-full text-left px-1.5 py-0.5 rounded text-[9px] font-semibold border truncate cursor-pointer flex items-center gap-1 ${
                               ACCENT_STYLES[ev.accentColor].pill
@@ -974,6 +1199,23 @@ export default function AppleCalendarWorkspace({
                   <h3 className="text-base font-black text-slate-900 dark:text-white leading-snug">
                     {selectedEvent.title}
                   </h3>
+                  {selectedEvent.subtitle && (
+                    <div className="text-xs text-slate-600 dark:text-slate-300">
+                      {selectedEvent.subtitle}
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {selectedEvent.priority && (
+                      <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-400/30">
+                        {selectedEvent.priority}
+                      </span>
+                    )}
+                    {selectedEvent.statusTag && (
+                      <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-300/60 dark:border-slate-700">
+                        {selectedEvent.statusTag}
+                      </span>
+                    )}
+                  </div>
                   {selectedEvent.projectName && (
                     <div className="text-xs font-semibold text-sky-700 dark:text-sky-300">
                       {selectedEvent.projectName}
@@ -1209,7 +1451,7 @@ export default function AppleCalendarWorkspace({
             </div>
           ) : (
             <div className="glass-card-static rounded-2xl p-4 space-y-3">
-              <div className="flex items-center justify-between border-b border-slate-200/70 dark:border-slate-700/50 pb-2.5">
+              <div className="flex items-center justify-between gap-2 border-b border-slate-200/70 dark:border-slate-700/50 pb-2.5">
                 <div>
                   <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
                     Selected Day Agenda
@@ -1218,9 +1460,18 @@ export default function AppleCalendarWorkspace({
                     {formatShortDayHeader(selectedDate)} ({selectedDayEvents.length})
                   </h3>
                 </div>
+                {viewMode !== 'day' && (
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('day')}
+                    className="px-2 py-1 rounded-lg text-[10px] font-bold text-sky-700 dark:text-sky-300 bg-sky-500/10 hover:bg-sky-500/20 cursor-pointer shrink-0"
+                  >
+                    Open Daily &rarr;
+                  </button>
+                )}
               </div>
 
-              <div className="space-y-2 max-h-[340px] overflow-y-auto pr-1">
+              <div className="space-y-2 max-h-[460px] overflow-y-auto pr-1">
                 {selectedDayEvents.length === 0 ? (
                   <p className="text-xs text-slate-400 py-4 text-center">
                     No items scheduled for {formatShortDayHeader(selectedDate)}.
@@ -1265,10 +1516,20 @@ export default function AppleCalendarWorkspace({
                               {getMeetingModeMeta(ev.meetingMode).shortLabel}
                             </span>
                           )}
+                          {ev.priority && (
+                            <span className="px-1 py-0.2 rounded bg-amber-500/15 text-amber-800 dark:text-amber-300 text-[9px] font-bold shrink-0">
+                              {ev.priority}
+                            </span>
+                          )}
                           <span className="truncate">
-                            {ev.meetingLocation || ev.projectName || ev.subtitle}
+                            {ev.meetingLocation || ev.subtitle || ev.projectName}
                           </span>
                         </div>
+                      )}
+                      {ev.notes && (
+                        <p className="text-[10px] text-slate-500 dark:text-slate-400 line-clamp-1">
+                          {ev.notes}
+                        </p>
                       )}
                     </button>
                   ))

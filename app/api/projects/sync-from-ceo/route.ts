@@ -8,15 +8,22 @@ import { requireAuthorizedActor } from '@/lib/serverSessionAuth';
 export async function POST(req: NextRequest) {
   try {
     const auth = await requireAuthorizedActor(req, {
-      allowedDepartments: ['hr', 'it', 'admin', 'office_admin'],
+      allowedDepartments: ['hr', 'it', 'admin', 'office_admin', 'architecture', 'site', 'procurement'],
       allowExecutive: true,
     });
     if (auth.errorResponse) return auth.errorResponse;
+
+    const actorDept = (auth.actor.profile.department || '').toLowerCase().trim();
+    const canManageFullSync =
+      auth.actor.isExecutive || ['hr', 'it', 'admin', 'office_admin'].includes(actorDept);
 
     const body = await req.json().catch(() => ({}));
     const supabaseAdmin = getSupabaseAdmin();
 
     if (body?.deleteId) {
+      if (!canManageFullSync) {
+        return NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 });
+      }
       const targetId = String(body.deleteId).trim();
       if (targetId) {
         await supabaseAdmin.from('projects').delete().eq('id', targetId);
@@ -25,6 +32,9 @@ export async function POST(req: NextRequest) {
     }
 
     if (body?.project) {
+      if (!canManageFullSync) {
+        return NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 });
+      }
       const res = await syncCeoRowToProjects(supabaseAdmin, body.project);
       if (!res.ok) {
         return NextResponse.json({ success: false, error: res.error }, { status: 400 });
@@ -50,6 +60,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: res.ok, syncedId: res.syncedId, error: res.error });
     }
 
+    if (!canManageFullSync) {
+      return NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 });
+    }
     const result = await syncAllCeoProjectsToProjects(supabaseAdmin);
     return NextResponse.json({
       success: result.errors.length === 0,

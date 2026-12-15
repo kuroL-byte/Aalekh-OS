@@ -209,6 +209,21 @@ export default function StudioTeamCalendar({
   const [leaveRows, setLeaveRows] = useState<LeaveRow[]>([]);
   const [attendanceRows, setAttendanceRows] = useState<AttendanceRow[]>([]);
   const [taskRows, setTaskRows] = useState<DailyTaskRow[]>([]);
+  const [scrumRows, setScrumRows] = useState<
+    Array<{
+      id: string;
+      project_id: string;
+      phase_key: string;
+      title: string;
+      description?: string | null;
+      status: string;
+      priority: string;
+      assignee_id?: string | null;
+      assignee_name?: string | null;
+      blocker_reason?: string | null;
+      due_date: string;
+    }>
+  >([]);
   const [reviewEvents, setReviewEvents] = useState<CalendarReviewEvent[]>([]);
   const [meetingEvents, setMeetingEvents] = useState<CalendarMeetingEvent[]>([]);
   const [ceoTokensList, setCeoTokensList] = useState<CeoMeetingTokenRecord[]>([]);
@@ -274,7 +289,7 @@ export default function StudioTeamCalendar({
         new Set([windowStart.slice(0, 7), monthStart.slice(0, 7), windowEnd.slice(0, 7)])
       );
 
-      const [profilesRes, projRes, leavesRes, attJsonList, tasksApiRes, detailsRes, ceoTokenRes] = await Promise.all([
+      const [profilesRes, projRes, leavesRes, attJsonList, tasksApiRes, detailsRes, ceoTokenRes, scrumRes] = await Promise.all([
         supabase.from('user_profiles').select('id, full_name, department, email'),
         supabase.from('projects').select('id, project_name, name, company_name, status, deadline'),
         supabase
@@ -296,7 +311,18 @@ export default function StudioTeamCalendar({
         fetch('/api/ceo-tokens', { cache: 'no-store' })
           .then((r) => r.json())
           .catch(() => null),
+        supabase
+          .from('scrum_tasks')
+          .select('id, project_id, phase_key, title, description, status, priority, assignee_id, assignee_name, blocker_reason, due_date')
+          .gte('due_date', windowStart)
+          .lte('due_date', windowEnd),
       ]);
+
+      if (!scrumRes.error && Array.isArray(scrumRes.data)) {
+        setScrumRows(scrumRes.data);
+      } else {
+        setScrumRows([]);
+      }
 
       if (profilesRes.data) setProfiles(profilesRes.data as ProfileMini[]);
       if (projRes.data) {
@@ -1006,27 +1032,28 @@ export default function StudioTeamCalendar({
           targetProject.project_name ||
           targetProject.name ||
           'Commission';
+        const mappedPriority =
+          quickPriority === 'Urgent'
+            ? 'critical'
+            : quickPriority === 'High'
+            ? 'high'
+            : 'medium';
         const scrumRes = await fetch(`/api/projects/${encodeURIComponent(targetProject.id)}/scrum`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            action: 'create_task',
-            task: {
-              title: quickTitle.trim(),
-              priority: quickPriority,
-              category: 'architecture',
-              storyPoints: 3,
-              status: 'backlog',
-              assigneeName: primaryAssignee?.full_name || user.full_name || 'Team Member',
-              dueDate: selectedDate,
-              startTime: quickStartTime || undefined,
-              endTime: quickEndTime || undefined,
-            },
+            title: quickTitle.trim(),
+            priority: mappedPriority,
+            phase_key: 'design',
+            status: 'todo',
+            assignee_id: primaryAssignee?.id || user.id,
+            assignee_name: primaryAssignee?.full_name || user.full_name || 'Team Member',
+            due_date: selectedDate,
           }),
         });
         const scrumJson = await scrumRes.json();
         if (!scrumRes.ok || !scrumJson?.success) {
-          throw new Error(scrumJson?.error || 'Failed to add sprint task');
+          throw new Error(scrumJson?.message || scrumJson?.error || 'Failed to add sprint task');
         }
         studioToast.success('Sprint Task Added', `"${quickTitle.trim()}" added to ${pName} sprint.`);
       } else {
@@ -1141,6 +1168,25 @@ export default function StudioTeamCalendar({
 
   const handleToggleTaskComplete = async (ev: UnifiedCalendarEvent) => {
     if (ev.layer !== 'tasks' || !ev.rawId) return;
+    if (ev.id.startsWith('scrum-')) {
+      const nextStatus = ev.isCompleted ? 'todo' : 'done';
+      const res = await fetch('/api/scrum/tasks', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: ev.rawId, status: nextStatus }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        studioToast.error(
+          res.status === 409 ? 'Blocked by Dependency' : 'Sprint Update Failed',
+          data?.message || data?.error || 'Could not update sprint task.'
+        );
+        return;
+      }
+      studioToast.success(nextStatus === 'done' ? 'Sprint Task Completed' : 'Sprint Task Reopened', ev.title);
+      await fetchStudioCalendarData();
+      return;
+    }
     const res = await fetch('/api/tasks/daily', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -1297,6 +1343,47 @@ export default function StudioTeamCalendar({
       });
     });
 
+    const projectNameMap = new Map(
+      projectsList.map((p) => [
+        p.id,
+        projectDetailsMap[p.id]?.project_name || p.project_name || p.name || 'Commission',
+      ])
+    );
+    const myNameLower = (user?.full_name || '').toLowerCase().trim();
+    scrumRows.forEach((st) => {
+      if (!st.due_date) return;
+      if (isMyScope) {
+        const assigneeMatch =
+          st.assignee_id === userId ||
+          (myNameLower && (st.assignee_name || '').toLowerCase().includes(myNameLower));
+        if (!assigneeMatch) return;
+      }
+      const labelPriority =
+        st.priority === 'critical'
+          ? 'Urgent'
+          : st.priority === 'high'
+          ? 'High'
+          : st.priority === 'low'
+          ? 'Low'
+          : 'Normal';
+      out.push({
+        id: `scrum-${st.id}`,
+        rawId: st.id,
+        layer: 'tasks',
+        title: st.title,
+        date: st.due_date.slice(0, 10),
+        projectId: st.project_id,
+        projectName: projectNameMap.get(st.project_id) || 'Project Sprint',
+        subtitle: `Sprint (${st.phase_key.toUpperCase()}) • ${st.assignee_name || 'Unassigned'}`,
+        notes: st.blocker_reason || st.description || null,
+        statusTag: st.status.replace(/_/g, ' ').toUpperCase(),
+        priority: labelPriority,
+        isCompleted: st.status === 'done',
+        canToggleComplete: true,
+        accentColor: st.status === 'blocked' ? 'rose' : 'emerald',
+      });
+    });
+
     const windowStart = shiftYmd(toYMD(year, monthIndex, 1), -7);
     const windowEnd = shiftYmd(toYMD(year, monthIndex, totalDays), 7);
     leaveRows.forEach((lr) => {
@@ -1365,9 +1452,13 @@ export default function StudioTeamCalendar({
     activeScope,
     user?.id,
     user?.email,
+    user?.full_name,
     reviewEvents,
     meetingEvents,
     taskRows,
+    scrumRows,
+    projectsList,
+    projectDetailsMap,
     leaveRows,
     attendanceRows,
     profileMap,

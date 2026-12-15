@@ -111,7 +111,7 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
-    const { projectId, details, updatedBy } = body;
+    const { projectId, details, updatedBy, appendNote } = body;
 
     if (!projectId) {
       return NextResponse.json(
@@ -122,10 +122,16 @@ export async function POST(req: NextRequest) {
 
     const all = await readAllDetails();
     const existing = all[projectId] || { id: projectId };
+    const safeDetails = details && typeof details === 'object' ? { ...details } : {};
+
+    if (typeof appendNote === 'string' && appendNote.trim()) {
+      const prevNotes = typeof existing.notes === 'string' ? existing.notes.trim() : '';
+      safeDetails.notes = prevNotes ? `${prevNotes}\n\n${appendNote.trim()}` : appendNote.trim();
+    }
 
     const updated: ProjectExtendedDetails = {
       ...existing,
-      ...details,
+      ...safeDetails,
       id: projectId,
       updated_at: new Date().toISOString(),
       updated_by: actor.profile.full_name || updatedBy || existing.updated_by || 'system',

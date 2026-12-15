@@ -179,6 +179,21 @@ export default function EmployeePersonalCalendar({
   >([]);
   const [delegatedCoverages, setDelegatedCoverages] = useState<DelegatedCoverageItem[]>([]);
   const [monthlyTasks, setMonthlyTasks] = useState<DailyTask[]>([]);
+  const [scrumTasksList, setScrumTasksList] = useState<
+    Array<{
+      id: string;
+      project_id: string;
+      phase_key: string;
+      title: string;
+      description?: string | null;
+      status: string;
+      priority: string;
+      assignee_id?: string | null;
+      assignee_name?: string | null;
+      blocker_reason?: string | null;
+      due_date: string;
+    }>
+  >([]);
   const [milestonesList, setMilestonesList] = useState<
     { id: string; date: string; projectId?: string; projectName: string; title: string; isCompleted: boolean }[]
   >([]);
@@ -252,7 +267,7 @@ export default function EmployeePersonalCalendar({
         return { data: rows };
       };
 
-      const [attRes, authRes, sessionRes, myLeavesRes, allLeavesRes, tasksRes, detailsRes, projRes, profilesRes, ceoTokenRes] =
+      const [attRes, authRes, sessionRes, myLeavesRes, allLeavesRes, tasksRes, detailsRes, projRes, profilesRes, ceoTokenRes, scrumRes] =
         await Promise.all([
           supabase
             .from('attendance_records')
@@ -295,7 +310,18 @@ export default function EmployeePersonalCalendar({
           fetch('/api/ceo-tokens', { cache: 'no-store' })
             .then((r) => r.json())
             .catch(() => null),
+          supabase
+            .from('scrum_tasks')
+            .select('id, project_id, phase_key, title, description, status, priority, assignee_id, assignee_name, blocker_reason, due_date')
+            .gte('due_date', windowStartStr)
+            .lte('due_date', windowEndStr),
         ]);
+
+      if (!scrumRes.error && Array.isArray(scrumRes.data)) {
+        setScrumTasksList(scrumRes.data);
+      } else {
+        setScrumTasksList([]);
+      }
 
       if (profilesRes.data) {
         setTeamProfiles(profilesRes.data as MentionProfileOption[]);
@@ -897,7 +923,7 @@ export default function EmployeePersonalCalendar({
           : 'Present (On-Time).',
       };
     },
-    [todayStr, delegatedCoverages, approvedLeaves, dbAttendanceRecords, loginByDateMap, tasksByDateMap, isUserOnline, onlineUserIds, user?.id]
+    [todayStr, delegatedCoverages, approvedLeaves, dbAttendanceRecords, loginByDateMap, tasksByDateMap, isUserOnline, onlineUserIds, user]
   );
 
   const selectedDayStatus = useMemo(
@@ -1172,27 +1198,28 @@ export default function EmployeePersonalCalendar({
         if (!targetProj) {
           throw new Error('Select a studio project to add a sprint task.');
         }
+        const mappedPriority =
+          quickPriority === 'Urgent'
+            ? 'critical'
+            : quickPriority === 'High'
+            ? 'high'
+            : 'medium';
         const scrumRes = await fetch(`/api/projects/${encodeURIComponent(targetProj.id)}/scrum`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            action: 'create_task',
-            task: {
-              title: quickTitle.trim(),
-              priority: quickPriority,
-              category: 'architecture',
-              storyPoints: 3,
-              status: 'backlog',
-              assigneeName: user.full_name || user.email || 'Studio Member',
-              dueDate: selectedDateStr,
-              startTime: quickStartTime || undefined,
-              endTime: quickEndTime || undefined,
-            },
+            title: quickTitle.trim(),
+            priority: mappedPriority,
+            phase_key: 'design',
+            status: 'todo',
+            assignee_id: user.id,
+            assignee_name: user.full_name || user.email || 'Studio Member',
+            due_date: selectedDateStr,
           }),
         });
         const scrumJson = await scrumRes.json();
         if (!scrumRes.ok || !scrumJson?.success) {
-          throw new Error(scrumJson?.error || 'Failed to add sprint task');
+          throw new Error(scrumJson?.message || scrumJson?.error || 'Failed to add sprint task');
         }
         studioToast.success('Sprint Task Added', `"${quickTitle.trim()}" added to ${targetProj.name} sprint.`);
         setQuickTitle('');
@@ -1279,6 +1306,25 @@ export default function EmployeePersonalCalendar({
   };
 
   const handleToggleTaskEvent = async (ev: UnifiedCalendarEvent) => {
+    if (ev.id.startsWith('scrum-') && ev.rawId) {
+      const nextStatus = ev.isCompleted ? 'todo' : 'done';
+      const res = await fetch('/api/scrum/tasks', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: ev.rawId, status: nextStatus }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        studioToast.error(
+          res.status === 409 ? 'Blocked by Dependency' : 'Sprint Update Failed',
+          data?.message || data?.error || 'Could not update sprint task.'
+        );
+        return;
+      }
+      studioToast.success(nextStatus === 'done' ? 'Sprint Task Completed' : 'Sprint Task Reopened', ev.title);
+      await fetchCalendarData();
+      return;
+    }
     const task = monthlyTasks.find((t) => t.id === ev.rawId);
     if (task) {
       await handleToggleTask(task);
@@ -1395,6 +1441,43 @@ export default function EmployeePersonalCalendar({
       });
     });
 
+    const projectNameMap = new Map(projectsList.map((p) => [p.id, p.name]));
+    const myNameLower = (user?.full_name || '').toLowerCase().trim();
+    scrumTasksList.forEach((st) => {
+      if (!st.due_date) return;
+      if (isMyScope) {
+        const assigneeMatch =
+          st.assignee_id === userId ||
+          (myNameLower && (st.assignee_name || '').toLowerCase().includes(myNameLower));
+        if (!assigneeMatch) return;
+      }
+      const pName = projectNameMap.get(st.project_id) || 'Project Sprint';
+      const labelPriority =
+        st.priority === 'critical'
+          ? 'Urgent'
+          : st.priority === 'high'
+          ? 'High'
+          : st.priority === 'low'
+          ? 'Low'
+          : 'Normal';
+      out.push({
+        id: `scrum-${st.id}`,
+        rawId: st.id,
+        layer: 'tasks',
+        title: st.title,
+        date: st.due_date.slice(0, 10),
+        projectId: st.project_id,
+        projectName: pName,
+        subtitle: `Sprint (${st.phase_key.toUpperCase()}) • ${st.assignee_name || 'Unassigned'}`,
+        notes: st.blocker_reason || st.description || null,
+        statusTag: st.status.replace(/_/g, ' ').toUpperCase(),
+        priority: labelPriority,
+        isCompleted: st.status === 'done',
+        canToggleComplete: true,
+        accentColor: st.status === 'blocked' ? 'rose' : 'emerald',
+      });
+    });
+
     milestonesList.forEach((m) => {
       out.push({
         id: `ms-${m.id}`,
@@ -1445,9 +1528,12 @@ export default function EmployeePersonalCalendar({
   }, [
     user?.id,
     user?.email,
+    user?.full_name,
     activeScope,
     meetingsList,
     monthlyTasks,
+    scrumTasksList,
+    projectsList,
     milestonesList,
     windowStartStr,
     windowEndStr,

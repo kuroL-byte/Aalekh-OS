@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { createClient } from '@/lib/supabaseClient';
+import { supabase } from '@/lib/supabaseClient';
 import { useAuth, getDepartmentHome } from '@/context/AuthContext';
 import { cachedQuery, invalidateQueryCache } from '@/lib/queryCache';
 import { compressImage } from '@/lib/compressImage';
@@ -34,6 +34,7 @@ import {
   filterProjectsForUser,
   isExecutiveRole,
 } from '@/lib/projectAccess';
+import { resolveValidProjectsFkId } from '@/lib/projectFk';
 
 interface Project {
   id: string;
@@ -87,7 +88,6 @@ interface SnagItem {
 export default function ArchitectureStudioMaster() {
   const router = useRouter();
   const { user, loading: authLoading } = useAuth();
-  const supabase = createClient();
 
   const [projects, setProjects] = useState<Project[]>([]);
   const [drawings, setDrawings] = useState<Drawing[]>([]);
@@ -236,44 +236,58 @@ export default function ArchitectureStudioMaster() {
         setConceptForm((prev) => ({ ...prev, project_id: '' }));
       }
       projectsLoadedRef.current = true;
+    } catch (err) {
+      console.warn('Failed to load architecture projects:', err);
     } finally {
       setLoading(false);
     }
-  }, [supabase, user]);
+  }, [user]);
 
   const loadDrawingsPage = useCallback(
     async (offset = 0, append = false) => {
       if (!user || !projectsLoadedRef.current) return;
+      if (selectedProjectId === 'all' && !isExecUser && allowedProjectIds.size === 0) {
+        setDrawings([]);
+        setDrawingsHasMore(false);
+        setDrawingsRawCount(0);
+        return;
+      }
+
       if (append) {
         setLoadingMoreDrawings(true);
       } else {
         setTabLoading(true);
       }
       try {
-        const res = await cachedQuery(`drawings:page:${offset}:50`, 30_000, async () => {
-          const { data, error } = await supabase
+        const cacheKey = `drawings:${user.id}:${selectedProjectId}:page:${offset}:50`;
+        const res = await cachedQuery(cacheKey, 30_000, async () => {
+          let query = supabase
             .from('architectural_drawings')
             .select(
               'id, project_id, drawing_code, drawing_title, drawing_type, version, file_url, status, created_at'
             )
-            .order('created_at', { ascending: false })
-            .range(offset, offset + 50);
+            .order('created_at', { ascending: false });
+
+          if (selectedProjectId !== 'all') {
+            query = query.eq('project_id', selectedProjectId);
+          } else if (!isExecUser) {
+            query = query.in('project_id', Array.from(allowedProjectIds));
+          }
+
+          const { data, error } = await query.range(offset, offset + 50);
           if (error) throw error;
           return (data || []) as Drawing[];
         });
 
         const hasMore = res.length > 50;
         const pageRows = res.slice(0, 50);
-        const visibleRows = isExecUser
-          ? pageRows
-          : pageRows.filter((d) => allowedProjectIds.has(d.project_id));
 
         setDrawingsHasMore(hasMore);
         setDrawingsRawCount(append ? offset + pageRows.length : pageRows.length);
         setDrawings((prev) => {
-          if (!append) return visibleRows;
+          if (!append) return pageRows;
           const seen = new Set(prev.map((d) => d.id));
-          return [...prev, ...visibleRows.filter((d) => !seen.has(d.id))];
+          return [...prev, ...pageRows.filter((d) => !seen.has(d.id))];
         });
       } catch (err) {
         console.warn('Failed to fetch architectural_drawings:', err);
@@ -282,7 +296,7 @@ export default function ArchitectureStudioMaster() {
         setLoadingMoreDrawings(false);
       }
     },
-    [allowedProjectIds, isExecUser, supabase, user]
+    [allowedProjectIds, isExecUser, selectedProjectId, user]
   );
 
   const loadTabAssets = useCallback(
@@ -293,43 +307,72 @@ export default function ArchitectureStudioMaster() {
         return;
       }
 
+      if (selectedProjectId === 'all' && !isExecUser && allowedProjectIds.size === 0) {
+        if (tab === 'concepts') setConcepts([]);
+        if (tab === 'snags') setSnags([]);
+        return;
+      }
+
       setTabLoading(true);
       try {
         if (tab === 'concepts') {
-          const rawConcepts = await cachedQuery('concepts:page:0:50', 30_000, async () => {
-            const { data } = await supabase
+          const cacheKey = `concepts:${user.id}:${selectedProjectId}:page:0:50`;
+          const rawConcepts = await cachedQuery(cacheKey, 30_000, async () => {
+            let query = supabase
               .from('design_concepts')
               .select(
                 'id, project_id, concept_title, narrative_description, board_url, revision_round, status, created_at'
               )
-              .order('created_at', { ascending: false })
-              .limit(50);
+              .order('created_at', { ascending: false });
+
+            if (selectedProjectId !== 'all') {
+              query = query.eq('project_id', selectedProjectId);
+            } else if (!isExecUser) {
+              query = query.in('project_id', Array.from(allowedProjectIds));
+            }
+
+            const { data, error } = await query.limit(50);
+            if (error) throw error;
             return (data || []) as ConceptBoard[];
           });
-          setConcepts(
-            isExecUser ? rawConcepts : rawConcepts.filter((c) => allowedProjectIds.has(c.project_id))
-          );
+          setConcepts(rawConcepts);
         } else if (tab === 'snags') {
-          const rawSnags = await cachedQuery('snags:page:0:50', 30_000, async () => {
-            const { data } = await supabase
+          const cacheKey = `snags:${user.id}:${selectedProjectId}:page:0:50`;
+          const rawSnags = await cachedQuery(cacheKey, 30_000, async () => {
+            let query = supabase
               .from('snag_items')
               .select(
                 'id, project_id, location_room, trade_category, description, severity, status, photo_before_url, closed_at, created_at'
               )
-              .order('created_at', { ascending: false })
-              .limit(50);
+              .order('created_at', { ascending: false });
+
+            if (selectedProjectId !== 'all') {
+              query = query.eq('project_id', selectedProjectId);
+            } else if (!isExecUser) {
+              query = query.in('project_id', Array.from(allowedProjectIds));
+            }
+
+            const { data, error } = await query.limit(50);
+            if (error) throw error;
             return (data || []) as SnagItem[];
           });
-          setSnags(
-            isExecUser ? rawSnags : rawSnags.filter((s) => allowedProjectIds.has(s.project_id))
-          );
+          setSnags(rawSnags);
         }
+      } catch (err) {
+        console.warn(`Failed to fetch ${tab} assets:`, err);
       } finally {
         setTabLoading(false);
       }
     },
-    [allowedProjectIds, isExecUser, loadDrawingsPage, supabase, user]
+    [allowedProjectIds, isExecUser, loadDrawingsPage, selectedProjectId, user]
   );
+
+  const loadDrawingsPageRef = useRef(loadDrawingsPage);
+  const loadTabAssetsRef = useRef(loadTabAssets);
+  useEffect(() => {
+    loadDrawingsPageRef.current = loadDrawingsPage;
+    loadTabAssetsRef.current = loadTabAssets;
+  }, [loadDrawingsPage, loadTabAssets]);
 
   useEffect(() => {
     const dept = (user?.department || '').toLowerCase().trim();
@@ -349,6 +392,18 @@ export default function ArchitectureStudioMaster() {
           invalidateQueryCache(`arch:projects:${user.id}`);
           void loadBaseProjects();
         })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'architectural_drawings' }, () => {
+          invalidateQueryCache('drawings:');
+          if (projectsLoadedRef.current) void loadDrawingsPageRef.current(0, false);
+        })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'design_concepts' }, () => {
+          invalidateQueryCache('concepts:');
+          if (projectsLoadedRef.current) void loadTabAssetsRef.current('concepts');
+        })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'snag_items' }, () => {
+          invalidateQueryCache('snags:');
+          if (projectsLoadedRef.current) void loadTabAssetsRef.current('snags');
+        })
         .subscribe();
 
       return () => {
@@ -356,13 +411,46 @@ export default function ArchitectureStudioMaster() {
         supabase.removeChannel(ch);
       };
     }
-  }, [user, isExecUser, supabase, loadBaseProjects]);
+  }, [user, isExecUser, loadBaseProjects]);
 
   useEffect(() => {
     if (!loading && projectsLoadedRef.current) {
-      void loadTabAssets(activeTab);
+      void Promise.all([
+        loadDrawingsPage(0, false),
+        loadTabAssets('concepts'),
+        loadTabAssets('snags'),
+      ]);
     }
-  }, [activeTab, loading, projects.length, loadTabAssets]);
+  }, [selectedProjectId, loading, projects.length, loadDrawingsPage, loadTabAssets]);
+
+  /**
+   * Resolves a project_id against public.projects before Storage/DB writes.
+   * Auto-syncs pipeline-only ceo_pipeline_projects rows so FK inserts never fail.
+   */
+  const ensureProjectExistsInDb = useCallback(
+    async (candidateProjectId: string): Promise<string> => {
+      const existingFk = await resolveValidProjectsFkId(supabase, candidateProjectId);
+      if (existingFk) return existingFk;
+
+      const syncRes = await fetch('/api/projects/sync-from-ceo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ projectId: candidateProjectId }),
+      });
+      const syncJson = await syncRes.json().catch(() => ({}));
+      if (!syncRes.ok || !syncJson?.success || !syncJson?.syncedId) {
+        throw new Error(
+          syncJson?.error || 'Project is not synced to studio projects yet. Please retry or contact Admin.'
+        );
+      }
+
+      if (user?.id) {
+        invalidateQueryCache(`arch:projects:${user.id}`);
+      }
+      return String(syncJson.syncedId);
+    },
+    [user?.id]
+  );
 
   // --- GFC UPLOAD ---
   const handleGfcSubmit = async (e: React.FormEvent) => {
@@ -371,8 +459,9 @@ export default function ArchitectureStudioMaster() {
     setGfcUploading(true);
 
     try {
+      const targetProjectId = await ensureProjectExistsInDb(gfcForm.project_id);
       const sanitized = gfcFile.name.replace(/[^a-zA-Z0-9.-]/g, '_');
-      const filePath = `${gfcForm.project_id}/${Date.now()}_${sanitized}`;
+      const filePath = `${targetProjectId}/${Date.now()}_${sanitized}`;
 
       const { error: storageErr } = await supabase.storage.from('gfc-drawings').upload(filePath, gfcFile, {
         cacheControl: '3600',
@@ -382,10 +471,19 @@ export default function ArchitectureStudioMaster() {
 
       const { data: pubData } = supabase.storage.from('gfc-drawings').getPublicUrl(filePath);
 
+      if (gfcForm.status === 'gfc_released' && gfcForm.drawing_code.trim()) {
+        await supabase
+          .from('architectural_drawings')
+          .update({ status: 'superseded' })
+          .eq('project_id', targetProjectId)
+          .ilike('drawing_code', gfcForm.drawing_code.trim())
+          .eq('status', 'gfc_released');
+      }
+
       const { data: insertedDwg, error: insertErr } = await supabase
         .from('architectural_drawings')
         .insert({
-          project_id: gfcForm.project_id,
+          project_id: targetProjectId,
           drawing_code: gfcForm.drawing_code.trim(),
           drawing_title: gfcForm.drawing_title.trim(),
           drawing_type: gfcForm.drawing_type,
@@ -400,16 +498,26 @@ export default function ArchitectureStudioMaster() {
       if (insertErr) throw insertErr;
 
       // Optimistic update + cache invalidation for architectural drawings
-      invalidateQueryCache('drawings');
+      invalidateQueryCache('drawings:');
       if (insertedDwg) {
-        setDrawings((prev) => [insertedDwg as Drawing, ...prev]);
+        setDrawings((prev) => [
+          insertedDwg as Drawing,
+          ...prev.map((d) =>
+            gfcForm.status === 'gfc_released' &&
+            d.project_id === targetProjectId &&
+            d.drawing_code.toLowerCase() === gfcForm.drawing_code.trim().toLowerCase() &&
+            d.status === 'gfc_released'
+              ? { ...d, status: 'superseded' as const }
+              : d
+          ),
+        ]);
       }
 
       // Automatically sync upload event to cross-department Project Notes
       try {
         const noteContent = `📐 [GFC Drawing Issued] ${gfcForm.drawing_code.trim()}: "${gfcForm.drawing_title.trim()}" (Rev: ${gfcForm.version.trim()}, Type: ${gfcForm.drawing_type}). Sheet released to site register. File: ${pubData.publicUrl}`;
         await supabase.from('project_notes').insert({
-          project_id: gfcForm.project_id,
+          project_id: targetProjectId,
           user_id: user?.id || null,
           author_name: user?.full_name || 'Architect',
           department: 'architecture',
@@ -420,35 +528,24 @@ export default function ArchitectureStudioMaster() {
         console.warn('Auto project_notes log warning:', noteErr);
       }
 
-      // Sync event to extended project details API
+      // Atomically append event to extended project details API
       try {
-        const extRes = await fetch(`/api/project-details?projectId=${encodeURIComponent(gfcForm.project_id)}`);
-        const extJson = await extRes.json();
-        if (extJson.success && extJson.details) {
-          const prevNotes = extJson.details.notes || '';
-          const timeStr = new Date().toLocaleString('en-IN');
-          const appendedNotes = prevNotes
-            ? `${prevNotes}\n\n[${timeStr} - Architecture Desk] Released GFC Drawing: ${gfcForm.drawing_code.trim()} - "${gfcForm.drawing_title.trim()}" (${gfcForm.version.trim()})`
-            : `[${timeStr} - Architecture Desk] Released GFC Drawing: ${gfcForm.drawing_code.trim()} - "${gfcForm.drawing_title.trim()}" (${gfcForm.version.trim()})`;
-
-          await fetch('/api/project-details', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              projectId: gfcForm.project_id,
-              updatedBy: user?.full_name || 'Architect',
-              details: {
-                notes: appendedNotes,
-              },
-            }),
-          });
-        }
+        const timeStr = new Date().toLocaleString('en-IN');
+        await fetch('/api/project-details', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            projectId: targetProjectId,
+            updatedBy: user?.full_name || 'Architect',
+            appendNote: `[${timeStr} - Architecture Desk] Released GFC Drawing: ${gfcForm.drawing_code.trim()} - "${gfcForm.drawing_title.trim()}" (${gfcForm.version.trim()})`,
+          }),
+        });
       } catch (extErr) {
         console.warn('Sync to project-details warning:', extErr);
       }
 
       await dispatchCeoUpdate({
-        projectId: gfcForm.project_id,
+        projectId: targetProjectId,
         senderId: user?.id || null,
         sourceModule: 'ARCHITECTURE',
         title: `GFC Released · ${gfcForm.drawing_code.trim()} (${gfcForm.version.trim()})`,
@@ -476,9 +573,10 @@ export default function ArchitectureStudioMaster() {
     setConceptUploading(true);
 
     try {
+      const targetProjectId = await ensureProjectExistsInDb(conceptForm.project_id);
       const preparedBoard = await compressImage(conceptFile);
       const sanitized = preparedBoard.name.replace(/[^a-zA-Z0-9.-]/g, '_');
-      const filePath = `concepts/${conceptForm.project_id}/${Date.now()}_${sanitized}`;
+      const filePath = `concepts/${targetProjectId}/${Date.now()}_${sanitized}`;
 
       const { error: storageErr } = await supabase.storage.from('design-renders').upload(filePath, preparedBoard, {
         cacheControl: '3600',
@@ -491,7 +589,7 @@ export default function ArchitectureStudioMaster() {
       const { data: insertedConcept, error: insertErr } = await supabase
         .from('design_concepts')
         .insert({
-          project_id: conceptForm.project_id,
+          project_id: targetProjectId,
           concept_title: conceptForm.concept_title.trim(),
           narrative_description: conceptForm.narrative_description.trim() || null,
           board_url: pubData.publicUrl,
@@ -513,7 +611,7 @@ export default function ArchitectureStudioMaster() {
       try {
         const noteContent = `🎨 [Concept Board Uploaded] "${conceptForm.concept_title.trim()}" (Rev: ${conceptForm.revision_round}). ${conceptForm.narrative_description.trim() ? `Narrative: ${conceptForm.narrative_description.trim()} | ` : ''}Board Artwork: ${pubData.publicUrl}`;
         await supabase.from('project_notes').insert({
-          project_id: conceptForm.project_id,
+          project_id: targetProjectId,
           user_id: user?.id || null,
           author_name: user?.full_name || 'Architect',
           department: 'architecture',
@@ -524,35 +622,24 @@ export default function ArchitectureStudioMaster() {
         console.warn('Auto project_notes log warning:', noteErr);
       }
 
-      // Sync event to extended project details API
+      // Atomically append event to extended project details API
       try {
-        const extRes = await fetch(`/api/project-details?projectId=${encodeURIComponent(conceptForm.project_id)}`);
-        const extJson = await extRes.json();
-        if (extJson.success && extJson.details) {
-          const prevNotes = extJson.details.notes || '';
-          const timeStr = new Date().toLocaleString('en-IN');
-          const appendedNotes = prevNotes
-            ? `${prevNotes}\n\n[${timeStr} - Architecture Desk] Uploaded Concept Board: "${conceptForm.concept_title.trim()}" (Rev ${conceptForm.revision_round})`
-            : `[${timeStr} - Architecture Desk] Uploaded Concept Board: "${conceptForm.concept_title.trim()}" (Rev ${conceptForm.revision_round})`;
-
-          await fetch('/api/project-details', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              projectId: conceptForm.project_id,
-              updatedBy: user?.full_name || 'Architect',
-              details: {
-                notes: appendedNotes,
-              },
-            }),
-          });
-        }
+        const timeStr = new Date().toLocaleString('en-IN');
+        await fetch('/api/project-details', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            projectId: targetProjectId,
+            updatedBy: user?.full_name || 'Architect',
+            appendNote: `[${timeStr} - Architecture Desk] Uploaded Concept Board: "${conceptForm.concept_title.trim()}" (Rev ${conceptForm.revision_round})`,
+          }),
+        });
       } catch (extErr) {
         console.warn('Sync to project-details warning:', extErr);
       }
 
       await dispatchCeoUpdate({
-        projectId: conceptForm.project_id,
+        projectId: targetProjectId,
         senderId: user?.id || null,
         sourceModule: 'ARCHITECTURE',
         title: `Concept Board · ${conceptForm.concept_title.trim()} (Rev ${conceptForm.revision_round})`,
@@ -565,7 +652,7 @@ export default function ArchitectureStudioMaster() {
       setIsConceptModalOpen(false);
       setConceptFile(null);
       setConceptPriority('Normal');
-      invalidateQueryCache('concepts');
+      invalidateQueryCache('concepts:');
       void loadTabAssets('concepts');
     } catch (err: unknown) {
       const msg = (err as { message?: string })?.message || 'Upload error';
@@ -578,10 +665,14 @@ export default function ArchitectureStudioMaster() {
   // --- PERMANENT FIX FOR SNAG VERIFICATION & CLOSEOUT ---
   const handleVerifySnag = async (snagId: string) => {
     try {
+      const targetSnag = snags.find((s) => s.id === snagId);
+      const closedAt = new Date().toISOString();
+      let resolvedStatus = 'arch_verified_closed';
+
       // 1. Prepare safe update payload
       const updateData: Record<string, unknown> = {
-        status: 'arch_verified_closed',
-        closed_at: new Date().toISOString(),
+        status: resolvedStatus,
+        closed_at: closedAt,
       };
 
       if (user?.id) {
@@ -596,20 +687,58 @@ export default function ArchitectureStudioMaster() {
 
       if (error) {
         // Fallback: try standard 'closed' if enum requires it
+        resolvedStatus = 'closed';
+        const fallbackPayload: Record<string, unknown> = {
+          status: resolvedStatus,
+          closed_at: closedAt,
+        };
+        if (user?.id) {
+          fallbackPayload.verified_by = user.id;
+        }
         const fallbackRes = await supabase
           .from('snag_items')
-          .update({ status: 'closed', closed_at: new Date().toISOString() })
+          .update(fallbackPayload)
           .eq('id', snagId);
 
-        if (fallbackRes.error) throw fallbackRes.error;
+        if (fallbackRes.error) {
+          const minimalRes = await supabase
+            .from('snag_items')
+            .update({ status: resolvedStatus, closed_at: closedAt })
+            .eq('id', snagId);
+          if (minimalRes.error) throw minimalRes.error;
+        }
+      }
+
+      if (targetSnag?.project_id) {
+        try {
+          await supabase.from('project_notes').insert({
+            project_id: targetSnag.project_id,
+            user_id: user?.id || null,
+            author_name: user?.full_name || 'Architect',
+            department: 'architecture',
+            note_type: 'general',
+            content: `✅ [Snag Verified & Closed] ${targetSnag.location_room} (${targetSnag.trade_category}): "${targetSnag.description}"`,
+          });
+        } catch (noteErr) {
+          console.warn('Auto project_notes snag log warning:', noteErr);
+        }
+
+        await dispatchCeoUpdate({
+          projectId: targetSnag.project_id,
+          senderId: user?.id || null,
+          sourceModule: 'ARCHITECTURE',
+          title: `Snag Closed · ${targetSnag.location_room}`,
+          message: `${user?.full_name || 'Architect'} verified and closed [${targetSnag.trade_category}] defect: ${targetSnag.description}`,
+          priority: targetSnag.severity === 'critical' ? 'High' : 'Normal',
+        });
       }
 
       studioToast.success('Snag Verified & Closed', 'Defect verified on-site and closed out.');
-      invalidateQueryCache('snags');
+      invalidateQueryCache('snags:');
 
       // Update state immediately so item leaves active queue
       setSnags((prev) =>
-        prev.map((s) => (s.id === snagId ? { ...s, status: 'arch_verified_closed', closed_at: new Date().toISOString() } : s))
+        prev.map((s) => (s.id === snagId ? { ...s, status: resolvedStatus, closed_at: closedAt } : s))
       );
     } catch (err: unknown) {
       console.error('Snag verification error:', err);
@@ -627,7 +756,7 @@ export default function ArchitectureStudioMaster() {
   }
 
   const userDept = (user.department || '').toLowerCase().trim();
-  if (userDept !== 'architecture' && userDept !== 'ceo' && userDept !== 'super_admin') {
+  if (userDept !== 'architecture' && !isExecUser) {
     return null;
   }
 
@@ -660,7 +789,7 @@ export default function ArchitectureStudioMaster() {
           <div>
             <div className="flex items-center gap-2.5 flex-wrap">
               <h1 className="text-2xl font-bold tracking-tight text-[#053229]">Architecture Command Studio</h1>
-              {isExecutiveRole(userDept) ? (
+              {isExecUser ? (
                 <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#053229]/10 text-[#053229] border border-[#053229]/20 font-mono">
                   Executive Cockpit • All Studio Projects ({projects.length})
                 </span>
@@ -672,7 +801,7 @@ export default function ArchitectureStudioMaster() {
               )}
             </div>
             <p className="text-xs text-[#355E58] mt-0.5">
-              {isExecutiveRole(userDept)
+              {isExecUser
                 ? 'GFC Technical Drawing Sets, Creative Concept Boards & Field Snag Verifications'
                 : 'Project workspace scoped strictly to your assigned architectural commissions.'}
             </p>
@@ -692,7 +821,7 @@ export default function ArchitectureStudioMaster() {
           </button>
 
           {/* Department Leave Option (Architects) */}
-          {userDept !== 'ceo' && userDept !== 'super_admin' && (
+          {!isExecUser && (
             <button
               onClick={() => setIsLeaveModalOpen(true)}
               className="px-3.5 py-2 bg-white border border-[#A78D78]/30 hover:bg-[#FAF8F5] text-[#053229] rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer"
@@ -750,7 +879,7 @@ export default function ArchitectureStudioMaster() {
           }`}
         >
           <FileText className="w-3.5 h-3.5" />
-          <span>GFC Technical Register ({drawings.length})</span>
+          <span>GFC Technical Register ({filteredDrawings.length})</span>
         </button>
 
         <button
@@ -762,7 +891,7 @@ export default function ArchitectureStudioMaster() {
           }`}
         >
           <Sparkles className="w-3.5 h-3.5" />
-          <span>Design Concept Boards ({concepts.length})</span>
+          <span>Design Concept Boards ({filteredConcepts.length})</span>
         </button>
 
         <button
@@ -814,7 +943,7 @@ export default function ArchitectureStudioMaster() {
             <div className="flex items-center justify-between">
               <h2 className="text-xs font-bold uppercase tracking-wider flex items-center gap-2 text-[#355E58]">
                 <Building className="w-4 h-4 text-[#053229]" />
-                {isExecutiveRole(userDept) ? 'Active Commissions' : 'My Assigned Commissions'}
+                {isExecUser ? 'Active Commissions' : 'My Assigned Commissions'}
               </h2>
               <span className="text-[10px] font-mono text-[#355E58] bg-[#E1D4C2]/50 px-2 py-0.5 rounded-full font-bold">
                 {projects.length} Total
@@ -841,10 +970,10 @@ export default function ArchitectureStudioMaster() {
                 }`}
               >
                 <div className="font-bold">
-                  {isExecutiveRole(userDept) ? 'All Projects' : 'All My Projects'}
+                  {isExecUser ? 'All Projects' : 'All My Projects'}
                 </div>
                 <div className={selectedProjectId === 'all' ? 'text-[#BCDDDC] text-[10px]' : 'text-[#355E58] text-[10px]'}>
-                  {isExecutiveRole(userDept) ? 'Studio-wide master view' : `Showing all ${projects.length} assigned commissions`}
+                  {isExecUser ? 'Studio-wide master view' : `Showing all ${projects.length} assigned commissions`}
                 </div>
               </button>
             )}
