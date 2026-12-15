@@ -3,6 +3,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabaseClient';
+import { useAuth } from '@/context/AuthContext';
+import { isExecutiveRole } from '@/lib/projectAccess';
 import { studioToast } from '@/lib/toast';
 import {
   AEC_PHASES,
@@ -90,6 +92,14 @@ export default function AecPhaseScrumWorkspace({
   routeVariant = 'scrum',
 }: AecPhaseScrumWorkspaceProps) {
   const supabase = useMemo(() => createClient(), []);
+  const { user } = useAuth();
+  const isExec = isExecutiveRole(
+    user?.department,
+    user?.role_title,
+    user?.designation,
+    user?.email,
+    user?.full_name
+  );
 
   const [project, setProject] = useState<ScrumProjectSummary | null>(null);
   const [phaseGates, setPhaseGates] = useState<PhaseGate[]>([]);
@@ -781,20 +791,24 @@ export default function AecPhaseScrumWorkspace({
               aria-label="Project Workspace Navigation"
               className="flex flex-wrap items-center gap-2 text-xs font-medium"
             >
-              <Link
-                href="/executive/dashboard"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E7E2D9] bg-[#FAF8F5] px-2.5 py-1.5 font-semibold text-[#0F172A] transition-colors hover:border-[#C85A32] hover:text-[#C85A32]"
-              >
-                <ArrowLeft className="h-3.5 w-3.5" />
-                CEO Command Center
-              </Link>
-              <Link
-                href="/dashboard"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E7E2D9] bg-white px-2.5 py-1.5 text-[#475569] transition-colors hover:border-[#C85A32]/60 hover:text-[#0F172A]"
-              >
-                <LayoutDashboard className="h-3.5 w-3.5" />
-                Pipeline Matrix
-              </Link>
+              {isExec && (
+                <>
+                  <Link
+                    href="/executive/dashboard"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#E7E2D9] bg-[#FAF8F5] px-2.5 py-1.5 font-semibold text-[#0F172A] transition-colors hover:border-[#C85A32] hover:text-[#C85A32]"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                    Executive Command Center
+                  </Link>
+                  <Link
+                    href="/dashboard"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#E7E2D9] bg-white px-2.5 py-1.5 text-[#475569] transition-colors hover:border-[#C85A32]/60 hover:text-[#0F172A]"
+                  >
+                    <LayoutDashboard className="h-3.5 w-3.5" />
+                    Pipeline Matrix
+                  </Link>
+                </>
+              )}
               {routeVariant === 'overview' ? (
                 <Link
                   href={`/projects/${encodeURIComponent(projectId)}/scrum`}

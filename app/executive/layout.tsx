@@ -1,9 +1,12 @@
 'use client';
 
+import { useEffect } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { BarChart3, Layers, Shield, TrendingUp } from 'lucide-react';
 import { FEATURE_FLAGS } from '@/lib/featureFlags';
+import { getDepartmentHome, useAuth } from '@/context/AuthContext';
+import { isExecutiveRole } from '@/lib/projectAccess';
 
 const NAV_ITEMS = [
   { label: 'Command Center', href: '/executive/dashboard', icon: BarChart3 },
@@ -13,8 +16,24 @@ const NAV_ITEMS = [
 
 export default function ExecutiveLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
+  const { user, loading: authLoading } = useAuth();
 
-  if (!FEATURE_FLAGS.ENABLE_EXECUTIVE_DASHBOARD) {
+  const isExec = isExecutiveRole(
+    user?.department,
+    user?.role_title,
+    user?.designation,
+    user?.email,
+    user?.full_name
+  );
+
+  useEffect(() => {
+    if (!authLoading && (!user || !isExec)) {
+      router.replace(user ? getDepartmentHome(user.department) : '/login');
+    }
+  }, [authLoading, user, isExec, router]);
+
+  if (!FEATURE_FLAGS.ENABLE_EXECUTIVE_DASHBOARD || authLoading || !user || !isExec) {
     return null;
   }
 
@@ -31,7 +50,7 @@ export default function ExecutiveLayout({ children }: { children: React.ReactNod
                 Aalekh Executive
               </h2>
               <p className="text-[11px] text-[#475569] font-medium">
-                CEO Analytical Command Center
+                Executive Only &bull; Analytical Command Center
               </p>
             </div>
           </div>

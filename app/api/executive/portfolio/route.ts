@@ -2,6 +2,7 @@ import { cookies } from 'next/headers';
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerClient } from '@supabase/ssr';
 import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js';
+import { getAuthenticatedActor } from '@/lib/serverSessionAuth';
 import {
   AEC_PHASES,
   getPhaseDefinition,
@@ -151,9 +152,15 @@ function buildCompletePhaseGates(projectId: string, existing: PhaseGate[]): Phas
 
 export async function GET(req: NextRequest) {
   try {
-    const { supabase, user } = await getSessionSupabase(req);
-    if (!user) {
+    const [{ supabase, user }, actor] = await Promise.all([
+      getSessionSupabase(req),
+      getAuthenticatedActor(req),
+    ]);
+    if (!user || !actor) {
       return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
+    }
+    if (!actor.isExecutive) {
+      return NextResponse.json({ error: 'Executive access required' }, { status: 403 });
     }
 
     const now = new Date();
