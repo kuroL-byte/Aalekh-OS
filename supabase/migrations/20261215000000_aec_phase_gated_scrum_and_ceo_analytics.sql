@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS public.project_phase_gates (
 
 -- Ensure columns exist if project_phase_gates was pre-created by an earlier schema
 ALTER TABLE public.project_phase_gates
+  ADD COLUMN IF NOT EXISTS phase_key TEXT NOT NULL DEFAULT 'concept',
   ADD COLUMN IF NOT EXISTS phase_label TEXT NOT NULL DEFAULT '',
   ADD COLUMN IF NOT EXISTS phase_order SMALLINT NOT NULL DEFAULT 1,
   ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'not_started',
